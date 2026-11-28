@@ -237,21 +237,30 @@ def _surface_tool_ask(args: dict, tool_call_id: str | None) -> dict:
             raise
         surface = rendered.surface
         ask.surface_id = surface.surface_id
-    _publish_surface_snapshot(sid, surface)
-    diagnostics.log("ask", session_id=sid, surface_id=surface.surface_id, name=surface.name,
-                    revision=surface.revision, reason="waiting")
-    state = "interrupted"  # what an exception out of the wait counts as
-    with human_input_request("ui_ask", prompt=surface.title) as human, human_wait_window():
-        try:
-            state = asks.wait(ask, seconds, stopped=lambda: _surface_ask_stopped(sid, session),
-                              tick=activity_heartbeat("waiting for the user's answer"))
-        finally:
-            # An answer settles the ask inside ``ui.surface.action``, under this lock: whoever is first wins,
-            # and the loser sees the winner's outcome.
-            with _surface_action_lock:
-                if asks.settle(ask, "timeout" if state == "timeout" else "interrupted"):
-                    _surface_set_status(sid, surface.surface_id, "error", ask.outcome, session=session)
-            human.outcome = str(ask.outcome)
+    ended = {"state": "interrupted"}  # what an exception anywhere below counts as
+
+    def close() -> None:
+        # An answer settles the ask inside ``ui.surface.action``, under this lock: whoever is first wins, and
+        # the loser sees the winner's outcome. Settling twice is harmless, so every way out calls this.
+        with _surface_action_lock:
+            if asks.settle(ask, "timeout" if ended["state"] == "timeout" else "interrupted"):
+                _surface_set_status(sid, surface.surface_id, "error", ask.outcome, session=session,
+                                    expected="waiting")
+    try:
+        # From here the conversation's one ask slot is taken and a form is stored as waiting. Whatever
+        # fails (the publish, the log line, the wait itself) must release both.
+        _publish_surface_snapshot(sid, surface)
+        diagnostics.log("ask", session_id=sid, surface_id=surface.surface_id, name=surface.name,
+                        revision=surface.revision, reason="waiting")
+        with human_input_request("ui_ask", prompt=surface.title) as human, human_wait_window():
+            try:
+                ended["state"] = asks.wait(ask, seconds, stopped=lambda: _surface_ask_stopped(sid, session),
+                                           tick=activity_heartbeat("waiting for the user's answer"))
+            finally:
+                close()
+                human.outcome = str(ask.outcome)
+    finally:
+        close()
     diagnostics.log("ask", session_id=sid, surface_id=surface.surface_id, name=surface.name, reason=ask.outcome)
     out = {"answered": ask.outcome == "answered", "surface": surface, "seconds": seconds}
     return {**out, **ask.answer} if ask.outcome == "answered" else {**out, "reason": ask.outcome}
