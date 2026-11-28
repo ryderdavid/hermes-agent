@@ -31,6 +31,5 @@ CANVAS_LIMITS = {
     "operations per batch": CANVAS_MAX_OPS_PER_BATCH, "images per canvas": CANVAS_MAX_IMAGES,
     "image bytes": CANVAS_MAX_IMAGE_BYTES, "image types": list(CANVAS_IMAGE_TYPES)}
 ELEMENT_ID_RE = re.compile(r"[a-z][a-z0-9_]{0,47}")
-# What this gateway issues for a stored image, and the looser shape an element's ``image_id`` must have.
+# The only image ids this gateway issues and stores: ``img_`` and the first 16 hex digits of the SHA-256.
 IMAGE_ID_RE = re.compile(r"img_[0-9a-f]{16}")
-IMAGE_REF_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")

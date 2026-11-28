@@ -263,6 +263,30 @@ def test_the_apps_edit_is_published_as_a_patch_with_ops_to_every_client_includin
     assert document(gw)["elements"][0]["x"] == 40
 
 
+def test_a_page_saves_its_engine_data_with_an_operation_and_reads_it_back_unchanged(gw):
+    gw.edit()
+    surface_id = gw.store.find_by_name("chat", "plan").surface_id
+    gw.emitted.clear()
+    mine = {"engine": "page-engine", "version": "2.4", "data": {"order": ["b", "a"], "viewport": {"zoom": 0.75}}}
+
+    saved = gw.apply([{"op": "set_engine_data", "engine_data": mine}], 1, request_id="req-engine")
+
+    assert saved["result"] == {"revision": 2}
+    (patch,) = gw.events("ui.surface.patch")
+    assert patch == {"surface_id": surface_id, "base_revision": 1, "revision": 2,
+                     "ops": [{"op": "set_engine_data", "engine_data": mine}]}
+    got = gw.call("ui.surface.get", surface_id=surface_id)["result"]["surface"]
+    assert json.dumps(got["payload"]["document"]["engine_data"]) == json.dumps(mine)  # key order and values kept
+    assert len(got["payload"]["document"]["elements"]) == len(document(gw)["elements"])
+    # The agent's next edit leaves it alone; null removes it; anything but an object or null is refused.
+    gw.edit(json.dumps([{"op": "update", "id": "a", "patch": {"x": 9}}]), base_revision=2, tool_call_id="call_2")
+    assert document(gw)["engine_data"] == mine
+    refused = gw.apply([{"op": "set_engine_data", "engine_data": "layout"}], 3)
+    assert refused["error"]["data"]["reason"] == "invalid_op" and refused["error"]["data"]["index"] == 0
+    assert gw.apply([{"op": "set_engine_data", "engine_data": None}], 3)["result"] == {"revision": 4}
+    assert "engine_data" not in document(gw)
+
+
 def test_agent_and_app_edits_interleave_on_one_revision_line(gw):
     gw.advertise()
     assert gw.edit()["revision"] == 1

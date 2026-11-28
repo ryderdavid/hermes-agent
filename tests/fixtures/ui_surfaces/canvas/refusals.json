@@ -240,11 +240,11 @@
         "id": 51,
         "error": {
           "code": 4007,
-          "message": "unknown op 'duplicate': use create, update, delete, connect, select or set_viewport",
+          "message": "unknown op 'duplicate': use create, update, delete, connect, set_engine_data, select or set_viewport",
           "data": {
             "reason": "invalid_op",
             "index": 0,
-            "message": "unknown op 'duplicate': use create, update, delete, connect, select or set_viewport"
+            "message": "unknown op 'duplicate': use create, update, delete, connect, set_engine_data, select or set_viewport"
           }
         }
       },

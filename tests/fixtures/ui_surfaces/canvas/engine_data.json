@@ -1,0 +1,480 @@
+{
+  "_comment": "The one operation that writes `engine_data`: {\"op\": \"set_engine_data\", \"engine_data\": {...} | null}. It is a document operation like the others: it needs the current base_revision, raises the revision, is sent to every client as a ui.surface.patch whose `ops` carry it unchanged, and counts toward the document byte limit. The gateway checks only that the value is a JSON object (or null) and never reads it. A client that does not recognise `engine_data.engine` keeps the block and does not send this operation.",
+  "session_id": "ui-7f3a9c21",
+  "surface_id": "s_c4a11e5d7b20",
+  "start": {
+    "revision": 1,
+    "document": {
+      "schema": 1,
+      "elements": [
+        {
+          "id": "plan",
+          "kind": "node",
+          "label": "Plan",
+          "x": 0,
+          "y": 0,
+          "w": 160,
+          "h": 60
+        },
+        {
+          "id": "build",
+          "kind": "node",
+          "label": "Build",
+          "x": 220,
+          "y": 0,
+          "w": 160,
+          "h": 60
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "_comment": "The page saves its layout hints. The block is stored and returned as it came: key order, numbers and nulls included.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "method": "ui.canvas.apply",
+        "params": {
+          "session_id": "ui-7f3a9c21",
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 1,
+          "request_id": "req-engine-1",
+          "ops": [
+            {
+              "op": "set_engine_data",
+              "engine_data": {
+                "engine": "page-engine",
+                "version": "2.4",
+                "data": {
+                  "order": [
+                    "build",
+                    "plan"
+                  ],
+                  "viewport": {
+                    "x": -12.5,
+                    "y": 0,
+                    "zoom": 0.75
+                  },
+                  "snap": null
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "result": {
+          "revision": 2
+        }
+      },
+      "event": {
+        "jsonrpc": "2.0",
+        "method": "event",
+        "params": {
+          "type": "ui.surface.patch",
+          "session_id": "ui-7f3a9c21",
+          "payload": {
+            "surface_id": "s_c4a11e5d7b20",
+            "base_revision": 1,
+            "revision": 2,
+            "ops": [
+              {
+                "op": "set_engine_data",
+                "engine_data": {
+                  "engine": "page-engine",
+                  "version": "2.4",
+                  "data": {
+                    "order": [
+                      "build",
+                      "plan"
+                    ],
+                    "viewport": {
+                      "x": -12.5,
+                      "y": 0,
+                      "zoom": 0.75
+                    },
+                    "snap": null
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "document_after": {
+        "schema": 1,
+        "elements": [
+          {
+            "id": "plan",
+            "kind": "node",
+            "label": "Plan",
+            "x": 0,
+            "y": 0,
+            "w": 160,
+            "h": 60
+          },
+          {
+            "id": "build",
+            "kind": "node",
+            "label": "Build",
+            "x": 220,
+            "y": 0,
+            "w": 160,
+            "h": 60
+          }
+        ],
+        "engine_data": {
+          "engine": "page-engine",
+          "version": "2.4",
+          "data": {
+            "order": [
+              "build",
+              "plan"
+            ],
+            "viewport": {
+              "x": -12.5,
+              "y": 0,
+              "zoom": 0.75
+            },
+            "snap": null
+          }
+        }
+      }
+    },
+    {
+      "_comment": "It replaces the block whole (there is no partial update), in a batch with an ordinary edit.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "method": "ui.canvas.apply",
+        "params": {
+          "session_id": "ui-7f3a9c21",
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 2,
+          "request_id": "req-engine-2",
+          "ops": [
+            {
+              "op": "update",
+              "id": "plan",
+              "patch": {
+                "x": 40
+              }
+            },
+            {
+              "op": "set_engine_data",
+              "engine_data": {
+                "engine": "page-engine",
+                "version": "2.4",
+                "data": {
+                  "order": [
+                    "plan",
+                    "build"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "result": {
+          "revision": 3
+        }
+      },
+      "event": {
+        "jsonrpc": "2.0",
+        "method": "event",
+        "params": {
+          "type": "ui.surface.patch",
+          "session_id": "ui-7f3a9c21",
+          "payload": {
+            "surface_id": "s_c4a11e5d7b20",
+            "base_revision": 2,
+            "revision": 3,
+            "ops": [
+              {
+                "op": "update",
+                "id": "plan",
+                "patch": {
+                  "x": 40
+                }
+              },
+              {
+                "op": "set_engine_data",
+                "engine_data": {
+                  "engine": "page-engine",
+                  "version": "2.4",
+                  "data": {
+                    "order": [
+                      "plan",
+                      "build"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "document_after": {
+        "schema": 1,
+        "elements": [
+          {
+            "id": "plan",
+            "kind": "node",
+            "label": "Plan",
+            "x": 40,
+            "y": 0,
+            "w": 160,
+            "h": 60
+          },
+          {
+            "id": "build",
+            "kind": "node",
+            "label": "Build",
+            "x": 220,
+            "y": 0,
+            "w": 160,
+            "h": 60
+          }
+        ],
+        "engine_data": {
+          "engine": "page-engine",
+          "version": "2.4",
+          "data": {
+            "order": [
+              "plan",
+              "build"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "_comment": "`null` removes the block from the document.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "method": "ui.canvas.apply",
+        "params": {
+          "session_id": "ui-7f3a9c21",
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 3,
+          "request_id": "req-engine-3",
+          "ops": [
+            {
+              "op": "set_engine_data",
+              "engine_data": null
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "result": {
+          "revision": 4
+        }
+      },
+      "event": {
+        "jsonrpc": "2.0",
+        "method": "event",
+        "params": {
+          "type": "ui.surface.patch",
+          "session_id": "ui-7f3a9c21",
+          "payload": {
+            "surface_id": "s_c4a11e5d7b20",
+            "base_revision": 3,
+            "revision": 4,
+            "ops": [
+              {
+                "op": "set_engine_data",
+                "engine_data": null
+              }
+            ]
+          }
+        }
+      },
+      "document_after": {
+        "schema": 1,
+        "elements": [
+          {
+            "id": "plan",
+            "kind": "node",
+            "label": "Plan",
+            "x": 40,
+            "y": 0,
+            "w": 160,
+            "h": 60
+          },
+          {
+            "id": "build",
+            "kind": "node",
+            "label": "Build",
+            "x": 220,
+            "y": 0,
+            "w": 160,
+            "h": 60
+          }
+        ]
+      }
+    }
+  ],
+  "events": [
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.surface.patch",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 1,
+          "revision": 2,
+          "ops": [
+            {
+              "op": "set_engine_data",
+              "engine_data": {
+                "engine": "page-engine",
+                "version": "2.4",
+                "data": {
+                  "order": [
+                    "build",
+                    "plan"
+                  ],
+                  "viewport": {
+                    "x": -12.5,
+                    "y": 0,
+                    "zoom": 0.75
+                  },
+                  "snap": null
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.surface.patch",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 2,
+          "revision": 3,
+          "ops": [
+            {
+              "op": "update",
+              "id": "plan",
+              "patch": {
+                "x": 40
+              }
+            },
+            {
+              "op": "set_engine_data",
+              "engine_data": {
+                "engine": "page-engine",
+                "version": "2.4",
+                "data": {
+                  "order": [
+                    "plan",
+                    "build"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.surface.patch",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 3,
+          "revision": 4,
+          "ops": [
+            {
+              "op": "set_engine_data",
+              "engine_data": null
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "refused": {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 51,
+      "method": "ui.canvas.apply",
+      "params": {
+        "session_id": "ui-7f3a9c21",
+        "surface_id": "s_c4a11e5d7b20",
+        "base_revision": 4,
+        "request_id": "req-engine-bad",
+        "ops": [
+          {
+            "op": "set_engine_data",
+            "engine_data": [
+              "not",
+              "an",
+              "object"
+            ]
+          }
+        ]
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 51,
+      "error": {
+        "code": 4007,
+        "message": "set_engine_data needs engine_data: a JSON object, or null to remove it",
+        "data": {
+          "reason": "invalid_op",
+          "index": 0,
+          "message": "set_engine_data needs engine_data: a JSON object, or null to remove it"
+        }
+      }
+    }
+  },
+  "expect": {
+    "revision": 4,
+    "document": {
+      "schema": 1,
+      "elements": [
+        {
+          "id": "plan",
+          "kind": "node",
+          "label": "Plan",
+          "x": 40,
+          "y": 0,
+          "w": 160,
+          "h": 60
+        },
+        {
+          "id": "build",
+          "kind": "node",
+          "label": "Build",
+          "x": 220,
+          "y": 0,
+          "w": 160,
+          "h": 60
+        }
+      ]
+    }
+  }
+}

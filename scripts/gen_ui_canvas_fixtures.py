@@ -315,6 +315,45 @@ def _facts() -> dict:
         "expect": {"revision": 6, "facts": {**FACTS, "thread_a": done}}}
 
 
+def _engine_data() -> dict:
+    """``set_engine_data``: a page saves, replaces and removes its engine's private block."""
+    document = canvas.apply_ops(canvas.empty_document(), [
+        {"op": "create", "element": _node("plan", "Plan", 0, 0)},
+        {"op": "create", "element": _node("build", "Build", 220, 0)}]).document
+    start, revision, steps, events = copy.deepcopy(document), 1, [], []
+    first = {"engine": "page-engine", "version": "2.4",
+             "data": {"order": ["build", "plan"], "viewport": {"x": -12.5, "y": 0, "zoom": 0.75}, "snap": None}}
+    batches = [
+        ("The page saves its layout hints. The block is stored and returned as it came: key order, numbers "
+         "and nulls included.", [{"op": "set_engine_data", "engine_data": first}]),
+        ("It replaces the block whole (there is no partial update), in a batch with an ordinary edit.",
+         [{"op": "update", "id": "plan", "patch": {"x": 40}},
+          {"op": "set_engine_data", "engine_data": {**first, "data": {"order": ["plan", "build"]}}}]),
+        ("`null` removes the block from the document.", [{"op": "set_engine_data", "engine_data": None}]),
+    ]
+    for index, (comment, ops) in enumerate(batches):
+        applied = canvas.apply_ops(document, ops)
+        patch = {"surface_id": SURFACE_ID, "base_revision": revision, "revision": revision + 1, "ops": applied.ops}
+        steps.append({"_comment": comment, "request": _apply_request(ops, revision, f"req-engine-{index + 1}"),
+                      "response": {"jsonrpc": "2.0", "id": 51, "result": {"revision": revision + 1}},
+                      "event": _event("ui.surface.patch", patch), "document_after": applied.document})
+        events.append(_event("ui.surface.patch", patch))
+        document, revision = applied.document, revision + 1
+    bad = [{"op": "set_engine_data", "engine_data": ["not", "an", "object"]}]
+    return {
+        "_comment": "The one operation that writes `engine_data`: {\"op\": \"set_engine_data\", \"engine_data\": "
+                    "{...} | null}. It is a document operation like the others: it needs the current "
+                    "base_revision, raises the revision, is sent to every client as a ui.surface.patch whose "
+                    "`ops` carry it unchanged, and counts toward the document byte limit. The gateway checks "
+                    "only that the value is a JSON object (or null) and never reads it. A client that does not "
+                    "recognise `engine_data.engine` keeps the block and does not send this operation.",
+        "session_id": SESSION, "surface_id": SURFACE_ID, "start": {"revision": 1, "document": start},
+        "steps": steps, "events": events,
+        "refused": {"request": _apply_request(bad, revision, "req-engine-bad"),
+                    "response": _error(_refusal_of(document, bad))},
+        "expect": {"revision": revision, "document": document}}
+
+
 def build() -> dict[str, object]:
     document = canvas.check_document(copy.deepcopy(ALL_KINDS))
     envelope = _envelope(document, 6, FACTS, fallback="The release plan: backend, a dashboard screenshot and four "
@@ -339,4 +378,5 @@ def build() -> dict[str, object]:
         "canvas/limits.json": _limits(),
         "canvas/images.json": _images(),
         "canvas/facts.json": _facts(),
+        "canvas/engine_data.json": _engine_data(),
     }

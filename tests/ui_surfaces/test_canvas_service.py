@@ -186,6 +186,12 @@ def test_a_placed_image_must_be_one_the_canvas_stores(db):
                                           {"op": "update", "id": "pic", "patch": {"image_id": "img_" + "b" * 16}}],
                              surface_id=surface_id, base_revision=1, image_exists=exists)
     assert info.value.data["reason"] == "invalid_op" and info.value.data["index"] == 1
+    for never_issued in ("img_shot_1", "../../etc/passwd"):  # no shape rule is needed: it is simply not stored
+        with pytest.raises(CanvasRefused) as info:
+            canvas_service.apply(db, "chat", [{"op": "create", "element": {**image, "id": "other",
+                                                                          "image_id": never_issued}}],
+                                 surface_id=surface_id, base_revision=1, image_exists=exists)
+        assert info.value.data["reason"] == "invalid_op"
     have.clear()  # an image already in the document is not asked about again
     assert canvas_service.apply(db, "chat", [{"op": "update", "id": "pic", "patch": {"x": 5}}], surface_id=surface_id,
                                 base_revision=1, image_exists=exists).revision == 2
@@ -196,12 +202,19 @@ def test_unknown_kinds_fields_and_engine_data_survive_load_edit_save(db):
                              {"op": "create", "element": node("a", data={"k": [1, {"z": None}]}, zz=[1.5, "x"])}]
                         ).surface.surface_id
     store = SurfaceStore(db)
-    # A page that keeps private layout hints wrote engine_data; the gateway has no operation that sets it.
-    loaded = store.get("chat", surface_id)
+    # A page keeps private layout hints in engine_data, written with the one operation that sets it.
     foreign = {"engine": "some-engine", "version": "3", "data": {"hints": {"s1": [1, 2]}}}
-    store.save("chat", surface_id, name="plan", renderer="canvas", renderer_version="1", catalog_id=None,
-               title=loaded.title, fallback_text=loaded.fallback_text, actions=(),
-               payload={"document": {**loaded.payload["document"], "engine_data": foreign}})
+    saved = canvas_service.apply(db, "chat", [{"op": "set_engine_data", "engine_data": foreign}],
+                                 surface_id=surface_id, base_revision=1, request_id="req-engine")
+    assert (saved.revision, saved.ops) == (2, [{"op": "set_engine_data", "engine_data": foreign}])
+    assert canvas.dumps(store.revision_payload("chat", surface_id, 2)["document"]["engine_data"]) == canvas.dumps(foreign)
+    repeat = canvas_service.apply(db, "chat", [{"op": "set_engine_data", "engine_data": None}],
+                                  surface_id=surface_id, base_revision=1, request_id="req-engine")
+    assert (repeat.repeat, repeat.revision) == (True, 2)  # idempotent by request id like any other batch
+    with pytest.raises(CanvasRefused) as stale:
+        canvas_service.apply(db, "chat", [{"op": "set_engine_data", "engine_data": None}], surface_id=surface_id,
+                             base_revision=1)
+    assert stale.value.data == {"reason": "stale_revision", "revision": 2, "changed": []}
 
     for revision in (2, 3, 4):
         canvas_service.apply(db, "chat", [{"op": "update", "id": "a", "patch": {"x": revision}}],

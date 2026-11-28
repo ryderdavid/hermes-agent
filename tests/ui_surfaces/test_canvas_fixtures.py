@@ -19,7 +19,7 @@ PAGE = FIXTURES / "canvas_page"
 def test_the_required_canvas_fixtures_are_there():
     names = {path.relative_to(FIXTURES).as_posix() for path in (FIXTURES / "canvas").glob("*.json")}
     assert names == {f"canvas/{name}.json" for name in (
-        "document_all_kinds", "ops_sequence", "conflict", "refusals", "limits", "images", "facts")}
+        "document_all_kinds", "ops_sequence", "conflict", "refusals", "limits", "images", "facts", "engine_data")}
     assert set(names) <= set(load("manifest.json")["files"])
 
 
@@ -86,6 +86,32 @@ def test_the_ops_sequence_replays_to_each_document_and_event(db):
     assert fixture["events"] == [event for step in fixture["steps"] for event in step["events"]]
     ids = [e["id"] for e in fixture["end"]["document"]["elements"]]
     assert ids == ["plan", "ship"] and "parent" not in fixture["end"]["document"]["elements"][1]  # cascade, parent cleared
+
+
+def test_the_engine_data_fixture_replays_through_the_store(db):
+    fixture = load("canvas/engine_data.json")
+    store = SurfaceStore(db)
+    surface = store.save("chat", fixture["surface_id"], name="plan", renderer="canvas", renderer_version="1",
+                         catalog_id=None, title="Plan", fallback_text="x", actions=(),
+                         payload={"document": fixture["start"]["document"]})
+
+    for step in fixture["steps"]:
+        params = step["request"]["params"]
+        edit = canvas_service.apply(db, "chat", params["ops"], surface_id=surface.surface_id,
+                                    base_revision=params["base_revision"], request_id=params["request_id"])
+        patch = step["event"]["params"]["payload"]
+        assert {"revision": edit.revision} == step["response"]["result"]
+        assert (edit.base_revision, edit.surface.revision, edit.ops) == (
+            patch["base_revision"], patch["revision"], patch["ops"])
+        stored = store.get("chat", surface.surface_id).payload["document"]
+        assert canvas.dumps(stored) == canvas.dumps(step["document_after"])
+        check_payload("ui.surface.patch", patch)
+    assert canvas.dumps(stored) == canvas.dumps(fixture["expect"]["document"]) and "engine_data" not in stored
+    params = fixture["refused"]["request"]["params"]
+    with pytest.raises(canvas.CanvasRefused) as info:
+        canvas_service.apply(db, "chat", params["ops"], surface_id=surface.surface_id,
+                             base_revision=params["base_revision"])
+    assert info.value.data == fixture["refused"]["response"]["error"]["data"]
 
 
 def test_the_conflict_case_is_refused_exactly_so_and_the_owners_edit_stands(db):

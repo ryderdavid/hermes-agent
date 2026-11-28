@@ -19,7 +19,7 @@ from typing import Any
 
 from .limits import (
     CANVAS_LIMITS, CANVAS_MAX_CHANGED_IDS, CANVAS_MAX_DATA_BYTES, CANVAS_MAX_DOCUMENT_BYTES,
-    CANVAS_MAX_ELEMENTS, CANVAS_MAX_LABEL_CHARS, CANVAS_MAX_OPS_PER_BATCH, ELEMENT_ID_RE, IMAGE_REF_RE)
+    CANVAS_MAX_ELEMENTS, CANVAS_MAX_LABEL_CHARS, CANVAS_MAX_OPS_PER_BATCH, ELEMENT_ID_RE)
 
 RENDERER = "canvas"
 VERSION = "1"
@@ -27,7 +27,7 @@ DOCUMENT_SCHEMA = 1
 KNOWN_KINDS = ("node", "note", "image", "group", "card", "edge")
 TONES = ("neutral", "ok", "warn", "bad", "info")
 SHAPES = ("box", "pill", "diamond")
-DOCUMENT_OPS = ("create", "update", "delete", "connect")
+DOCUMENT_OPS = ("create", "update", "delete", "connect", "set_engine_data")
 HINT_OPS = ("select", "set_viewport")
 
 # reason -> JSON-RPC error code. Clients switch on ``error.data.reason``; the code only groups them.
@@ -134,7 +134,9 @@ def _check_kind(element: dict) -> None:
     if kind == "node":
         _check_choice(element, "shape", SHAPES)
     if kind == "image":
-        if not isinstance(element.get("image_id"), str) or not IMAGE_REF_RE.fullmatch(element["image_id"]):
+        # No shape is asked of the id here: whether it names a stored image is checked where an operation
+        # places it (canvas_service), and this gateway only ever issues ``img_`` and 16 hex digits.
+        if not isinstance(element.get("image_id"), str) or not element["image_id"]:
             raise _Invalid("an image needs image_id: the id this gateway issued for a stored image")
         if "alt" in element and not isinstance(element["alt"], str):
             raise _Invalid("alt must be a string")
@@ -292,6 +294,18 @@ def _hint_viewport(op: dict, hints: dict) -> None:
     hints["viewport"] = {"x": op["x"], "y": op["y"], "zoom": op["zoom"]}
 
 
+def _op_set_engine_data(op: dict, document: dict) -> dict:
+    """Replace the document's ``engine_data`` (``null`` removes it). The value is an engine's own: only
+    that it is a JSON object is checked, and it is stored as it came."""
+    if "engine_data" not in op or not (op["engine_data"] is None or isinstance(op["engine_data"], dict)):
+        raise _Invalid("set_engine_data needs engine_data: a JSON object, or null to remove it")
+    if op["engine_data"] is None:
+        document.pop("engine_data", None)
+    else:
+        document["engine_data"] = copy.deepcopy(op["engine_data"])
+    return {"op": "set_engine_data", "engine_data": copy.deepcopy(op["engine_data"])}
+
+
 _DOCUMENT_HANDLERS = {"create": _op_create, "update": _op_update, "delete": _op_delete, "connect": _op_connect}
 _HINT_HANDLERS = {"select": _hint_select, "set_viewport": _hint_viewport}
 
@@ -320,9 +334,12 @@ def apply_ops(document: dict, ops: Any) -> Applied:
             elif op["op"] in _DOCUMENT_HANDLERS:
                 applied.append(_DOCUMENT_HANDLERS[op["op"]](op, elements, by_id))
                 indexes.append(index)
+            elif op["op"] == "set_engine_data":
+                applied.append(_op_set_engine_data(op, result))
+                indexes.append(index)
             else:
-                raise _Invalid(f"unknown op {op['op'][:40]!r}: use create, update, delete, connect, select "
-                               "or set_viewport")
+                raise _Invalid(f"unknown op {op['op'][:40]!r}: use create, update, delete, connect, "
+                               "set_engine_data, select or set_viewport")
         except _Invalid as exc:
             raise CanvasRefused("invalid_op", str(exc), index=index) from None
         except CanvasRefused as refused:
