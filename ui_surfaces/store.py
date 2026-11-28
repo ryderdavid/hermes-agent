@@ -258,13 +258,15 @@ class SurfaceStore:
         return self._write(_do)
 
     def set_status(self, conversation: str, surface_id: str, status: str, *,
-                   payload: dict | None = None) -> Surface | None:
+                   payload: dict | None = None, expected: str | None = None) -> Surface | None:
         """Change a surface's status as its next revision; ``None`` when the conversation has no such
         surface, the surface unchanged when it already has that status. *payload*, when given, replaces
-        the stored payload in the same revision (an answered form keeps what was submitted)."""
+        the stored payload in the same revision (an answered form keeps what was submitted). With
+        *expected*, the change is made only while the stored status is that one, checked inside the
+        write: a reader acting on what it read a moment ago cannot undo a change made since."""
         def _do(conn):
             row = self._select(conn, "surface_id = ? AND conversation_id = ?", (surface_id, conversation))
-            if row is None or row["status"] == status:
+            if row is None or row["status"] == status or (expected is not None and row["status"] != expected):
                 return _surface(row) if row is not None else None
             conn.execute("UPDATE ui_surfaces SET status = ?, payload = ?, revision = revision + 1, updated_at = ? "
                          "WHERE surface_id = ?",

@@ -492,6 +492,19 @@ first result.
   as `waiting` with no call parked on it. The next `ui.surface.get`,
   `ui.surface.list` or action on it marks it `error` with reason
   `interrupted`; it is never listed in `open_asks`.
+- **A reader cannot undo an answer.** Closing such an orphan re-reads the
+  surface under the lock an answer takes, and the store changes the
+  status only while it is still `waiting`. A read that saw `waiting` a
+  moment before the answer landed leaves the form `answered`.
+- **Two gateway processes on one database.** The parked call lives in the
+  memory of the process that ran `ui_ask`. Another process serving the
+  same database (a second backend on the same home) has no way to see it
+  and treats that form as an orphan on a read: the form shows `error` /
+  `interrupted` there. The asking process is not disturbed: an answer
+  sent to it still wins and stores `answered`, and its tool result and
+  the stored status agree. The answer must be sent to the process that
+  asked; the other one refuses it (`not_actionable`). Run one gateway
+  process per database to avoid the transient `error`.
 - **The answer is untrusted input**, like a follow-up's context: it
   reaches the model as a tool result and grants nothing.
 - The `clarify` tool and its dialog are a separate, unchanged mechanism.

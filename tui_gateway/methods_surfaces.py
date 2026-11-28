@@ -130,7 +130,7 @@ def _surface_store(session: dict):
 
 
 def _surface_set_status(sid: str, surface_id: str, status: str, reason: str = "", *, session: dict | None = None,
-                        payload: dict | None = None):
+                        payload: dict | None = None, expected: str | None = None):
     """Change one surface's status (and, with *payload*, what it stores), refresh its transcript row and
     tell the session's clients (``removed`` goes out as ``ui.surface.removed``). Returns the surface, or
     ``None`` when *sid* has no such surface. *session* is the record to use when *sid* may already be
@@ -141,7 +141,7 @@ def _surface_set_status(sid: str, surface_id: str, status: str, reason: str = ""
     with _surface_store(session) as (db, store, conversation, transcript):
         if store is None or (before := store.get(conversation, surface_id)) is None:
             return None
-        surface = store.set_status(conversation, surface_id, status, payload=payload)
+        surface = store.set_status(conversation, surface_id, status, payload=payload, expected=expected)
         if surface.revision == before.revision:
             return surface
         surface = service.annotate_row(db, transcript, surface)
@@ -264,7 +264,15 @@ def _surface_close_orphan_ask(sid: str, session: dict, surface):
     if surface.status != "waiting" or asks.find(surface.conversation_id, surface.surface_id) is not None:
         return surface
     with _surface_action_lock:  # a form whose wait just ended is closed by its own call, under this lock
-        return _surface_set_status(sid, surface.surface_id, "error", "interrupted", session=session) or surface
+        # *surface* was read before the lock was taken: an answer may have landed since (and taken its ask
+        # away with it). Read again, and let the store change the status only if it is still ``waiting``.
+        with _surface_store(session) as (_db, store, conversation, _transcript):
+            current = store.get(conversation, surface.surface_id) if store is not None else None
+        if current is None or current.status != "waiting" or asks.find(
+                current.conversation_id, current.surface_id) is not None:
+            return current or surface
+        return _surface_set_status(sid, surface.surface_id, "error", "interrupted", session=session,
+                                   expected="waiting") or current
 
 
 def _surface_answer(sid: str, session: dict, surface, action: str, context: dict, request_id: str):
