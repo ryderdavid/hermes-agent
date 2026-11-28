@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
+from . import catalog_checks
 from .envelope import payload_bytes
 from .limits import MAX_PAYLOAD_BYTES
 
@@ -216,6 +217,8 @@ def compile_surface(source: str, *, surface_id: str, catalog_id: str = HERMES_CA
         validate_payload([catalog], messages)
     except SdkError as exc:
         raise A2uiError("invalid_payload", f"A2UI validation: {exc}") from None
+    if found := catalog_checks.problems(_components(messages), messages[0]["createSurface"].get("dataModel")):
+        raise A2uiError("invalid_payload", found)
     size = payload_bytes({"messages": messages})
     if size > max_payload_bytes:
         raise A2uiError("too_large", f"The surface is {size} bytes; the limit is {max_payload_bytes}. Show less, "

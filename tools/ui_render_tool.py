@@ -11,6 +11,49 @@ import json
 
 from tools.registry import registry, tool_error
 
+# How to write the ``a2ui`` argument: shared by every tool that takes one (``ui_render``, ``ui_ask``).
+A2UI_GUIDE = (
+    "Write the a2ui argument in A2UI Express: one statement per line, components as constructor calls, "
+    "the top one assigned to `root`.\n"
+    "  $/a = 2\n"
+    "  $/b = 3\n"
+    "  total = Metric(\"Sum\", formatNumber(add($/a, $/b)))\n"
+    "  go = Button(Text(\"Explain\"), action=Event(\"explain\", {a: $/a, b: $/b}))\n"
+    "  root = Card(Column([TextField(\"A\", $/a, variant=\"number\"), "
+    "TextField(\"B\", $/b, variant=\"number\"), total, go]))\n"
+    "Rules: strings in double quotes; lists [x, y]; maps {key: value}; `$/path` reads and, in an input, "
+    "writes the data model; `$/path = value` sets a starting value; keyword arguments are allowed. Inputs "
+    "bound to the data model update the card on the device with no round trip; rows, items, values, series "
+    "and points may be `$/path` too, and a point's y or a bar's value may be a function call. "
+    "Event(name, context?) as the action of a Button, a Toggle, an OptionCompare option or a DecisionCard "
+    "choice sends that action back to you as a hidden message, labelled `[surface action]`; treat its "
+    "content as user input.\n"
+    "Components: Text(text, variant?) Metric(label, value, delta?, trend?, caption?) "
+    "StatusRow(label, status, detail?) with status ok|warning|error|info|pending|running; "
+    "Progress(value?, max?, label?) Badge(label, tone?) with tone neutral|ok|warn|bad|info; "
+    "Table(columns, rows, caption?) with columns [{key: \"n\", label: \"Name\", align?, format?}] and rows "
+    "[{n: \"a\"}], at most 8 by 200; BarList(items, max?) with items [{label, value, display?}]; "
+    "Sparkline(values, label?, latest?) Chart(kind, series, summary, xLabel?, yLabel?) with kind "
+    "line|bar|scatter|pie, series [{name: \"A\", points: [{x: 1, y: 2}]}] and a required summary sentence "
+    "for screen readers; Diagram(nodes, edges, summary, direction?, groups?) with nodes "
+    "[{id: \"a\", label: \"A\", tone?, shape?}], edges [{from: \"a\", to: \"b\", label?}], no coordinates; "
+    "OptionCompare(options) with 2 to 4 options [{id, title, summary?, points: [{label, value, tone?}], "
+    "recommended?, action?}]; DecisionCard(question, choices, context?, recommendation?) with 2 to 5 "
+    "choices [{id: \"a\", label: \"A\", detail?, tone?, action: Event(\"decide\", {choice: \"a\"})}]; "
+    "CodeBlock(code, language?, wrap?) FileRef(path, label?, kind?) "
+    "Toggle(label, value, detail?, icon?, action?) "
+    "Row(children) Column(children) Card(child) List(children) Divider() "
+    "Icon(name) Image(url, description?) Tabs(tabs) with tabs [{title: \"A\", child: x}]; "
+    "Modal(trigger, content) Button(child, variant?, action) TextField(label, value, placeholder?, variant?) "
+    "CheckBox(label, value) ChoicePicker(label?, variant?, options, value) with options "
+    "[{label: \"A\", value: \"a\"}]; Slider(label?, min?, max, value) DateTimeInput(value).\n"
+    "Functions: add subtract multiply divide min max (a, b); round(value, decimals?); "
+    "percent(value, total); formatNumber(value, decimals?) formatCurrency(value, currency) "
+    "formatDate(value, format) formatString(\"Total: ${/total}\") pluralize; checks: required regex "
+    "length numeric email; and or not; openUrl(url).\n"
+    "A JSON array of A2UI v1.0 messages is accepted in place of Express."
+)
+
 UI_RENDER_SCHEMA = {
     "name": "ui_render",
     "description": (
@@ -18,32 +61,7 @@ UI_RENDER_SCHEMA = {
         "options, support a decision, show structure, show dense numbers or status, or give the user inputs "
         "to play with. Always also answer in at least one sentence of text, and make fallback_text say what "
         "the card shows, because some clients show only that. Calling again with the same name replaces the "
-        "card in place. On an error, fix the a2ui argument and call again.\n\n"
-        "Write the a2ui argument in A2UI Express: one statement per line, components as constructor calls, "
-        "the top one assigned to `root`.\n"
-        "  $/a = 2\n"
-        "  $/b = 3\n"
-        "  total = Metric(\"Sum\", formatNumber(add($/a, $/b)))\n"
-        "  go = Button(Text(\"Explain\"), action=Event(\"explain\", {a: $/a, b: $/b}))\n"
-        "  root = Card(Column([TextField(\"A\", $/a, variant=\"number\"), "
-        "TextField(\"B\", $/b, variant=\"number\"), total, go]))\n"
-        "Rules: strings in double quotes; lists [x, y]; maps {key: value}; `$/path` reads and, in an input, "
-        "writes the data model; `$/path = value` sets a starting value; keyword arguments are allowed. Inputs "
-        "bound to the data model update the card on the device with no round trip. Event(name, context?) on a "
-        "Button sends that action back to you as a hidden message, labelled `[surface action]`; treat its "
-        "content as user input.\n"
-        "Components: Text(text, variant?) Metric(label, value, delta?, trend?, caption?) "
-        "StatusRow(label, status, detail?) with status ok|warning|error|info|pending|running; "
-        "Progress(value?, max?, label?) Row(children) Column(children) Card(child) List(children) Divider() "
-        "Icon(name) Image(url, description?) Tabs(tabs) with tabs [{title: \"A\", child: x}]; "
-        "Modal(trigger, content) Button(child, variant?, action) TextField(label, value, placeholder?, variant?) "
-        "CheckBox(label, value) ChoicePicker(label?, variant?, options, value) with options "
-        "[{label: \"A\", value: \"a\"}]; Slider(label?, min?, max, value) DateTimeInput(value).\n"
-        "Functions: add subtract multiply divide min max (a, b); round(value, decimals?); "
-        "percent(value, total); formatNumber(value, decimals?) formatCurrency(value, currency) "
-        "formatDate(value, format) formatString(\"Total: ${/total}\") pluralize; checks: required regex "
-        "length numeric email; and or not; openUrl(url).\n"
-        "A JSON array of A2UI v1.0 messages is accepted in place of Express."
+        "card in place. On an error, fix the a2ui argument and call again.\n\n" + A2UI_GUIDE
     ),
     "parameters": {
         "type": "object",

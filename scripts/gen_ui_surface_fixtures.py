@@ -59,6 +59,64 @@ go = Button(Text("Go with this option"), variant="primary", action=Event("pick_o
 thread = Button(Text("Research B in a thread"), action=Event("start_thread", {option: "B"}))
 root = Card(Column([Row([managed, selfhosted, hybrid]), pick, Row([go, thread])]))'''
 
+# One valid surface per Hermes catalog component added for design D11: (file stem, title, fallback, Express).
+CATALOG_CARDS = (
+    ("badge", "Service state", "Billing API: degraded.",
+     'root = Row([Text("Billing API"), Badge("degraded", "warn")])'),
+    ("table", "Largest files", "a.py has 120 lines, b.py has 48. (as of 14:02)",
+     'root = Table([{key: "file", label: "File"}, {key: "lines", label: "Lines", align: "end", format: "number"}], '
+     '[{file: "a.py", lines: 120}, {file: "b.py", lines: 48}], "as of 14:02")'),
+    ("table_bound", "Largest files", "a.py has 120 lines, b.py has 48.",
+     '$/rows = [{file: "a.py", lines: 120}, {file: "b.py", lines: 48}]\n'
+     'root = Table([{key: "file", label: "File"}, {key: "lines", label: "Lines", format: "number"}], $/rows)'),
+    ("bar_list", "Time per step", "Tests 41 s, build 12 s, lint 3 s.",
+     'root = BarList([{label: "Tests", value: 41, display: "41 s"}, {label: "Build", value: 12, display: "12 s"}, '
+     '{label: "Lint", value: 3, display: "3 s"}], 60)'),
+    ("sparkline", "Latency", "p95 latency over the last five minutes; now 230 ms.",
+     'root = Sparkline([212, 198, 240, 251, 230], "p95 latency", "230 ms")'),
+    ("chart_line", "Monthly cost", "Cost rose each month in both years; 2026 is about 20% higher.",
+     'root = Chart("line", [{name: "2025", points: [{x: 1, y: 40}, {x: 2, y: 44}, {x: 3, y: 51}]}, '
+     '{name: "2026", points: [{x: 1, y: 48}, {x: 2, y: 55}, {x: 3, y: 63}]}], '
+     '"Monthly cost rose each month in both years; 2026 is about 20% higher, reaching $63 in March.", '
+     '"Month", "Cost ($)")'),
+    ("chart_pie", "Spend by service", "Compute 62%, storage 27%, network 11%.",
+     'root = Chart("pie", [{name: "Spend", points: [{x: "Compute", y: 62}, {x: "Storage", y: 27}, '
+     '{x: "Network", y: 11}]}], "Compute is 62% of spend, storage 27%, network 11%.")'),
+    ("chart_follows_slider", "Savings", "Balance now 1000; after a year at 4% it is 1040. Move the slider to "
+     "change the rate.",
+     '$/rate = 4\nrate = Slider("Rate (%)", 0, 10, $/rate)\n'
+     'chart = Chart("bar", [{name: "Balance", points: [{x: "Now", y: 1000}, '
+     '{x: "In a year", y: add(1000, multiply(10, $/rate))}]}], '
+     '"Balance now and after one year at the chosen rate.")\nroot = Card(Column([rate, chart]))'),
+    ("diagram", "Release flow", "Build, then test. If the tests pass, ship; if not, go back to build.",
+     'root = Diagram([{id: "build", label: "Build"}, {id: "test", label: "Test"}, '
+     '{id: "gate", label: "Passed?", shape: "diamond"}, {id: "ship", label: "Ship", shape: "pill", tone: "ok"}], '
+     '[{from: "build", to: "test"}, {from: "test", to: "gate"}, {from: "gate", to: "ship", label: "yes"}, '
+     '{from: "gate", to: "build", label: "no", directed: true}], '
+     '"Build, then test. If the tests pass, ship; if not, go back to build.", "right", '
+     '[{id: "ci", label: "CI", members: ["build", "test"]}])'),
+    ("option_compare", "Hosting options", "Managed: $1,900 a month, set up in a day. Self-hosted: $1,240 a "
+     "month, a week to set up (recommended).",
+     'root = OptionCompare([{id: "managed", title: "Managed", summary: "No ops work", '
+     'points: [{label: "Cost", value: "$1,900 / mo", tone: "warn"}, {label: "Setup", value: "1 day", tone: "ok"}], '
+     'action: Event("choose", {option: "managed"})}, {id: "self", title: "Self-hosted", '
+     'summary: "About 4 h of ops a month", points: [{label: "Cost", value: "$1,240 / mo", tone: "ok"}, '
+     '{label: "Setup", value: "1 week"}], recommended: true, action: Event("choose", {option: "self"})}])'),
+    ("decision_card", "Release", "Ship the release today, or wait until Monday? The changelog is not reviewed "
+     "yet.",
+     'root = DecisionCard("Ship the release today?", [{id: "ship", label: "Ship", detail: "All 412 tests pass", '
+     'action: Event("decide", {choice: "ship"})}, {id: "wait", label: "Wait until Monday", tone: "warn", '
+     'action: Event("decide", {choice: "wait"})}], "The changelog is not reviewed yet.", "ship")'),
+    ("code_block", "Rebase", "git fetch origin, then git rebase origin/main.",
+     'root = CodeBlock("git fetch origin\\ngit rebase origin/main", "bash", wrap=false)'),
+    ("file_ref", "Report", "The Q3 summary is at reports/q3-summary.pdf.",
+     'root = Column([FileRef("reports/q3-summary.pdf", "Q3 summary"), '
+     'FileRef("shots/home.png", kind="image"), FileRef("art_81c2", "Build log", "artifact")])'),
+    ("toggle", "Notifications", "Notify me when the run finishes: on.",
+     '$/notify = true\nroot = Toggle("Notify me", $/notify, "When the run finishes", "notifications", '
+     'Event("set_notify", {on: $/notify}))'),
+)
+
 JSON_MESSAGES = json.dumps([
     {"version": "1.0", "createSurface": {
         "surfaceId": "main", "catalogId": a2ui.BASIC_CATALOG_ID,
@@ -182,20 +240,26 @@ def build() -> dict[str, object]:
     files["render/valid_calculator.json"] = calculator
     files["render/valid_follow_up_card.json"] = follow_up
     files["render/valid_json_messages.json"] = json_card
+    for index, (stem, title, fallback, source) in enumerate(CATALOG_CARDS):
+        files[f"render/valid_{stem}.json"] = _valid(
+            f"Hermes catalog component fixture `{stem}`: the Express the model wrote and the payload a renderer "
+            "receives. Every literal list is within the catalog's limits; `actions` lists the event names the "
+            "component's actions define.",
+            f"s_c0de{index:08x}", {"name": stem, "title": title, "fallback_text": fallback, "a2ui": source})
 
     # ── refused ui_render calls ─────────────────────────────────────────────────────────────
     base = metric["envelope"]
     unknown_payload = json.loads(json.dumps(base))
-    unknown_payload["surface_id"], unknown_payload["name"] = "s_0badc0ffee00", "trend_chart"
+    unknown_payload["surface_id"], unknown_payload["name"] = "s_0badc0ffee00", "trend_map"
     unknown_payload["payload"] = {"messages": [{"version": "1.0", "createSurface": {
         "surfaceId": "s_0badc0ffee00", "catalogId": catalog,
-        "components": [{"id": "root", "component": "Chart", "kind": "line", "values": [1, 4, 2]}]}}]}
+        "components": [{"id": "root", "component": "Heatmap", "values": [1, 4, 2]}]}}]}
     files["render/invalid_unknown_component.json"] = _refused(
         "The model used a component the catalog does not have. The gateway refuses; nothing is stored or "
         "sent. `client_case` is the same content as an envelope, as a newer gateway might send it: a client "
         "must show the fallback text, not an empty card.",
-        {"name": "trend_chart", "title": "Trend", "fallback_text": "Requests rose from 1 to 4, then fell to 2.",
-         "a2ui": 'root = Chart("line", [1, 4, 2])'},
+        {"name": "trend_map", "title": "Trend", "fallback_text": "Requests rose from 1 to 4, then fell to 2.",
+         "a2ui": 'root = Heatmap([1, 4, 2])'},
         "unknown_component", envelope=unknown_payload,
         client_expect="An envelope whose payload names a component this client's catalog lacks.")
     files["render/invalid_oversized.json"] = _refused(
@@ -235,6 +299,47 @@ def build() -> dict[str, object]:
          "a2ui": json.dumps(malformed["payload"]["messages"])},
         "invalid_payload", envelope=malformed,
         client_expect="An envelope whose A2UI has a dangling child reference.")
+
+
+    def broken(components: list) -> dict:
+        envelope = json.loads(json.dumps(base))
+        envelope["surface_id"] = "s_0badc0ffee00"
+        envelope["payload"] = {"messages": [{"version": "1.0", "createSurface": {
+            "surfaceId": "s_0badc0ffee00", "catalogId": catalog, "components": components}}]}
+        return envelope
+
+    too_many = [{"id": f"n{index}", "label": f"Step {index}"} for index in range(41)]
+    files["render/invalid_over_limit.json"] = _refused(
+        "A list over its catalog limit: a Diagram with 41 nodes (the most is 40). Every bounded list of the "
+        "catalog is refused the same way. `client_case` is that payload in an envelope: a client must show "
+        "the fallback text, not a partial diagram.",
+        {"name": "big_flow", "title": "Flow", "fallback_text": "A flow of 41 steps.",
+         "a2ui": json.dumps(broken([{"id": "root", "component": "Diagram", "nodes": too_many, "edges": [],
+                                     "summary": "A flow of 41 steps."}])["payload"]["messages"])},
+        "invalid_payload",
+        envelope=broken([{"id": "root", "component": "Diagram", "nodes": too_many, "edges": [],
+                          "summary": "A flow of 41 steps."}]),
+        client_expect="An envelope whose Diagram has more nodes than the catalog allows.")
+    files["render/invalid_wrong_enum.json"] = _refused(
+        "A value outside an enum: a Badge with tone `purple`. `client_case` is that payload in an envelope: a "
+        "client must show the fallback text.",
+        {"name": "service_state", "title": "Service state", "fallback_text": "Billing API: degraded.",
+         "a2ui": 'root = Badge("degraded", "purple")'},
+        "invalid_express",
+        envelope=broken([{"id": "root", "component": "Badge", "label": "degraded", "tone": "purple"}]),
+        client_expect="An envelope whose Badge has a tone the catalog does not define.")
+    dangling = [{"id": "root", "component": "Diagram", "nodes": [{"id": "build", "label": "Build"}],
+                 "edges": [{"from": "build", "to": "ship"}], "summary": "Build, then ship."}]
+    files["render/invalid_dangling_reference.json"] = _refused(
+        "A reference to an id that does not exist: a Diagram edge to a missing node. The schema cannot say "
+        "this; the gateway checks it (ui_surfaces/catalog_checks.py), as it checks unique ids, a "
+        "DecisionCard recommendation and the size of a list read from the first data model. A client drops "
+        "such an edge or shows the fallback text; it must not fail.",
+        {"name": "release_flow", "title": "Release flow", "fallback_text": "Build, then ship.",
+         "a2ui": 'root = Diagram([{id: "build", label: "Build"}], [{from: "build", to: "ship"}], '
+                 '"Build, then ship.")'},
+        "invalid_payload", envelope=broken(dangling),
+        client_expect="An envelope whose Diagram has an edge to a node that is not there.")
 
     # ── event sequences ─────────────────────────────────────────────────────────────────────
     card = follow_up["envelope"]
@@ -375,7 +480,14 @@ def build() -> dict[str, object]:
         "response_result_subset": {"surfaces": {"schema": limits.SCHEMA, "max_payload_bytes": limits.MAX_PAYLOAD_BYTES}},
         "session_info_capabilities_subset": ["ui.surfaces", "ui.a2ui"]}
 
-    # ── catalog and its arithmetic ──────────────────────────────────────────────────────────
+    files.update(_catalog_files())
+    files.update(_canvas_files())
+    return files
+
+
+def _catalog_files() -> dict[str, object]:
+    """The catalog copy and the golden cases of its arithmetic functions."""
+    files: dict[str, object] = {}
     files["catalog/hermes_v1.json"] = a2ui.HERMES_CATALOG_PATH.read_text(encoding="utf-8-sig")
     cases = [("add", {"a": 2, "b": 3}), ("add", {"a": 0.1, "b": 0.2}), ("add", {"a": "8", "b": 1}),
              ("add", {"a": None, "b": 4}), ("add", {"a": "abc", "b": 4}), ("add", {"a": True, "b": 4}),
@@ -395,7 +507,6 @@ def build() -> dict[str, object]:
                     "(value * pow(10, decimals)).round() / pow(10, decimals)), so 1.005 at two places is 1.0. "
                     "Compare results numerically with a tolerance of 1e-9.",
         "cases": [{"call": name, "args": args, "result": arithmetic.evaluate(name, args)} for name, args in cases]}
-    files.update(_canvas_files())
     return files
 
 

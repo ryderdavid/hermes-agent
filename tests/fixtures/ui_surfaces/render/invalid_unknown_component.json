@@ -2,16 +2,16 @@
   "_comment": "The model used a component the catalog does not have. The gateway refuses; nothing is stored or sent. `client_case` is the same content as an envelope, as a newer gateway might send it: a client must show the fallback text, not an empty card.",
   "tool": "ui_render",
   "tool_args": {
-    "name": "trend_chart",
+    "name": "trend_map",
     "title": "Trend",
     "fallback_text": "Requests rose from 1 to 4, then fell to 2.",
-    "a2ui": "root = Chart(\"line\", [1, 4, 2])"
+    "a2ui": "root = Heatmap([1, 4, 2])"
   },
   "expect": {
     "ok": false,
     "reason": "unknown_component",
     "tool_result": {
-      "error": "A2UI Express: Unknown component 'Chart': the app's catalog does not have it. Available components: Button, Card, CheckBox, ChoicePicker, Column, DateTimeInput, Divider, Icon, Image, List, Metric, Modal, Progress, Row, Slider, StatusRow, Tabs, Text, TextField.",
+      "error": "A2UI Express: Unknown component 'Heatmap': the app's catalog does not have it. Available components: Badge, BarList, Button, Card, Chart, CheckBox, ChoicePicker, CodeBlock, Column, DateTimeInput, DecisionCard, Diagram, Divider, FileRef, Icon, Image, List, Metric, Modal, OptionCompare, Progress, Row, Slider, Sparkline, StatusRow, Table, Tabs, Text, TextField, Toggle.",
       "reason": "unknown_component"
     },
     "stored": false,
@@ -22,7 +22,7 @@
     "envelope": {
       "schema": 1,
       "surface_id": "s_0badc0ffee00",
-      "name": "trend_chart",
+      "name": "trend_map",
       "renderer": "a2ui",
       "renderer_version": "1.0",
       "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
@@ -41,8 +41,7 @@
               "components": [
                 {
                   "id": "root",
-                  "component": "Chart",
-                  "kind": "line",
+                  "component": "Heatmap",
                   "values": [
                     1,
                     4,

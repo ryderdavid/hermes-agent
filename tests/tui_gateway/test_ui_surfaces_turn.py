@@ -132,19 +132,21 @@ def test_the_next_turn_replays_the_surface_row_as_the_tool_result_it_was(turn):
     assert tool_message["content"] == in_turn_tool_message["content"]
     assert tool_message["tool_call_id"] == "call_draw_1"
     assert next(m for m in replayed if m.get("tool_calls"))["tool_calls"][0]["id"] == "call_draw_1"
-    assert "ui_surface" not in json.dumps(replayed) and not any("display_metadata" in m for m in replayed)
+    # The system prompt is left out of the text search: it quotes the repository's recent commit subjects.
+    conversation = [m for m in replayed if m["role"] != "system"]
+    assert "ui_surface" not in json.dumps(conversation) and not any("display_metadata" in m for m in replayed)
 
 
 def test_a_refused_call_is_corrected_within_the_turn(turn):
     bad = SimpleNamespace(id="call_bad", type="function", function=SimpleNamespace(
-        name="ui_render", arguments=json.dumps({**CARD, "a2ui": 'root = Chart("line", [1, 2])'})))
+        name="ui_render", arguments=json.dumps({**CARD, "a2ui": 'root = Heatmap([1, 2])'})))
     good = SimpleNamespace(id="call_good", type="function",
                            function=SimpleNamespace(name="ui_render", arguments=json.dumps(CARD)))
 
     turn.run("Compare the options", _reply("", [bad]), _reply("", [good]), _reply("Done."))
 
     first_result = json.loads(next(m for m in _requests(turn.agent)[1] if m["role"] == "tool")["content"])
-    assert first_result["reason"] == "unknown_component" and "Chart" in first_result["error"]
+    assert first_result["reason"] == "unknown_component" and "Heatmap" in first_result["error"]
     surface = SurfaceStore(turn.db).find_by_name("chat", "option_compare")
     assert surface.revision == 1 and surface.anchor_tool_call_id == "call_good"
     kinds = {m["tool_call_id"]: m.get("display_kind") for m in turn.db.get_messages("chat") if m["role"] == "tool"}

@@ -1,5 +1,5 @@
 """The Hermes catalog file: a superset of the pinned SDK's A2UI v1.0 basic catalog without Video and
-AudioPlayer, plus the Hermes components and arithmetic, in the A2UI catalog file format. A change in the
+AudioPlayer, plus the Hermes components (design D11) and arithmetic, in the A2UI catalog file format. A change in the
 pinned ``a2ui-agent-sdk`` that moves the basic catalog fails here, loudly."""
 
 import json
@@ -9,7 +9,8 @@ import pytest
 from tests.ui_surfaces.conftest import load
 from ui_surfaces import a2ui, arithmetic
 
-HERMES_COMPONENTS = {"Metric", "StatusRow", "Progress"}
+HERMES_COMPONENTS = {"Metric", "StatusRow", "Progress", "Badge", "Table", "BarList", "Sparkline", "Chart", "Diagram",
+                     "OptionCompare", "DecisionCard", "CodeBlock", "FileRef", "Toggle"}
 HERMES_FUNCTIONS = {"add", "subtract", "multiply", "divide", "round", "min", "max", "percent"}
 
 
