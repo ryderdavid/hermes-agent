@@ -5,8 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.tui_gateway.test_ui_canvas import START, card, gw  # gw is a fixture
+from tests.tui_gateway import test_ui_canvas as canvas_tests
 from tui_gateway import server
+
+gw, card = canvas_tests.gw, canvas_tests.card  # gw: the fixture of the canvas tests
 
 
 @pytest.fixture

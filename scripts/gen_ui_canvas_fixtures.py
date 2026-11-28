@@ -9,7 +9,7 @@ from __future__ import annotations
 import base64
 import copy
 
-from ui_surfaces import actions, canvas, limits
+from ui_surfaces import actions, canvas, limits, selection
 from ui_surfaces.envelope import CANVAS_ACTIONS, Surface
 
 SESSION = "ui-7f3a9c21"
@@ -425,6 +425,57 @@ def _actions(document: dict) -> dict:
                 "code": 4000, "message": 'context must be {"element_id": "<id>", "label": "<string>"}'}}}}
 
 
+def _selection(document: dict) -> dict:
+    """``prompt.submit`` with ``surface_context``: what the user had selected when they sent a message."""
+    surface = _surface(document, 6)
+
+    def submit(context: object, text: str = "What connects these two?") -> dict:
+        return {"jsonrpc": "2.0", "id": 71, "method": "prompt.submit", "params": {
+            "session_id": SESSION, "text": text, "surface_context": context}}
+
+    def case(comment: str, context: dict) -> dict:
+        return {"_comment": comment, "request": submit(context),
+                "model_input_prefix": selection.note(surface, selection.parse(context))}
+
+    def refused(comment: str, context: object) -> dict:
+        try:
+            selection.parse(context)
+        except ValueError as wrong:
+            shown = context
+            if isinstance(context, dict) and any(len(label) > 200 for label in context.get("labels") or []):
+                shown = {**context, "labels": ["API", "<201 x 'x'>"]}
+            extra = {"label_template": {"repeat": "x", "times": 201}} if shown is not context else {}
+            return {"_comment": comment, "request": submit(shown), **extra, "response": {
+                "jsonrpc": "2.0", "id": 71, "error": {"code": 4000, "message": f"surface_context {wrong}"}}}
+        raise SystemExit("a fixture surface_context was expected to be refused")
+
+    ok = {"surface_id": SURFACE_ID, "revision": 6, "element_ids": ["api", "db"], "labels": ["API", "Database"]}
+    return {
+        "_comment": "The optional `surface_context` of the legacy prompt.submit. For a canvas of the session the "
+                    "model's input for that message is `model_input_prefix`, a blank line, then the text; the "
+                    "stored and displayed message is the text alone. For a surface that is not a canvas of the "
+                    "session the context is dropped and the message is sent as if it had none (`dropped`). A "
+                    "malformed or oversize context answers 4000 and the message is not submitted (`refused`). "
+                    "The canvas here is at revision 6.",
+        "session_id": SESSION, "limits": {"element_ids": selection.MAX_SELECTED, "label_chars": selection.MAX_LABEL_CHARS},
+        "accepted": [
+            case("Two elements with the labels the app showed.", ok),
+            case("Ids only.", {key: ok[key] for key in ("surface_id", "revision", "element_ids")}),
+            case("The app was showing an older revision.", {**ok, "revision": 4}),
+            case("Nothing selected: the message is about the canvas as a whole.",
+                 {"surface_id": SURFACE_ID, "revision": 6, "element_ids": []})],
+        "dropped": {"request": submit({**ok, "surface_id": "s_ffffffffffff"}),
+                    "response": {"jsonrpc": "2.0", "id": 71, "result": {"status": "streaming"}},
+                    "model_input_prefix": None},
+        "refused": [
+            refused("More than 20 element ids.", {**ok, "element_ids": [f"e{n}" for n in range(21)], "labels": None}),
+            refused("A label over 200 characters (shortened here: `labels[1]` stands for 201 characters; build it "
+                    "from `label_template`).", {**ok, "labels": ["API", "x" * 201]}),
+            refused("Labels that do not pair with the ids.", {**ok, "labels": ["API"]}),
+            refused("An unknown key.", {**ok, "selected": True}),
+            refused("Not an object.", "api")]}
+
+
 def build() -> dict[str, object]:
     document = canvas.check_document(copy.deepcopy(ALL_KINDS))
     envelope = _envelope(document, 6, FACTS, fallback="The release plan: backend, a dashboard screenshot and four "
@@ -451,4 +502,5 @@ def build() -> dict[str, object]:
         "canvas/facts.json": _facts(),
         "canvas/engine_data.json": _engine_data(),
         "canvas/actions.json": _actions(document),
+        "canvas/selection.json": _selection(document),
     }

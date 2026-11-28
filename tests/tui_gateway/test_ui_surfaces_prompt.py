@@ -112,7 +112,7 @@ def test_the_sections_say_what_they_must_and_stay_short():
         assert phrase in SURFACES_GUIDANCE, phrase
     for phrase in ("stable id", "base_revision", "stale_revision", "retry with the current revision",
                    "Never write status into a label", "never starts, stops or changes", "ask_about",
-                   "start_thread"):
+                   "start_thread", '"[canvas selection]"'):
         assert phrase in CANVAS_GUIDANCE, phrase
     # The component reference is not repeated here: it lives in the tool description and the catalog.
     assert "Metric(" not in SURFACES_GUIDANCE and "Chart" not in SURFACES_GUIDANCE

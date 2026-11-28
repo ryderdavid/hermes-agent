@@ -431,9 +431,64 @@ def _(rid, params: dict) -> dict:
     return _ok(rid, result)
 
 
+# ── a canvas selection sent with a message ────────────────────────────────────────────────────
+
+def _surface_selection_block(sid: str, session: dict, chosen) -> str:
+    """The model-only block for a ``surface_context``, or ``""`` when its canvas is not this session's
+    (missing, another session's, removed, not a canvas): a message is never refused for that."""
+    from ui_surfaces import canvas_service, diagnostics, selection
+    with _surface_store(session) as (_db, store, conversation, _transcript):
+        surface = store.get(conversation, chosen.surface_id) if store is not None else None
+    if not canvas_service.is_canvas(surface):
+        diagnostics.log("selection", session_id=sid, reason="unknown_surface" if store is not None else "no_storage")
+        return ""
+    diagnostics.log("selection", session_id=sid, surface_id=surface.surface_id, name=surface.name,
+                    revision=surface.revision, elements=len(chosen.element_ids), reason="attached")
+    return selection.note(surface, chosen)
+
+
+def _surface_context_submit(inner):
+    """``prompt.submit`` with ``surface_context``: check it, hold its block for the turn that runs this
+    prompt, and hand the rest to the ordinary handler. The block reaches the model in front of that turn's
+    text (``_surface_context_note``) and is never shown: the stored message stays what the user typed."""
+    def submit(rid, params: dict) -> dict:
+        if not isinstance(params, dict) or params.get("surface_context") is None:
+            return inner(rid, params)
+        from hermes_cli.input_sanitize import sanitize_user_prompt_text
+        from ui_surfaces import diagnostics, selection
+        try:
+            chosen = selection.parse(params["surface_context"])
+        except ValueError as wrong:
+            return _err(rid, 4000, f"surface_context {wrong}")
+        rest = {key: value for key, value in params.items() if key != "surface_context"}
+        sid, text = rest.get("session_id", ""), rest.get("text", "")
+        session, staged = _sessions.get(sid), None
+        if session is not None and (block := _surface_selection_block(sid, session, chosen)):
+            # Staged before the handler runs: an idle session's turn may start before it returns.
+            staged = selection.stage(
+                session, sanitize_user_prompt_text(text) if isinstance(text, str) else text, block)
+        response = inner(rid, rest)
+        result = response.get("result") if isinstance(response, dict) else None
+        runs_here = isinstance(result, dict) and result.get("status") in ("streaming", "queued") and not (
+            result.get("forwarded") or result.get("turn_isolation"))
+        if staged is not None and not runs_here:
+            # Refused, steered into the running turn, or run by another process: no turn here will carry it.
+            selection.withdraw(session, staged)
+            diagnostics.log("selection", session_id=sid, surface_id=chosen.surface_id, reason="not_delivered")
+        return response
+    return submit
+
+
+def _surface_context_note(session: dict, text) -> str:
+    """The selection block staged for the prompt this turn runs (``prompt_turn._prepare_turn_input``)."""
+    from ui_surfaces import selection
+    return selection.take(session, text)
+
+
 def register(server) -> None:
     from ui_surfaces import runtime
     bind_module(globals(), server, skip=("_",))
+    server._methods["prompt.submit"] = server._surface_context_submit(server._methods["prompt.submit"])
     runtime.bind_gateway(server._surface_tool_render)
     runtime.bind_asker(server._surface_tool_ask)
     # ``tool.completed`` is the one progress event sent after a tool-result row is durable.

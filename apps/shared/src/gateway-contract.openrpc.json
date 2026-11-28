@@ -34104,6 +34104,17 @@
             "default": null,
             "title": "Voice Turn"
           },
+          "surface_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SurfaceContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "title_preview": {
             "anyOf": [
               {
@@ -46638,6 +46649,49 @@
           "revision"
         ],
         "title": "SurfaceActionResult",
+        "type": "object"
+      },
+      "SurfaceContext": {
+        "additionalProperties": false,
+        "description": "What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b).",
+        "properties": {
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "element_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Element Ids",
+            "type": "array"
+          },
+          "labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Labels"
+          }
+        },
+        "required": [
+          "surface_id",
+          "revision",
+          "element_ids"
+        ],
+        "title": "SurfaceContext",
         "type": "object"
       },
       "SurfaceEnvelope": {

@@ -25,6 +25,7 @@
     "canvas/limits.json": "527e240a65e6678afcf1b1df17a7c126184df5ef469e6a46b959de2fb89382a4",
     "canvas/ops_sequence.json": "77a6e13b30bed888c8ecf223c036363a56e668a078994c9a416ba6a57de1b53d",
     "canvas/refusals.json": "76144ef20e4510e2ab432994421ca6fe98349c58ab75dba07a1c30e2f9725da0",
+    "canvas/selection.json": "d4bd8baafcb565577010e39d6dbad3808408f823139fab6a53d1791eea617a21",
     "canvas_page/facts-update.json": "e8edbb3edff7034aad0a2dcd4db48c039ea2b71a5e3e0a5af932eb103c2dcb7f",
     "canvas_page/ops-sequence.json": "583ad41010b741c3380d5b010bd0be628b98a9da145f1416cf033d796e319b32",
     "canvas_page/sample-document.json": "98adaa546bba25171e4021f0f4aef43cab7607947229c419c425ece3c8d09a03",

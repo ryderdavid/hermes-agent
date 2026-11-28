@@ -23,6 +23,15 @@ class ClientSurface(WireEnum):
     voice_live = "voice-live"
 
 
+class SurfaceContext(Params):
+    """What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b)."""
+
+    surface_id: str
+    revision: int
+    element_ids: list[str]  # at most 20
+    labels: list[str] | None = None  # one per element id, same order; each at most 200 characters
+
+
 class PromptSubmitParams(SessionParams):
     """``text`` is normally a string; the relay / hosted paths may hand a structured (parts list)
     payload, and the busy path renders it. Truncation (rewind / edit / regenerate) needs explicit
@@ -36,6 +45,7 @@ class PromptSubmitParams(SessionParams):
     surface: str | None = None  # a ClientSurface value; unknown values clear the surface
     voice_context: str | None = None  # recent spoken transcript, model input only (voice-live)
     voice_turn: bool | None = None  # a spoken voice-conversation turn: runs on auxiliary.voice_chat
+    surface_context: SurfaceContext | None = None  # a canvas selection: model input only, with this message
     # Desktop-generated large-paste preview (first ~1000 chars); TITLE input only, never the model turn.
     title_preview: str | None = None
     truncate_before_user_ordinal: int | None = None
