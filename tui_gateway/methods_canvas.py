@@ -379,6 +379,38 @@ def _(rid, params: dict) -> dict:
     return _surface_unavailable(rid) if done is None else _ok(rid, {"revision": done[0].revision})
 
 
+@method("ui.canvas.create")
+def _(rid, params: dict) -> dict:
+    """The app creates an empty canvas. Nothing is sent to the model: its transcript row is display-only,
+    and the agent learns of the canvas when it reads or lists canvases with ``canvas_edit``."""
+    from ui_surfaces import canvas, canvas_service
+    from ui_surfaces.limits import MAX_TITLE_CHARS
+    session, err = _sess_nowait(params, rid)
+    if err is not None:
+        return err
+    title, request_id, name = _str_param(params, "title"), _str_param(params, "request_id"), params.get("name")
+    for field, ok in (("title", bool(title) and len(title) <= MAX_TITLE_CHARS),
+                      ("request_id", bool(request_id) and len(request_id) <= 128),
+                      ("name", name is None or isinstance(name, str))):
+        if not ok:
+            return _err(rid, 4000, f"{field} is missing or has the wrong type")
+    sid = params.get("session_id", "")
+    if _ensure_session_db_row(session) is False:
+        return _surface_unavailable(rid)
+    with _surface_store(session) as (db, _store, _conversation, transcript):
+        if db is None:
+            return _surface_unavailable(rid)
+        try:
+            made = canvas_service.create_empty(db, transcript, title=title, name=name, request_id=request_id,
+                                               session_id=sid)
+        except canvas.CanvasRefused as refused:
+            return _canvas_refusal(rid, refused)
+        envelope = _canvas_envelope(sid, session, db, made.surface)
+    if made.created:
+        _emit("ui.surface.snapshot", sid, {"surface": envelope})
+    return _ok(rid, {"surface": envelope})
+
+
 @contextlib.contextmanager
 def _canvas_images_of(rid, params: dict):
     """``(image store, placed image ids, None)`` for an image RPC on a canvas of this session; any id

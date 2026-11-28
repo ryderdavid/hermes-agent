@@ -4840,6 +4840,16 @@ export interface CanvasApplyParams {
 export interface CanvasApplyResult {
   revision: number
 }
+export interface CanvasCreateParams {
+  session_id: string
+  profile?: string | null
+  title: string
+  request_id: string
+  name?: string | null
+}
+export interface CanvasCreateResult {
+  surface: SurfaceEnvelope
+}
 export interface CanvasImagePutParams {
   session_id: string
   profile?: string | null
@@ -7035,6 +7045,8 @@ export interface RpcMethods {
   'toolsets.list': { params: _SessionScoped; result: ToolsetsListResult }
   /** Apply a batch of canvas operations atomically on top of base_revision. Idempotent per request_id. A refusal is an error whose data.reason is unknown_surface, stale_revision, unknown_element, duplicate_element, invalid_op or limit_exceeded. */
   'ui.canvas.apply': { params: CanvasApplyParams; result: CanvasApplyResult }
+  /** Create an empty canvas in this session (revision 1), anchored to a display-only transcript row and announced with ui.surface.snapshot. Idempotent per request_id. Refused with limit_exceeded (surfaces per conversation). */
+  'ui.canvas.create': { params: CanvasCreateParams; result: CanvasCreateResult }
   /** The bytes of an image of a canvas of this session, with the content type its bytes have. unknown_surface for any canvas that is not this session's; unknown_image for an id it does not store. */
   'ui.canvas.image.get': { params: CanvasImageGetParams; result: CanvasImageGetResult }
   /** Store an image for a canvas of this session and get its image_id. Refused with limit_exceeded (image bytes, image types, images per canvas) or unknown_surface. */
@@ -7337,6 +7349,7 @@ export const RPC_METHODS = [
   'tools.show',
   'toolsets.list',
   'ui.canvas.apply',
+  'ui.canvas.create',
   'ui.canvas.image.get',
   'ui.canvas.image.put',
   'ui.canvas.unwatch',

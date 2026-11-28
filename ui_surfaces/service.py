@@ -122,6 +122,9 @@ def annotate_row(db, session_key: str, surface: Surface) -> Surface:
     it, in every generation a compaction left, stamp ``display_kind`` and the current metadata, and
     remember the newest as ``message_id``. A no-op until that row is stored."""
     if not surface.anchor_tool_call_id:
+        if surface.message_id is not None:  # a canvas the user created: its own display-only row
+            db.set_message_display(session_key, surface.message_id, display_kind=DISPLAY_KIND,
+                                   display_metadata=surface.row_metadata())
         return surface
     rows = db.tool_result_row_ids(session_key, surface.anchor_tool_call_id)
     if not rows:

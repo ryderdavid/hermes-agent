@@ -13,7 +13,8 @@ _registry = HandlerRegistry()
 method = _registry.method
 
 # Feature keys of this gateway, reported in ``session.info.capabilities`` beside the thread keys.
-SURFACE_CAPABILITIES = ("ui.surfaces", "ui.a2ui", "ui.ask", "ui.canvas")
+SURFACE_CAPABILITIES = ("ui.surfaces", "ui.a2ui", "ui.ask", "ui.canvas", "ui.canvas.create", "ui.canvas.actions",
+                        "ui.canvas.selection", "ui.canvas.patch_meta")
 SURFACE_TOOLSET = "ui_surfaces"
 # One action at a time: a retried request id must find the first one's outcome, not race it. A form's
 # end (timeout, stop) takes the same lock, so an answer and a timeout cannot both win. Re-entrant: closing

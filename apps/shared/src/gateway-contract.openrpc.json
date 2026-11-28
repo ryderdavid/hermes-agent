@@ -4453,6 +4453,24 @@
       }
     },
     {
+      "name": "ui.canvas.create",
+      "summary": "Create an empty canvas in this session (revision 1), anchored to a display-only transcript row and announced with ui.surface.snapshot. Idempotent per request_id. Refused with limit_exceeded (surfaces per conversation).",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CanvasCreateParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CanvasCreateResult"
+        }
+      }
+    },
+    {
       "name": "ui.canvas.image.get",
       "summary": "The bytes of an image of a canvas of this session, with the content type its bytes have. unknown_surface for any canvas that is not this session's; unknown_image for an id it does not store.",
       "params": [
@@ -12132,6 +12150,67 @@
           "revision"
         ],
         "title": "CanvasApplyResult",
+        "type": "object"
+      },
+      "CanvasCreateParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Name"
+          }
+        },
+        "required": [
+          "session_id",
+          "title",
+          "request_id"
+        ],
+        "title": "CanvasCreateParams",
+        "type": "object"
+      },
+      "CanvasCreateResult": {
+        "additionalProperties": false,
+        "properties": {
+          "surface": {
+            "$ref": "#/components/schemas/SurfaceEnvelope"
+          }
+        },
+        "required": [
+          "surface"
+        ],
+        "title": "CanvasCreateResult",
         "type": "object"
       },
       "CanvasFactsPayload": {

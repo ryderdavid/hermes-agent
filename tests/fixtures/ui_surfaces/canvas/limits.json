@@ -10,7 +10,8 @@
       "image/png",
       "image/jpeg",
       "image/webp"
-    ]
+    ],
+    "surfaces per conversation": 200
   },
   "other": {
     "label characters": 500,
@@ -53,6 +54,11 @@
         "image/jpeg",
         "image/webp"
       ]
+    },
+    "surfaces per conversation": {
+      "reason": "limit_exceeded",
+      "limit": "surfaces per conversation",
+      "max": 200
     }
   }
 }

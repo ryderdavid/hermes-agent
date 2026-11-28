@@ -22,7 +22,8 @@ CANVAS_EDIT_SCHEMA = {
         "and fallback_text, no base_revision). To change one, pass base_revision: the revision you last "
         "saw. If the user edited since, the call is refused and names the changed elements and the current "
         "revision: look at them and send the batch again with that revision. ops \"[]\" reads the canvas "
-        "without changing it. A batch is all or nothing.\n\n"
+        "without changing it and lists every canvas of the chat: the user can create one in their app, "
+        "which starts empty. A batch is all or nothing.\n\n"
         "ops is a JSON array:\n"
         '  {"op":"create","element":{"id":"api","kind":"node","label":"API","x":0,"y":0,"w":160,"h":60}}\n'
         '  {"op":"update","id":"api","patch":{"label":"API v2","x":40}}   (null removes an optional field)\n'
@@ -138,7 +139,7 @@ def canvas_edit_tool(args: dict) -> str:
             "your reply carries the content.")
         out["message"] = f"Canvas {surface.name} ({surface.surface_id}) {verb}; it is at revision {surface.revision}. {note}"
     else:
-        out.update(document=document, facts=envelope["payload"].get("facts", {}),
+        out.update(document=document, facts=envelope["payload"].get("facts", {}), canvases=edit.canvases,
                    message=f"Canvas {surface.name} is at revision {surface.revision}; nothing was changed."
                    + (" The hints were sent." if edit.hints else ""))
     return json.dumps(out, ensure_ascii=False)

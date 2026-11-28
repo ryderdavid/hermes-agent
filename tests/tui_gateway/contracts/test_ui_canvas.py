@@ -8,7 +8,7 @@ from tui_gateway.contracts.registry import EVENTS, METHODS, ContractViolation, c
 
 FACT = {"title": "Fix the model picker", "status": "running", "detail": "Running the test suite", "progress": 0.6,
         "read_at": "2026-11-28T09:14:03Z", "stale": False}
-CANVAS_METHODS = ("ui.canvas.apply", "ui.canvas.image.put", "ui.canvas.image.get", "ui.canvas.watch", "ui.canvas.unwatch")
+CANVAS_METHODS = ("ui.canvas.apply", "ui.canvas.create", "ui.canvas.image.put", "ui.canvas.image.get", "ui.canvas.watch", "ui.canvas.unwatch")
 
 
 def test_every_canvas_method_and_event_is_declared_and_registered():

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from typing import Callable
 
 from . import canvas, diagnostics
-from .envelope import CANVAS_ACTIONS, Surface
+from .envelope import CANVAS_ACTIONS, DISPLAY_KIND, Surface
 from .limits import (
     CANVAS_MAX_CHANGED_IDS, MAX_FALLBACK_CHARS, MAX_SURFACES_PER_CONVERSATION, MAX_TITLE_CHARS, NAME_RE)
 from .service import annotate_row
@@ -21,6 +21,10 @@ from .store import SurfaceLimitError, SurfaceRevisionConflict, SurfaceStore, con
 
 # Remembered request ids share the surface-action table; this is the ``action`` such a row carries.
 APPLY_ACTION = "canvas.apply"
+CREATE_ACTION = "canvas.create"
+# What an app-created canvas says until someone draws on it, and the role of its transcript row.
+EMPTY_FALLBACK = "Empty canvas."
+ANCHOR_ROLE = "assistant"
 # One edit at a time per process, so the base-revision check and the write see the same document.
 _apply_lock = threading.Lock()
 
@@ -45,6 +49,7 @@ class Edit:
     created: bool = False
     repeat: bool = False  # a request id seen before: nothing was applied again
     first_revision: int | None = None  # repeat only: the revision the first call was told
+    canvases: list = field(default_factory=list)  # a read only: every canvas of the conversation
     retitled: bool = False  # the edit also changed the title: its patch carries ``title``
     refallback: bool = False  # the fallback text changed with the edit: its patch carries ``fallback_text``
 
@@ -60,6 +65,56 @@ def document_of(surface: Surface) -> dict:
 
 def is_canvas(surface: Surface | None) -> bool:
     return surface is not None and surface.renderer == canvas.RENDERER and surface.status != "removed"
+
+
+def canvases(store: SurfaceStore, conversation: str) -> list[dict]:
+    """The conversation's canvases, oldest first, as the agent is told of them: name, title, revision. The
+    agent did not create the ones the user made in the app, and learns their names here."""
+    return [{"name": surface.name, "title": surface.title, "revision": surface.revision}
+            for surface in store.list_for(conversation) if is_canvas(surface)]
+
+
+def _known(store: SurfaceStore, conversation: str) -> str:
+    listed = "; ".join(f"{one['name']} ({one['title']!r}, revision {one['revision']})"
+                       for one in canvases(store, conversation)[:20])
+    return f" Canvases in this chat: {listed}." if listed else " This chat has no canvas yet."
+
+
+def create_empty(db, session_key: str, *, title, name=None, request_id: str | None = None,
+                 session_id: str | None = None) -> Edit:
+    """The app's ``ui.canvas.create``: an empty canvas at revision 1, anchored to a transcript row that
+    display reads show and no model read loads. *name* is used when it is a valid name the conversation
+    does not have; otherwise the canvas is called ``canvas_<n>``. Idempotent by *request_id* (``repeat``).
+    Raises :class:`canvas.CanvasRefused` (``limit_exceeded``) at the surface limit."""
+    store, conversation, title = SurfaceStore(db), conversation_id(db, session_key), _text(title)
+    logged = {"session_id": session_id, "renderer": canvas.RENDERER, "request_id": request_id}
+    with _apply_lock:
+        if request_id and (earlier := store.find_action(conversation, request_id)) is not None \
+                and earlier["action"] == CREATE_ACTION and (surface := store.get(conversation, earlier["surface_id"])):
+            diagnostics.log("canvas_applied", **logged, surface_id=surface.surface_id, name=surface.name,
+                            revision=surface.revision, reason="repeat")
+            return Edit(surface, 0, repeat=True)
+        taken = {surface.name for surface in store.list_for(conversation)}
+        if not isinstance(name, str) or not NAME_RE.fullmatch(name) or name in taken:
+            name = next(f"canvas_{n}" for n in range(1, len(taken) + 2) if f"canvas_{n}" not in taken)
+        try:
+            surface = store.save(
+                conversation, store.reserve_id(conversation, name), name=name, renderer=canvas.RENDERER,
+                renderer_version=canvas.VERSION, catalog_id=None, title=title, fallback_text=EMPTY_FALLBACK,
+                actions=CANVAS_ACTIONS, payload={"document": canvas.empty_document()})
+        except SurfaceLimitError:
+            diagnostics.log("canvas_refused", **logged, reason="limit_exceeded")
+            raise canvas.limit_exceeded("surfaces per conversation") from None
+        row = db.append_display_row(session_key, role=ANCHOR_ROLE, content=EMPTY_FALLBACK,
+                                    display_kind=DISPLAY_KIND, display_metadata=surface.row_metadata())
+        store.set_anchor(conversation, surface.surface_id, row)
+        if request_id:
+            store.record_action(conversation, request_id, surface.surface_id, CREATE_ACTION,
+                                {"surface_id": surface.surface_id})
+        surface = store.get(conversation, surface.surface_id)
+    diagnostics.log("canvas_applied", **logged, surface_id=surface.surface_id, name=surface.name,
+                    revision=surface.revision, ops=0, elements=0, reason="created")
+    return Edit(surface, 0, created=True)
 
 
 def _stale(store: SurfaceStore, surface: Surface, base_revision) -> canvas.CanvasRefused:
@@ -95,8 +150,9 @@ def _text(value) -> str:
 def _create(store: SurfaceStore, conversation: str, name: str, title: str, fallback: str, ops,
             tool_call_id: str | None, surface_id: str, image_exists) -> Edit:
     if not title or len(title) > MAX_TITLE_CHARS:
-        raise EditRefused("invalid_title", f"title is required to create a canvas, at most {MAX_TITLE_CHARS} "
-                                           "characters.")
+        raise EditRefused("invalid_title", f"No canvas is named {name} in this chat, and title is required to "
+                                           f"create one (at most {MAX_TITLE_CHARS} characters)."
+                                           + _known(store, conversation))
     if not fallback:
         raise EditRefused("missing_fallback", "fallback_text is required to create a canvas: say in plain text "
                                               "what it shows, for a client that cannot draw it.")
@@ -116,7 +172,8 @@ def _create(store: SurfaceStore, conversation: str, name: str, title: str, fallb
 def _edit(store: SurfaceStore, surface: Surface, base_revision, ops, title: str, fallback: str,
           image_exists) -> Edit:
     if not canvas.has_document_ops(ops):
-        return Edit(surface, surface.revision, [], canvas.apply_ops(document_of(surface), ops).hints)
+        return Edit(surface, surface.revision, [], canvas.apply_ops(document_of(surface), ops).hints,
+                    canvases=canvases(store, surface.conversation_id))
     if base_revision != surface.revision or isinstance(base_revision, bool):
         raise _stale(store, surface, base_revision)
     applied = canvas.apply_ops(document_of(surface), ops)

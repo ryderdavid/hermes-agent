@@ -84,6 +84,10 @@ seen" rule as the thread keys:
 | `ui.surfaces` | the envelope, `ui.surface.get`, `ui.surface.list`, `ui.surface.action`, the `ui.surface.*` events, the `ui_surface` history row |
 | `ui.a2ui` | renderer `a2ui`, the `ui_render` tool |
 | `ui.ask` | the `ui_ask` tool (section 7a), `open_asks` in `ui.surface.list`, the `answer` action kind, the statuses `waiting` and `answered`, `ui.surface.status` with `reason` or `answer` |
+| `ui.canvas.create` | `ui.canvas.create` (C4a), `canvases` in a `canvas_edit` read |
+| `ui.canvas.actions` | `ask_about` and `start_thread` in a canvas's `actions`, taken with `ui.surface.action` (C9a) |
+| `ui.canvas.selection` | `surface_context` on `prompt.submit` (C9b). Without this key the gateway refuses the unknown param with `4000`, and the message with it |
+| `ui.canvas.patch_meta` | `updated_at`, `title` and `fallback_text` in a canvas `ui.surface.patch` (C3); a rename is a patch, not a snapshot |
 | `ui.canvas` | renderer `canvas`, the `canvas_edit` tool, `ui.canvas.apply`, `ui.canvas.image.put` / `get`, `ui.canvas.watch` / `unwatch`, the `ui.canvas.facts` and `ui.canvas.hint` events, `ui.surface.patch` with `ops` |
 
 ### When the agent gets the tools
@@ -820,11 +824,13 @@ document byte limit.
 | images per canvas | 20 |
 | image bytes | 5242880 |
 | image types | `image/png`, `image/jpeg`, `image/webp` |
+| surfaces per conversation | 200 |
 
 "Serialized" is compact UTF-8 JSON of `document`. A batch that would pass
 a limit is refused with `limit_exceeded`; `error.data.limit` is one of
 `elements`, `document bytes`, `operations per batch`, `images per canvas`,
-`image bytes`, `image types`, and `error.data.max` is its value. A label
+`image bytes`, `image types`, `surfaces per conversation` (from
+`ui.canvas.create` only), and `error.data.max` is its value. A label
 over 500 characters or `data` over 2048 bytes is an `invalid_op`. The
 surface limits of section 8 also apply (50 revisions kept, 200 surfaces
 per conversation, `title` and `fallback_text` lengths).
@@ -967,13 +973,18 @@ It follows the rules of C2 and C3 through the same code path as
 
 - A `surface` name the conversation does not have creates the canvas at
   revision 1 from an empty document (`title` and `fallback_text` required).
-  Only the agent creates a canvas; the app edits existing ones.
+  The app creates one with `ui.canvas.create` (C4a). When the name is
+  unknown and no `title` is given, the refusal (`invalid_title`) says that
+  no canvas has that name and lists the chat's canvases, for example
+  `Canvases in this chat: canvas_1 ('Trip plan', revision 2).`
 - An edit needs `base_revision`. A wrong or missing one is refused as
   `stale_revision`, and the tool result names the current revision and the
   changed ids, and carries `changed_elements` (their current state) and
   `deleted`, so the model can retry.
-- `ops` `"[]"` reads: the result carries `document` and `facts` and
-  nothing changes. A batch of hints only is sent and changes nothing.
+- `ops` `"[]"` reads: the result carries `document`, `facts` and
+  `canvases` (every canvas of the conversation as `{"name", "title",
+  "revision"}`, oldest first), and nothing changes. This is how the agent
+  finds a canvas the user created. A batch of hints only is sent and changes nothing.
 - When an edit gives no `fallback_text`, the gateway writes one: the count
   of each kind and up to ten labels, for example
   `Canvas "Release plan": 3 nodes, 1 edge. Labels: A; B; Ship it.` The
@@ -984,12 +995,80 @@ It follows the rules of C2 and C3 through the same code path as
   `"element"` in the `create` of an `image` element (C6).
 
 Result on success: `{"surface_id", "name", "revision", "viewer_can_draw",
-"elements", "message"}`, plus `document` and `facts` for a read. On
+"elements", "message"}`, plus `document`, `facts` and `canvases` for a read. On
 refusal: `{"error", "reason", ...}` with the extra data of C3; `reason` is
 one of C3's, or `malformed_json`, `invalid_base_revision`, `invalid_name`,
 `invalid_title`, `missing_fallback`, `fallback_too_long`, `not_a_canvas`
 (the name is a surface of another renderer), `too_many_surfaces`,
 `no_session`, `storage_unavailable`. Background threads cannot call it.
+
+## C4a. `ui.canvas.create`
+
+The app creates an empty canvas, without the agent:
+
+```json
+{"method": "ui.canvas.create", "params": {
+  "session_id": "<live id>", "title": "Trip plan",
+  "request_id": "<client uuid>", "name": "trip"}}
+```
+
+| Param | Rule |
+|---|---|
+| `title` | required, 1 to 200 characters |
+| `request_id` | required, at most 128 characters; makes the call idempotent |
+| `name` | optional string. Used when it is a valid surface name (`[a-z][a-z0-9_]{0,47}`) that the conversation does not have yet. Otherwise, and when left out, the gateway names the canvas `canvas_<n>` with the smallest free `n`. Read the name from the result. |
+
+Result: `{"surface": <envelope>}`: the whole envelope, `revision` 1,
+`status` `ready`, `fallback_text` `"Empty canvas."`, `payload`
+`{"document": {"schema": 1, "elements": []}, "facts": {}}`, and
+`message_id` already set. Every client of the session, the caller
+included, receives the same envelope as `ui.surface.snapshot`. From then
+on it is an ordinary canvas: `ui.canvas.apply`, `canvas_edit`, images,
+watching and the element actions all work on it.
+
+A repeat of the same `request_id` creates nothing and sends nothing; it
+returns the canvas that request created, as it is now.
+
+Errors: `4000` for a missing, mistyped or oversize param (an unknown key
+too); `4001` unknown session; `5031` storage unavailable; and one
+refusal, `limit_exceeded` (`4013`) with `error.data = {"reason":
+"limit_exceeded", "limit": "surfaces per conversation", "max": 200}`.
+
+**Its transcript row.** The gateway writes the row itself:
+
+```json
+{"role": "assistant", "content": "Empty canvas.", "display_kind": "ui_surface",
+ "display_metadata": {"surface_id": "s_...", "name": "canvas_1", "renderer": "canvas",
+                      "revision": 1, "title": "Trip plan", "status": "ready",
+                      "fallback_text": "Empty canvas."}}
+```
+
+It sits in the transcript where the canvas was created, and its
+`display_metadata` is refreshed on every edit like any surface row
+(section 6); `role` and `content` never change. The row is
+**display-only**: it is stored the way compaction archives a row
+(`active = 0, compacted = 1`, `SessionDB.append_display_row`), which is the
+one kind of row the storage layer shows to display reads and loads into
+no model request. So:
+
+- **The model is never sent the row**, in the live session or after a
+  resume, and nothing is added to the live agent's history. It does not
+  count in the session's message count. The agent's `session_search` tool
+  searches archived rows and can therefore find its text ("Empty
+  canvas.").
+- **A client gets it from `GET /api/sessions/{id}/messages` only with
+  `?include_compacted=true`**, the read that also returns turns archived
+  by compression; `session.resume` history includes it. A read without
+  that flag returns live rows only and omits it. A client that does not
+  pass the flag still has the canvas in `ui.surface.list`, with its
+  `created_at` and `message_id`, and can place it by time.
+
+**How the agent learns of it.** Nothing is pushed to the model. It finds
+the canvas when it uses `canvas_edit`: a read lists `canvases`, and a
+call that names an unknown canvas without a `title` is refused with the
+list (C4). The tool description says the user can create a canvas. A
+message sent with a selection (C9b) or an element action (C9a) names the
+canvas too.
 
 ## C5. Reads
 
@@ -1293,6 +1372,7 @@ session. Logs carry ids and counts, never a label or the message.
 | `refusals.json` | one refusal per `reason` |
 | `limits.json`, `images.json`, `facts.json` | the limits and their refusals; put / get with a real PNG; facts per ref kind, a watch and a facts event |
 | `actions.json` | C9a: `ask_about` on a node and `start_thread` on a card with the hidden turn each becomes, and the two refusals (`unknown_element`, a malformed context) |
+| `create.json` | C4a: `ui.canvas.create` with its result, snapshot and history row, a repeat, a chosen name, and the refusals |
 | `selection.json` | C9b: `surface_context` accepted (with the block the model reads), dropped, and refused |
 | `engine_data.json` | `set_engine_data`: a block saved, replaced in a batch with an edit, and removed, with the patch event and the document after each, and the refusal of a value that is not an object |
 
@@ -1304,6 +1384,7 @@ session. Logs carry ids and counts, never a label or the message.
 | Facts, the file and Beads readers | `ui_surfaces/canvas_facts.py` |
 | RPCs, events, thread and session readers, watching, toolset decision | `tui_gateway/methods_canvas.py` (and `methods_surfaces.py`) |
 | `canvas_edit` | `tools/canvas_edit_tool.py`, toolset `ui_canvas` in `toolsets.py` |
+| `ui.canvas.create` | `canvas_service.create_empty`, `ui.canvas.create` in `methods_canvas.py`, `SessionDB.append_display_row` (`hermes_state_display.py`) |
 | Selection context | `ui_surfaces/selection.py`, `_surface_context_submit` / `_surface_context_note` in `methods_surfaces.py` (wrapped round `prompt.submit` at register), one line in `tui_gateway/prompt_turn.py`, `SurfaceContext` in `contracts/prompt_voice.py` |
 | Element actions | `ui_surfaces/actions.py` (`canvas_element`, `canvas_action_lines`), `envelope.CANVAS_ACTIONS`, `ui.surface.action` in `methods_surfaces.py` |
 | Typed contracts | `tui_gateway/contracts/ui_canvas.py`, `ui_surfaces.py` (`SurfacePatchPayload.ops`) |
@@ -1380,3 +1461,6 @@ the task list, and additions the contract leaves to the gateway.
     first version of this file said a canvas's `actions` is `[]`.
 22. **`surface_context` on `prompt.submit`** (C9b) is an addition; the
     contract has no way to tell the agent what is selected.
+23. **The app can create a canvas** (`ui.canvas.create`, C4a). The first
+    version of this file said only the agent does. Its transcript row is
+    an archived row, so the default REST history read does not return it.

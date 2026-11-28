@@ -15,7 +15,7 @@ def test_every_canvas_method_event_tool_and_capability_is_documented():
     served = [name for name in server._methods if name.startswith("ui.canvas.")]
     declared = [name for name in (*METHODS, *EVENTS) if name.startswith("ui.canvas.")]
 
-    assert len(served) == 5 and set(served) <= set(declared)
+    assert len(served) == 6 and set(served) <= set(declared)
     for name in (*declared, "ui.surface.patch", "ui.surface.snapshot", "ui.surface.get", "canvas_edit", "ui_canvas"):
         assert f"`{name}`" in CANVAS or name in CANVAS, name
     assert "| `ui.canvas` | renderer `canvas`" in DOC  # the capability row no longer says "later"

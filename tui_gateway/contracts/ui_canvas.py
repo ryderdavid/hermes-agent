@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .base import JsonValue, Payload, Result
+from .ui_surfaces import SurfaceEnvelope
 from .common import SessionParams
 from .registry import event, method
 
@@ -27,6 +28,22 @@ class CanvasApplyResult(Result):
 method("ui.canvas.apply", params=CanvasApplyParams, result=CanvasApplyResult,
        doc="Apply a batch of canvas operations atomically on top of base_revision. Idempotent per request_id. "
            + _REFUSALS)
+
+
+class CanvasCreateParams(SessionParams):
+    title: str  # at most 200 characters
+    request_id: str
+    name: str | None = None  # used when it is a valid name the conversation does not have yet
+
+
+class CanvasCreateResult(Result):
+    surface: SurfaceEnvelope
+
+
+method("ui.canvas.create", params=CanvasCreateParams, result=CanvasCreateResult,
+       doc="Create an empty canvas in this session (revision 1), anchored to a display-only transcript row and "
+           "announced with ui.surface.snapshot. Idempotent per request_id. Refused with limit_exceeded "
+           "(surfaces per conversation).")
 
 
 class CanvasImagePutParams(CanvasParams):

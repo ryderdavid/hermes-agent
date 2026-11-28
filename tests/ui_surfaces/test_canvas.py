@@ -160,7 +160,8 @@ def test_a_batch_with_one_bad_operation_changes_nothing():
 def test_the_limits_are_the_contracts():
     assert limits.CANVAS_LIMITS == {
         "elements": 500, "document bytes": 262144, "operations per batch": 200, "images per canvas": 20,
-        "image bytes": 5242880, "image types": ["image/png", "image/jpeg", "image/webp"]}
+        "image bytes": 5242880, "image types": ["image/png", "image/jpeg", "image/webp"],
+        "surfaces per conversation": 200}
 
 
 def test_element_document_and_batch_limits_are_refused_by_name():

@@ -29,7 +29,8 @@ CANVAS_MAX_CHANGED_IDS = 50
 CANVAS_LIMITS = {
     "elements": CANVAS_MAX_ELEMENTS, "document bytes": CANVAS_MAX_DOCUMENT_BYTES,
     "operations per batch": CANVAS_MAX_OPS_PER_BATCH, "images per canvas": CANVAS_MAX_IMAGES,
-    "image bytes": CANVAS_MAX_IMAGE_BYTES, "image types": list(CANVAS_IMAGE_TYPES)}
+    "image bytes": CANVAS_MAX_IMAGE_BYTES, "image types": list(CANVAS_IMAGE_TYPES),
+    "surfaces per conversation": MAX_SURFACES_PER_CONVERSATION}
 ELEMENT_ID_RE = re.compile(r"[a-z][a-z0-9_]{0,47}")
 # The only image ids this gateway issues and stores: ``img_`` and the first 16 hex digits of the SHA-256.
 IMAGE_ID_RE = re.compile(r"img_[0-9a-f]{16}")

@@ -48,3 +48,24 @@ class SessionDisplayAnnotationMixin:
                 (display_kind, patch, *row, display_kind, patch))
             return True
         return self._execute_write(_do)
+
+    def append_display_row(self, session_id: str, *, role: str, content: str, display_kind: str,
+                           display_metadata: Optional[dict[str, Any]] = None) -> int:
+        """Append a row that display reads show and no model read loads; returns its id. It is stored the
+        way compaction archives a row (``active = 0, compacted = 1``): history, REST and search see it,
+        the live transcript, its counters and every replay to a model do not. For something that
+        belongs in the transcript's place but that nobody said (a canvas the user created in the app)."""
+        import time
+
+        from agent.message_metadata import stamp_message_uid
+        from hermes_state_messages import _INSERT_MESSAGE_SQL
+        msg = {"content": content, "display_kind": display_kind, "display_metadata": display_metadata}
+        stamp_message_uid(msg)
+        params = self._message_row_params(session_id, role, msg, None, time.time(), keep_reasoning=False)
+
+        def _do(conn):
+            row_id = conn.execute(_INSERT_MESSAGE_SQL, params).lastrowid
+            conn.execute("UPDATE messages SET active = 0, compacted = 1 WHERE id = ?", (row_id,))
+            return row_id
+        return self._execute_write(_do)
+

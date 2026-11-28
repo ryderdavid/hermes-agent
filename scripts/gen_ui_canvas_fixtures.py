@@ -425,6 +425,43 @@ def _actions(document: dict) -> dict:
                 "code": 4000, "message": 'context must be {"element_id": "<id>", "label": "<string>"}'}}}}
 
 
+def _create() -> dict:
+    """``ui.canvas.create``: the app makes an empty canvas."""
+    from ui_surfaces import canvas_service
+    surface = Surface(
+        surface_id="s_e7a90b3c11d4", conversation_id="20261128_080000_a1b2c3", name="canvas_1",
+        renderer=canvas.RENDERER, renderer_version=canvas.VERSION, catalog_id=None, revision=1, title="Trip plan",
+        fallback_text=canvas_service.EMPTY_FALLBACK, status="ready", actions=CANVAS_ACTIONS,
+        payload={"document": canvas.empty_document()}, created_at=UPDATED, updated_at=UPDATED, message_id=1912)
+    envelope = {**surface.envelope(), "payload": {"document": canvas.empty_document(), "facts": {}}}
+    request = {"jsonrpc": "2.0", "id": 81, "method": "ui.canvas.create", "params": {
+        "session_id": SESSION, "title": "Trip plan", "request_id": "9e2b4a10-0000-4000-8000-0000000000c1"}}
+    full = canvas.limit_exceeded("surfaces per conversation")
+    return {
+        "_comment": "The app creates an empty canvas: revision 1, named canvas_<n> (or `name` when that is a "
+                    "valid name the conversation does not have yet), fallback text \"Empty canvas.\". The result "
+                    "is the whole envelope, and every client of the session gets it as a ui.surface.snapshot. "
+                    "`message_id` is there at once: the gateway writes the canvas's transcript row itself "
+                    "(`history_row`, as GET /api/sessions/{id}/messages?include_compacted=true returns it). "
+                    "That row is shown by display reads only: it is never part of what the model is sent, and "
+                    "a read without include_compacted does not return it. The same request_id again returns "
+                    "the canvas as it is now and creates nothing.",
+        "session_id": SESSION, "request": request,
+        "response": {"jsonrpc": "2.0", "id": 81, "result": {"surface": envelope}},
+        "events": [_event("ui.surface.snapshot", {"surface": envelope})],
+        "history_row": {"id": 1912, "role": canvas_service.ANCHOR_ROLE, "content": canvas_service.EMPTY_FALLBACK,
+                        "display_kind": "ui_surface", "display_metadata": surface.row_metadata()},
+        "repeat": {"request": request, "response": {"jsonrpc": "2.0", "id": 81, "result": {"surface": envelope}},
+                   "events": []},
+        "with_name": {"request": {**request, "params": {**request["params"], "name": "trip",
+                                                        "request_id": "9e2b4a10-0000-4000-8000-0000000000c2"}},
+                      "expect": {"name": "trip"}},
+        "refused_at_the_limit": {"request": request, "response": _error(full, rid=81)},
+        "refused_malformed": {"request": {**request, "params": {**request["params"], "title": ""}},
+                              "response": {"jsonrpc": "2.0", "id": 81, "error": {
+                                  "code": 4000, "message": "title is missing or has the wrong type"}}}}
+
+
 def _selection(document: dict) -> dict:
     """``prompt.submit`` with ``surface_context``: what the user had selected when they sent a message."""
     surface = _surface(document, 6)
@@ -503,4 +540,5 @@ def build() -> dict[str, object]:
         "canvas/engine_data.json": _engine_data(),
         "canvas/actions.json": _actions(document),
         "canvas/selection.json": _selection(document),
+        "canvas/create.json": _create(),
     }
