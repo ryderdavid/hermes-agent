@@ -240,3 +240,10 @@ transport object), the `ui_surfaces` toolset folded in by `_make_agent` only whe
 row is annotated from the `tool.completed` progress event (installed into `_PROGRESS_HANDLERS` at register). An action
 never runs a tool: it becomes a hidden `prompt.submit`. Field-level wire contract (the Android app is coded against
 it): `docs/ui-surfaces.md`; golden fixtures: `tests/fixtures/ui_surfaces/` (`scripts/gen_ui_surface_fixtures.py`).
+
+Canvas (`methods_canvas.py` + `ui_surfaces/canvas*.py`): a surface with renderer `canvas`. `canvas_edit` (toolset
+`ui_canvas`, folded in only where a viewer advertised the canvas renderer) and `ui.canvas.apply` share one path
+(`canvas_service.apply`): atomic batches against `base_revision`, published as `ui.surface.patch {ops}`; hints go out
+as `ui.canvas.hint`. Images are `ui.canvas.image.put` / `get`. Facts for live cards are read, never stored, and pushed
+(`ui.canvas.facts`) only while a client holds `ui.canvas.watch`; the hook wraps `_progress_subagent` at register. No
+canvas code may start, stop or change what a card points at.

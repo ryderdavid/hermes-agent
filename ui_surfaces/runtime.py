@@ -23,3 +23,18 @@ def bind_gateway(renderer: Optional[Callable[[dict, Optional[str]], Rendered]]) 
 
 def gateway_renderer() -> Optional[Callable[[dict, Optional[str]], Rendered]]:
     return _renderer
+
+
+# (args, tool_call_id) -> (canvas_service.Edit, envelope, viewer can draw); raises canvas.CanvasRefused
+# or canvas_service.EditRefused.
+_canvas_editor: Optional[Callable[[dict, Optional[str]], tuple]] = None
+
+
+def bind_canvas(editor: Optional[Callable[[dict, Optional[str]], tuple]]) -> None:
+    """Install (or clear) the gateway half of ``canvas_edit``."""
+    global _canvas_editor
+    _canvas_editor = editor
+
+
+def canvas_editor() -> Optional[Callable[[dict, Optional[str]], tuple]]:
+    return _canvas_editor

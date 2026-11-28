@@ -127,7 +127,7 @@ def test_session_info_advertises_the_surface_capabilities_it_serves(gw):
     for info in (server._session_info(None, gw.sessions["ui-1"]), server._lazy_info_route(gw.sessions["ui-1"], {})):
         assert {"ui.surfaces", "ui.a2ui"} <= set(info["capabilities"])
         assert "threads.roster" in info["capabilities"]  # beside the thread keys, not instead of them
-        assert not {"ui.ask", "ui.canvas"} & set(info["capabilities"])  # not served yet
+        assert "ui.ask" not in info["capabilities"]  # not served yet
     assert set(load("capabilities/client_capabilities.json")["session_info_capabilities_subset"]) <= set(
         info["capabilities"])
     for name in ("ui.surface.get", "ui.surface.list", "ui.surface.action"):
@@ -143,8 +143,9 @@ def test_the_toolset_is_folded_in_only_for_a_session_with_a_viewer_that_advertis
     assert server._surface_session_toolsets("ui-1", ["file", "web"], None) == (["file", "web", "ui_surfaces"], None)
     assert server._surface_session_toolsets("ui-2", ["file", "web"], ["x"]) == (["file", "web"], ["x"])
     # An unrestricted selection (None = every toolset) is narrowed where no viewer draws surfaces.
-    assert server._surface_session_toolsets("ui-1", None, None) == (None, None)
-    assert server._surface_session_toolsets("ui-2", None, ["x"]) == (None, ["x", "ui_surfaces"])
+    # (ui_canvas is the canvas half of the same decision; this viewer advertised no canvas renderer.)
+    assert server._surface_session_toolsets("ui-1", None, None) == (None, ["ui_canvas"])
+    assert server._surface_session_toolsets("ui-2", None, ["x"]) == (None, ["x", "ui_surfaces", "ui_canvas"])
     # A selection that names it without a capable viewer loses it.
     assert server._surface_session_toolsets("ui-2", ["file", "ui_surfaces"], None) == (["file"], None)
 

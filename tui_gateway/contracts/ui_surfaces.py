@@ -130,13 +130,14 @@ class SurfacePatchPayload(Payload):
     surface_id: str
     base_revision: int
     revision: int
-    messages: list[JsonValue]
+    messages: list[JsonValue] | None = None  # renderer ``a2ui``: A2UI messages
+    ops: list[JsonValue] | None = None  # renderer ``canvas``: the document operations that were applied
     status: SurfaceStatus | None = None
     actions: list[str] | None = None
 
 
 event("ui.surface.patch", SurfacePatchPayload,
-      doc="Renderer messages to apply on top of base_revision.")
+      doc="What takes a client from base_revision to revision: A2UI messages, or a canvas's operations.")
 
 
 class SurfaceStatusPayload(Payload):

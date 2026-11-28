@@ -13,7 +13,7 @@ _registry = HandlerRegistry()
 method = _registry.method
 
 # Feature keys of this gateway, reported in ``session.info.capabilities`` beside the thread keys.
-SURFACE_CAPABILITIES = ("ui.surfaces", "ui.a2ui")
+SURFACE_CAPABILITIES = ("ui.surfaces", "ui.a2ui", "ui.canvas")
 SURFACE_TOOLSET = "ui_surfaces"
 # One action at a time: a retried request id must find the first one's outcome, not race it.
 _surface_action_lock = threading.Lock()
@@ -50,16 +50,16 @@ def _surface_toolset_offered(sid: str) -> bool:
     return capabilities.any_advertised(_surface_viewers(sid))
 
 
-def _fold_surface_toolset(offered: bool, enabled, disabled) -> tuple:
-    """``(enabled, disabled)`` with the surface toolset present exactly when *offered*: added to a named
+def _fold_surface_toolset(offered: bool, enabled, disabled, toolset: str = SURFACE_TOOLSET) -> tuple:
+    """``(enabled, disabled)`` with *toolset* present exactly when *offered*: added to a named
     selection, and struck from an unrestricted one (``enabled is None``) when not."""
     if offered:
-        if enabled is not None and SURFACE_TOOLSET not in enabled:
-            enabled = [*enabled, SURFACE_TOOLSET]
+        if enabled is not None and toolset not in enabled:
+            enabled = [*enabled, toolset]
         return enabled, disabled
     if enabled is not None:
-        return [name for name in enabled if name != SURFACE_TOOLSET], disabled
-    return enabled, disabled if SURFACE_TOOLSET in (disabled or ()) else [*(disabled or ()), SURFACE_TOOLSET]
+        return [name for name in enabled if name != toolset], disabled
+    return enabled, disabled if toolset in (disabled or ()) else [*(disabled or ()), toolset]
 
 
 def _surface_session_toolsets(sid: str, enabled, disabled) -> tuple:
@@ -68,15 +68,18 @@ def _surface_session_toolsets(sid: str, enabled, disabled) -> tuple:
     from ui_surfaces import diagnostics
     offered = _surface_toolset_offered(sid)
     diagnostics.log("toolset", session_id=sid, tools=offered, viewers=len(_surface_viewers(sid)))
-    return _fold_surface_toolset(offered, enabled, disabled)
+    enabled, disabled = _fold_surface_toolset(offered, enabled, disabled)
+    return _fold_surface_toolset(_canvas_toolset_offered(sid), enabled, disabled, CANVAS_TOOLSET)  # methods_canvas
 
 
 def _carry_surface_toolset(agent, enabled, disabled) -> tuple:
     """A tool refresh keeps the build-time decision, whatever the viewers are now."""
     built = getattr(agent, "enabled_toolsets", None)
-    offered = (SURFACE_TOOLSET in built if built is not None
-               else SURFACE_TOOLSET not in (getattr(agent, "disabled_toolsets", None) or ()))
-    return _fold_surface_toolset(offered, enabled, disabled)
+    for toolset in (SURFACE_TOOLSET, CANVAS_TOOLSET):
+        offered = (toolset in built if built is not None
+                   else toolset not in (getattr(agent, "disabled_toolsets", None) or ()))
+        enabled, disabled = _fold_surface_toolset(offered, enabled, disabled, toolset)
+    return enabled, disabled
 
 
 # ── events ────────────────────────────────────────────────────────────────────────────────────
@@ -176,7 +179,7 @@ def _surface_tool_completed(sid: str, name, _preview, _kw) -> None:
     """``tool.completed`` fires after the tool-result row is flushed: annotate the surface's row now, so
     REST history shows it as a surface without waiting for a read."""
     from ui_surfaces import service
-    if name != "ui_render" or (session := _sessions.get(sid)) is None:
+    if name not in ("ui_render", "canvas_edit") or (session := _sessions.get(sid)) is None:
         return
     with contextlib.suppress(Exception), _surface_store(session) as (db, _store, _conversation, transcript):
         if db is not None:
@@ -207,9 +210,10 @@ def _(rid, params: dict) -> dict:
             refusal = actions.ActionRefused("unknown_surface")
             return _err(rid, refusal.code, refusal.message, refusal.data)
         surface = service.annotate_row(db, transcript, surface)
+        envelope = _canvas_envelope(sid, session, db, surface)  # methods_canvas: a canvas also carries facts
     diagnostics.log("read", session_id=sid, surface_id=surface.surface_id, name=surface.name,
                     renderer=surface.renderer, revision=surface.revision, reason="get")
-    return _ok(rid, {"surface": surface.envelope()})
+    return _ok(rid, {"surface": envelope})
 
 
 @method("ui.surface.list")

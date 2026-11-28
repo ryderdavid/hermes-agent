@@ -20,6 +20,7 @@ from . import (
     sessions,
     tools_commands,
     tools_mcp_plugins,
+    ui_canvas,
     ui_surfaces,
 )
 from . import canonical

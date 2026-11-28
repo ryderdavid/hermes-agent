@@ -4821,6 +4821,55 @@ export interface PluginCatalogLookupEntry {
   subdir: string
   tier?: string
 }
+export interface CanvasApplyParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  base_revision: number
+  request_id: string
+  ops: unknown[]
+}
+export interface CanvasApplyResult {
+  revision: number
+}
+export interface CanvasImagePutParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  data_base64: string
+}
+export interface CanvasImageResult {
+  image_id: string
+  content_type: string
+  bytes: number
+}
+export interface CanvasImageGetParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  image_id: string
+}
+export interface CanvasImageGetResult {
+  image_id: string
+  content_type: string
+  bytes: number
+  data_base64: string
+}
+export interface CanvasParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+}
+export interface CanvasWatchResult {
+  surface_id: string
+  revision: number
+  facts: Record<string, unknown>
+  refresh_seconds: number
+}
+export interface CanvasUnwatchResult {
+  surface_id: string
+  watching: boolean
+}
 export interface GroupsAttachmentUploadParams {
   profile?: string | null
   room_id: string
@@ -6447,7 +6496,8 @@ export interface SurfacePatchPayload {
   surface_id: string
   base_revision: number
   revision: number
-  messages: unknown[]
+  messages?: unknown[] | null
+  ops?: unknown[] | null
   status?: SurfaceStatus | null
   actions?: string[] | null
 }
@@ -6460,6 +6510,20 @@ export interface SurfaceStatusPayload {
 export interface SurfaceRemovedPayload {
   surface_id: string
   revision: number
+}
+export interface CanvasFactsPayload {
+  surface_id: string
+  facts: Record<string, unknown>
+}
+export interface CanvasHintPayload {
+  surface_id: string
+  select?: string[] | null
+  viewport?: CanvasViewport | null
+}
+export interface CanvasViewport {
+  x: number
+  y: number
+  zoom: number
 }
 export type ConnectorErrorReason = 'INVALID_PARAMS' | 'NOT_OWNER' | 'UNSUPPORTED_RUNTIME' | 'CONNECTOR_REQUEST_FAILED' | 'INVALID_CONNECTOR_RESPONSE' | 'UNKNOWN_TARGET' | 'LINK_STILL_VALID' | 'REISSUE_REFUSED' | 'UNKNOWN_OPERATION' | 'INVALID_ANSWER' | 'NEEDS_NOUS_AUTH' | 'CONNECTOR_NOT_FOUND' | 'TOOLS_UNAVAILABLE' | 'CONNECTORS_UNAVAILABLE' | 'CATALOG_UNAVAILABLE' | 'ACCOUNTS_UNAVAILABLE' | 'CONNECTION_NOT_FOUND' | 'POLICY_UNAVAILABLE' | 'POLICY_CONFLICT' | 'FORBIDDEN_SCOPE' | 'ORG_REQUIRED' | 'ORG_ACCESS_DENIED' | 'INVALID_POLICY' | 'ALIAS_TAKEN'
 
@@ -6957,6 +7021,16 @@ export interface RpcMethods {
   'tools.show': { params: _SessionScoped; result: ToolsShowResult }
   /** Toolset summaries (no tool names) for the desktop Toolsets tab. */
   'toolsets.list': { params: _SessionScoped; result: ToolsetsListResult }
+  /** Apply a batch of canvas operations atomically on top of base_revision. Idempotent per request_id. A refusal is an error whose data.reason is unknown_surface, stale_revision, unknown_element, duplicate_element, invalid_op or limit_exceeded. */
+  'ui.canvas.apply': { params: CanvasApplyParams; result: CanvasApplyResult }
+  /** The bytes of an image of a canvas of this session, with the content type its bytes have. unknown_surface for any canvas that is not this session's; unknown_image for an id it does not store. */
+  'ui.canvas.image.get': { params: CanvasImageGetParams; result: CanvasImageGetResult }
+  /** Store an image for a canvas of this session and get its image_id. Refused with limit_exceeded (image bytes, image types, images per canvas) or unknown_surface. */
+  'ui.canvas.image.put': { params: CanvasImagePutParams; result: CanvasImageResult }
+  /** The calling client closed this canvas. */
+  'ui.canvas.unwatch': { params: CanvasParams; result: CanvasUnwatchResult }
+  /** The calling client has this canvas open: returns its facts and keeps them fresh with ui.canvas.facts until ui.canvas.unwatch or the end of the connection. */
+  'ui.canvas.watch': { params: CanvasParams; result: CanvasWatchResult }
   /** Send a surface's action to the agent as a hidden turn. Idempotent per request_id; a refusal is an error whose data.reason is unknown_surface, stale_revision, unknown_action, too_large, not_actionable or busy. */
   'ui.surface.action': { params: SurfaceActionParams; result: SurfaceActionResult }
   /** One surface of this session at its current revision; 4004 for any id that is not this session's. */
@@ -7250,6 +7324,11 @@ export const RPC_METHODS = [
   'tools.list',
   'tools.show',
   'toolsets.list',
+  'ui.canvas.apply',
+  'ui.canvas.image.get',
+  'ui.canvas.image.put',
+  'ui.canvas.unwatch',
+  'ui.canvas.watch',
   'ui.surface.action',
   'ui.surface.get',
   'ui.surface.list',
@@ -7635,7 +7714,11 @@ export interface BackendGatewayEventMap {
   'tool.progress': ToolProgressPayload
   /** A tool call began (stable id + full args). */
   'tool.start': ToolStartPayload
-  /** Renderer messages to apply on top of base_revision. */
+  /** Changed facts of a watched canvas's live cards, by element id. Partial; never part of the document. */
+  'ui.canvas.facts': CanvasFactsPayload
+  /** A transient pointer from the other editor: a selection and/or a viewport. Changes no revision. */
+  'ui.canvas.hint': CanvasHintPayload
+  /** What takes a client from base_revision to revision: A2UI messages, or a canvas's operations. */
   'ui.surface.patch': SurfacePatchPayload
   /** The surface was removed; its transcript row keeps the fallback text. */
   'ui.surface.removed': SurfaceRemovedPayload
@@ -7731,6 +7814,8 @@ export const GATEWAY_EVENT_TYPES = [
   'tool.output_risk',
   'tool.progress',
   'tool.start',
+  'ui.canvas.facts',
+  'ui.canvas.hint',
   'ui.surface.patch',
   'ui.surface.removed',
   'ui.surface.snapshot',
