@@ -240,6 +240,22 @@ def _canvas_image_store(session: dict, conversation: str, surface_id: str):
         return ImageStore(image_directory(get_hermes_home(), conversation, surface_id))
 
 
+def _canvas_purge_deleted(session: dict, store) -> int:
+    """Remove the image files of canvases whose session was deleted (the surface rows went with the
+    session, in the database; files cannot). Returns how many canvases were cleaned up."""
+    from hermes_constants import get_hermes_home
+    from ui_surfaces import canvas_images, diagnostics
+    if not (gone := store.deleted()):
+        return 0
+    with _session_home_scope(session):
+        home = get_hermes_home()
+    for surface_id, conversation in gone:
+        canvas_images.remove_directory(home, conversation, surface_id)
+    store.forget_deleted([surface_id for surface_id, _conversation in gone])
+    diagnostics.log("canvas_image", session_id=None, cards=len(gone), reason="session_deleted")
+    return len(gone)
+
+
 def _canvas_placed_images(surface) -> list:
     from ui_surfaces import canvas_service
     if surface is None:

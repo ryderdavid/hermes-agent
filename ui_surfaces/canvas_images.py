@@ -103,3 +103,21 @@ class ImageStore:
         partial.write_bytes(data)
         partial.replace(target)
         return image_id, kind, True
+
+
+def remove_directory(home: Path, conversation: str, surface_id: str) -> bool:
+    """Delete every image of one canvas, and its conversation's directory once that is empty. ``True`` when
+    files were removed. For a canvas whose session was deleted (``SurfaceStore.deleted``)."""
+    import shutil
+    try:
+        directory = image_directory(home, conversation, surface_id)
+    except ValueError:
+        return False
+    existed = directory.is_dir()
+    shutil.rmtree(directory, ignore_errors=True)
+    try:
+        directory.parent.rmdir()  # only when no other canvas of the conversation keeps images
+    except OSError:
+        pass
+    return existed
+

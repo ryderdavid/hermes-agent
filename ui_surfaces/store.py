@@ -21,7 +21,7 @@ from .envelope import CANVAS_ACTIONS, Surface, new_surface_id, utc_now
 from .limits import (
     MAX_ACTION_RECORDS_PER_CONVERSATION, MAX_REVISIONS_PER_SURFACE, MAX_SURFACES_PER_CONVERSATION)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # version -> (statements that reach it from the version below, statements that undo them)
 _MIGRATIONS: dict[int, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -67,6 +67,25 @@ _MIGRATIONS: dict[int, tuple[tuple[str, ...], tuple[str, ...]]] = {
         "DROP TABLE IF EXISTS ui_surface_actions",
         "DROP TABLE IF EXISTS ui_surface_revisions",
         "DROP TABLE IF EXISTS ui_surfaces",
+    )),
+    # A deleted session takes its conversation's surfaces with it. Every delete path of the state database
+    # ends in ``DELETE FROM sessions``, so a trigger covers them all (delete, prune, retirement, repair)
+    # with no hook in any of them. What it removed is noted, because the canvas images are files.
+    2: ((
+        """CREATE TABLE ui_surface_deleted (
+            surface_id TEXT PRIMARY KEY,
+            conversation_id TEXT NOT NULL)""",
+        """CREATE TRIGGER ui_surfaces_session_deleted AFTER DELETE ON sessions BEGIN
+            INSERT OR IGNORE INTO ui_surface_deleted (surface_id, conversation_id)
+                SELECT surface_id, conversation_id FROM ui_surfaces WHERE conversation_id = old.id;
+            DELETE FROM ui_surface_revisions WHERE surface_id IN
+                (SELECT surface_id FROM ui_surfaces WHERE conversation_id = old.id);
+            DELETE FROM ui_surface_actions WHERE conversation_id = old.id;
+            DELETE FROM ui_surfaces WHERE conversation_id = old.id;
+        END""",
+    ), (
+        "DROP TRIGGER IF EXISTS ui_surfaces_session_deleted",
+        "DROP TABLE IF EXISTS ui_surface_deleted",
     )),
 }
 
@@ -195,6 +214,15 @@ class SurfaceStore:
             return None
         return {"surface_id": rows[0]["surface_id"], "action": rows[0]["action"],
                 "result": json.loads(rows[0]["result"])}
+
+    def deleted(self) -> list[tuple[str, str]]:
+        """``(surface_id, conversation_id)`` of surfaces a session delete removed, whose files are still to go."""
+        return [(row["surface_id"], row["conversation_id"]) for row in self._rows(
+            "SELECT surface_id, conversation_id FROM ui_surface_deleted ORDER BY surface_id", ())]
+
+    def forget_deleted(self, surface_ids: list[str]) -> None:
+        self._write(lambda conn: conn.executemany(
+            "DELETE FROM ui_surface_deleted WHERE surface_id = ?", [(one,) for one in surface_ids]))
 
     # ── writes ───────────────────────────────────────────────────────────────────────────────
 

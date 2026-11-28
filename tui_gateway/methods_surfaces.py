@@ -362,6 +362,8 @@ def _(rid, params: dict) -> dict:
         if store is None:
             return _surface_unavailable(rid)
         service.annotate_pending(db, transcript)
+        with contextlib.suppress(Exception):
+            _canvas_purge_deleted(session, store)  # methods_canvas: files of canvases whose session was deleted
         surfaces = [_surface_close_orphan_ask(sid, session, surface) for surface in store.list_for(conversation)]
     return _ok(rid, {"surfaces": [surface.envelope(with_payload=False) for surface in surfaces],
                      "open_asks": [surface.surface_id for surface in surfaces if surface.status == "waiting"]})

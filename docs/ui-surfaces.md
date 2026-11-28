@@ -745,11 +745,46 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | Typed contracts | `tui_gateway/contracts/ui_surfaces.py`, `liveness.py`; generated `apps/shared/src/gateway-contract.*` |
 | Tests | `tests/ui_surfaces/`, `tests/tui_gateway/test_ui_surfaces.py`, `tests/tui_gateway/test_ui_ask.py`, `tests/tui_gateway/test_ui_ask_turn.py`, `tests/tui_gateway/contracts/test_ui_surfaces.py`, `tests/hermes_cli/test_ui_surface_history.py`, `tests/hermes_state/test_display_annotation.py`, `tests/agent/test_ui_surface_row_annotation.py` |
 
-Storage: tables `ui_surfaces`, `ui_surface_revisions`, `ui_surface_actions`
-and the one-row `ui_surface_schema` in the session state database, created
-on the first write by `ui_surfaces.store.migrate` and removed by
-`ui_surfaces.store.downgrade` (after which an annotated row reads as an
-ordinary tool row).
+Storage: tables `ui_surfaces`, `ui_surface_revisions`, `ui_surface_actions`,
+`ui_surface_deleted` and the one-row `ui_surface_schema` in the session
+state database, created on the first write by `ui_surfaces.store.migrate`
+and removed by `ui_surfaces.store.downgrade` (after which an annotated row
+reads as an ordinary tool row).
+
+### What a deleted session takes with it
+
+Deleting a session deletes what this feature kept for its conversation:
+the surfaces, their kept revisions (so every submitted form answer, which
+lives in a payload), the remembered request ids, and the canvas images.
+
+- The rows go in the same transaction as the session row, by a trigger
+  on `sessions` (`ui_surfaces_session_deleted`, schema version 2). Every
+  delete path of the state database ends in `DELETE FROM sessions`
+  (`delete_session`, `delete_sessions`, `prune_sessions`, retirement,
+  profile repair), so none of them needed a hook.
+- Images are files (C6). The trigger notes the removed surface ids in
+  `ui_surface_deleted`; the gateway deletes those canvases' image
+  directories, and the note, on the next `ui.surface.list` of any session
+  of that profile (`_canvas_purge_deleted`). Until then the files stay. A
+  session deleted while no gateway runs (`hermes sessions delete`) keeps
+  its image files until a gateway next lists surfaces for that profile.
+- A database written before schema version 2 gets the trigger at its
+  next surface write. A session deleted before that leaves its surface
+  rows behind, unreachable, as before.
+- **Compression.** Surfaces are keyed by the root of a conversation's
+  compression lineage. `prune_sessions` deletes an ancestor only together
+  with every continuation after it, and deleting a local conversation
+  deletes its whole lineage, so in both the surfaces go with the
+  conversation. The remaining case is a single-row delete of the **root**
+  segment whose continuation is kept: the continuation becomes its own
+  root, a new conversation id, and the surfaces, keyed by the deleted
+  root, are deleted with it. The continuation's transcript rows keep
+  their `ui_surface` annotation (title and fallback text), and
+  `ui.surface.get` for them answers `unknown_surface`. Before the trigger
+  those surfaces were equally unreachable, and kept.
+
+Tests: `tests/ui_surfaces/test_session_delete.py`,
+`tests/tui_gateway/test_ui_canvas_session_delete.py`.
 
 ## Deviations
 
