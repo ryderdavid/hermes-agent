@@ -90,6 +90,11 @@ seen" rule as the thread keys:
 | `ui.canvas.patch_meta` | `updated_at`, `title` and `fallback_text` in a canvas `ui.surface.patch` (C3); a rename is a patch, not a snapshot |
 | `ui.canvas` | renderer `canvas`, the `canvas_edit` tool, `ui.canvas.apply`, `ui.canvas.image.put` / `get`, `ui.canvas.watch` / `unwatch`, the `ui.canvas.facts` and `ui.canvas.hint` events, `ui.surface.patch` with `ops` |
 
+The capability list says what this **gateway** serves. It does not say
+that this session's agent has the surface tools: the agent has them only
+if a viewer had advertised `surfaces` when that agent was built (next
+section).
+
 ### When the agent gets the tools
 
 The `ui_surfaces` toolset (`ui_render`, `ui_ask`) is added when a
@@ -308,6 +313,26 @@ Switch on `reason`; the code only groups them. The checks run in the order
 of the table, so a stale client is told `stale_revision` before anything
 that depends on the current revision.
 
+### The follow-up turn on the wire
+
+A follow-up runs as an ordinary turn of the session and its events
+(`message.start`, `message.delta`, `message.complete`) look like any
+other turn's. Two things differ in `message.complete.persisted_turn`:
+
+- it has `user_row_id` (the hidden user row that holds the labelled
+  block) and `row_ids`, but **no `user_row_ids`**. That list holds the
+  rendered user rows of a turn, and a row of `display_kind: "hidden"` is
+  not one; a client that pairs its own bubbles with `user_row_ids` has
+  nothing to pair here, which is right, because it drew none;
+- nothing in the payload marks the turn as started by the gateway rather
+  than typed.
+
+This is documented rather than changed: `persisted_turn` is built by
+code every host shares (`agent/persisted_turn_receipt.py`), and the
+Desktop binds its optimistic bubbles to `user_row_ids` by position, so
+listing a hidden row there would shift every later pairing. A client
+recognises the turn's user row in history by `display_kind: "hidden"`.
+
 ## 6. History
 
 The transcript row a surface is anchored to is stored with:
@@ -518,7 +543,7 @@ and `AudioPlayer`, plus the components of design D11:
 
 | Component | Properties (Express order) |
 |---|---|
-| `Metric` | `label`, `value`, `delta`?, `trend`? (`up`/`down`/`flat`), `caption`? |
+| `Metric` | `label`, `value`, `delta`?, `trend`? (`up`/`down`/`flat`), `caption`?. Nothing else: a state (OK, degraded) is a `StatusRow` or a `Badge`, and the tool description and the catalog instructions say so |
 | `StatusRow` | `label`, `status` (`ok`/`warning`/`error`/`info`/`pending`/`running`), `detail`? |
 | `Progress` | `value`? (0 to `max`; absent means indeterminate), `max`? (default 100), `label`? |
 | `Badge` | `label`, `tone`? (`neutral`/`ok`/`warn`/`bad`/`info`, default `neutral`) |

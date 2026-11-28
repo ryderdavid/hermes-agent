@@ -88,3 +88,34 @@ def test_arithmetic_reference_matches_the_golden_cases():
     assert arithmetic.evaluate("round", {"value": 2.5}) == 3.0
     assert arithmetic.evaluate("round", {"value": -2.5}) == -3.0
     assert arithmetic.evaluate("divide", {"a": 1, "b": 0}) == 0.0
+
+
+def test_the_model_is_told_what_a_metric_takes_in_the_catalogs_own_words():
+    """A model twice invented ``Metric`` properties for a state (OK, degraded). The tool description and
+    the catalog instructions name the real ones and say where a state goes."""
+    from pathlib import Path
+
+    from tools.ui_render_tool import UI_RENDER_SCHEMA
+    catalog = json.loads((Path(a2ui.__file__).parent / "catalogs" / "hermes_v1.json").read_text(encoding="utf-8"))
+    metric = catalog["components"]["Metric"]
+    assert metric["properties"]["trend"]["enum"] == ["up", "down", "flat"]
+    assert metric["unevaluatedProperties"] is False
+    named = {"label", "value", "delta", "trend", "caption"}
+    assert named <= set(metric["properties"]) and set(metric["properties"]) - named <= {"component", "weight"}
+    assert {"ok", "warning", "error"} <= set(catalog["components"]["StatusRow"]["properties"]["status"]["enum"])
+    told = UI_RENDER_SCHEMA["description"]  # ui_ask takes ui_render's arguments and says so
+    assert "Metric(label, value, delta?, trend?, caption?) with trend up|down|flat and no other property" in told
+    assert "is a StatusRow or a Badge, never a Metric property" in told
+    assert "`trend` is `up`, `down` or `flat` and nothing else" in catalog["instructions"]
+    assert "belongs in a `StatusRow` or a `Badge`" in catalog["instructions"]
+
+
+def test_an_invented_metric_property_or_trend_is_refused_with_the_rule():
+    for source in ('root = Metric("API", "OK", status="degraded")', 'root = Metric("API", "99%", trend="degraded")'):
+        with pytest.raises(a2ui.A2uiError):
+            a2ui.compile_surface(source, surface_id="s_aaaaaaaaaaaa", catalog_id=a2ui.HERMES_CATALOG_ID, data=None,
+                                 max_payload_bytes=262144)
+    ok = a2ui.compile_surface('root = Row([Metric("p95", "230 ms", "-12 ms", "down"), StatusRow("API", "warning", "degraded")])',
+                              surface_id="s_aaaaaaaaaaaa", catalog_id=a2ui.HERMES_CATALOG_ID, data=None,
+                              max_payload_bytes=262144)
+    assert ok.payload["messages"]
