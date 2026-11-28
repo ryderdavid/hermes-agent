@@ -53,7 +53,7 @@ def test_the_required_cases_are_all_there():
         "events/in_order.json", "events/duplicate.json", "events/gap.json", "events/out_of_order.json",
         "reads/get_persisted.json"}
     for path in FIXTURES.rglob("*.json"):
-        if path.name not in {"manifest.json", "hermes_v1.json"}:
+        if path.name not in {"manifest.json", "hermes_v1.json"} and "canvas_page" not in path.parts:
             assert json.loads(path.read_text(encoding="utf-8"))["_comment"], path.name
 
 

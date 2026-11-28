@@ -1,0 +1,10 @@
+{
+  "light": {"dark": false, "text_scale": 1.0, "reduce_motion": false,
+    "colors": {"surface": "#fdf7ff", "surface_container": "#f2ecf4", "on_surface": "#1d1b20", "on_surface_variant": "#49454e",
+               "outline": "#7a757f", "primary": "#65558f", "on_primary": "#ffffff",
+               "ok": "#2e6b3a", "warn": "#8a5a00", "bad": "#b3261e", "info": "#00639b"}},
+  "dark": {"dark": true, "text_scale": 1.0, "reduce_motion": true,
+    "colors": {"surface": "#000000", "surface_container": "#211f26", "on_surface": "#e6e0e9", "on_surface_variant": "#cac4cf",
+               "outline": "#948f99", "primary": "#cfbdfe", "on_primary": "#36275d",
+               "ok": "#9bd4a3", "warn": "#f5bf48", "bad": "#f2b8b5", "info": "#95ccff"}}
+}

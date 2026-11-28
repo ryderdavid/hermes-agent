@@ -1,0 +1,58 @@
+{
+  "_comment": "The canvas limits. `limit` in a limit_exceeded refusal is one of these names; `max` is its value. Label and data limits are refused as invalid_op.",
+  "limits": {
+    "elements": 500,
+    "document bytes": 262144,
+    "operations per batch": 200,
+    "images per canvas": 20,
+    "image bytes": 5242880,
+    "image types": [
+      "image/png",
+      "image/jpeg",
+      "image/webp"
+    ]
+  },
+  "other": {
+    "label characters": 500,
+    "data bytes": 2048,
+    "changed ids in a stale_revision refusal": 50,
+    "element id": "[a-z][a-z0-9_]{0,47}",
+    "image id": "img_[0-9a-f]{16}"
+  },
+  "refusals": {
+    "elements": {
+      "reason": "limit_exceeded",
+      "limit": "elements",
+      "max": 500
+    },
+    "document bytes": {
+      "reason": "limit_exceeded",
+      "limit": "document bytes",
+      "max": 262144
+    },
+    "operations per batch": {
+      "reason": "limit_exceeded",
+      "limit": "operations per batch",
+      "max": 200
+    },
+    "images per canvas": {
+      "reason": "limit_exceeded",
+      "limit": "images per canvas",
+      "max": 20
+    },
+    "image bytes": {
+      "reason": "limit_exceeded",
+      "limit": "image bytes",
+      "max": 5242880
+    },
+    "image types": {
+      "reason": "limit_exceeded",
+      "limit": "image types",
+      "max": [
+        "image/png",
+        "image/jpeg",
+        "image/webp"
+      ]
+    }
+  }
+}

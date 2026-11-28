@@ -395,7 +395,20 @@ def build() -> dict[str, object]:
                     "(value * pow(10, decimals)).round() / pow(10, decimals)), so 1.005 at two places is 1.0. "
                     "Compare results numerically with a tolerance of 1e-9.",
         "cases": [{"call": name, "args": args, "result": arithmetic.evaluate(name, args)} for name, args in cases]}
+    files.update(_canvas_files())
     return files
+
+
+def _canvas_files() -> dict[str, object]:
+    """The canvas fixtures (scripts/gen_ui_canvas_fixtures.py), and the canvas page's own fixtures as they
+    were copied in under ``canvas_page/`` (kept byte for byte, so the manifest covers them)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gen_ui_canvas_fixtures", Path(__file__).with_name("gen_ui_canvas_fixtures.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    copied = {path.relative_to(OUT).as_posix(): path.read_text(encoding="utf-8-sig")
+              for path in sorted((OUT / "canvas_page").rglob("*.json"))}
+    return {**module.build(), **copied}
 
 
 def _text(content: object) -> str:

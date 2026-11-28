@@ -1,0 +1,959 @@
+{
+  "_comment": "A canvas edited in turn by the app (ui.canvas.apply) and the agent (canvas_edit), on one revision line. Each step gives the batch, the events every client of the session receives (the sender too), and the document afterwards. `events` is every event in order. In a tool call `ops` travels as a JSON string; it is shown parsed here. When a step changes the document and gives no fallback_text, the stored one becomes `fallback_text_after`.",
+  "session_id": "ui-7f3a9c21",
+  "surface_id": "s_c4a11e5d7b20",
+  "start": {
+    "revision": 1,
+    "document": {
+      "schema": 1,
+      "elements": [
+        {
+          "id": "plan",
+          "kind": "node",
+          "label": "Plan",
+          "x": 0,
+          "y": 0,
+          "w": 160,
+          "h": 60
+        },
+        {
+          "id": "build",
+          "kind": "node",
+          "label": "Build",
+          "x": 220,
+          "y": 0,
+          "w": 160,
+          "h": 60
+        },
+        {
+          "id": "e_plan_build",
+          "source": "plan",
+          "target": "build",
+          "label": "then",
+          "kind": "edge"
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "_comment": "The owner adds a group and a node inside it, and links it. `create` without a label is stored with an empty one, and the patch carries the element as stored.",
+      "origin": "app",
+      "ops": [
+        {
+          "op": "create",
+          "element": {
+            "id": "release",
+            "kind": "group",
+            "label": "Release",
+            "x": 420,
+            "y": -40,
+            "w": 400,
+            "h": 220
+          }
+        },
+        {
+          "op": "create",
+          "element": {
+            "id": "ship",
+            "kind": "node",
+            "x": 460,
+            "y": 20,
+            "w": 160,
+            "h": 60,
+            "parent": "release"
+          }
+        },
+        {
+          "op": "connect",
+          "id": "e_build_ship",
+          "source": "build",
+          "target": "ship"
+        }
+      ],
+      "base_revision": 1,
+      "events": [
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": {
+            "type": "ui.surface.patch",
+            "session_id": "ui-7f3a9c21",
+            "payload": {
+              "surface_id": "s_c4a11e5d7b20",
+              "base_revision": 1,
+              "revision": 2,
+              "ops": [
+                {
+                  "op": "create",
+                  "element": {
+                    "id": "release",
+                    "kind": "group",
+                    "label": "Release",
+                    "x": 420,
+                    "y": -40,
+                    "w": 400,
+                    "h": 220
+                  }
+                },
+                {
+                  "op": "create",
+                  "element": {
+                    "id": "ship",
+                    "kind": "node",
+                    "x": 460,
+                    "y": 20,
+                    "w": 160,
+                    "h": 60,
+                    "parent": "release",
+                    "label": ""
+                  }
+                },
+                {
+                  "op": "connect",
+                  "id": "e_build_ship",
+                  "source": "build",
+                  "target": "ship",
+                  "label": ""
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "revision_after": 2,
+      "document_after": {
+        "schema": 1,
+        "elements": [
+          {
+            "id": "plan",
+            "kind": "node",
+            "label": "Plan",
+            "x": 0,
+            "y": 0,
+            "w": 160,
+            "h": 60
+          },
+          {
+            "id": "build",
+            "kind": "node",
+            "label": "Build",
+            "x": 220,
+            "y": 0,
+            "w": 160,
+            "h": 60
+          },
+          {
+            "id": "e_plan_build",
+            "source": "plan",
+            "target": "build",
+            "label": "then",
+            "kind": "edge"
+          },
+          {
+            "id": "release",
+            "kind": "group",
+            "label": "Release",
+            "x": 420,
+            "y": -40,
+            "w": 400,
+            "h": 220
+          },
+          {
+            "id": "ship",
+            "kind": "node",
+            "x": 460,
+            "y": 20,
+            "w": 160,
+            "h": 60,
+            "parent": "release",
+            "label": ""
+          },
+          {
+            "id": "e_build_ship",
+            "source": "build",
+            "target": "ship",
+            "kind": "edge",
+            "label": ""
+          }
+        ]
+      },
+      "fallback_text_after": "Canvas \"Release plan\": 3 nodes, 1 group, 2 edges. Labels: Plan; Build; Release.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "method": "ui.canvas.apply",
+        "params": {
+          "session_id": "ui-7f3a9c21",
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 1,
+          "request_id": "7d0c3f52-0000-4000-8000-000000000001",
+          "ops": [
+            {
+              "op": "create",
+              "element": {
+                "id": "release",
+                "kind": "group",
+                "label": "Release",
+                "x": 420,
+                "y": -40,
+                "w": 400,
+                "h": 220
+              }
+            },
+            {
+              "op": "create",
+              "element": {
+                "id": "ship",
+                "kind": "node",
+                "x": 460,
+                "y": 20,
+                "w": 160,
+                "h": 60,
+                "parent": "release"
+              }
+            },
+            {
+              "op": "connect",
+              "id": "e_build_ship",
+              "source": "build",
+              "target": "ship"
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "result": {
+          "revision": 2
+        }
+      }
+    },
+    {
+      "_comment": "The agent relabels, recolours and moves; a null removes an optional field (`tone` here; `label` and the geometry are not optional).",
+      "origin": "agent",
+      "ops": [
+        {
+          "op": "update",
+          "id": "ship",
+          "patch": {
+            "label": "Ship",
+            "tone": "ok",
+            "shape": "pill"
+          }
+        },
+        {
+          "op": "update",
+          "id": "e_plan_build",
+          "patch": {
+            "label": "",
+            "directed": false
+          }
+        },
+        {
+          "op": "update",
+          "id": "plan",
+          "patch": {
+            "x": -40,
+            "data": {
+              "owner": "ryder"
+            }
+          }
+        },
+        {
+          "op": "update",
+          "id": "ship",
+          "patch": {
+            "shape": null
+          }
+        }
+      ],
+      "base_revision": 2,
+      "events": [
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": {
+            "type": "ui.surface.patch",
+            "session_id": "ui-7f3a9c21",
+            "payload": {
+              "surface_id": "s_c4a11e5d7b20",
+              "base_revision": 2,
+              "revision": 3,
+              "ops": [
+                {
+                  "op": "update",
+                  "id": "ship",
+                  "patch": {
+                    "label": "Ship",
+                    "tone": "ok",
+                    "shape": "pill"
+                  }
+                },
+                {
+                  "op": "update",
+                  "id": "e_plan_build",
+                  "patch": {
+                    "label": "",
+                    "directed": false
+                  }
+                },
+                {
+                  "op": "update",
+                  "id": "plan",
+                  "patch": {
+                    "x": -40,
+                    "data": {
+                      "owner": "ryder"
+                    }
+                  }
+                },
+                {
+                  "op": "update",
+                  "id": "ship",
+                  "patch": {
+                    "shape": null
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "revision_after": 3,
+      "document_after": {
+        "schema": 1,
+        "elements": [
+          {
+            "id": "plan",
+            "kind": "node",
+            "label": "Plan",
+            "x": -40,
+            "y": 0,
+            "w": 160,
+            "h": 60,
+            "data": {
+              "owner": "ryder"
+            }
+          },
+          {
+            "id": "build",
+            "kind": "node",
+            "label": "Build",
+            "x": 220,
+            "y": 0,
+            "w": 160,
+            "h": 60
+          },
+          {
+            "id": "e_plan_build",
+            "source": "plan",
+            "target": "build",
+            "label": "",
+            "kind": "edge",
+            "directed": false
+          },
+          {
+            "id": "release",
+            "kind": "group",
+            "label": "Release",
+            "x": 420,
+            "y": -40,
+            "w": 400,
+            "h": 220
+          },
+          {
+            "id": "ship",
+            "kind": "node",
+            "x": 460,
+            "y": 20,
+            "w": 160,
+            "h": 60,
+            "parent": "release",
+            "label": "Ship",
+            "tone": "ok"
+          },
+          {
+            "id": "e_build_ship",
+            "source": "build",
+            "target": "ship",
+            "kind": "edge",
+            "label": ""
+          }
+        ]
+      },
+      "fallback_text_after": "Canvas \"Release plan\": 3 nodes, 1 group, 2 edges. Labels: Plan; Build; Release; Ship.",
+      "tool_args": {
+        "surface": "release_plan",
+        "base_revision": 2,
+        "ops": [
+          {
+            "op": "update",
+            "id": "ship",
+            "patch": {
+              "label": "Ship",
+              "tone": "ok",
+              "shape": "pill"
+            }
+          },
+          {
+            "op": "update",
+            "id": "e_plan_build",
+            "patch": {
+              "label": "",
+              "directed": false
+            }
+          },
+          {
+            "op": "update",
+            "id": "plan",
+            "patch": {
+              "x": -40,
+              "data": {
+                "owner": "ryder"
+              }
+            }
+          },
+          {
+            "op": "update",
+            "id": "ship",
+            "patch": {
+              "shape": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "_comment": "Hints only: the revision does not move, no patch is sent, and the hint goes to every client.",
+      "origin": "app",
+      "ops": [
+        {
+          "op": "select",
+          "ids": [
+            "ship",
+            "build"
+          ]
+        },
+        {
+          "op": "set_viewport",
+          "x": 380,
+          "y": -60,
+          "zoom": 1.25
+        }
+      ],
+      "base_revision": 3,
+      "events": [
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": {
+            "type": "ui.canvas.hint",
+            "session_id": "ui-7f3a9c21",
+            "payload": {
+              "surface_id": "s_c4a11e5d7b20",
+              "select": [
+                "ship",
+                "build"
+              ],
+              "viewport": {
+                "x": 380,
+                "y": -60,
+                "zoom": 1.25
+              }
+            }
+          }
+        }
+      ],
+      "revision_after": 3,
+      "document_after": {
+        "schema": 1,
+        "elements": [
+          {
+            "id": "plan",
+            "kind": "node",
+            "label": "Plan",
+            "x": -40,
+            "y": 0,
+            "w": 160,
+            "h": 60,
+            "data": {
+              "owner": "ryder"
+            }
+          },
+          {
+            "id": "build",
+            "kind": "node",
+            "label": "Build",
+            "x": 220,
+            "y": 0,
+            "w": 160,
+            "h": 60
+          },
+          {
+            "id": "e_plan_build",
+            "source": "plan",
+            "target": "build",
+            "label": "",
+            "kind": "edge",
+            "directed": false
+          },
+          {
+            "id": "release",
+            "kind": "group",
+            "label": "Release",
+            "x": 420,
+            "y": -40,
+            "w": 400,
+            "h": 220
+          },
+          {
+            "id": "ship",
+            "kind": "node",
+            "x": 460,
+            "y": 20,
+            "w": 160,
+            "h": 60,
+            "parent": "release",
+            "label": "Ship",
+            "tone": "ok"
+          },
+          {
+            "id": "e_build_ship",
+            "source": "build",
+            "target": "ship",
+            "kind": "edge",
+            "label": ""
+          }
+        ]
+      },
+      "fallback_text_after": null,
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "method": "ui.canvas.apply",
+        "params": {
+          "session_id": "ui-7f3a9c21",
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 3,
+          "request_id": "7d0c3f52-0000-4000-8000-000000000003",
+          "ops": [
+            {
+              "op": "select",
+              "ids": [
+                "ship",
+                "build"
+              ]
+            },
+            {
+              "op": "set_viewport",
+              "x": 380,
+              "y": -60,
+              "zoom": 1.25
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "result": {
+          "revision": 3
+        }
+      }
+    },
+    {
+      "_comment": "Deleting `build` also deletes both edges that touch it. One document operation and one hint in the same batch: the patch carries the operation, the hint is sent apart.",
+      "origin": "app",
+      "ops": [
+        {
+          "op": "delete",
+          "id": "build"
+        },
+        {
+          "op": "select",
+          "ids": [
+            "plan"
+          ]
+        }
+      ],
+      "base_revision": 3,
+      "events": [
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": {
+            "type": "ui.surface.patch",
+            "session_id": "ui-7f3a9c21",
+            "payload": {
+              "surface_id": "s_c4a11e5d7b20",
+              "base_revision": 3,
+              "revision": 4,
+              "ops": [
+                {
+                  "op": "delete",
+                  "id": "build"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": {
+            "type": "ui.canvas.hint",
+            "session_id": "ui-7f3a9c21",
+            "payload": {
+              "surface_id": "s_c4a11e5d7b20",
+              "select": [
+                "plan"
+              ]
+            }
+          }
+        }
+      ],
+      "revision_after": 4,
+      "document_after": {
+        "schema": 1,
+        "elements": [
+          {
+            "id": "plan",
+            "kind": "node",
+            "label": "Plan",
+            "x": -40,
+            "y": 0,
+            "w": 160,
+            "h": 60,
+            "data": {
+              "owner": "ryder"
+            }
+          },
+          {
+            "id": "release",
+            "kind": "group",
+            "label": "Release",
+            "x": 420,
+            "y": -40,
+            "w": 400,
+            "h": 220
+          },
+          {
+            "id": "ship",
+            "kind": "node",
+            "x": 460,
+            "y": 20,
+            "w": 160,
+            "h": 60,
+            "parent": "release",
+            "label": "Ship",
+            "tone": "ok"
+          }
+        ]
+      },
+      "fallback_text_after": "Canvas \"Release plan\": 2 nodes, 1 group. Labels: Plan; Release; Ship.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "method": "ui.canvas.apply",
+        "params": {
+          "session_id": "ui-7f3a9c21",
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 3,
+          "request_id": "7d0c3f52-0000-4000-8000-000000000004",
+          "ops": [
+            {
+              "op": "delete",
+              "id": "build"
+            },
+            {
+              "op": "select",
+              "ids": [
+                "plan"
+              ]
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "result": {
+          "revision": 4
+        }
+      }
+    },
+    {
+      "_comment": "Deleting the group clears `parent` on its child; the child stays.",
+      "origin": "agent",
+      "ops": [
+        {
+          "op": "delete",
+          "id": "release"
+        }
+      ],
+      "base_revision": 4,
+      "events": [
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": {
+            "type": "ui.surface.patch",
+            "session_id": "ui-7f3a9c21",
+            "payload": {
+              "surface_id": "s_c4a11e5d7b20",
+              "base_revision": 4,
+              "revision": 5,
+              "ops": [
+                {
+                  "op": "delete",
+                  "id": "release"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "revision_after": 5,
+      "document_after": {
+        "schema": 1,
+        "elements": [
+          {
+            "id": "plan",
+            "kind": "node",
+            "label": "Plan",
+            "x": -40,
+            "y": 0,
+            "w": 160,
+            "h": 60,
+            "data": {
+              "owner": "ryder"
+            }
+          },
+          {
+            "id": "ship",
+            "kind": "node",
+            "x": 460,
+            "y": 20,
+            "w": 160,
+            "h": 60,
+            "label": "Ship",
+            "tone": "ok"
+          }
+        ]
+      },
+      "fallback_text_after": "Canvas \"Release plan\": 2 nodes. Labels: Plan; Ship.",
+      "tool_args": {
+        "surface": "release_plan",
+        "base_revision": 4,
+        "ops": [
+          {
+            "op": "delete",
+            "id": "release"
+          }
+        ]
+      }
+    }
+  ],
+  "events": [
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.surface.patch",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 1,
+          "revision": 2,
+          "ops": [
+            {
+              "op": "create",
+              "element": {
+                "id": "release",
+                "kind": "group",
+                "label": "Release",
+                "x": 420,
+                "y": -40,
+                "w": 400,
+                "h": 220
+              }
+            },
+            {
+              "op": "create",
+              "element": {
+                "id": "ship",
+                "kind": "node",
+                "x": 460,
+                "y": 20,
+                "w": 160,
+                "h": 60,
+                "parent": "release",
+                "label": ""
+              }
+            },
+            {
+              "op": "connect",
+              "id": "e_build_ship",
+              "source": "build",
+              "target": "ship",
+              "label": ""
+            }
+          ]
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.surface.patch",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 2,
+          "revision": 3,
+          "ops": [
+            {
+              "op": "update",
+              "id": "ship",
+              "patch": {
+                "label": "Ship",
+                "tone": "ok",
+                "shape": "pill"
+              }
+            },
+            {
+              "op": "update",
+              "id": "e_plan_build",
+              "patch": {
+                "label": "",
+                "directed": false
+              }
+            },
+            {
+              "op": "update",
+              "id": "plan",
+              "patch": {
+                "x": -40,
+                "data": {
+                  "owner": "ryder"
+                }
+              }
+            },
+            {
+              "op": "update",
+              "id": "ship",
+              "patch": {
+                "shape": null
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.canvas.hint",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface_id": "s_c4a11e5d7b20",
+          "select": [
+            "ship",
+            "build"
+          ],
+          "viewport": {
+            "x": 380,
+            "y": -60,
+            "zoom": 1.25
+          }
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.surface.patch",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 3,
+          "revision": 4,
+          "ops": [
+            {
+              "op": "delete",
+              "id": "build"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.canvas.hint",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface_id": "s_c4a11e5d7b20",
+          "select": [
+            "plan"
+          ]
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.surface.patch",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 4,
+          "revision": 5,
+          "ops": [
+            {
+              "op": "delete",
+              "id": "release"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "end": {
+    "revision": 5,
+    "document": {
+      "schema": 1,
+      "elements": [
+        {
+          "id": "plan",
+          "kind": "node",
+          "label": "Plan",
+          "x": -40,
+          "y": 0,
+          "w": 160,
+          "h": 60,
+          "data": {
+            "owner": "ryder"
+          }
+        },
+        {
+          "id": "ship",
+          "kind": "node",
+          "x": 460,
+          "y": 20,
+          "w": 160,
+          "h": 60,
+          "label": "Ship",
+          "tone": "ok"
+        }
+      ]
+    }
+  }
+}

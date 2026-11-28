@@ -1,0 +1,41 @@
+{
+  "description": "Batches applied in order to sample-document.json, starting at revision 4. `expect` describes the document after each batch.",
+  "base_revision": 4,
+  "batches": [
+    {
+      "ops": [
+        {"op": "create", "element": {"id": "n_review", "kind": "node", "label": "Review", "x": 400, "y": 200, "w": 130, "h": 56}},
+        {"op": "connect", "id": "e_fix_review", "source": "n_fix", "target": "n_review", "label": "then"}
+      ],
+      "expect": {"revision": 5, "element_count": 18, "has": ["n_review", "e_fix_review"]}
+    },
+    {
+      "ops": [
+        {"op": "update", "id": "n_ship", "patch": {"label": "Ship it", "x": 410, "tone": null}}
+      ],
+      "expect": {"revision": 6, "element_count": 18, "n_ship": {"label": "Ship it", "x": 410, "has_tone": false, "data": {"owner": "ryder", "weight": 3}}}
+    },
+    {
+      "ops": [
+        {"op": "delete", "id": "n_check"}
+      ],
+      "expect": {"revision": 7, "element_count": 14, "gone": ["n_check", "e_start_check", "e_check_ship", "e_check_fix"]}
+    },
+    {
+      "ops": [
+        {"op": "delete", "id": "i_shot"}
+      ],
+      "expect": {"revision": 8, "element_count": 13, "gone": ["i_shot"], "parent_cleared": ["t_pin"]}
+    }
+  ],
+  "refused": [
+    {"ops": [{"op": "update", "id": "n_missing", "patch": {"label": "x"}}], "reason": "unknown_element"},
+    {"ops": [{"op": "create", "element": {"id": "n_start", "kind": "node", "label": "dup", "x": 0, "y": 0, "w": 10, "h": 10}}], "reason": "duplicate_element"},
+    {"ops": [{"op": "update", "id": "n_start", "patch": {"kind": "note"}}], "reason": "invalid_op"},
+    {"ops": [{"op": "create", "element": {"id": "n_ok", "kind": "node", "label": "fine", "x": 0, "y": 0, "w": 10, "h": 10}}, {"op": "delete", "id": "n_missing"}], "reason": "unknown_element", "note": "atomic: n_ok must not exist afterwards"}
+  ],
+  "hints": [
+    {"op": "select", "ids": ["n_start", "n_ship"]},
+    {"op": "set_viewport", "x": 0, "y": 0, "zoom": 1}
+  ]
+}
