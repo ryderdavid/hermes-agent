@@ -125,9 +125,8 @@ def test_surfaces_are_kept_per_connection_and_a_call_without_the_key_changes_not
 def test_session_info_advertises_the_surface_capabilities_it_serves(gw):
     from tui_gateway.contracts.registry import METHODS
     for info in (server._session_info(None, gw.sessions["ui-1"]), server._lazy_info_route(gw.sessions["ui-1"], {})):
-        assert {"ui.surfaces", "ui.a2ui"} <= set(info["capabilities"])
+        assert {"ui.surfaces", "ui.a2ui", "ui.ask"} <= set(info["capabilities"])
         assert "threads.roster" in info["capabilities"]  # beside the thread keys, not instead of them
-        assert "ui.ask" not in info["capabilities"]  # not served yet
     assert set(load("capabilities/client_capabilities.json")["session_info_capabilities_subset"]) <= set(
         info["capabilities"])
     for name in ("ui.surface.get", "ui.surface.list", "ui.surface.action"):

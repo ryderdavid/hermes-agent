@@ -1,5 +1,5 @@
 {
-  "_comment": "ui.surface.list: envelopes without payload, oldest first. open_asks is always present and empty until ui.ask is served.",
+  "_comment": "ui.surface.list: envelopes without payload, oldest first. open_asks is always present: the ids of the forms a ui_ask call is waiting on (ask/answered.json), empty when none is.",
   "request": {
     "jsonrpc": "2.0",
     "id": 8,

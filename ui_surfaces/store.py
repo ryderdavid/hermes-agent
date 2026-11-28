@@ -255,15 +255,18 @@ class SurfaceStore:
             return surface
         return self._write(_do)
 
-    def set_status(self, conversation: str, surface_id: str, status: str) -> Surface | None:
+    def set_status(self, conversation: str, surface_id: str, status: str, *,
+                   payload: dict | None = None) -> Surface | None:
         """Change a surface's status as its next revision; ``None`` when the conversation has no such
-        surface, the surface unchanged when it already has that status."""
+        surface, the surface unchanged when it already has that status. *payload*, when given, replaces
+        the stored payload in the same revision (an answered form keeps what was submitted)."""
         def _do(conn):
             row = self._select(conn, "surface_id = ? AND conversation_id = ?", (surface_id, conversation))
             if row is None or row["status"] == status:
                 return _surface(row) if row is not None else None
-            conn.execute("UPDATE ui_surfaces SET status = ?, revision = revision + 1, updated_at = ? "
-                         "WHERE surface_id = ?", (status, utc_now(), surface_id))
+            conn.execute("UPDATE ui_surfaces SET status = ?, payload = ?, revision = revision + 1, updated_at = ? "
+                         "WHERE surface_id = ?",
+                         (status, row["payload"] if payload is None else _dump(payload), utc_now(), surface_id))
             surface = _surface(self._select(conn, "surface_id = ?", (surface_id,)))
             self._record_revision(conn, surface)
             return surface

@@ -88,7 +88,9 @@ def test_the_next_real_turn_keeps_the_tool_call_and_its_result_paired(session):
     call, result = sent[-4], sent[-3]
     assert call["tool_calls"][0]["id"] == CALL_ID
     assert (result["tool_call_id"], result["content"]) == (CALL_ID, RESULT)
-    assert "ui_surface" not in str(sent) and "Option comparison" not in str(sent)
+    # The system prompt is left out of the search: it quotes the repository's recent commit subjects.
+    conversation = str([m for m in sent if m["role"] != "system"])
+    assert "ui_surface" not in conversation and "Option comparison" not in conversation
     # The annotation is still on the stored row after the turn wrote its own rows.
     stored = next(m for m in db.get_messages("sid") if m["id"] == row_id)
     assert stored["display_kind"] == "ui_surface" and stored["content"] == RESULT

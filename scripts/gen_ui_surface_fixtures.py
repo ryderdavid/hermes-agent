@@ -117,6 +117,13 @@ CATALOG_CARDS = (
      'Event("set_notify", {on: $/notify}))'),
 )
 
+ASK_FORM = '''$/name = ""
+$/plan = ["pro"]
+name = TextField("Name", $/name)
+plan = ChoicePicker("Plan", "mutuallyExclusive", [{label: "Free", value: "free"}, {label: "Pro", value: "pro"}], $/plan)
+go = Button(Text("Continue"), "primary", Event("submit", {name: $/name, plan: $/plan}))
+root = Card(Column([name, plan, go]))'''
+
 JSON_MESSAGES = json.dumps([
     {"version": "1.0", "createSurface": {
         "surfaceId": "main", "catalogId": a2ui.BASIC_CATALOG_ID,
@@ -444,8 +451,8 @@ def build() -> dict[str, object]:
                     "params": {"session_id": SESSION, "surface_id": sid}},
         "response": {"jsonrpc": "2.0", "id": 7, "result": {"surface": persisted.envelope()}}}
     files["reads/list.json"] = {
-        "_comment": "ui.surface.list: envelopes without payload, oldest first. open_asks is always present and "
-                    "empty until ui.ask is served.",
+        "_comment": "ui.surface.list: envelopes without payload, oldest first. open_asks is always present: "
+                    "the ids of the forms a ui_ask call is waiting on (ask/answered.json), empty when none is.",
         "request": {"jsonrpc": "2.0", "id": 8, "method": "ui.surface.list", "params": {"session_id": SESSION}},
         "response": {"jsonrpc": "2.0", "id": 8, "result": {
             "surfaces": [metric["envelope"] | {"payload": None}, persisted.envelope(with_payload=False)],
@@ -478,10 +485,88 @@ def build() -> dict[str, object]:
             "surfaces": {"schema": 1, "renderers": {"a2ui": {"versions": ["1.0"], "catalogs": [catalog]}},
                          "max_payload_bytes": 262144}}},
         "response_result_subset": {"surfaces": {"schema": limits.SCHEMA, "max_payload_bytes": limits.MAX_PAYLOAD_BYTES}},
-        "session_info_capabilities_subset": ["ui.surfaces", "ui.a2ui"]}
+        "session_info_capabilities_subset": ["ui.surfaces", "ui.a2ui", "ui.ask"]}
 
+    files.update(_ask_files())
     files.update(_catalog_files())
     files.update(_canvas_files())
+    return files
+
+
+def _ask_files() -> dict[str, object]:
+    """``ui_ask`` (docs/ui-surfaces.md §7a): a form answered, and the two ways one ends unanswered."""
+    from tools.ui_ask_tool import _NO_ANSWER
+    sid = "s_a5c0ffee0001"
+    args = {"name": "signup", "title": "Sign up", "fallback_text": "Your name and plan, then Continue.",
+            "a2ui": ASK_FORM}
+    waiting = _surface(sid, args["name"], args["title"], args["fallback_text"], ASK_FORM, status="waiting")
+    context = {"name": "Ada", "plan": ["pro"]}
+    answer = {"action": "submit", "context": context, "answered_at": UPDATED}
+    answered = Surface(**{**waiting.__dict__, "revision": 2, "status": "answered", "updated_at": UPDATED,
+                          "payload": {**waiting.payload, "answer": answer}, "message_id": 1850})
+    snapshot = _event("snapshot", {"surface": waiting.envelope()})
+    params = {"session_id": SESSION, "surface_id": sid, "revision": 1, "action": "submit",
+              "request_id": "7c1e0a52-93b4-4d6f-8f21-5a6b7c8d9e0f", "context": context}
+    files: dict[str, object] = {}
+    files["ask/answered.json"] = {
+        "_comment": "ui_ask: the tool call draws the form with status `waiting` (events[0], a snapshot) and "
+                    "does not return. While it waits, ui.surface.list names the form in `open_asks`, so a "
+                    "client that reconnects fetches it with ui.surface.get and shows it again. The owner "
+                    "submits: ui.surface.action with the form's action and the resolved context answers "
+                    "`kind: answer`; the surface becomes `answered` at the next revision, told by "
+                    "ui.surface.status with the `answer` its payload now holds (events[1]); the tool call "
+                    "returns `tool_result`. The same request_id again returns the same response. The "
+                    "transcript row exists only once the tool call has returned, so `message_id` is absent "
+                    "while the form waits.",
+        "session_id": SESSION, "surface_id": sid, "tool": "ui_ask", "tool_args": {**args, "timeout_seconds": 900},
+        "envelope": waiting.envelope(),
+        "list_while_waiting": {"surfaces": [waiting.envelope(with_payload=False)], "open_asks": [sid]},
+        "request": {"jsonrpc": "2.0", "id": 51, "method": "ui.surface.action", "params": params},
+        "response": {"jsonrpc": "2.0", "id": 51, "result": {"kind": "answer", "revision": 2}},
+        "events": [snapshot, _event("status", {"surface_id": sid, "revision": 2, "status": "answered",
+                                                "answer": answer})],
+        "get_result": {"surface": answered.envelope()},
+        "tool_result": {"answered": True, "action": "submit", "context": context, "surface_id": sid,
+                        "name": args["name"]},
+        "expect": {"applied": [True, True], "revision": 2, "status": "answered", "open_asks_after": [],
+                   "read_only": True}}
+    for reason, comment, seconds in (
+            ("timeout", "Nobody answered within timeout_seconds (30 here).", 30),
+            ("interrupted", "The owner stopped the turn, or the session was closed, while the form waited. The "
+                            "same event is sent for a `waiting` surface found with no tool call parked on it "
+                            "(a gateway that restarted).", 900)):
+        closed = {"surface_id": sid, "name": args["name"], "revision": 2, "status": "error",
+                  "actions": list(waiting.actions)}
+        refusal = actions.ActionRefused("not_actionable", status="error")
+        files[f"ask/{reason}.json"] = {
+            "_comment": f"ui_ask that ends with no answer. {comment} The surface becomes `error` at the next "
+                        f"revision, told by ui.surface.status with reason `{reason}`; the form can no longer "
+                        "be submitted (`late_action`), and the tool call returns `tool_result`. A client shows "
+                        "the form as closed, not as a failure of its own.",
+            "session_id": SESSION, "surface_id": sid, "tool": "ui_ask",
+            "tool_args": {**args, "timeout_seconds": seconds},
+            "events": [snapshot, _event("status", {"surface_id": sid, "revision": 2, "status": "error",
+                                                    "reason": reason})],
+            "tool_result": {"answered": False, "reason": reason,
+                            "message": _NO_ANSWER[reason].format(seconds=seconds), "surface_id": sid,
+                            "name": args["name"]},
+            "late_action": {"stored_surface": closed,
+                            "request": {"jsonrpc": "2.0", "id": 52, "method": "ui.surface.action",
+                                        "params": {**params, "revision": 2}},
+                            "response": {"jsonrpc": "2.0", "id": 52, "error": {
+                                "code": refusal.code, "message": refusal.message, "data": refusal.data}}},
+            "expect": {"applied": [True, True], "revision": 2, "status": "error", "open_asks_after": []}}
+    files["ask/not_shown.json"] = {
+        "_comment": "ui_ask calls that never wait. `no_viewer`: no attached client can draw the form, so "
+                    "nothing is stored or sent and the model is told to ask in plain text. `ask_pending` (a "
+                    "tool error): another form is already waiting in this chat; one ask at a time.",
+        "tool": "ui_ask", "tool_args": args,
+        "no_viewer": {"tool_result": {"answered": False, "reason": "no_viewer",
+                                      "message": _NO_ANSWER["no_viewer"]}, "stored": False, "events": []},
+        "ask_pending": {"tool_result": {
+            "error": "Another form is still waiting for the user's answer in this chat. Only one ui_ask can "
+                     "wait at a time: wait for that call to end.", "reason": "ask_pending"},
+            "stored": False, "events": []}}
     return files
 
 

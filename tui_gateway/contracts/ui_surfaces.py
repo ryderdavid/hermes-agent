@@ -91,7 +91,8 @@ class SurfaceListResult(Result):
 
 
 method("ui.surface.list", params=SessionParams, result=SurfaceListResult,
-       doc="This session's surfaces, oldest first, without payloads.")
+       doc="This session's surfaces, oldest first, without payloads, and the ids of the forms waiting for an "
+           "answer (open_asks).")
 
 
 class SurfaceActionParams(SessionParams):
@@ -113,7 +114,8 @@ class SurfaceActionResult(Result):
 
 
 method("ui.surface.action", params=SurfaceActionParams, result=SurfaceActionResult,
-       doc="Send a surface's action to the agent as a hidden turn. Idempotent per request_id; a refusal is an "
+       doc="Send a surface's action to the agent: the answer to a waiting ui_ask form (kind answer), else a "
+           "hidden turn (kind follow_up). Idempotent per request_id; a refusal is an "
            "error whose data.reason is unknown_surface, stale_revision, unknown_action, too_large, "
            "not_actionable or busy.")
 
@@ -144,11 +146,13 @@ class SurfaceStatusPayload(Payload):
     surface_id: str
     revision: int
     status: SurfaceStatus
-    reason: str | None = None
+    reason: str | None = None  # status ``error``: ``timeout`` or ``interrupted`` for a form that was not answered
+    answer: JsonValue | None = None  # status ``answered``: ``{"action", "context", "answered_at"}``, now in the payload
 
 
 event("ui.surface.status", SurfaceStatusPayload,
-      doc="A status change with no payload change; it still raises revision.")
+      doc="A status change; it raises revision. The payload is unchanged, except that an answered form's "
+          "payload gains the `answer` this event carries.")
 
 
 class SurfaceRemovedPayload(Payload):

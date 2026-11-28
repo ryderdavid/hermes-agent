@@ -1,5 +1,6 @@
-"""What ``ui_render`` does once the gateway has resolved the session (docs/ui-surfaces.md §7): check the
-arguments, compile and validate the A2UI, store the surface, and keep its transcript row annotated."""
+"""What ``ui_render`` and ``ui_ask`` do once the gateway has resolved the session (docs/ui-surfaces.md
+§7): check the arguments, compile and validate the A2UI, store the surface, and keep its transcript row
+annotated."""
 
 from __future__ import annotations
 
@@ -66,9 +67,10 @@ def _checked_arguments(args: dict) -> tuple[str, str, str, dict | None]:
 
 
 def render(db, session_key: str, args: dict, support: ViewerSupport, *, tool_call_id: str | None = None,
-           session_id: str | None = None) -> Rendered:
+           session_id: str | None = None, status: str = "ready") -> Rendered:
     """Create or update the surface ``args["name"]`` of *session_key*'s conversation. Nothing is stored
-    when the call is refused."""
+    when the call is refused. With *status* ``waiting`` (``ui_ask``) the surface must define an action:
+    a form nobody can submit would hold its turn until the timeout."""
     name = _text(args, "name")
     try:
         name, title, fallback, data = _checked_arguments(args)
@@ -89,11 +91,16 @@ def render(db, session_key: str, args: dict, support: ViewerSupport, *, tool_cal
                     max_payload_bytes=min(support.max_payload_bytes, MAX_PAYLOAD_BYTES))
             except a2ui.A2uiError as exc:
                 raise RenderRefused(exc.code, exc.messages) from None
+            if status == "waiting" and not compiled.actions:
+                raise RenderRefused("no_actions", [
+                    "A form needs a way to answer: give a Button, a DecisionCard choice or an OptionCompare "
+                    "option an Event action, for example Button(Text(\"Submit\"), action=Event(\"submit\", "
+                    "{value: $/value}))."])
             try:
                 surface = store.save(
                     conversation, surface_id, name=name, renderer=a2ui.RENDERER, renderer_version=a2ui.VERSION,
                     catalog_id=compiled.catalog_id, title=title, fallback_text=fallback, actions=compiled.actions,
-                    payload=compiled.payload, tool_call_id=tool_call_id)
+                    payload=compiled.payload, status=status, tool_call_id=tool_call_id)
             except SurfaceLimitError:
                 raise RenderRefused("too_many_surfaces", [
                     f"This conversation already has {MAX_SURFACES_PER_CONVERSATION} surfaces. Update one by "

@@ -153,7 +153,7 @@ TOOLSETS = {
     # Folded in per SESSION, only where an attached client advertised that it draws surfaces
     # (tui_gateway/methods_surfaces.py); on no platform default, like desktop_ui.
     "ui_surfaces": _ts("Draw interactive cards in the chat (clients that advertise surface support only)",
-                       ["ui_render"]),
+                       ["ui_render", "ui_ask"]),
     # The canvas half of the same negotiation: only where a viewer advertised renderer ``canvas``.
     "ui_canvas": _ts("Edit a shared canvas in the chat (clients that advertise the canvas renderer only)",
                      ["canvas_edit"]),

@@ -6506,6 +6506,7 @@ export interface SurfaceStatusPayload {
   revision: number
   status: SurfaceStatus
   reason?: string | null
+  answer?: unknown | null
 }
 export interface SurfaceRemovedPayload {
   surface_id: string
@@ -7031,11 +7032,11 @@ export interface RpcMethods {
   'ui.canvas.unwatch': { params: CanvasParams; result: CanvasUnwatchResult }
   /** The calling client has this canvas open: returns its facts and keeps them fresh with ui.canvas.facts until ui.canvas.unwatch or the end of the connection. */
   'ui.canvas.watch': { params: CanvasParams; result: CanvasWatchResult }
-  /** Send a surface's action to the agent as a hidden turn. Idempotent per request_id; a refusal is an error whose data.reason is unknown_surface, stale_revision, unknown_action, too_large, not_actionable or busy. */
+  /** Send a surface's action to the agent: the answer to a waiting ui_ask form (kind answer), else a hidden turn (kind follow_up). Idempotent per request_id; a refusal is an error whose data.reason is unknown_surface, stale_revision, unknown_action, too_large, not_actionable or busy. */
   'ui.surface.action': { params: SurfaceActionParams; result: SurfaceActionResult }
   /** One surface of this session at its current revision; 4004 for any id that is not this session's. */
   'ui.surface.get': { params: SurfaceGetParams; result: SurfaceGetResult }
-  /** This session's surfaces, oldest first, without payloads. */
+  /** This session's surfaces, oldest first, without payloads, and the ids of the forms waiting for an answer (open_asks). */
   'ui.surface.list': { params: SessionParams; result: SurfaceListResult }
   /** Two-bar dollar usage view shared by /usage, /topup and /subscription; fail-open to unavailable. */
   'usage.bars': { params: ProfileParams; result: UsageModel }
@@ -7724,7 +7725,7 @@ export interface BackendGatewayEventMap {
   'ui.surface.removed': SurfaceRemovedPayload
   /** The whole surface at a revision: on create and on any change not sent as a patch. */
   'ui.surface.snapshot': SurfaceSnapshotPayload
-  /** A status change with no payload change; it still raises revision. */
+  /** A status change; it raises revision. The payload is unchanged, except that an answered form's payload gains the `answer` this event carries. */
   'ui.surface.status': SurfaceStatusPayload
   /** Barge-in: the spoken interjection interrupted the turn; no payload. */
   'voice.interrupted': Record<string, never>

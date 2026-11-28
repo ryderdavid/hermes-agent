@@ -38,3 +38,18 @@ def bind_canvas(editor: Optional[Callable[[dict, Optional[str]], tuple]]) -> Non
 
 def canvas_editor() -> Optional[Callable[[dict, Optional[str]], tuple]]:
     return _canvas_editor
+
+
+# (args, tool_call_id) -> the ``ui_ask`` outcome as a dict; raises service.RenderRefused. It returns only
+# when the form is answered, timed out or abandoned.
+_asker: Optional[Callable[[dict, Optional[str]], dict]] = None
+
+
+def bind_asker(asker: Optional[Callable[[dict, Optional[str]], dict]]) -> None:
+    """Install (or clear) the gateway half of ``ui_ask``."""
+    global _asker
+    _asker = asker
+
+
+def gateway_asker() -> Optional[Callable[[dict, Optional[str]], dict]]:
+    return _asker

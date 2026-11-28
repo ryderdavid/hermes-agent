@@ -30,6 +30,7 @@
   },
   "session_info_capabilities_subset": [
     "ui.surfaces",
-    "ui.a2ui"
+    "ui.a2ui",
+    "ui.ask"
   ]
 }

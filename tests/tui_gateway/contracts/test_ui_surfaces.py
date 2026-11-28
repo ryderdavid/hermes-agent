@@ -37,12 +37,12 @@ def test_session_info_carries_the_surface_keys_and_validates():
 
     assert {"ui.surfaces", "ui.a2ui"} <= set(info["capabilities"])
     assert SessionLiveInfo.model_validate(info).capabilities == info["capabilities"]
-    assert tuple(server.SURFACE_CAPABILITIES) == ("ui.surfaces", "ui.a2ui", "ui.canvas")
+    assert tuple(server.SURFACE_CAPABILITIES) == ("ui.surfaces", "ui.a2ui", "ui.ask", "ui.canvas")
     # A capability is advertised only with what it names registered on this gateway.
     assert all(name in METHODS and name in server._methods
                for name in ("ui.surface.get", "ui.surface.list", "ui.surface.action"))
     from toolsets import TOOLSETS
-    assert TOOLSETS["ui_surfaces"]["tools"] == ["ui_render"]
+    assert TOOLSETS["ui_surfaces"]["tools"] == ["ui_render", "ui_ask"]
 
 
 def test_the_envelope_a_store_produces_matches_its_contract():
