@@ -421,6 +421,11 @@ tool-result row stays an ordinary tool row. `role`, `content` and
 `tool_call_id` of the row are never changed, and the annotation never
 reaches the model (`tests/agent/test_ui_surface_row_annotation.py`).
 
+The row is found by the creating call's tool-call id **and** its tool
+name (`ui_render`, `ui_ask` or `canvas_edit`): a provider that hands out
+the same call id twice cannot make another tool's result row a surface
+row.
+
 The row is annotated right after it is stored, when the tool call
 completes, and again on every `ui.surface.get` / `ui.surface.list`. Match a
 row to a surface by `display_metadata.surface_id`. `display_metadata` may

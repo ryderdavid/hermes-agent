@@ -158,3 +158,22 @@ def test_a_row_annotated_before_a_downgrade_reads_as_an_ordinary_tool_row(db):
     assert (row["role"], row["content"], row["tool_call_id"]) == ("tool", '{"surface_id": "x"}', "call_1")
     replay = [m for m in db.get_messages_as_conversation("chat") if m["role"] == "tool"]
     assert replay[0]["content"] == '{"surface_id": "x"}'
+
+
+def test_a_surface_never_annotates_another_tools_row_that_reuses_its_call_id(db):
+    """Annotation makes the API server expose a row's display metadata, so it must land on the surface
+    tool's own result row only, even when a provider repeats a call id."""
+    from ui_surfaces import service
+    store = SurfaceStore(db)
+    db.append_message("chat", "tool", '{"surface_id": "x"}', tool_name="ui_render", tool_call_id="call_dup")
+    foreign = db.append_message("chat", "tool", "terminal output", tool_name="terminal", tool_call_id="call_dup")
+    surface = store.save("chat", "s_0123456789ab", name="card", renderer="a2ui", renderer_version="1.0",
+                         catalog_id="c", title="t", fallback_text="f", actions=(), payload={"messages": []},
+                         tool_call_id="call_dup")
+
+    annotated = service.annotate_row(db, "chat", surface)
+
+    rows = {m["id"]: m for m in db.get_messages("chat")}
+    assert rows[foreign].get("display_kind") is None and rows[foreign].get("display_metadata") is None
+    assert rows[annotated.message_id]["tool_name"] == "ui_render"
+    assert rows[annotated.message_id]["display_kind"] == "ui_surface"

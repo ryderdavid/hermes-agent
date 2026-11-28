@@ -15,15 +15,19 @@ _VISIBLE = "(active = 1 OR compacted = 1)"
 class SessionDisplayAnnotationMixin:
     """Row-addressed display annotation, scoped to the conversation the caller names."""
 
-    def tool_result_row_ids(self, session_id: str, tool_call_id: str) -> list[int]:
+    def tool_result_row_ids(self, session_id: str, tool_call_id: str,
+                            tool_names: tuple[str, ...] = ()) -> list[int]:
         """Ids of the visible ``tool`` rows answering *tool_call_id* in *session_id*'s compression lineage,
-        oldest first (a compaction that carries the row forward leaves one per generation)."""
+        oldest first (a compaction that carries the row forward leaves one per generation). With
+        *tool_names*, only rows of those tools: a provider may hand out the same call id twice in one
+        conversation, and the id alone would then also name another tool's result."""
         if not session_id or not tool_call_id:
             return []
         lineage = self._resume_lineage_ids(session_id)
+        named = f" AND tool_name IN ({_placeholders(tool_names)})" if tool_names else ""
         rows = self._read_all(
             f"SELECT id FROM messages WHERE session_id IN ({_placeholders(lineage)}) AND role = 'tool' "
-            f"AND tool_call_id = ? AND {_VISIBLE} ORDER BY id", (*lineage, tool_call_id))
+            f"AND tool_call_id = ?{named} AND {_VISIBLE} ORDER BY id", (*lineage, tool_call_id, *tool_names))
         return [row[0] for row in rows]
 
     def set_message_display(self, session_id: str, message_row_id: int, *, display_kind: str,

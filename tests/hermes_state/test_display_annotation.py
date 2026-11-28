@@ -74,3 +74,17 @@ def test_repeating_the_same_annotation_does_not_touch_the_transcript_revision(db
 
     db.set_message_display("chat", row_id, display_kind="ui_surface", display_metadata={**metadata, "revision": 2})
     assert db.conversation_revision("chat") != revision
+
+
+def test_a_reused_call_id_names_only_the_rows_of_the_tools_asked_for(db):
+    """A provider that hands out one call id twice must not let a surface's anchor land on another tool's row."""
+    db.append_message("chat", "assistant", "", tool_calls=[
+        {"id": "call_chat", "type": "function", "function": {"name": "terminal", "arguments": "{}"}}])
+    other = db.append_message("chat", "tool", "secret terminal output", tool_name="terminal", tool_call_id="call_chat")
+
+    every = db.tool_result_row_ids("chat", "call_chat")
+    surface_only = db.tool_result_row_ids("chat", "call_chat", ("ui_render", "ui_ask", "canvas_edit"))
+
+    assert other in every and len(every) == 2
+    assert surface_only == [every[0]] and other not in surface_only
+    assert db.tool_result_row_ids("chat", "call_chat", ("canvas_edit",)) == []

@@ -15,6 +15,9 @@ from .envelope import DISPLAY_KIND, Surface
 from .limits import MAX_FALLBACK_CHARS, MAX_PAYLOAD_BYTES, MAX_SURFACES_PER_CONVERSATION, MAX_TITLE_CHARS, NAME_RE
 from .store import SurfaceLimitError, SurfaceStore, conversation_id
 
+# The tools whose result row a surface is anchored to. A row of any other tool is never annotated, whatever
+# its call id: annotation makes the API server expose the row's display metadata.
+SURFACE_TOOLS = ("ui_render", "ui_ask", "canvas_edit")
 # One render at a time per process: a surface id is chosen from the name before the payload is compiled
 # against it, and two calls with one new name must not choose two ids.
 _render_lock = threading.Lock()
@@ -126,7 +129,7 @@ def annotate_row(db, session_key: str, surface: Surface) -> Surface:
             db.set_message_display(session_key, surface.message_id, display_kind=DISPLAY_KIND,
                                    display_metadata=surface.row_metadata())
         return surface
-    rows = db.tool_result_row_ids(session_key, surface.anchor_tool_call_id)
+    rows = db.tool_result_row_ids(session_key, surface.anchor_tool_call_id, SURFACE_TOOLS)
     if not rows:
         return surface
     for row_id in rows:
