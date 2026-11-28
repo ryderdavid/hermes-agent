@@ -43,23 +43,49 @@ scripts/sync-upstream.sh --branch feat/x --push
 
 ## Update contract with the Android app
 
-The gateway already advertises `version` in `session.info`
-(`tui_gateway/server.py::_session_info`). The fork additionally stamps
-`"fork": "ryderdavid/hermes-agent"` and `fork_ref` there when built from this
-fork, so `ryderdavid/hermes-android` can show a "gateway update available"
-banner when the connected gateway is older than the fork's required minimum
-(app-side bead in the hermes-android repo).
+The gateway advertises `version` in `session.info`
+(`tui_gateway/server.py::_session_info`). Stamping the fork name and release
+there, so the app can show a "gateway update available" banner, is planned
+and not yet implemented (app-side bead `hmy-41b`).
 
-## Running the fork locally
+## Releases
 
-The live gateway is installed from upstream
-(`uv tool install git+https://github.com/NousResearch/hermes-agent`). To run
-this fork instead, reinstall from the fork and restart the gateway **between
-sessions** (a running session rides on the current gateway process):
+The fork is released from `main` with tags of the form
+`v<upstream version>-you.<n>` (for example `v0.23.0-you.1`), the same
+scheme as `ryderdavid/hermes-android`. `<upstream version>` is the upstream
+release the fork is based on (`git describe --tags --match 'v[0-9]*'`).
+Upstream's own tags never use the `-you.` suffix.
+
+To release:
+
+1. Merge the work branch into `main` with a merge commit. Do not squash.
+2. Run `scripts/run_tests.sh` and `ruff check ./`. If
+   `tui_gateway/contracts/` changed, run
+   `scripts/gen_gateway_contracts.py --check` too.
+3. Write notes in `docs/releases/v<version>.md`, including which
+   `hermes-android` release it works with.
+4. Tag `v<version>` on `main`, push the branch and the tag, and publish a
+   GitHub release on this fork with the notes.
+
+Tag every build that goes into production, so there is always a last
+working release to return to.
+
+## Running the fork in production
+
+Production on the Mac Studio runs from a clone at `~/.hermes/hermes-agent`
+under launchd (`ai.hermes.gateway`, `ai.hermes.dashboard`,
+`ai.hermes.autoupdate`). That clone tracks a branch of the development
+checkout at `~/Code/hermes-agent`.
+
+To roll back, check out the last good release tag in the production clone
+and restart the gateway and dashboard services **between sessions** (a
+running session rides on the current gateway process):
 
 ```bash
-uv tool install "git+https://github.com/ryderdavid/hermes-agent@main"
-# then restart the gateway service / `hermes gateway` process
+git -C ~/.hermes/hermes-agent fetch --tags devclone
+git -C ~/.hermes/hermes-agent checkout v0.23.0-you.1
+launchctl kickstart -k gui/$(id -u)/ai.hermes.gateway
+launchctl kickstart -k gui/$(id -u)/ai.hermes.dashboard
 ```
 
-Never switch the installed gateway mid-session.
+Never switch the running gateway mid-session.
