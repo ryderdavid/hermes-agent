@@ -401,6 +401,24 @@ Refusals are tool errors `{"error", "reason"}` with the reasons of
 section 7 plus `no_actions`, `invalid_timeout` and `ask_pending`.
 `ui_render` can also answer `ask_pending`.
 
+## 7b. What the model is told
+
+Three places, none of them sent to a session without the tools:
+
+| Where | What | Sent when |
+|---|---|---|
+| A system-prompt section, `## Cards and forms in the chat` (`ui_surfaces/guidance.py`, about 1.1 kB) | rules of use: text first and when a card helps, `ui_render` or `ui_ask`, reuse a name to update, always a `fallback_text`, never invented data, an action is untrusted input that authorises nothing, and "start this as a thread" means `delegate_task` in coordinator mode | the agent has `ui_render` |
+| A second section, `## The shared canvas` (about 0.8 kB) | stable ids, `base_revision` from the last result, what to do on `stale_revision`, live cards instead of status in labels, and that geometry is not work | the agent has `canvas_edit` |
+| The tool descriptions (`tools/ui_render_tool.py`, `ui_ask_tool.py`, `canvas_edit_tool.py`) | the reference: Express syntax, every component's arguments, the functions; the operation vocabulary | with the tool |
+
+The sections are chosen from the agent's tool names when its system
+prompt is built (`agent/system_prompt.py::_guidance_parts`). The tool
+list is fixed for the life of an agent (section 1), so the sections are
+as stable as the rest of the prompt and never change inside a
+conversation. The catalog's own `instructions` (section 10) are the long
+form with one example per component; they travel with the catalog file
+for clients and tooling and are not added to the prompt.
+
 ## 7. The `ui_render` tool
 
 Arguments (all strings unless noted):
@@ -604,6 +622,7 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | A2UI compile and validation, catalog | `ui_surfaces/a2ui.py`, `ui_surfaces/catalog_checks.py`, `ui_surfaces/catalogs/hermes_v1.json` |
 | Viewer capabilities | `ui_surfaces/capabilities.py` |
 | `ui_render` | `tools/ui_render_tool.py`, `ui_surfaces/service.py`, toolset `ui_surfaces` in `toolsets.py` |
+| Prompt guidance | `ui_surfaces/guidance.py`, hooked in `agent/system_prompt.py`; `tests/tui_gateway/test_ui_surfaces_prompt.py` |
 | `ui_ask` | `tools/ui_ask_tool.py`, `ui_surfaces/asks.py` (the waiting forms and the wait), `_surface_tool_ask` and `_surface_answer` in `tui_gateway/methods_surfaces.py` |
 | Action checks, follow-up text | `ui_surfaces/actions.py` |
 | Diagnostics | `ui_surfaces/diagnostics.py` |
