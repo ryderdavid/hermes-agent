@@ -16,9 +16,12 @@ like `docs/coordinator-threads.md`, and follows that file's conventions:
 rejected with `4000`, and fields documented "absent" are omitted, not
 `null`.
 
-Status of this file: sections 1–9 are milestone A and are served. Items
+Status of this file: sections 1–12 are milestone A and are served. The
+part [Canvas](#canvas) at the end is milestone C and is served. Items
 marked *(later)* are reserved and not yet served. [Deviations](#deviations)
-lists where the implementation differs from the first draft of this file.
+lists where the implementation differs from the first draft of this file;
+[Canvas deviations](#c11-canvas-deviations) does the same for the canvas
+contract.
 Golden examples of every shape below are in `tests/fixtures/ui_surfaces/`
 (section 11).
 
@@ -45,8 +48,8 @@ A client that can draw surfaces adds one optional key:
 - `schema` is the envelope schema the client understands. Only `1` exists.
   Any other value is treated as "supports none".
 - `renderers` lists each renderer the client can draw. A renderer that is
-  absent, or whose `versions` is empty, is unsupported. `canvas` is absent
-  until milestone C.
+  absent, or whose `versions` is empty, is unsupported. The gateway serves
+  `canvas` version `"1"` (part [Canvas](#canvas)).
 - `catalogs` are A2UI catalog ids. The Hermes catalog id is
   `https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json`.
   It is an identifier and is never fetched. The gateway also knows the A2UI
@@ -80,7 +83,7 @@ seen" rule as the thread keys:
 | `ui.surfaces` | the envelope, `ui.surface.get`, `ui.surface.list`, `ui.surface.action`, the `ui.surface.*` events, the `ui_surface` history row |
 | `ui.a2ui` | renderer `a2ui`, the `ui_render` tool |
 | `ui.ask` | *(later)* the `ui_ask` tool, `open_asks`, the `answer` action kind |
-| `ui.canvas` | *(later)* renderer `canvas`, `canvas_edit`, `ui.canvas.*` |
+| `ui.canvas` | renderer `canvas`, the `canvas_edit` tool, `ui.canvas.apply`, `ui.canvas.image.put` / `get`, `ui.canvas.watch` / `unwatch`, the `ui.canvas.facts` and `ui.canvas.hint` events, `ui.surface.patch` with `ops` |
 
 ### When the agent gets the tools
 
@@ -90,6 +93,11 @@ causes the build) advertised `surfaces`. The tool list is fixed for the
 life of that agent: a capable client that attaches later gets the tool only
 after the agent is rebuilt (a new or resumed session). Background threads
 (`delegate_task` children) never draw: the tool refuses there.
+
+The `ui_canvas` toolset (`canvas_edit`) is decided at the same moment and
+in the same way, but only when one of those clients advertised renderer
+`canvas` with version `"1"`. A client that draws only A2UI gets `ui_render`
+and not `canvas_edit`.
 
 At call time, if no attached client can draw the surface's renderer, the
 surface is still stored and the tool result says that the user sees only
@@ -170,7 +178,7 @@ the in-memory replay ring that `session.events.since` reads.
 | `type` | `payload` |
 |---|---|
 | `ui.surface.snapshot` | `{"surface": <envelope>}` — the whole surface at a revision. Sent on create and on any change that is not sent as a patch. |
-| `ui.surface.patch` | `{"surface_id", "base_revision", "revision", "messages": [...], "status"?, "actions"?}` — A2UI messages to apply on top of `base_revision`. |
+| `ui.surface.patch` | `{"surface_id", "base_revision", "revision", "messages": [...], "status"?, "actions"?}` — A2UI messages to apply on top of `base_revision`. For a canvas: `{"surface_id", "base_revision", "revision", "ops": [...]}` (section C5); `messages` is then absent. |
 | `ui.surface.status` | `{"surface_id", "revision", "status", "reason"?}` — a status change with no payload change. It still raises `revision`. |
 | `ui.surface.removed` | `{"surface_id", "revision"}` |
 
@@ -338,7 +346,8 @@ the model can correct its call. Nothing is stored or sent on refusal.
 `invalid_express`, `malformed_json`, `malformed_message`,
 `unsupported_message`, `unsupported_version`, `unknown_component`,
 `invalid_payload`, `too_large`, `too_many_surfaces`, `no_shared_catalog`,
-`no_session`, `storage_unavailable`.
+`name_in_use` (the name is a canvas in this chat), `no_session`,
+`storage_unavailable`.
 
 ## 8. Limits
 
@@ -420,6 +429,8 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | `actions/` | an accepted follow-up with its hidden turn text, and one refusal per `reason` |
 | `reads/`, `history/`, `capabilities/` | `ui.surface.get` / `list` results, the REST row, the capability exchange |
 | `catalog/`, `functions/` | a byte-identical copy of the Hermes catalog, and the arithmetic cases |
+| `canvas/` | section C10 |
+| `canvas_page/` | when present: a byte-identical copy of the canvas page's own fixtures (`web/canvas/fixtures/` in the app repo), checked against this contract by `tests/ui_surfaces/test_canvas_fixtures.py` |
 
 ## 12. Implementation map
 
@@ -489,3 +500,488 @@ from `design.md` in the app repo.
 14. **After context compression** a carried-forward copy of the tool row
     is annotated on the next surface read or `ui_render` completion, not at
     the moment of compression.
+
+# Canvas
+
+Milestone C. A **canvas** is a surface whose `renderer` is `canvas`
+(`renderer_version` `"1"`): a diagram of nodes, notes, images, groups, live
+cards and edges that the owner and the agent both edit. Everything in
+sections 1–9 applies to it (the envelope, `ui.surface.get` / `list`, the
+transcript row, the logging rules, session scoping); this part adds what is
+particular to a canvas.
+
+Sections C1, C2, C3 and C9 are the gateway-relevant sections (1, 2, 3 and
+5) of the canvas contract shared with the app and the canvas page,
+`web/canvas/CONTRACT.md` in the app repo, as written there. Where this
+gateway serves something else, or more, the text says so and
+[C11](#c11-canvas-deviations) lists it. Nothing here names a canvas engine.
+
+## C1. Document
+
+The payload of a canvas surface:
+
+```json
+{"document": {"schema": 1, "elements": [], "engine_data": {}},
+ "facts": {}}
+```
+
+Only `document` is stored. `facts` is added by the gateway when it sends a
+canvas (`ui.surface.get`, `ui.surface.snapshot`); see C7. A canvas envelope
+has no `catalog_id` and its `actions` is `[]`.
+
+### Elements
+
+Every element has:
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | stable. `[a-z][a-z0-9_]{0,47}`. The creator supplies it; the gateway refuses a duplicate. |
+| `kind` | string | `node`, `note`, `image`, `group`, `card`, `edge`. **Any other value is legal and is preserved** by every party, drawn as a placeholder. |
+| `label` | string | at most 500 characters. May be empty. |
+| `data` | object | optional, small free-form JSON (at most 2048 bytes serialized). Preserved untouched. |
+
+Kinds other than `edge` also have `x`, `y`, `w`, `h` (numbers, canvas
+units, top-left origin) and optional `parent` (the id of a `group` or,
+for a `note` attached to an image, of that `image`). Child coordinates
+are absolute, not relative to the parent.
+
+Per kind:
+
+| Kind | Extra fields |
+|---|---|
+| `node` | `tone`: `neutral` (default), `ok`, `warn`, `bad`, `info`. `shape`: `box` (default), `pill`, `diamond`. |
+| `note` | `tone` as above. |
+| `image` | `image_id` (an id issued by the gateway for a stored image, C6), `alt` (string, optional). |
+| `group` | none. |
+| `card` | `ref`: `{"kind": "thread" \| "bead" \| "session" \| "artifact", "id": "<string>"}`. A live card. Its displayed state comes from `facts`, never from the element. |
+| `edge` | `source`, `target` (element ids), optional `directed` (boolean, default true). No geometry. |
+
+Unknown fields on an element are preserved.
+
+What the gateway checks, and refuses as `invalid_op`: the four common
+fields; for the six known kinds the fields above (numbers finite, `w` and
+`h` not negative, `tone` and `shape` from their lists, `image_id` a short
+identifier (`[A-Za-z0-9_-]{1,128}`) that, when an operation places it, is
+stored for this canvas (C6), `ref.kind` and
+`ref.id` non-empty strings, `ref.id` at most 1024 characters, `directed` a
+boolean); that an edge's `source` and `target` exist (`unknown_element`
+otherwise) and are not edges; that a `parent` exists (`unknown_element`
+otherwise), is a `group` (or an `image` when the child is a `note`), and
+makes no loop. An element of an unknown kind is checked for the four
+common fields only. Nothing else is looked at, changed or dropped: unknown
+kinds, unknown fields, `data` and `engine_data` are stored and returned as
+they came (as JSON values: key order and number values are kept).
+
+### Facts
+
+`facts` maps a `card` element's id to the current state of what it
+refers to. Facts are **not part of the document**: they are not stored
+with it, do not change its revision, and cannot be written by the app, the
+page or the model.
+
+```json
+{"thread_a": {"title": "Fix the model picker", "status": "running",
+              "detail": "Running the test suite", "progress": 0.6,
+              "read_at": "2026-11-28T09:14:03Z", "stale": false}}
+```
+
+- `status`: one of `running`, `waiting`, `done`, `failed`, `open`,
+  `closed`, `unknown`.
+- `progress`: optional, 0 to 1.
+- `stale: true` means the object could not be read; `read_at` is then the
+  time of the last good reading, or absent if there never was one.
+- A card with no entry in `facts` is drawn as stale.
+
+### Engine data
+
+`engine_data` is optional: `{"engine": "<name>", "version": "<v>", "data": {}}`.
+An engine may keep private layout hints there. A party that does not
+recognise `engine` keeps the field untouched. Nothing outside
+`engine_data` may be engine-specific. The gateway never reads it. No
+operation sets it (C11, item 12).
+
+### Limits
+
+| Limit | Value |
+|---|---|
+| elements | 500 |
+| document bytes (serialized) | 262144 |
+| operations per batch | 200 |
+| images per canvas | 20 |
+| image bytes | 5242880 |
+| image types | `image/png`, `image/jpeg`, `image/webp` |
+
+"Serialized" is compact UTF-8 JSON of `document`. A batch that would pass
+a limit is refused with `limit_exceeded`; `error.data.limit` is one of
+`elements`, `document bytes`, `operations per batch`, `images per canvas`,
+`image bytes`, `image types`, and `error.data.max` is its value. A label
+over 500 characters or `data` over 2048 bytes is an `invalid_op`. The
+surface limits of section 8 also apply (50 revisions kept, 200 surfaces
+per conversation, `title` and `fallback_text` lengths).
+
+## C2. Operations
+
+The only way a document changes. The agent, the app and the page all use
+the same vocabulary.
+
+```json
+{"op": "create",  "element": { ...full element... }}
+{"op": "update",  "id": "n1", "patch": {"label": "New", "x": 40}}
+{"op": "delete",  "id": "n1"}
+{"op": "connect", "id": "e1", "source": "n1", "target": "n2", "label": "then"}
+```
+
+- `update.patch` may set any field except `id` and `kind`. A patch value
+  of `null` removes an optional field.
+- `delete` on an element also deletes every edge that touches it, and
+  clears `parent` on its children.
+- `connect` is shorthand for creating an `edge`.
+- A batch is atomic. If any operation is invalid the whole batch is
+  refused and the document is unchanged.
+
+Two **transient hints** use the same channel but are not operations on
+the document: they change no revision and are not stored.
+
+```json
+{"op": "select", "ids": ["n1", "n2"]}
+{"op": "set_viewport", "x": 0, "y": 0, "zoom": 1}
+```
+
+As served: a `create` whose element has no `label` is stored with
+`"label": ""`. `label`, and `x` `y` `w` `h` of a known non-edge kind, are
+not optional: a `null` for one of them is an `invalid_op`. `connect` may
+also carry `directed` and `data`; any other key it carries becomes a field
+of the edge. A batch of hints only (or an empty batch) is never stale: its
+`base_revision` is not compared, nothing is stored, and the result is the
+current revision.
+
+## C3. `ui.canvas.apply` and the events
+
+### `ui.canvas.apply`
+
+```json
+{"method": "ui.canvas.apply", "params": {
+  "session_id": "<live id>", "surface_id": "s_...", "base_revision": 4,
+  "request_id": "<client uuid>", "ops": [ ... ]}}
+```
+
+Result: `{"revision": 5}`. Idempotent by `request_id`.
+
+`base_revision` is a JSON integer, `request_id` a non-empty string of at
+most 128 characters, `ops` a JSON array; a missing or mistyped param
+answers `4000`, an unknown session `4001`, unavailable storage `5031`.
+
+Refusals (`error.data.reason`):
+
+| `reason` | Code | Extra `error.data` |
+|---|---|---|
+| `unknown_surface` | `4004` | |
+| `stale_revision` | `4090` | `revision` (current), `changed` (ids changed since `base_revision`, at most 50) |
+| `unknown_element` | `4006` | `id`, `index` |
+| `duplicate_element` | `4093` | `id`, `index` |
+| `invalid_op` | `4007` | `index`, `message` |
+| `limit_exceeded` | `4013` | `limit` (name from the table above), `max` |
+
+Switch on `reason`. `index` is the position of the offending operation in
+the batch as sent. `unknown_surface` is the answer for every `surface_id`
+that is not a canvas of this session's conversation: a missing one,
+another session's, a surface of another renderer and a removed canvas
+answer exactly alike.
+
+`changed` lists the ids created, changed or deleted between the document at
+`base_revision` and the current one (current elements first, in document
+order, then deleted ones). It is derived from the stored revisions; when
+`base_revision` is not among the 50 kept (or is ahead of the store) it
+lists every current id, up to 50.
+
+Only an accepted batch that changed the document is remembered by
+`request_id` (in the same store as `ui.surface.action` request ids: the
+newest 200 per conversation). A repeat returns the first result and is not
+published again. A refused batch may be retried with the same id.
+
+### Events
+
+| `type` | `payload` |
+|---|---|
+| `ui.surface.patch` | for a canvas: `{"surface_id", "base_revision", "revision", "ops": [...]}`. The originating client receives it too; it matches its `request_id` by the `revision` it was told. |
+| `ui.canvas.facts` | `{"surface_id", "facts": {"<element id>": {...}}}`. Partial: only changed entries. |
+| `ui.canvas.hint` | `{"surface_id", "select"?: [...], "viewport"?: {"x","y","zoom"}}` |
+
+All three go to every client attached to the session, the sender
+included, and are ordinary events (section 3). `ops` are the document
+operations as applied, in order: hints are left out, a `create` carries
+the element as stored (with its `label`), `update` and `delete` carry only
+their defined keys. The client rule of section 3 applies unchanged: apply
+a patch only when `base_revision` equals the revision held, otherwise
+repair with `ui.surface.get`.
+
+A new canvas is announced with `ui.surface.snapshot` (revision 1, the
+whole envelope with `payload.document` and `payload.facts`). An edit that
+also changes the title (only the agent can) is sent as a snapshot instead
+of a patch. A patch does not carry `fallback_text`; read it with
+`ui.surface.get` or `ui.surface.list`, or from the transcript row.
+
+## C4. The `canvas_edit` tool
+
+Toolset `ui_canvas`. Arguments:
+
+| Name | Type | Required | Meaning |
+|---|---|---|---|
+| `surface` | string | yes | the surface `name`, `[a-z][a-z0-9_]{0,47}` |
+| `ops` | string | yes | a JSON array of operations, as a string |
+| `base_revision` | integer | to edit | the revision the operations are based on; left out when creating |
+| `title` | string | to create | at most 200 characters; on an edit, renames the canvas |
+| `fallback_text` | string | to create | at most 4000 characters |
+
+It follows the rules of C2 and C3 through the same code path as
+`ui.canvas.apply` (`ui_surfaces/canvas_service.py::apply`).
+
+- A `surface` name the conversation does not have creates the canvas at
+  revision 1 from an empty document (`title` and `fallback_text` required).
+  Only the agent creates a canvas; the app edits existing ones.
+- An edit needs `base_revision`. A wrong or missing one is refused as
+  `stale_revision`, and the tool result names the current revision and the
+  changed ids, and carries `changed_elements` (their current state) and
+  `deleted`, so the model can retry.
+- `ops` `"[]"` reads: the result carries `document` and `facts` and
+  nothing changes. A batch of hints only is sent and changes nothing.
+- When an edit gives no `fallback_text`, the gateway writes one: the count
+  of each kind and up to ten labels, for example
+  `Canvas "Release plan": 3 nodes, 1 edge. Labels: A; B; Ship it.` The
+  same happens on every app edit. The transcript row (section 6) is the
+  tool-result row of the `canvas_edit` call that created the canvas and is
+  refreshed on every accepted edit, the app's included.
+- An image is attached by adding `"image_path": "<local file>"` beside
+  `"element"` in the `create` of an `image` element (C6).
+
+Result on success: `{"surface_id", "name", "revision", "viewer_can_draw",
+"elements", "message"}`, plus `document` and `facts` for a read. On
+refusal: `{"error", "reason", ...}` with the extra data of C3; `reason` is
+one of C3's, or `malformed_json`, `invalid_base_revision`, `invalid_name`,
+`invalid_title`, `missing_fallback`, `fallback_too_long`, `not_a_canvas`
+(the name is a surface of another renderer), `too_many_surfaces`,
+`no_session`, `storage_unavailable`. Background threads cannot call it.
+
+## C5. Reads
+
+`ui.surface.get` on a canvas returns the envelope with
+`payload = {"document": ..., "facts": {...}}`; `ui.surface.list` lists it
+without payload. Both are scoped as in section 4.
+
+## C6. Images
+
+An `image` element names a stored image by `image_id`. Images are kept as
+files under the gateway home of the session's profile, one directory per
+conversation and canvas:
+`<home>/canvas_images/<conversation id>/<surface id>/<image id>.<ext>`.
+
+- The type is decided by the first bytes of the content (PNG, JPEG or
+  WebP signature), never by a file name or a declared type. Anything else
+  (SVG, HTML, GIF) is refused: `limit_exceeded`, `limit: "image types"`.
+- More than 5242880 bytes: `limit_exceeded`, `limit: "image bytes"`.
+- A canvas stores at most 20 images: `limit_exceeded`,
+  `limit: "images per canvas"`. At the limit, stored images that the
+  document does not use and that are older than 10 minutes are deleted
+  first.
+- The id is issued by the gateway: `img_` and the first 16 hex digits of
+  the content's SHA-256. Storing the same bytes again returns the same id.
+- Placing an `image_id` this canvas does not store is an `invalid_op`.
+
+In, for the app, and out, for every client, are JSON-RPC methods on the
+existing socket (C11, item 13, says why):
+
+```json
+{"method": "ui.canvas.image.put", "params": {
+  "session_id": "<live id>", "surface_id": "s_...", "data_base64": "<base64>"}}
+```
+
+Result: `{"image_id": "img_5f1c2a9b8e3d4c70", "content_type": "image/png", "bytes": 70}`.
+Errors: `4000` for a missing or non-base64 `data_base64`; `unknown_surface`;
+`limit_exceeded`.
+
+```json
+{"method": "ui.canvas.image.get", "params": {
+  "session_id": "<live id>", "surface_id": "s_...", "image_id": "img_..."}}
+```
+
+Result: `{"image_id", "content_type", "bytes", "data_base64"}`, with the
+content type read again from the stored bytes. Errors: `unknown_surface`
+(`4004`) for any canvas that is not this session's, so an image cannot be
+read with another session's id; `unknown_image` (`4004`) for an id this
+canvas does not store.
+
+In, for the agent: `image_path` on a `create` (C4). The file is read only
+when its real path (symlinks and `..` followed) lies inside the session's
+working directory or a media cache directory of the gateway home, is not
+a credential file (`agent.file_safety`), and has no control characters in
+its name: the rules local media already follows. With a terminal backend
+that is not local, only the media cache directories count. A relative
+path is taken from the working directory. The limits above apply, and a
+refused batch leaves no image stored.
+
+## C7. Live cards
+
+For each `card`, the gateway reads what `ref` points at:
+
+| `ref.kind` | `ref.id` | `title` | `status` | `detail` |
+|---|---|---|---|---|
+| `thread` | a `subagent_id` of this conversation (`docs/coordinator-threads.md`) | the thread's goal | `running`; `waiting` while it has an open question; `done` when it ended `completed`; `failed` when it ended `failed`, `interrupted`, `error` or `timeout` | the last tool, the open question, or the outcome |
+| `session` | a stored session id of this profile | its title | `running` while a live session of it is mid-turn; `closed` once ended; else `open` | the message count |
+| `artifact` | a file or folder path inside the allowed roots of C6 | the file name | `open` when it exists | size and modified time |
+| `bead` | a Beads issue id | the issue title | `open`; `running` for `in_progress` or `hooked`; `waiting` for `blocked` or `deferred`; `closed`; `unknown` for any other Beads status | the Beads status, type and priority |
+
+- A thread is read from the live roster, then from this gateway's memory
+  of threads it saw end, then from the conversation's stored completion
+  reports (`display_kind: async_delegation_complete`). A thread of another
+  conversation is unresolvable.
+- A bead is read with `bd show --id=<id> --json`, run in the session's
+  working directory with a 3 second limit, only when `bd` is on `PATH`.
+  One answer is reused for 10 seconds. If `bd` is missing, fails, is slow
+  or does not know the issue, the card is stale; nothing is raised.
+- Every fact has `read_at` (UTC, to the second) and `stale: false`. An
+  unreadable ref gives the last good reading of this gateway process with
+  `stale: true` and its old `read_at`, or `{"stale": true, "status":
+  "unknown"}` when there never was one. So does a `ref.kind` the gateway
+  does not know.
+- `progress` is in the contract but no source has one yet; it is not sent.
+
+Facts are served in `ui.surface.get` and `ui.surface.snapshot`
+(`payload.facts`, every card) and in the `canvas_edit` read result. They
+are pushed only while a client says it has the canvas open:
+
+### `ui.canvas.watch` / `ui.canvas.unwatch`
+
+```json
+{"method": "ui.canvas.watch", "params": {"session_id": "<live id>", "surface_id": "s_..."}}
+```
+
+Result: `{"surface_id", "revision", "facts": {...}, "refresh_seconds": 15.0}`,
+the full facts now. From then on the session's clients receive
+`ui.canvas.facts` with the entries that changed (anything but `read_at`):
+
+- at once when a thread of the session is requested, starts or ends (the
+  `subagent.spawn_requested`, `subagent.start` and `subagent.complete`
+  events); only thread cards are read again for this;
+- at once after an accepted edit of that canvas (a new card gets its
+  fact);
+- every `refresh_seconds` for everything else (a question asked, a file
+  changed, a bead moved).
+
+`ui.canvas.unwatch` (same params) returns `{"surface_id", "watching":
+false}` and always succeeds. A watch belongs to the calling connection
+and also ends when that connection or the session ends; call
+`ui.canvas.watch` again after a reconnect. With no watcher nothing is
+read on a timer and no timer thread exists. Errors of both: `4000`, `4001`,
+`unknown_surface`, `5031`.
+
+## C8. Logging
+
+As in section 9, with events `canvas_applied` (reason `created`, `edited`,
+`hints` or `repeat`), `canvas_refused` (the refusal reason),
+`canvas_image`, `canvas_facts` and `canvas_watch`, and the extra fields
+`ops`, `elements`, `image_id`, `bytes`, `cards` and `watchers` (counts and
+ids). No label, `data`, document, path, fact or image content is logged.
+
+## C9. Rules for every party
+
+1. **Geometry is not work.** No operation, hint or bridge message starts,
+   stops or changes anything outside the document. Acting on what a card
+   refers to is the page's `action` message, which the app turns into a
+   surface action for the agent.
+2. **Preserve what you do not understand**: unknown kinds, unknown
+   fields, `data`, and foreign `engine_data`.
+3. **The page has no network access.** Images arrive as data URLs over
+   the bridge.
+4. **The gateway is the authority** for the document and its revision.
+   The page applies its own edits optimistically and accepts `reject`.
+
+On the gateway, rule 1 means the canvas code only reads the things cards
+point at: creating, moving or deleting a card calls nothing in the
+delegation, session or file code
+(`tests/tui_gateway/test_ui_canvas.py::test_deleting_or_editing_a_card_of_a_running_thread_leaves_the_thread_untouched`).
+A canvas has no surface actions of its own (`actions` is `[]`).
+
+## C10. Fixtures and implementation map
+
+`tests/fixtures/ui_surfaces/canvas/` (in the manifest, regenerated by
+`scripts/gen_ui_surface_fixtures.py`, which loads
+`scripts/gen_ui_canvas_fixtures.py`):
+
+| File | Content |
+|---|---|
+| `document_all_kinds.json` | an envelope with every kind, an unknown kind with unknown fields, foreign `engine_data`, and facts |
+| `ops_sequence.json` | app and agent batches in turn, with the events and the document after each; hints; delete cascades |
+| `conflict.json` | the owner edits after the agent's base: the refusal as a tool result and as a JSON-RPC error, then the retry |
+| `refusals.json` | one refusal per `reason` |
+| `limits.json`, `images.json`, `facts.json` | the limits and their refusals; put / get with a real PNG; facts per ref kind, a watch and a facts event |
+
+| Piece | Where |
+|---|---|
+| Document model, operations, refusals, summary | `ui_surfaces/canvas.py` |
+| The edit path over the store | `ui_surfaces/canvas_service.py`, `store.py` (`expected_revision`, `revision_payload`) |
+| Images, allowed paths | `ui_surfaces/canvas_images.py`, `canvas_paths.py` |
+| Facts, the file and Beads readers | `ui_surfaces/canvas_facts.py` |
+| RPCs, events, thread and session readers, watching, toolset decision | `tui_gateway/methods_canvas.py` (and `methods_surfaces.py`) |
+| `canvas_edit` | `tools/canvas_edit_tool.py`, toolset `ui_canvas` in `toolsets.py` |
+| Typed contracts | `tui_gateway/contracts/ui_canvas.py`, `ui_surfaces.py` (`SurfacePatchPayload.ops`) |
+| Tests | `tests/ui_surfaces/test_canvas*.py`, `tests/tui_gateway/test_ui_canvas.py`, `tests/tui_gateway/contracts/test_ui_canvas.py` |
+
+## C11. Canvas deviations
+
+Differences from `web/canvas/CONTRACT.md` (as read on 2026-11-28) and from
+the task list, and additions the contract leaves to the gateway.
+
+1. **`label` on `create`.** An element created without `label` is stored
+   with `"label": ""`, and the patch carries it that way. `connect`
+   without `label` creates an edge with `"label": ""`. A page that applied
+   its own `create` optimistically without a label holds the same element
+   minus that key.
+2. **`null` in a patch** removes optional fields only. `label` and the
+   geometry of a known kind are required: `null` for them is `invalid_op`.
+3. **Extra refusal data.** `limit_exceeded` also carries `max`;
+   `unknown_element` and `duplicate_element` also carry `index`. The limit
+   name for the document size is `document bytes`.
+4. **Refusal codes** are additions (the contract gives reasons only).
+5. **More is checked than the contract states**: edge ends and parents
+   must exist, an edge end may not be an edge, a parent must be a group (an
+   image for a note) and make no loop, `w` and `h` may not be negative,
+   and a placed `image_id` must be stored for that canvas.
+6. **`changed` when the base is not kept.** Every current id (up to 50),
+   because only 50 revisions are stored.
+7. **Hints are never stale** and an empty batch is a no-op that returns
+   the current revision.
+8. **`ops` in a patch are as applied**, not as sent (hints removed, a
+   created element as stored, unknown keys of `update` / `delete` dropped).
+9. **Idempotency scope.** Only accepted, document-changing batches are
+   remembered, in the 200-record store shared with `ui.surface.action`; a
+   long burst of edits can push an old request id out.
+10. **Unknown `ref.kind`.** Accepted and kept; its card is stale.
+11. **A rename is a snapshot**, and a patch never carries `title` or
+    `fallback_text`.
+12. **`engine_data` cannot be written through operations.** The contract
+    defines no operation for it, so the gateway keeps whatever a document
+    holds but a page has no way to save layout hints there yet. A page
+    that needs to persist engine-private data per element can use an
+    element's `data` (2048 bytes) or unknown fields, which are preserved.
+13. **Images use JSON-RPC, not a REST route.** `ui.canvas.image.put` /
+    `get` are session-scoped by the same lookup as every other surface
+    method, need no second authentication path, and a 5 MiB image is about
+    7 MB of base64, far below this socket's frame limit (384 MiB). The
+    page still receives images as data URLs from the app.
+14. **The agent's way in is an operation helper** (`image_path` on a
+    `create`), not a separate tool.
+15. **The toolset is `ui_canvas`**, beside `ui_surfaces`, not a second
+    tool inside it: an agent takes a toolset whole, and a client that
+    draws only A2UI must not be given `canvas_edit`.
+16. **`progress` is never sent**: no thread, bead, session or file has a
+    progress measure the gateway can read.
+17. **Last good readings live in memory.** After a gateway restart an
+    unreadable ref is `unknown` with no `read_at` until it is read once.
+18. **A question does not push at once.** `subagent.question` is not
+    hooked; a thread card turns `waiting` on the next timed refresh.
+19. **Size against a client's `max_payload_bytes`.** The canvas limit is on
+    `document` (262144 bytes); the payload with `facts` can be slightly
+    larger than a client's advertised `max_payload_bytes`, which is not
+    applied to canvases.
+20. **`ui_render` refuses a canvas's name** (`name_in_use`) instead of
+    replacing the canvas with a card.
