@@ -20,7 +20,7 @@ from typing import Any, Iterable, Sequence
 
 from . import catalog_checks
 from .envelope import payload_bytes
-from .limits import MAX_PAYLOAD_BYTES
+from .limits import MAX_PAYLOAD_BYTES, NAME_RE
 
 RENDERER = "a2ui"
 VERSION = "1.0"
@@ -226,4 +226,9 @@ def compile_surface(source: str, *, surface_id: str, catalog_id: str = HERMES_CA
     actions: list[str] = []
     for component in _components(messages):
         _action_names(component, actions)
+    # An action's name is written into the block the agent later reads: it is an identifier, never free text.
+    if bad := [name for name in actions if not NAME_RE.fullmatch(name)]:
+        raise A2uiError("invalid_action_name", [
+            f"Event name {name[:60]!r} is not a short identifier: use a lowercase letter, then up to 47 "
+            "lowercase letters, digits or underscores (for example pick_option)." for name in bad[:3]])
     return Compiled(messages=messages, actions=tuple(actions), catalog_id=catalog_id, size=size)

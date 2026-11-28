@@ -15,7 +15,7 @@ import pytest
 from hermes_state import SessionDB
 from tests.ui_surfaces.conftest import load
 from tui_gateway import server
-from ui_surfaces import a2ui, limits
+from ui_surfaces import a2ui, actions, limits
 from ui_surfaces.store import SurfaceStore
 
 HERMES = a2ui.HERMES_CATALOG_ID
@@ -481,8 +481,9 @@ def test_a_follow_up_is_submitted_as_a_hidden_prompt_with_the_labelled_block(gw,
     assert response["result"] == {"kind": "follow_up", "revision": 1}
     assert submitted.calls == [{
         "session_id": "ui-1", "display_kind": "hidden",
-        "text": f"[surface action]\nsurface: option_compare ({card['surface_id']}, revision 1)\n"
-                'action: pick_option\ncontext: {"option":["B"]}'}]
+        "text": f"[surface action]\n{actions.UNTRUSTED_NOTE}\n"
+                f"surface: \"option_compare\" ({card['surface_id']}, revision 1)\n"
+                'action: "pick_option"\ncontext: {"option":["B"]}'}]
     fixture = load("actions/follow_up_ok.json")
     assert set(response["result"]) == set(fixture["response"]["result"])
     assert submitted.calls[0]["text"].splitlines()[0] == fixture["hidden_turn"]["text"].splitlines()[0]
@@ -589,8 +590,9 @@ def test_the_follow_up_runs_as_a_real_hidden_turn(gw, monkeypatch):
     assert response["result"] == {"kind": "follow_up", "revision": 1}
     (prompt, display_kind), = runs
     assert display_kind == "hidden"
-    assert str(prompt).splitlines()[:3] == [
-        "[surface action]", f"surface: option_compare ({card['surface_id']}, revision 1)", "action: pick_option"]
+    assert str(prompt).splitlines()[:4] == [
+        "[surface action]", actions.UNTRUSTED_NOTE,
+        f"surface: \"option_compare\" ({card['surface_id']}, revision 1)", 'action: "pick_option"']
     assert "message.complete" in [event for event, _sid, _payload in gw.emitted]
 
 
