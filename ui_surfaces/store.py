@@ -78,6 +78,14 @@ class SurfaceLimitError(Exception):
     """The conversation already holds the most surfaces it may."""
 
 
+class SurfaceRevisionConflict(Exception):
+    """A write named a revision the surface is no longer at. ``revision`` is the stored one."""
+
+    def __init__(self, revision: int) -> None:
+        self.revision = revision
+        super().__init__(revision)
+
+
 def _current_version(conn: sqlite3.Connection) -> int:
     conn.execute("CREATE TABLE IF NOT EXISTS ui_surface_schema (version INTEGER NOT NULL)")
     row = conn.execute("SELECT version FROM ui_surface_schema").fetchone()
@@ -170,6 +178,13 @@ class SurfaceStore:
             "SELECT r.revision FROM ui_surface_revisions r JOIN ui_surfaces s ON s.surface_id = r.surface_id "
             "WHERE r.surface_id = ? AND s.conversation_id = ? ORDER BY r.revision", (surface_id, conversation))]
 
+    def revision_payload(self, conversation: str, surface_id: str, revision: int) -> dict | None:
+        """A surface's payload at a kept revision, or ``None`` once that revision is gone."""
+        rows = self._rows(
+            "SELECT r.payload FROM ui_surface_revisions r JOIN ui_surfaces s ON s.surface_id = r.surface_id "
+            "WHERE r.surface_id = ? AND s.conversation_id = ? AND r.revision = ?", (surface_id, conversation, revision))
+        return json.loads(rows[0]["payload"]) if rows else None
+
     def find_action(self, conversation: str, request_id: str) -> dict | None:
         """The remembered outcome of a ``ui.surface.action`` request id: ``{surface_id, action, result}``."""
         rows = self._rows("SELECT surface_id, action, result FROM ui_surface_actions WHERE conversation_id = ? "
@@ -208,9 +223,12 @@ class SurfaceStore:
 
     def save(self, conversation: str, surface_id: str, *, name: str, renderer: str, renderer_version: str,
              catalog_id: str | None, title: str, fallback_text: str, actions: tuple[str, ...], payload: dict,
-             status: str = "ready", tool_call_id: str | None = None) -> Surface:
+             status: str = "ready", tool_call_id: str | None = None,
+             expected_revision: int | None = None) -> Surface:
         """Create the conversation's surface *name*, or replace its content as the next revision. The row a
-        surface is anchored to never changes: *tool_call_id* is recorded only when the surface is created."""
+        surface is anchored to never changes: *tool_call_id* is recorded only when the surface is created.
+        With *expected_revision*, an existing surface is replaced only while it is at that revision
+        (:class:`SurfaceRevisionConflict` otherwise), checked inside the write."""
         def _do(conn):
             now = utc_now()
             row = self._select(conn, "conversation_id = ? AND name = ?", (conversation, name))
@@ -224,6 +242,8 @@ class SurfaceStore:
                     (surface_id, conversation, name, renderer, renderer_version, catalog_id, title, fallback_text,
                      status, _dump(list(actions)), _dump(payload), tool_call_id, now, now))
             else:
+                if expected_revision is not None and row["revision"] != expected_revision:
+                    raise SurfaceRevisionConflict(row["revision"])
                 conn.execute(
                     "UPDATE ui_surfaces SET renderer = ?, renderer_version = ?, catalog_id = ?, "
                     "revision = revision + 1, title = ?, fallback_text = ?, status = ?, actions = ?, payload = ?, "

@@ -14,7 +14,8 @@ from typing import Any
 logger = logging.getLogger("ui_surfaces")
 
 FIELDS = ("session_id", "surface_id", "name", "renderer", "revision", "action", "request_id", "reason",
-          "viewers", "capable", "catalogs", "max_payload_bytes", "tools")
+          "viewers", "capable", "catalogs", "max_payload_bytes", "tools", "ops", "elements", "image_id", "bytes",
+          "cards", "watchers")
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_.:@/-]{1,96}")
 
 

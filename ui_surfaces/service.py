@@ -79,6 +79,9 @@ def render(db, session_key: str, args: dict, support: ViewerSupport, *, tool_cal
         store, conversation = SurfaceStore(db), conversation_id(db, session_key)
         with _render_lock:
             existing = store.find_by_name(conversation, name)
+            if existing is not None and existing.renderer != a2ui.RENDERER:
+                raise RenderRefused("name_in_use", [
+                    f"{name} is a {existing.renderer} surface in this chat. Use another name."])
             surface_id = existing.surface_id if existing else store.reserve_id(conversation, name)
             try:
                 compiled = a2ui.compile_surface(
