@@ -31,15 +31,20 @@ class SessionDisplayAnnotationMixin:
         """Set *display_kind* on one visible row of *session_id*'s compression lineage and merge
         *display_metadata* into what the row already carries (its keys win, ``None`` removes a key, so a
         reaction or a data-use mark another writer stored survives). ``role`` and ``content`` are not
-        touched. False when the row is not part of that conversation."""
+        touched. A row that already carries exactly this is not written again (no transcript revision
+        bump). False when the row is not part of that conversation."""
         if not session_id or message_row_id is None or not display_kind:
             return False
         lineage = self._resume_lineage_ids(session_id)
-        patch = self._encode_display_metadata(display_metadata)
+        scope = f"id = ? AND session_id IN ({_placeholders(lineage)}) AND {_VISIBLE}"
+        row, patch = (int(message_row_id), *lineage), self._encode_display_metadata(display_metadata)
 
         def _do(conn):
-            return conn.execute(
-                f"UPDATE messages SET display_kind = ?, display_metadata = {_MERGE_DISPLAY_META} "
-                f"WHERE id = ? AND session_id IN ({_placeholders(lineage)}) AND {_VISIBLE}",
-                (display_kind, patch, int(message_row_id), *lineage)).rowcount > 0
+            if conn.execute(f"SELECT 1 FROM messages WHERE {scope}", row).fetchone() is None:
+                return False
+            conn.execute(
+                f"UPDATE messages SET display_kind = ?, display_metadata = {_MERGE_DISPLAY_META} WHERE {scope} "
+                f"AND (display_kind IS NOT ? OR display_metadata IS NOT {_MERGE_DISPLAY_META})",
+                (display_kind, patch, *row, display_kind, patch))
+            return True
         return self._execute_write(_do)

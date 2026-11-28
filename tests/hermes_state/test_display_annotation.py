@@ -61,3 +61,16 @@ def test_unknown_rows_and_empty_arguments_change_nothing(db):
     assert db.set_message_display("", 1, display_kind="ui_surface") is False
     assert db.set_message_display("chat", 1, display_kind="") is False
     assert db.tool_result_row_ids("chat", "") == []
+
+
+def test_repeating_the_same_annotation_does_not_touch_the_transcript_revision(db):
+    (row_id,) = db.tool_result_row_ids("chat", "call_chat")
+    metadata = {"surface_id": "s_000000000001", "revision": 1}
+    db.set_message_display("chat", row_id, display_kind="ui_surface", display_metadata=metadata)
+    revision = db.conversation_revision("chat")
+
+    assert db.set_message_display("chat", row_id, display_kind="ui_surface", display_metadata=metadata)
+    assert db.conversation_revision("chat") == revision
+
+    db.set_message_display("chat", row_id, display_kind="ui_surface", display_metadata={**metadata, "revision": 2})
+    assert db.conversation_revision("chat") != revision
