@@ -177,3 +177,39 @@ def test_a_surface_never_annotates_another_tools_row_that_reuses_its_call_id(db)
     assert rows[foreign].get("display_kind") is None and rows[foreign].get("display_metadata") is None
     assert rows[annotated.message_id]["tool_name"] == "ui_render"
     assert rows[annotated.message_id]["display_kind"] == "ui_surface"
+
+
+def test_a_list_without_payloads_does_not_read_them(db):
+    store = SurfaceStore(db)
+    surface = _save(store)
+    statements: list = []
+    real = db._read_all
+    db._read_all = lambda sql, params=(): statements.append(sql) or real(sql, params)
+    try:
+        (listed,) = store.list_for("chat", with_payload=False)
+    finally:
+        db._read_all = real
+    assert listed.payload == {} and listed.envelope(with_payload=False) == surface.envelope(with_payload=False)
+    assert "'{}' AS payload" in statements[-1] and " payload," not in statements[-1].replace("AS payload,", "")
+    assert store.list_for("chat")[0].payload == PAYLOAD  # the default still carries it
+
+
+def test_annotating_rows_that_are_already_right_opens_no_write_transaction(db):
+    from ui_surfaces import service
+    store = SurfaceStore(db)
+    db.append_message("chat", "tool", '{"ok": true}', tool_name="ui_render", tool_call_id="call_1")
+    store.save("chat", "s_0123456789ab", name="card", renderer="a2ui", renderer_version="1.0", catalog_id="c",
+               title="t", fallback_text="f", actions=(), payload=PAYLOAD, tool_call_id="call_1")
+    assert len(service.annotate_pending(db, "chat")) == 1  # the first pass writes the annotation and the anchor
+
+    writes: list = []
+    real = db._execute_write
+    db._execute_write = lambda fn, **kw: writes.append(1) or real(fn, **kw)
+    try:
+        for _ in range(3):
+            assert service.annotate_pending(db, "chat") == []
+    finally:
+        db._execute_write = real
+    assert writes == []  # every later list and tool completion is a read
+    row = next(m for m in db.get_messages("chat") if m["role"] == "tool")
+    assert row["display_kind"] == "ui_surface" and row["display_metadata"]["surface_id"] == "s_0123456789ab"

@@ -43,6 +43,14 @@ class SessionDisplayAnnotationMixin:
         scope = f"id = ? AND session_id IN ({_placeholders(lineage)}) AND {_VISIBLE}"
         row, patch = (int(message_row_id), *lineage), self._encode_display_metadata(display_metadata)
 
+        # Asked on every surface list and tool completion: when the row already carries exactly this, there
+        # is nothing to write and no write transaction is opened.
+        same = self._read_all(
+            f"SELECT display_kind IS ? AND display_metadata IS {_MERGE_DISPLAY_META} FROM messages WHERE {scope}",
+            (display_kind, patch, *row))
+        if same and same[0][0]:
+            return True
+
         def _do(conn):
             if conn.execute(f"SELECT 1 FROM messages WHERE {scope}", row).fetchone() is None:
                 return False

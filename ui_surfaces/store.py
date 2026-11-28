@@ -187,10 +187,13 @@ class SurfaceStore:
                           (conversation, name))
         return _surface(rows[0]) if rows else None
 
-    def list_for(self, conversation: str) -> list[Surface]:
-        """The conversation's surfaces, oldest first."""
+    def list_for(self, conversation: str, *, with_payload: bool = True) -> list[Surface]:
+        """The conversation's surfaces, oldest first. Without *with_payload* the payload column is not
+        read at all (each surface's ``payload`` is ``{}``): a list that drops payloads must not load and
+        parse up to 200 of them, 256 kB each."""
+        columns = _COLUMNS if with_payload else _COLUMNS.replace(" payload,", " '{}' AS payload,")
         return [_surface(row) for row in self._rows(
-            f"SELECT {_COLUMNS} FROM ui_surfaces WHERE conversation_id = ? ORDER BY created_at, rowid",
+            f"SELECT {columns} FROM ui_surfaces WHERE conversation_id = ? ORDER BY created_at, rowid",
             (conversation,))]
 
     def revisions(self, conversation: str, surface_id: str) -> list[int]:

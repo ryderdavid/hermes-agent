@@ -144,7 +144,7 @@ def annotate_row(db, session_key: str, surface: Surface) -> Surface:
 def annotate_pending(db, session_key: str) -> list[Surface]:
     """Annotate every surface of the conversation; returns those whose row was found for the first time."""
     newly = []
-    for surface in SurfaceStore(db).list_for(conversation_id(db, session_key)):
+    for surface in SurfaceStore(db).list_for(conversation_id(db, session_key), with_payload=False):
         annotated = annotate_row(db, session_key, surface)
         if surface.message_id is None and annotated.message_id is not None:
             newly.append(annotated)

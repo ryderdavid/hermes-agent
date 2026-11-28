@@ -71,7 +71,7 @@ def canvases(store: SurfaceStore, conversation: str) -> list[dict]:
     """The conversation's canvases, oldest first, as the agent is told of them: name, title, revision. The
     agent did not create the ones the user made in the app, and learns their names here."""
     return [{"name": surface.name, "title": surface.title, "revision": surface.revision}
-            for surface in store.list_for(conversation) if is_canvas(surface)]
+            for surface in store.list_for(conversation, with_payload=False) if is_canvas(surface)]
 
 
 def _known(store: SurfaceStore, conversation: str) -> str:
@@ -94,7 +94,7 @@ def create_empty(db, session_key: str, *, title, name=None, request_id: str | No
             diagnostics.log("canvas_applied", **logged, surface_id=surface.surface_id, name=surface.name,
                             revision=surface.revision, reason="repeat")
             return Edit(surface, 0, repeat=True)
-        taken = {surface.name for surface in store.list_for(conversation)}
+        taken = {surface.name for surface in store.list_for(conversation, with_payload=False)}
         if not isinstance(name, str) or not NAME_RE.fullmatch(name) or name in taken:
             name = next(f"canvas_{n}" for n in range(1, len(taken) + 2) if f"canvas_{n}" not in taken)
         try:
