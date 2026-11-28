@@ -1311,13 +1311,30 @@ For each `card`, the gateway reads what `ref` points at:
 - A bead is read with `bd show --id=<id> --json`, run in the session's
   working directory with a 3 second limit, only when `bd` is on `PATH`.
   One answer is reused for 10 seconds. If `bd` is missing, fails, is slow
-  or does not know the issue, the card is stale; nothing is raised.
+  or does not know the issue, the card is stale; nothing is raised, and
+  the read is not tried again for 30 seconds.
 - Every fact has `read_at` (UTC, to the second) and `stale: false`. An
   unreadable ref gives the last good reading of this gateway process with
   `stale: true` and its old `read_at`, or `{"stale": true, "status":
   "unknown"}` when there never was one. So does a `ref.kind` the gateway
   does not know.
 - `progress` is in the contract but no source has one yet; it is not sent.
+
+**Reads are bounded.** Facts are read when a canvas is created, read
+(`ui.surface.get`, a `canvas_edit` read), watched, and on the timer; an
+edit, a move and a hint read none.
+
+| Bound | Value |
+|---|---|
+| different refs read in one pass over a canvas | 50, in document order. Cards past it get their last good reading, `stale: true`, and `"reason": "card_limit"` |
+| `bd` processes started in one pass (one timer pass shares this among every watched canvas) | 10. A bead card past it is stale for now and is read on a later pass |
+| a failed read (no `bd`, an unknown issue, a timeout, a thread nobody remembers) | not tried again for 30 seconds |
+| a good `bd` reading | reused for 10 seconds |
+
+A timer pass starts with a different watched canvas each time, so one
+session's cards cannot keep another's from being read; an error in a
+pass does not end the timer, and a timer thread that died is replaced at
+the next watch.
 
 Facts are served in `ui.surface.get` and `ui.surface.snapshot`
 (`payload.facts`, every card) and in the `canvas_edit` read result. They
@@ -1336,8 +1353,11 @@ the full facts now. From then on the session's clients receive
 - at once when a thread of the session is requested, starts or ends (the
   `subagent.spawn_requested`, `subagent.start` and `subagent.complete`
   events); only thread cards are read again for this;
-- at once after an accepted edit of that canvas (a new card gets its
-  fact);
+- right after an accepted edit of that canvas (a new card gets its
+  fact). The edit itself reads nothing: it wakes the timer thread, which
+  reads on its own time, so the `ui.canvas.facts` event is not ordered
+  against the edit's `ui.surface.patch`. Keep facts by element id, also
+  for an id whose `create` has not arrived yet;
 - every `refresh_seconds` for everything else (a question asked, a file
   changed, a bead moved).
 

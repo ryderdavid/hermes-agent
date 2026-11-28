@@ -76,6 +76,9 @@ def _canvas_read_thread(sid: str, session: dict, db, subagent_id: str):
         finished = _canvas_thread_results.get((key, subagent_id))
     if finished is not None:
         return dict(finished)
+    book = _canvas_book()
+    if book.failed_recently(("thread-miss", key, subagent_id)):
+        return None  # an id nobody knows: the stored reports are not searched again on every pass
     for record in _visible_subagent_records(sid, session.get("transport"), session):
         if record.get("subagent_id") != subagent_id:
             continue
@@ -85,7 +88,10 @@ def _canvas_read_thread(sid: str, session: dict, db, subagent_id: str):
         tool = record.get("last_tool")
         return reading("running", title=record.get("goal"),
                        detail=f"Last tool: {tool}" if tool else f"{int(record.get('tool_count') or 0)} tool calls")
-    return _canvas_stored_thread(db, key, subagent_id) if key else None
+    stored = _canvas_stored_thread(db, key, subagent_id) if key else None
+    if stored is None:
+        book.note_failure(("thread-miss", key, subagent_id))
+    return stored
 
 
 def _canvas_read_session(db, session_id: str):
@@ -104,19 +110,21 @@ def _canvas_read_session(db, session_id: str):
                    detail=f"{int(newest.get('message_count') or 0)} messages")
 
 
-def _canvas_facts(sid: str, session: dict, db, surface, only: tuple = ()) -> dict:
+def _canvas_facts(sid: str, session: dict, db, surface, only: tuple = (), budget: list | None = None) -> dict:
     """Facts for every card of a canvas. With *only*, cards of other ref kinds keep the facts last sent
-    (a thread event does not go and ask Beads)."""
+    (a thread event does not go and ask Beads). *budget* is the ``bd`` processes this pass may still
+    start (one pass of the timer shares it among every watched canvas)."""
     from ui_surfaces import canvas_facts, canvas_service
     document = canvas_service.document_of(surface)
     refs = canvas_facts.card_refs(document)
     if not refs:
         return {}
     cwd, book = str(session.get("cwd") or "") or None, _canvas_book()
+    budget = budget if budget is not None else [canvas_facts.MAX_BEAD_PROCESSES_PER_PASS]
     readers = {"thread": lambda ref: _canvas_read_thread(sid, session, db, ref),
                "session": lambda ref: _canvas_read_session(db, ref),
                "artifact": lambda ref: canvas_facts.read_artifact(ref, cwd),
-               "bead": lambda ref: canvas_facts.read_bead(ref, cwd, book)}
+               "bead": lambda ref: canvas_facts.read_bead(ref, cwd, book, budget=budget)}
     with _canvas_lock:
         held = dict(_canvas_sent.get((sid, surface.surface_id), {}))
     skipped = {element: held[element] for element, (kind, _ref) in refs.items()
@@ -146,7 +154,7 @@ def _canvas_card_fact(sid: str, session: dict, surface, element: dict) -> dict |
         return _canvas_facts(sid, session, db, only).get(element.get("id")) if db is not None else None
 
 
-def _canvas_push_facts(sid: str, surface_id: str, only: tuple = ()) -> dict:
+def _canvas_push_facts(sid: str, surface_id: str, only: tuple = (), budget: list | None = None) -> dict:
     """Read a watched canvas's facts again and send its clients the entries that changed."""
     from ui_surfaces import canvas_facts, canvas_service, diagnostics
     if (session := _sessions.get(sid)) is None:
@@ -154,7 +162,7 @@ def _canvas_push_facts(sid: str, surface_id: str, only: tuple = ()) -> dict:
     with _surface_store(session) as (db, store, conversation, _transcript):
         if store is None or not canvas_service.is_canvas(surface := store.get(conversation, surface_id)):
             return {}
-        facts = _canvas_facts(sid, session, db, surface, only)
+        facts = _canvas_facts(sid, session, db, surface, only, budget)
     with _canvas_lock:
         delta = canvas_facts.changed(_canvas_sent.get((sid, surface_id), {}), facts)
         _canvas_sent[(sid, surface_id)] = facts
@@ -178,30 +186,46 @@ def _canvas_watched(sid: str | None = None) -> list:
 
 
 def _canvas_refresh(sid: str | None = None, only: tuple = ()) -> int:
-    """One refresh of every watched canvas (of *sid*); returns how many were read."""
+    """One refresh of every watched canvas (of *sid*); returns how many were read. The pass shares one
+    budget of ``bd`` processes, and starts with a different canvas each time, so one session's cards
+    cannot keep the others' from being read."""
+    from ui_surfaces import canvas_facts
     watched = _canvas_watched(sid)
+    if watched:
+        turn = _canvas_state["pass"] = int(_canvas_state.get("pass") or 0) + 1
+        watched = watched[turn % len(watched):] + watched[:turn % len(watched)]
+    budget = [canvas_facts.MAX_BEAD_PROCESSES_PER_PASS]
     for session_id, surface_id in watched:
         with contextlib.suppress(Exception):
-            _canvas_push_facts(session_id, surface_id, only)
+            _canvas_push_facts(session_id, surface_id, only, budget)
     return len(watched)
 
 
 def _canvas_ticker() -> None:
-    """Refresh on a timer while any canvas is open; the thread ends with the last watcher."""
-    while True:
-        _canvas_wake.wait(CANVAS_REFRESH_SECONDS)
-        _canvas_wake.clear()
-        _canvas_watched()
+    """Refresh on a timer while any canvas is open; the thread ends with the last watcher. Whatever goes
+    wrong, the slot is given back when the thread ends, so the next watch starts a new one."""
+    me = threading.current_thread()
+    try:
+        while True:
+            _canvas_wake.wait(CANVAS_REFRESH_SECONDS)
+            _canvas_wake.clear()
+            with contextlib.suppress(Exception):
+                _canvas_watched()
+            with _canvas_lock:
+                if not _canvas_watchers:
+                    return
+            with contextlib.suppress(Exception):
+                _canvas_refresh()
+    finally:
         with _canvas_lock:
-            if not _canvas_watchers:
+            if _canvas_state["ticker"] is me:
                 _canvas_state["ticker"] = None
-                return
-        _canvas_refresh()
 
 
 def _canvas_ensure_ticker() -> None:
     with _canvas_lock:
-        if _canvas_state["ticker"] is None and _canvas_watchers:
+        ticker = _canvas_state["ticker"]
+        if (ticker is None or not ticker.is_alive()) and _canvas_watchers:
             # Started clean, not under the watching request's context: one timer serves the canvases of
             # every session and profile, and each read binds its own session's home.
             _canvas_state["ticker"] = threading.Thread(  # health: allow HX012 -- must not inherit one caller's profile scope
@@ -327,7 +351,11 @@ def _canvas_apply(sid: str, session: dict, ops, *, agent: bool = False, **edit):
                 with contextlib.suppress(Exception):
                     images(target["id"]).delete(image_id)
             raise
-        envelope = _canvas_envelope(sid, session, db, applied.surface)
+        # Facts are read where someone will look at them: a new canvas (its snapshot), and a read by the
+        # agent. An edit, a move or a hint reads nothing: a watched canvas gets its facts from the timer.
+        wants_facts = applied.created or (agent and not applied.ops)
+        envelope = (_canvas_envelope(sid, session, db, applied.surface) if wants_facts
+                    else {**applied.surface.envelope(), "payload": {**applied.surface.payload, "facts": {}}})
     surface = applied.surface
     if applied.created:
         _emit("ui.surface.snapshot", sid, {"surface": envelope})
@@ -339,9 +367,8 @@ def _canvas_apply(sid: str, session: dict, ops, *, agent: bool = False, **edit):
             **({"fallback_text": surface.fallback_text} if applied.refallback else {})})
     if applied.hints:
         _emit("ui.canvas.hint", sid, {"surface_id": surface.surface_id, **applied.hints})
-    if applied.ops and _canvas_watched(sid):
-        with contextlib.suppress(Exception):
-            _canvas_push_facts(sid, surface.surface_id)
+    if applied.ops and not applied.repeat and _canvas_watchers:
+        _canvas_wake.set()  # a watched canvas is read again by the timer thread, now, not on this request
     return applied, envelope
 
 

@@ -30,6 +30,13 @@ REF_KINDS = ("thread", "bead", "session", "artifact")
 BEAD_TIMEOUT_SECONDS = 3.0
 # A Beads reading is a child process: one answer serves every read inside this window.
 BEAD_CACHE_SECONDS = 10.0
+# A read that failed (no ``bd``, an unknown issue, a timeout, a thread nobody remembers) is not tried again
+# inside this window: a canvas of cards that cannot be read must not cost a process each, every pass.
+FAILURE_CACHE_SECONDS = 30.0
+# One pass (a read, a watch, a timer tick) resolves at most this many different refs of a canvas and
+# starts at most this many ``bd`` processes; the rest are stale, and say why.
+MAX_REFS_PER_PASS = 50
+MAX_BEAD_PROCESSES_PER_PASS = 10
 _BEAD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
 _BEAD_STATUS = {"open": "open", "in_progress": "running", "hooked": "running", "blocked": "waiting",
                 "deferred": "waiting", "closed": "closed"}
@@ -56,7 +63,20 @@ class FactBook:
 
     def __init__(self, capacity: int = 2000) -> None:
         self._good: dict[tuple, tuple[float, dict]] = {}
+        self._failed: dict[tuple, float] = {}
         self._capacity, self._lock = capacity, threading.Lock()
+
+    def note_failure(self, key: tuple) -> None:
+        with self._lock:
+            self._failed.pop(key, None)
+            self._failed[key] = time.monotonic()
+            while len(self._failed) > self._capacity:
+                self._failed.pop(next(iter(self._failed)))
+
+    def failed_recently(self, key: tuple, within: float = FAILURE_CACHE_SECONDS) -> bool:
+        with self._lock:
+            at = self._failed.get(key)
+        return at is not None and time.monotonic() - at < within
 
     def recent(self, key: tuple, within: float) -> dict | None:
         with self._lock:
@@ -69,6 +89,7 @@ class FactBook:
             if read is not None:
                 fact = {**read, "read_at": utc_now(), "stale": False}
                 self._good.pop(key, None)
+                self._failed.pop(key, None)
                 self._good[key] = (time.monotonic(), fact)
                 while len(self._good) > self._capacity:
                     self._good.pop(next(iter(self._good)))
@@ -87,19 +108,26 @@ def card_refs(document: dict) -> dict[str, tuple[str, str]]:
     return refs
 
 
-def resolve(document: dict, readers: dict[str, Reader], book: FactBook, scope: str) -> dict[str, dict]:
+def resolve(document: dict, readers: dict[str, Reader], book: FactBook, scope: str,
+            limit: int = MAX_REFS_PER_PASS) -> dict[str, dict]:
     """Facts for every card of *document*. A ref kind with no reader, and a reader that fails, give a
-    stale fact. *scope* keeps one conversation's last good readings apart from another's."""
+    stale fact. *scope* keeps one conversation's last good readings apart from another's. At most *limit*
+    different refs are read in one pass, in document order; cards past it get their last good reading
+    marked stale, with ``reason: "card_limit"``."""
     facts, read_now = {}, {}
     for element_id, ref in card_refs(document).items():
         if ref not in read_now:
+            if len(read_now) >= limit:
+                facts[element_id] = {**book.settle((scope, *ref), None), "reason": "card_limit"}
+                continue
             reader, got = readers.get(ref[0]), None
             if reader is not None:
                 try:
                     got = reader(ref[1])
-                except Exception:  # a card is a view: whatever went wrong reading, it shows stale
-                    logger.debug("canvas fact reader failed kind=%s", ref[0] if ref[0] in REF_KINDS else "other",
-                                 exc_info=True)
+                except Exception as failed:  # health: allow BLE001 -- a card is a view: any reader failure shows as stale
+                    # The type only: a message can carry the path or the id that was being read.
+                    logger.debug("canvas fact reader failed kind=%s error=%s",
+                                 ref[0] if ref[0] in REF_KINDS else "other", type(failed).__name__)
                     got = None
             read_now[ref] = book.settle((scope, *ref), got)
         facts[element_id] = dict(read_now[ref])
@@ -140,26 +168,38 @@ def _bd_command() -> str | None:
     return found[0] if found else None
 
 
-def read_bead(bead_id: str, cwd: str | None, book: FactBook, *, run=subprocess.run, command=_bd_command) -> dict | None:
+def read_bead(bead_id: str, cwd: str | None, book: FactBook, *, run=subprocess.run, command=_bd_command,
+              budget: list | None = None) -> dict | None:
     """A Beads issue, read with ``bd show --id=<id> --json`` in *cwd*. ``None`` when ``bd`` is not
-    installed, fails, takes too long or does not know the issue."""
+    installed, fails, takes too long or does not know the issue; a failure is remembered for
+    :data:`FAILURE_CACHE_SECONDS`, so it is not tried again at once. *budget* (``[processes left]``) is
+    shared by one pass: with none left nothing is started and the card is stale for now."""
     if not isinstance(bead_id, str) or not _BEAD_ID.fullmatch(bead_id):
         return None
     cache = ("bead-read", cwd or "", bead_id)
     if (held := book.recent(cache, BEAD_CACHE_SECONDS)) is not None:
         return {key: value for key, value in held.items() if key not in ("read_at", "stale")}
+    if book.failed_recently(cache) or book.failed_recently(("bd-missing",)):
+        return None
+    if budget is not None:
+        if budget[0] <= 0:
+            return None  # not a failure: it is read on a later pass
+        budget[0] -= 1
     if (bd := command()) is None:
+        book.note_failure(("bd-missing",))
         return None
     from tools.environments.local import served_profile_child_env
     try:
         done = run([bd, "show", f"--id={bead_id}", "--json"], cwd=cwd or None, capture_output=True, text=True,
+                   encoding="utf-8", errors="replace",
                    timeout=BEAD_TIMEOUT_SECONDS, env=served_profile_child_env(), stdin=subprocess.DEVNULL)
         issue = json.loads(done.stdout) if done.returncode == 0 else None
     except (OSError, subprocess.SubprocessError, ValueError):
-        return None
+        issue = None
     if isinstance(issue, list):
         issue = issue[0] if issue else None
     if not isinstance(issue, dict) or not isinstance(issue.get("status"), str):
+        book.note_failure(cache)
         return None
     raw = issue["status"]
     detail = ", ".join(str(part) for part in (

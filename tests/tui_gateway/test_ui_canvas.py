@@ -628,6 +628,8 @@ def test_a_finished_thread_is_read_from_the_stored_completion_report_and_a_vanis
         "threads": [{"subagent_id": "sa-0-1a2b3c4d", "goal": "Fix the model picker", "status": "failed", "tool_count": 12}]})
     gw.db.append_message("other", "user", "done", display_kind="async_delegation_complete", display_metadata={
         "threads": [{"subagent_id": "sa-9-other", "goal": "Another chat's thread", "status": "completed"}]})
+    assert facts_of(gw)["t"] == vanished["t"]  # a miss is remembered: the reports are not searched again at once
+    server._canvas_book()._failed.clear()  # ... until the failure window (30 s) has passed
     reported = facts_of(gw)
     assert (reported["t"]["status"], reported["t"]["detail"], reported["t"]["stale"]) == ("failed", "failed, 12 tool calls", False)
     assert reported["o"] == {"stale": True, "status": "unknown"}  # a thread of another conversation is not this one's
@@ -678,10 +680,13 @@ def test_a_bead_card_runs_bd_in_the_working_directory_and_is_stale_without_it(gw
                                                                  "issue_type": "task", "priority": 1}]))
     gw.edit([{"op": "create", "element": card("b", "bead", "hermes-a1b2")}])
     monkeypatch.setattr(canvas_facts, "_bd_command", lambda: None)
-    monkeypatch.setattr(canvas_facts.read_bead, "__kwdefaults__", {"run": run, "command": lambda: canvas_facts._bd_command()})
+    monkeypatch.setattr(canvas_facts.read_bead, "__kwdefaults__", {
+        "run": run, "command": lambda: canvas_facts._bd_command(), "budget": None})
 
     assert facts_of(gw)["b"] == {"stale": True, "status": "unknown"}  # bd is not installed: stale, no error
     monkeypatch.setattr(canvas_facts, "_bd_command", lambda: "/opt/bin/bd")
+    assert facts_of(gw)["b"] == {"stale": True, "status": "unknown"} and calls == []  # not looked for again at once
+    server._canvas_book()._failed.clear()  # the failure window (30 s) has passed
     fact = facts_of(gw)["b"]
 
     assert (fact["title"], fact["status"], fact["detail"], fact["stale"]) == (
@@ -751,7 +756,9 @@ def test_a_card_added_to_a_watched_canvas_gets_its_facts_and_a_closed_connection
 
     gw.apply([{"op": "create", "element": card("t", "thread", "sa-0-1a2b3c4d")}], 1)
 
-    assert [event for event, _s, _p in gw.emitted] == ["ui.surface.patch", "ui.canvas.facts"]
+    # The edit itself reads no facts: it wakes the timer thread, which sends them at once.
+    wait_until(lambda: gw.events("ui.canvas.facts"))
+    assert sorted(event for event, _s, _p in gw.emitted) == ["ui.canvas.facts", "ui.surface.patch"]
     assert gw.events("ui.canvas.facts")[0]["facts"]["t"]["status"] == "running"
     assert server._canvas_watched() == [("ui-1", surface_id)]
     gw.sessions["ui-1"]["transport"] = _Transport()  # the watching connection is gone; another one attached
