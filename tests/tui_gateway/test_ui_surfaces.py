@@ -478,7 +478,7 @@ def test_a_follow_up_is_submitted_as_a_hidden_prompt_with_the_labelled_block(gw,
 
     response = _act(gw, card["surface_id"])
 
-    assert response["result"] == {"kind": "follow_up", "revision": 1}
+    assert (response["result"]["kind"], response["result"]["revision"]) == ("follow_up", 1)
     assert submitted.calls == [{
         "session_id": "ui-1", "display_kind": "hidden",
         "text": f"[surface action]\n{actions.UNTRUSTED_NOTE}\n"
@@ -496,7 +496,8 @@ def test_a_retried_request_id_takes_effect_once_and_both_replies_match(gw, submi
     gw.render(tool_call_id="call_2", title="Changed since")  # the surface moves on to revision 2
     retried = _act(gw, card["surface_id"])  # the same request, still naming revision 1
 
-    assert first["result"] == retried["result"] == {"kind": "follow_up", "revision": 1}
+    assert first["result"] == retried["result"]  # the same turn id included
+    assert (first["result"]["kind"], first["result"]["revision"], first["result"]["queued"]) == ("follow_up", 1, False)
     assert len(submitted.calls) == 1
     assert _act(gw, card["surface_id"], request_id="req-2")["error"]["data"] == {
         "reason": "stale_revision", "revision": 2}
@@ -541,7 +542,8 @@ def test_busy_when_the_session_refuses_the_prompt_and_the_request_can_be_retried
     assert error == load("actions/refusal_busy.json")["response"]["error"]
     submitted.answer.clear()
     submitted.answer["result"] = {"status": "queued"}
-    assert _act(gw, card["surface_id"])["result"] == {"kind": "follow_up", "revision": 1}
+    accepted = _act(gw, card["surface_id"])["result"]
+    assert (accepted["kind"], accepted["revision"], accepted["queued"]) == ("follow_up", 1, True)
     assert len(submitted.calls) == 2
 
 
@@ -587,7 +589,7 @@ def test_the_follow_up_runs_as_a_real_hidden_turn(gw, monkeypatch):
 
     response = _act(gw, card["surface_id"])
 
-    assert response["result"] == {"kind": "follow_up", "revision": 1}
+    assert (response["result"]["kind"], response["result"]["revision"]) == ("follow_up", 1)
     (prompt, display_kind), = runs
     assert display_kind == "hidden"
     assert str(prompt).splitlines()[:4] == [

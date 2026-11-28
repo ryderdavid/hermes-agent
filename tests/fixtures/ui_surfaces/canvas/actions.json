@@ -271,7 +271,9 @@
       "id": 61,
       "result": {
         "kind": "follow_up",
-        "revision": 6
+        "revision": 6,
+        "turn_id": "5d3c1f0a9b8e4c7d8a6f2e1b0c9d8e7f",
+        "queued": false
       }
     },
     "hidden_turn": {
@@ -302,7 +304,9 @@
       "id": 61,
       "result": {
         "kind": "follow_up",
-        "revision": 6
+        "revision": 6,
+        "turn_id": "5d3c1f0a9b8e4c7d8a6f2e1b0c9d8e7f",
+        "queued": false
       }
     },
     "hidden_turn": {

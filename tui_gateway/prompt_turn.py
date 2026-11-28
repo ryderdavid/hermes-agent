@@ -1173,8 +1173,9 @@ def _run_prompt_submit(
     # frames are the same here and in a compute-host child; dropped in run_body's finally.
     from tui_gateway.stream_segments import SESSION_KEY, TurnSegments  # bound functions run in server's globals
     session[SESSION_KEY] = segments = TurnSegments()
+    segments.turn_id = getattr(text, "turn_id", None) or segments.turn_id  # a gateway text names its turn
     if not muted:
-        _emit("message.start", sid)
+        _emit("message.start", sid, {"origin": text.origin} if getattr(text, "origin", None) else None)
 
     def run_body():
         # RPC-dispatcher ContextVars do not follow onto this thread: rebind the transport

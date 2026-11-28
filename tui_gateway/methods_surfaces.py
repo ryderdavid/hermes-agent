@@ -417,16 +417,30 @@ def _(rid, params: dict) -> dict:
                 outcome(refusal.reason, surface)
                 return _err(rid, refusal.code, refusal.message, refusal.data)
             extra = actions.canvas_action_lines(action, element, _canvas_card_fact(sid, session, surface, element))
-        from tui_gateway.gateway_text import GatewayText
-        # GatewayText: the block is data from a surface. Nothing on the submit path may act on its content.
+        import uuid
+
+        from tui_gateway.gateway_text import gateway_text
+        from tui_gateway.stream_segments import SESSION_KEY
+        # The block is data from a surface: as a gateway text nothing on the submit path acts on its content,
+        # and it names its turn, so the client can match the reply exactly.
+        turn_id = uuid.uuid4().hex
         submitted = _methods["prompt.submit"](rid, {
-            "session_id": sid, "text": GatewayText(actions.follow_up_text(surface, action, context, extra)),
-            "display_kind": "hidden"})
+            "session_id": sid, "display_kind": "hidden", "text": gateway_text(
+                actions.follow_up_text(surface, action, context, extra), turn_id=turn_id,
+                origin={"kind": "surface_action", "surface_id": surface_id, "request_id": request_id,
+                        "action": action})})
         if not isinstance(submitted, dict) or "error" in submitted:
             refusal = actions.ActionRefused("busy")
             outcome("busy", surface)
             return _err(rid, refusal.code, refusal.message, refusal.data)
-        result = {"kind": "follow_up", "revision": surface.revision}
+        accepted = submitted.get("result") if isinstance(submitted.get("result"), dict) else {}
+        status = accepted.get("status")
+        if status in ("steered", "redirected"):  # folded into the running turn: the reply is that turn's
+            turn_id = getattr(session.get(SESSION_KEY), "turn_id", None)
+        elif status not in ("streaming", "queued") or accepted.get("forwarded"):
+            turn_id = None  # another process runs it and names the turn itself
+        result = {"kind": "follow_up", "revision": surface.revision, "turn_id": turn_id,
+                  "queued": status == "queued"}
         with _surface_store(session) as (_db, store, conversation, _transcript):
             if store is not None:
                 result = store.record_action(conversation, request_id, surface_id, action, result)

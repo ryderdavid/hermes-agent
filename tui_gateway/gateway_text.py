@@ -17,10 +17,33 @@ from typing import Any
 
 
 class GatewayText(str):
-    """A prompt composed by the gateway: passed to the model verbatim, never preprocessed."""
+    """A prompt composed by the gateway: passed to the model verbatim, never preprocessed.
 
-    __slots__ = ()
+    It may name the turn it will run as: ``turn_id`` becomes the id that turn's ``message.start`` /
+    ``message.delta`` frames carry, and ``origin`` rides on its ``message.start``, so the client that caused
+    the turn can tell its reply from any other turn's. Both travel with the string through the prompt queue."""
+
+    turn_id: str | None = None
+    origin: dict | None = None
+
+
+def gateway_text(text: str, *, turn_id: str | None = None, origin: dict | None = None) -> GatewayText:
+    marked = GatewayText(text)
+    marked.turn_id, marked.origin = turn_id, origin
+    return marked
 
 
 def is_gateway_text(text: Any) -> bool:
     return isinstance(text, GatewayText)
+
+
+def to_frame(text: Any) -> dict | None:
+    """What a compute-host frame carries for a gateway text (a string loses its type on the wire)."""
+    return {"turn_id": text.turn_id, "origin": text.origin} if isinstance(text, GatewayText) else None
+
+
+def from_frame(text: Any, wire: Any) -> Any:
+    """The inverse of :func:`to_frame`, in the worker."""
+    if not isinstance(text, str) or not isinstance(wire, dict):
+        return text
+    return gateway_text(text, turn_id=wire.get("turn_id"), origin=wire.get("origin"))

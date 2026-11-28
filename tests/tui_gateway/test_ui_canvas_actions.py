@@ -47,7 +47,7 @@ def test_ask_about_submits_one_hidden_turn_that_names_the_stored_element(gw, sub
 
     response = _act(gw)
 
-    assert response["result"] == {"kind": "follow_up", "revision": 1}
+    assert (response["result"]["kind"], response["result"]["revision"]) == ("follow_up", 1)
     (call,) = submitted.calls
     assert (call["session_id"], call["display_kind"]) == ("ui-1", "hidden")
     assert call["text"].splitlines() == [
@@ -71,7 +71,7 @@ def test_start_thread_on_a_card_tells_the_agent_what_the_card_points_at_and_star
 
     response = _act(gw, action="start_thread", context={"element_id": "doc", "label": "report.md"})
 
-    assert response["result"] == {"kind": "follow_up", "revision": 1}
+    assert (response["result"]["kind"], response["result"]["revision"]) == ("follow_up", 1)
     lines = submitted.calls[0]["text"].splitlines()
     assert lines[3] == 'action: "start_thread"' and lines[5] == 'element: "doc" (kind "card"), label ""'
     assert lines[6] == 'ref: {"id":"report.md","kind":"artifact"}'

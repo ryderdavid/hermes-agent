@@ -277,7 +277,9 @@ restart, and across context compression.
   gateway restart); a refused call records nothing and may be retried with
   the same id.
 
-Result: `{"kind": "follow_up" | "answer", "revision": <current>}`.
+Result: `{"kind": "follow_up", "revision": <current>, "turn_id": "<32
+hex>" | null, "queued": <bool>}` or `{"kind": "answer", "revision":
+<current>}`.
 
 - `follow_up`: the action was submitted as a hidden user turn
   (`display_kind: "hidden"`). Its text is a labelled block:
@@ -346,19 +348,49 @@ own text was expanded, and is never expanded itself. Tests:
 
 ### The follow-up turn on the wire
 
-A follow-up runs as an ordinary turn of the session and its events
-(`message.start`, `message.delta`, `message.complete`) look like any
-other turn's. Two things differ in `message.complete.persisted_turn`:
+A follow-up's reply is matched by id, not by time. The result of the
+action names the turn, and that turn's frames carry the same id:
+
+| Result | When | How the reply is found |
+|---|---|---|
+| `"turn_id": "<id>", "queued": false` | the session was idle: the turn has started | the `message.start`, `message.delta` and `message.interim` whose `payload.turn_id` is that id, then the `message.complete` that follows them |
+| `"turn_id": "<id>", "queued": true` | a turn was running and the follow-up waits in the queue | the same id, on the turn the queue starts later; nothing with that id is sent until then |
+| `"turn_id": "<id of the running turn>", "queued": false` | the session's busy mode folded the follow-up into the running turn (`steer`, or a redirect) | that running turn answers it; it gets no `message.start` of its own |
+| `"turn_id": null` | another process runs the turn (the prompt was forwarded to the session's owner) | not known here: match the `message.start` by its `origin`, if that process sends one |
+
+`turn_id` is the id every prompt turn's `message.start` / `message.delta`
+/ `message.interim` already carries (`tui_gateway/stream_segments.py`);
+for a follow-up the gateway chooses it before the turn starts, so it can
+answer with it. `message.complete` has no `turn_id`: it is the one that
+ends the frames carrying the id.
+
+The `message.start` of a follow-up turn also says where the turn came
+from:
+
+```json
+{"type": "message.start", "session_id": "<live id>",
+ "payload": {"turn_id": "5d3c1f0a9b8e4c7d8a6f2e1b0c9d8e7f",
+             "origin": {"kind": "surface_action", "surface_id": "s_...",
+                        "request_id": "<the action's request_id>", "action": "pick_option"}}}
+```
+
+`origin` is absent on every other turn (a typed message, a thread
+report, a notification), and it is additive: a client that does not know
+it ignores it. A repeat of the action with the same `request_id` returns
+the first result, the same `turn_id` included, and starts no turn. The
+canvas actions of C9a answer the same way.
+
+Two things differ in `message.complete.persisted_turn`:
 
 - it has `user_row_id` (the hidden user row that holds the labelled
   block) and `row_ids`, but **no `user_row_ids`**. That list holds the
   rendered user rows of a turn, and a row of `display_kind: "hidden"` is
   not one; a client that pairs its own bubbles with `user_row_ids` has
   nothing to pair here, which is right, because it drew none;
-- nothing in the payload marks the turn as started by the gateway rather
-  than typed.
+- `message.complete` itself does not say the turn was started by the
+  gateway; `message.start.origin` does.
 
-This is documented rather than changed: `persisted_turn` is built by
+`persisted_turn` is documented rather than changed: `persisted_turn` is built by
 code every host shares (`agent/persisted_turn_receipt.py`), and the
 Desktop binds its optimistic bubbles to `user_row_ids` by position, so
 listing a hidden row there would shift every later pairing. A client
@@ -1295,8 +1327,9 @@ sent with `ui.surface.action` (section 5) and are taken on one element:
 - `ask_about` asks the agent to look into that element. `start_thread`
   asks it to start background work for it; with coordinator mode on, the
   agent's guidance maps that to a background thread (`delegate_task`).
-- Result: `{"kind": "follow_up", "revision": <current>}`, idempotent per
-  `request_id`, like every follow-up. The gateway submits one hidden user
+- Result: `{"kind": "follow_up", "revision": <current>, "turn_id",
+  "queued"}`, idempotent per `request_id`, like every follow-up (section
+  5 says how `turn_id` finds the reply). The gateway submits one hidden user
   turn and does nothing else: no thread is started, nothing a card points
   at is touched, the document and its revision do not change, no event is
   sent. Whether anything happens is the agent's decision, under the same

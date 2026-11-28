@@ -51,7 +51,7 @@ def _compute_host_turn_frame(
     rid: str, sid: str, session: dict, text: Any, image_paths: list[str] | None = None,
     queued_prompt_generation: int | None = None, display_kind: str | None = None,
     display_metadata: dict | None = None) -> dict:
-    from tui_gateway.gateway_text import is_gateway_text
+    from tui_gateway.gateway_text import to_frame
     with session["history_lock"]:
         history = list(session.get("history", []))
         history_version = int(session.get("history_version", 0))
@@ -59,7 +59,7 @@ def _compute_host_turn_frame(
     return {
         "type": "turn.start", "sid": sid, "request_id": rid,
         "session_key": session.get("session_key") or sid, "text": text,
-        **({"gateway_text": True} if is_gateway_text(text) else {}),  # the type does not survive JSON
+        **({"gateway_text": wire} if (wire := to_frame(text)) is not None else {}),  # the type does not survive JSON
         **({"display_kind": display_kind} if display_kind else {}), "history": history,
         **({"display_metadata": display_metadata} if display_metadata else {}),
         "history_version": history_version, "cols": int(session.get("cols", 80) or 80),

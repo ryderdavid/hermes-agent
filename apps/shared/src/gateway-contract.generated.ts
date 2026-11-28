@@ -2054,6 +2054,8 @@ export interface SurfaceActionParams {
 export interface SurfaceActionResult {
   kind: SurfaceActionKind
   revision: number
+  turn_id?: string | null
+  queued?: boolean | null
 }
 export type SurfaceActionKind = 'follow_up' | 'answer'
 export type PingParams = Record<string, never>
@@ -6081,6 +6083,14 @@ export interface MessageStartPayload {
   notification_category?: string | null
   text?: string | null
   turn_id?: string | null
+  origin?: MessageOrigin | null
+}
+/** Why the gateway started this turn itself (docs/ui-surfaces.md section 5): a surface action. */
+export interface MessageOrigin {
+  kind: string
+  surface_id?: string | null
+  request_id?: string | null
+  action?: string | null
 }
 /** ``message.delta``. A session-authority local-viewer turn also publishes ``text: null``: the reply segment boundary (the agent's ``stream_delta_callback(None)``, before tool lines) that closes the classic CLI's reply box. Every other viewer ignores an empty chunk. A prompt turn stamps ``turn_id`` + ``segment`` (interim seals before it) + ``offset`` (UTF-16 code units of that segment already sent): a client drops a re-sent chunk it already applied. */
 export interface MessageDeltaPayload {

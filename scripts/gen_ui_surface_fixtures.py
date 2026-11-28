@@ -185,6 +185,10 @@ def _event(kind: str, payload: dict) -> dict:
             "params": {"type": f"ui.surface.{kind}", "session_id": SESSION, "payload": payload}}
 
 
+def _turn_event(kind: str, payload: dict) -> dict:
+    return {"jsonrpc": "2.0", "method": "event", "params": {"type": kind, "session_id": SESSION, "payload": payload}}
+
+
 def _refusal(reason: str, comment: str, stored: dict | None, params: dict, **extra) -> dict:
     refusal = actions.ActionRefused(reason, **extra)
     return {"_comment": comment, "stored_surface": stored,
@@ -413,13 +417,23 @@ def build() -> dict[str, object]:
     surface_3 = _surface(sid, card["name"], card["title"], card["fallback_text"], FOLLOW_UP_CARD, revision=3)
     files["actions/follow_up_ok.json"] = {
         "_comment": "An accepted follow-up. The gateway submits `hidden_turn.text` as a hidden user turn "
-                    "(prompt.submit with display_kind hidden) and answers with the surface's revision. "
+                    "(prompt.submit with display_kind hidden) and answers with the surface's revision and the id of "
+                    "the turn that will answer: `turn_id` is on that turn's message.start and message.delta "
+                    "(`turn_events`), and its message.start carries `origin`. `queued` is true when the turn "
+                    "waits behind a running one. "
                     "Sending the same request_id again returns this result and starts no second turn.",
         "stored_surface": stored,
         "request": {"jsonrpc": "2.0", "id": 41, "method": "ui.surface.action", "params": ok_params},
-        "response": {"jsonrpc": "2.0", "id": 41, "result": {"kind": "follow_up", "revision": 3}},
+        "response": {"jsonrpc": "2.0", "id": 41, "result": {
+            "kind": "follow_up", "revision": 3, "turn_id": "5d3c1f0a9b8e4c7d8a6f2e1b0c9d8e7f", "queued": False}},
         "hidden_turn": {"display_kind": "hidden",
-                        "text": actions.follow_up_text(surface_3, "pick_option", ok_params["context"])}}
+                        "text": actions.follow_up_text(surface_3, "pick_option", ok_params["context"])},
+        "turn_events": [
+            _turn_event("message.start", {"turn_id": "5d3c1f0a9b8e4c7d8a6f2e1b0c9d8e7f", "origin": {
+                "kind": "surface_action", "surface_id": sid, "request_id": ok_params["request_id"],
+                "action": "pick_option"}}),
+            _turn_event("message.delta", {"text": "Going with B.", "turn_id": "5d3c1f0a9b8e4c7d8a6f2e1b0c9d8e7f",
+                                          "segment": 0, "offset": 0})]}
     files["actions/refusal_unknown_surface.json"] = _refusal(
         "unknown_surface", "No such surface in this session. A surface that belongs to another session is "
         "refused with exactly this response.", None, {**ok_params, "surface_id": "s_ffffffffffff"})

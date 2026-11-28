@@ -111,6 +111,10 @@ class SurfaceActionKind(WireEnum):
 class SurfaceActionResult(Result):
     kind: SurfaceActionKind
     revision: int
+    # kind ``follow_up`` only. ``turn_id`` is the id the reply's message.start / message.delta frames carry
+    # (null when another process runs the turn); ``queued`` says the turn waits behind a running one.
+    turn_id: str | None = None
+    queued: bool | None = None
 
 
 method("ui.surface.action", params=SurfaceActionParams, result=SurfaceActionResult,

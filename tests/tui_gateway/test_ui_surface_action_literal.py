@@ -74,7 +74,7 @@ def test_nothing_in_an_action_context_is_expanded_fetched_read_or_run(gw, turns,
     card = gw.render()
     context = {"option": [hostile], hostile: hostile, "nested": {"q": f"x {hostile} y"}}
 
-    assert _act(gw, card, context=context)["result"] == {"kind": "follow_up", "revision": 1}
+    assert _act(gw, card, context=context)["result"]["kind"] == "follow_up"
 
     assert turns.acted == []  # no reference parsed or expanded, no command or skill dispatched
     (run,) = turns.runs
@@ -163,7 +163,7 @@ def test_the_flag_crosses_to_an_isolated_compute_worker(gw):
     session.setdefault("history_lock", threading.RLock())
     session.update(cwd="/tmp", cols=80)
     block = GatewayText("[surface action]\ncontext: {\"q\":\"@diff\"}")
-    assert server._compute_host_turn_frame("r", "ui-1", session, block)["gateway_text"] is True
+    assert server._compute_host_turn_frame("r", "ui-1", session, block)["gateway_text"] == {"turn_id": None, "origin": None}
     assert "gateway_text" not in server._compute_host_turn_frame("r", "ui-1", session, "typed @diff")
 
 

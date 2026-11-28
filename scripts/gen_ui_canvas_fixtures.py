@@ -391,7 +391,9 @@ def _actions(document: dict) -> dict:
         element = actions.canvas_element(surface, context)
         lines = actions.canvas_action_lines(action, element, FACTS.get(element["id"]))
         return {"_comment": comment, "request": request(action, context, request_id),
-                "response": {"jsonrpc": "2.0", "id": 61, "result": {"kind": "follow_up", "revision": 6}},
+                "response": {"jsonrpc": "2.0", "id": 61, "result": {
+                    "kind": "follow_up", "revision": 6, "turn_id": "5d3c1f0a9b8e4c7d8a6f2e1b0c9d8e7f",
+                    "queued": False}},
                 "hidden_turn": {"display_kind": "hidden",
                                 "text": actions.follow_up_text(surface, action, context, lines)}}
 
