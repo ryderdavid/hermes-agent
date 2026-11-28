@@ -294,12 +294,13 @@ def test_with_no_viewer_that_can_draw_it_does_not_block_and_stores_nothing(gw):
     assert gw.store.list_for("chat") == [] and gw.events("snapshot") == [] and asks.find("chat") is None
 
 
-def test_a_background_thread_cannot_ask(gw, monkeypatch):
+def test_a_background_thread_cannot_ask(gw):
+    from agent.delegation_context import delegated_child_context
     from tools.ui_ask_tool import ui_ask_tool
     from tools.ui_render_tool import ui_render_tool
-    monkeypatch.setattr("agent.delegation_context.is_delegated_child_context", lambda: True)
 
-    asked, drawn = gw.tool(ui_ask_tool, FORM), gw.tool(ui_render_tool, FORM)
+    with delegated_child_context("chat"):  # what a delegate_task child runs under
+        asked, drawn = gw.tool(ui_ask_tool, FORM), gw.tool(ui_render_tool, FORM)
 
     assert "a background thread has none" in asked["error"] and "a background thread has none" in drawn["error"]
     assert gw.store.list_for("chat") == [] and asks.find("chat") is None
