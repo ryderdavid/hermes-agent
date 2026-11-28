@@ -822,7 +822,8 @@ def _(rid, params: dict) -> dict:
     from hermes_cli.input_sanitize import sanitize_user_prompt_text
     sid = params.get("session_id", "")
     raw_text = params.get("text", "")
-    text = sanitize_user_prompt_text(raw_text) if isinstance(raw_text, str) else raw_text
+    from tui_gateway.gateway_text import is_gateway_text  # gateway-composed text is passed on untouched
+    text = sanitize_user_prompt_text(raw_text) if isinstance(raw_text, str) and not is_gateway_text(raw_text) else raw_text
     # Off-screen sends (widget intents) type the row so no client renders a bubble;
     # whitelisted to "hidden" — this RPC must not mint kinds.
     display_kind = "hidden" if params.get("display_kind") == "hidden" else None

@@ -720,7 +720,8 @@ def _prepare_turn_input(sid: str, session: dict, st: _TurnRun, text: Any, images
     cols = session.get("cols", 80)
     streamer = make_stream_renderer(cols)
     prompt = text
-    if isinstance(prompt, str) and "@" in prompt:
+    from tui_gateway.gateway_text import is_gateway_text
+    if isinstance(prompt, str) and "@" in prompt and not is_gateway_text(text):  # never expand what a surface sent
         from agent.context_references import preprocess_context_references
         from agent.model_metadata import get_model_context_length
         ctx_len = get_model_context_length(
@@ -1183,7 +1184,8 @@ def _run_prompt_submit(
         st = _TurnRun(
             session["agent"], session.pop("one_turn_model_restore", None), terminal_callback,
             receipt_committed=terminal_callback is None)
-        st.marker_key = _record_turn_marker(session, text, auto_continue=terminal_callback is None,
+        from tui_gateway.gateway_text import is_gateway_text  # its crash marker must not re-submit it as typed text
+        st.marker_key = _record_turn_marker(session, text, auto_continue=terminal_callback is None and not is_gateway_text(text),
             notification_category=(display_metadata or {}).get("notification_category"))
         goal_followup = None
         try:

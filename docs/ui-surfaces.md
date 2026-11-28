@@ -313,6 +313,30 @@ Switch on `reason`; the code only groups them. The checks run in the order
 of the table, so a stale client is told `stale_revision` before anything
 that depends on the current revision.
 
+### The hidden turn's text is data
+
+The block is composed by the gateway from what a client sent, so nothing
+on the way to the model may act on its content. It is submitted as
+`GatewayText` (`tui_gateway/gateway_text.py`), a marked string that every
+content-acting step of the submit path checks for:
+
+| Step of `prompt.submit` for typed text | For a surface action |
+|---|---|
+| `@file:` / `@folder:` / `@url:` / `@git:` / `@diff` / `@staged` references are expanded: files are read, URLs fetched (`agent/context_references.py`, in the turn prologue) | never parsed, never expanded |
+| paste-artifact clean-up of the text | skipped: the text is passed on byte for byte |
+| a text-only prompt queued behind a running turn is merged with the next typed prompt | never merged, in either direction (a merged text would be preprocessed as typed) |
+| a turn that died with the process is re-submitted from its crash marker | not re-submitted |
+| a turn run by an isolated compute worker | the frame carries `gateway_text: true`, and the worker applies the same rules |
+
+`prompt.submit` runs no slash command, quick command or skill for any
+text (clients resolve those with `slash.exec` / `command.dispatch` before
+they submit), and a skill invocation is re-expanded only on a rewind, which
+an action never is. The typed stop phrase of voice mode matches a whole
+message, which a block is not. A session title is made from the stored
+text. The `[canvas selection]` block of C9b is prepended after the user's
+own text was expanded, and is never expanded itself. Tests:
+`tests/tui_gateway/test_ui_surface_action_literal.py`.
+
 ### The follow-up turn on the wire
 
 A follow-up runs as an ordinary turn of the session and its events

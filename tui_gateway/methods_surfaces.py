@@ -417,8 +417,10 @@ def _(rid, params: dict) -> dict:
                 outcome(refusal.reason, surface)
                 return _err(rid, refusal.code, refusal.message, refusal.data)
             extra = actions.canvas_action_lines(action, element, _canvas_card_fact(sid, session, surface, element))
+        from tui_gateway.gateway_text import GatewayText
+        # GatewayText: the block is data from a surface. Nothing on the submit path may act on its content.
         submitted = _methods["prompt.submit"](rid, {
-            "session_id": sid, "text": actions.follow_up_text(surface, action, context, extra),
+            "session_id": sid, "text": GatewayText(actions.follow_up_text(surface, action, context, extra)),
             "display_kind": "hidden"})
         if not isinstance(submitted, dict) or "error" in submitted:
             refusal = actions.ActionRefused("busy")

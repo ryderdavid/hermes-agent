@@ -156,7 +156,8 @@ def _enqueue_prompt(session: dict, text: Any, transport: Any, image_paths: list[
     # original after a correction settles.
     # See #84417.
     _drop_queued_duplicates_of_inflight_user(session)
-    text_only = not image_paths and isinstance(text, str)
+    from tui_gateway.gateway_text import is_gateway_text  # gateway-composed text never merges with typed text
+    text_only = not image_paths and isinstance(text, str) and not is_gateway_text(text)
     # A text-only self-copy of the live prompt would restart it on drain; an authored copy is another sender's message.
     if text_only and not turn_author and text.strip() == _ac_inflight_original(session) != "":
         return None
@@ -164,6 +165,7 @@ def _enqueue_prompt(session: dict, text: Any, transport: Any, image_paths: list[
               **({"turn_author": turn_author} if turn_author else {})}
     existing = session.get("queued_prompt")
     if (existing and text_only and not turn_author and isinstance(existing.get("text"), str)
+            and not is_gateway_text(existing.get("text"))
             and not existing.get("image_paths") and not existing.get("turn_author")
             and not session.get("queued_prompts")):
         prev = existing["text"]
@@ -188,7 +190,9 @@ def _sanitize_queued_entry_vs_inflight_user(entry: Any, original: str) -> dict |
     if not isinstance(entry, dict):
         return None
     text = entry.get("text")
-    if not original or entry.get("image_paths") or entry.get("turn_author") or not isinstance(text, str):
+    from tui_gateway.gateway_text import is_gateway_text
+    if (not original or entry.get("image_paths") or entry.get("turn_author") or not isinstance(text, str)
+            or is_gateway_text(text)):
         return entry
     # A lossless text-merge may have glued the live original onto a later follow-up: keep the remainder.
     rest = next((text[len(original + sep):] for sep in ("\n\n", "\n") if text.startswith(original + sep)), text).strip()
