@@ -1459,7 +1459,7 @@ context: {"element_id":"thread_a","label":"Fix the model picker"}
 element: "thread_a" (kind "card"), label ""
 ref: {"id":"sa-0-1a2b3c4d","kind":"thread"}
 facts: {"detail":"Last tool: terminal","read_at":"2026-11-28T09:14:03Z","stale":false,"status":"running","title":"Fix the model picker"}
-request: the user asks you to start background work for this element.
+request: the user asks you to start background work for this element. Start it now, without asking first: give a background thread (delegate_task) a sensible default task for the element's subject, read from its label, kind, ref and facts above, and say in one line what you started. Ask a question only if nothing above names a subject.
 ```
 
 - `element:` gives the stored id, kind and label, each a JSON string, so
@@ -1469,7 +1469,11 @@ request: the user asks you to start background work for this element.
 - `ref:` and `facts:` are there for a `card` only: its `ref`, and the
   fact read for it at that moment (C7; `{}` when there is none).
 - `request:` is `the user asks you to look into this element and say what
-  you find.` for `ask_about`, and the line above for `start_thread`.
+  you find.` for `ask_about`, and the line above for `start_thread`. That
+  line tells the agent to start the work at once with a default task read
+  from the element (its label, kind, ref and facts), to say in one line
+  what it started, and to ask a question only when nothing in the block
+  names a subject. `ask_about` stays a request to investigate.
 
 All of it is untrusted input to the agent, like any follow-up.
 
@@ -1495,6 +1499,14 @@ ask about what they have selected on a canvas:
 A context that is not such an object (a wrong type, an unknown key, more
 than 20 ids, a label over 200 characters, labels that do not pair with the
 ids) answers `4000` and the message is **not** submitted.
+`prompt.submit` is the only method of this gateway that submits a typed
+prompt (`prompt.background` and `prompt.btw` start side work and take no
+selection), so it is the only one that takes `surface_context`. The
+gateway has no second, idempotency-keyed submit method: a client path that
+sends an `Idempotency-Key` talks to the HTTP API server
+(`gateway/platforms/api_server*.py`), which negotiates no viewer and has no
+surface tools (section 1).
+
 `"surface_context": null` is the same as leaving it out. The result is the
 ordinary `prompt.submit` result.
 

@@ -75,7 +75,12 @@ def follow_up_text(surface: Surface, action: str, context: dict, extra: tuple[st
 
 _CANVAS_REQUESTS = {
     "ask_about": "request: the user asks you to look into this element and say what you find.",
-    "start_thread": "request: the user asks you to start background work for this element.",
+    # Acted on at once: a live test had the agent answer this with a clarifying question, twice.
+    "start_thread": (
+        "request: the user asks you to start background work for this element. Start it now, without asking "
+        "first: give a background thread (delegate_task) a sensible default task for the element's subject, read "
+        "from its label, kind, ref and facts above, and say in one line what you started. Ask a question only if "
+        "nothing above names a subject."),
 }
 
 

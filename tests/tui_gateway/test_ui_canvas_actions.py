@@ -76,7 +76,8 @@ def test_start_thread_on_a_card_tells_the_agent_what_the_card_points_at_and_star
     assert lines[3] == 'action: "start_thread"' and lines[5] == 'element: "doc" (kind "card"), label ""'
     assert lines[6] == 'ref: {"id":"report.md","kind":"artifact"}'
     assert lines[7].startswith("facts: {") and '"status":"open"' in lines[7] and '"title":"report.md"' in lines[7]
-    assert lines[8] == "request: the user asks you to start background work for this element."
+    assert lines[8].startswith("request: the user asks you to start background work for this element. Start it now, ")
+    assert len(lines) == 9 and "Ask a question only if nothing above names a subject." in lines[8]
     assert started == [] and len(submitted.calls) == 1  # geometry is not work: only the agent can act on it
 
 

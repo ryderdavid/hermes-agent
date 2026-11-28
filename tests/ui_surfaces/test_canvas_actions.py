@@ -48,7 +48,12 @@ def test_a_card_adds_its_ref_and_facts_and_other_kinds_do_not():
     assert card[5] == 'element: "thread_a" (kind "card"), label ""'  # the stored label, not the client's
     assert card[6] == 'ref: {"id":"sa-0-1a2b3c4d","kind":"thread"}'
     assert card[7].startswith('facts: {"detail":"Last tool: terminal",') and '"status":"running"' in card[7]
-    assert card[8] == "request: the user asks you to start background work for this element."
+    assert card[8].startswith("request: the user asks you to start background work for this element. Start it now, ")
+    # A default task from what the block already says, one line back, and a question only as the last resort.
+    for phrase in ("without asking first", "delegate_task", "a sensible default task", "label, kind, ref and facts",
+                   "say in one line what you started", "Ask a question only if nothing above names a subject."):
+        assert phrase in card[8], phrase
+    assert "Start it now" not in node[-1] and "delegate_task" not in node[-1]  # ask_about stays an investigation
 
 
 def test_a_label_cannot_add_lines_to_the_block(surface):
