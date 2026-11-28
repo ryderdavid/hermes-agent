@@ -141,9 +141,10 @@ def test_the_toolset_is_folded_in_only_for_a_session_with_a_viewer_that_advertis
 
     assert server._surface_session_toolsets("ui-1", ["file", "web"], None) == (["file", "web", "ui_surfaces"], None)
     assert server._surface_session_toolsets("ui-2", ["file", "web"], ["x"]) == (["file", "web"], ["x"])
-    # An unrestricted selection (None = every toolset) is narrowed where no viewer draws surfaces.
-    # (ui_canvas is the canvas half of the same decision; this viewer advertised no canvas renderer.)
-    assert server._surface_session_toolsets("ui-1", None, None) == (None, ["ui_canvas"])
+    # An unrestricted selection (None, the usual chat) is spelled out with the toolset added where a viewer
+    # draws surfaces (this one advertised no canvas renderer), and stays None where none does.
+    from toolsets import spelled_unrestricted
+    assert server._surface_session_toolsets("ui-1", None, None) == ([*spelled_unrestricted(), "ui_surfaces"], None)
     assert server._surface_session_toolsets("ui-2", None, ["x"]) == (None, ["x", "ui_surfaces", "ui_canvas"])
     # A selection that names it without a capable viewer loses it.
     assert server._surface_session_toolsets("ui-2", ["file", "ui_surfaces"], None) == (["file"], None)

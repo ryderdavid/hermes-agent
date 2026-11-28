@@ -136,14 +136,16 @@ def test_session_info_advertises_ui_canvas_and_everything_it_names_is_served(gw)
 
 
 def test_canvas_edit_is_offered_only_where_a_viewer_advertised_the_canvas_renderer(gw):
+    from toolsets import spelled_unrestricted
     gw.advertise(surfaces=A2UI_ONLY)
     assert server._surface_session_toolsets("ui-1", ["file"], None) == (["file", "ui_surfaces"], None)
-    assert server._surface_session_toolsets("ui-1", None, None) == (None, ["ui_canvas"])
+    unrestricted = [*spelled_unrestricted(), "ui_surfaces"]  # None, spelled out for a viewer that draws
+    assert server._surface_session_toolsets("ui-1", None, None) == (unrestricted, None)
 
     gw.advertise()  # the same connection now draws canvases too
 
     assert server._surface_session_toolsets("ui-1", ["file"], None) == (["file", "ui_surfaces", "ui_canvas"], None)
-    assert server._surface_session_toolsets("ui-1", None, None) == (None, None)
+    assert server._surface_session_toolsets("ui-1", None, None) == ([*unrestricted, "ui_canvas"], None)
     assert server._surface_session_toolsets("ui-2", ["file", "ui_canvas"], None) == (["file"], None)
     gw.advertise(surfaces={"schema": 1, "renderers": {"canvas": {"versions": ["2"]}}})  # a version not served
     assert server._surface_session_toolsets("ui-1", ["file"], None) == (["file", "ui_surfaces"], None)
