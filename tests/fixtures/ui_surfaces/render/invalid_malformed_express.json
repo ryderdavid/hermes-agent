@@ -1,0 +1,20 @@
+{
+  "_comment": "A2UI Express that does not parse (an unclosed call).",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "deploy_status",
+    "title": "Deploy status",
+    "fallback_text": "Build ok.",
+    "a2ui": "root = Card(Column([StatusRow(\"Build\", \"ok\")"
+  },
+  "expect": {
+    "ok": false,
+    "reason": "malformed_express",
+    "tool_result": {
+      "error": "A2UI Express: Failed to parse expression: Syntax error at line 1:44: mismatched input '<EOF>'",
+      "reason": "malformed_express"
+    },
+    "stored": false,
+    "events": []
+  }
+}

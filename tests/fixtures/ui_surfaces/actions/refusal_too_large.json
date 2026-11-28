@@ -1,0 +1,46 @@
+{
+  "_comment": "The serialized context is over 16384 bytes (`context.notes` is 20000 characters here, shortened in this file: build it from `context_template`).",
+  "stored_surface": {
+    "surface_id": "s_b7e2a9015c3d",
+    "name": "option_compare",
+    "revision": 3,
+    "status": "ready",
+    "actions": [
+      "pick_option",
+      "start_thread"
+    ]
+  },
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 41,
+    "method": "ui.surface.action",
+    "params": {
+      "session_id": "ui-7f3a9c21",
+      "surface_id": "s_b7e2a9015c3d",
+      "revision": 3,
+      "action": "pick_option",
+      "request_id": "0b9c2f6e-5d1a-4e7b-9a3c-1f2e3d4c5b6a",
+      "context": {
+        "notes": "<20000 x 'n'>"
+      }
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 41,
+    "error": {
+      "code": 4013,
+      "message": "the action context is too large",
+      "data": {
+        "reason": "too_large",
+        "limit": 16384
+      }
+    }
+  },
+  "context_template": {
+    "notes": {
+      "repeat": "n",
+      "times": 20000
+    }
+  }
+}

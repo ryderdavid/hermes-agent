@@ -1,0 +1,101 @@
+{
+  "_comment": "No fallback text. The gateway refuses before it looks at the A2UI. A client that ever receives an empty fallback_text treats the envelope as invalid and shows the title alone.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "deploy_status",
+    "title": "Deploy status",
+    "fallback_text": "  ",
+    "a2ui": "cost = Metric(\"Monthly cost\", \"$1,240\", delta=\"-8%\", trend=\"down\", caption=\"as of 14:02\")\nbuild = StatusRow(\"Build\", \"ok\", \"412 tests passed\")\ndeploy = StatusRow(\"Deploy\", \"running\", \"2 of 5 regions\")\nrollout = Progress(40, label=\"Rollout\")\nroot = Card(Column([cost, Divider(), build, deploy, rollout]))"
+  },
+  "expect": {
+    "ok": false,
+    "reason": "missing_fallback",
+    "tool_result": {
+      "error": "fallback_text is required: say in plain text what the surface shows, for a client that cannot draw it.",
+      "reason": "missing_fallback"
+    },
+    "stored": false,
+    "events": []
+  },
+  "client_case": {
+    "_comment": "An envelope with an empty fallback_text.",
+    "envelope": {
+      "schema": 1,
+      "surface_id": "s_9f2c41a07b3e",
+      "name": "deploy_status",
+      "renderer": "a2ui",
+      "renderer_version": "1.0",
+      "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+      "revision": 1,
+      "title": "Deploy status",
+      "fallback_text": "",
+      "status": "ready",
+      "actions": [],
+      "payload": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s_9f2c41a07b3e",
+              "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+              "components": [
+                {
+                  "id": "cost",
+                  "component": "Metric",
+                  "label": "Monthly cost",
+                  "value": "$1,240",
+                  "delta": "-8%",
+                  "trend": "down",
+                  "caption": "as of 14:02"
+                },
+                {
+                  "id": "build",
+                  "component": "StatusRow",
+                  "label": "Build",
+                  "status": "ok",
+                  "detail": "412 tests passed"
+                },
+                {
+                  "id": "deploy",
+                  "component": "StatusRow",
+                  "label": "Deploy",
+                  "status": "running",
+                  "detail": "2 of 5 regions"
+                },
+                {
+                  "id": "rollout",
+                  "component": "Progress",
+                  "value": 40,
+                  "label": "Rollout"
+                },
+                {
+                  "id": "root",
+                  "component": "Card",
+                  "child": "root_child"
+                },
+                {
+                  "id": "root_child",
+                  "component": "Column",
+                  "children": [
+                    "cost",
+                    "root_child_children_1",
+                    "build",
+                    "deploy",
+                    "rollout"
+                  ]
+                },
+                {
+                  "id": "root_child_children_1",
+                  "component": "Divider"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "created_at": "2026-11-28T08:00:00Z",
+      "updated_at": "2026-11-28T08:00:00Z"
+    },
+    "expect": "fallback"
+  }
+}

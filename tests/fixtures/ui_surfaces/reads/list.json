@@ -1,0 +1,54 @@
+{
+  "_comment": "ui.surface.list: envelopes without payload, oldest first. open_asks is always present and empty until ui.ask is served.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 8,
+    "method": "ui.surface.list",
+    "params": {
+      "session_id": "ui-7f3a9c21"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 8,
+    "result": {
+      "surfaces": [
+        {
+          "schema": 1,
+          "surface_id": "s_9f2c41a07b3e",
+          "name": "deploy_status",
+          "renderer": "a2ui",
+          "renderer_version": "1.0",
+          "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+          "revision": 1,
+          "title": "Deploy status",
+          "fallback_text": "Monthly cost $1,240 (down 8%). Build ok: 412 tests passed. Deploy running in 2 of 5 regions, rollout 40%. (as of 14:02)",
+          "status": "ready",
+          "actions": [],
+          "created_at": "2026-11-28T08:00:00Z",
+          "updated_at": "2026-11-28T08:00:00Z"
+        },
+        {
+          "schema": 1,
+          "surface_id": "s_b7e2a9015c3d",
+          "name": "option_compare",
+          "renderer": "a2ui",
+          "renderer_version": "1.0",
+          "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+          "revision": 3,
+          "title": "Option comparison",
+          "fallback_text": "Three hosting options: A managed $1,900/mo, B self-hosted $1,240/mo, C hybrid $1,560/mo. B is cheapest.",
+          "status": "ready",
+          "actions": [
+            "pick_option",
+            "start_thread"
+          ],
+          "message_id": "1842",
+          "created_at": "2026-11-28T08:00:00Z",
+          "updated_at": "2026-11-28T08:00:04Z"
+        }
+      ],
+      "open_asks": []
+    }
+  }
+}

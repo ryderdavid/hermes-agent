@@ -1,0 +1,35 @@
+{
+  "_comment": "What a surface-capable client sends once per connection, and the gateway's answer. A client that omits `surfaces` supports none. Unknown keys inside `surfaces` are ignored.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "client.capabilities",
+    "params": {
+      "server_requests": true,
+      "surfaces": {
+        "schema": 1,
+        "renderers": {
+          "a2ui": {
+            "versions": [
+              "1.0"
+            ],
+            "catalogs": [
+              "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json"
+            ]
+          }
+        },
+        "max_payload_bytes": 262144
+      }
+    }
+  },
+  "response_result_subset": {
+    "surfaces": {
+      "schema": 1,
+      "max_payload_bytes": 262144
+    }
+  },
+  "session_info_capabilities_subset": [
+    "ui.surfaces",
+    "ui.a2ui"
+  ]
+}

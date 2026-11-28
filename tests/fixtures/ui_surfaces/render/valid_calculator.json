@@ -1,0 +1,339 @@
+{
+  "_comment": "A local calculator: two number fields bound two-way to /a and /b, and every Hermes arithmetic function reading them. Editing a field changes the card on the device; nothing is sent. `local_evaluation` gives the numbers each bound call must produce for a data model.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "calculator",
+    "title": "Calculator",
+    "fallback_text": "12 and 30: sum 42, difference -18, product 360, quotient 0.4, larger 30. 12 is 40% of 30.",
+    "a2ui": "$/a = 12\n$/b = 30\nfirst = TextField(\"First number\", $/a, variant=\"number\")\nsecond = TextField(\"Second number\", $/b, variant=\"number\")\nsum = Metric(\"Sum\", formatNumber(add($/a, $/b)))\ndifference = Metric(\"Difference\", formatNumber(subtract($/a, $/b)))\nproduct = Metric(\"Product\", formatNumber(multiply($/a, $/b)))\nquotient = Metric(\"Quotient\", formatNumber(round(divide($/a, $/b), 2), 2))\nlarger = Metric(\"Larger\", formatNumber(max($/a, $/b)))\nshare = Metric(\"First as a share of second\", formatNumber(round(percent($/a, $/b), 1), 1), caption=\"percent\")\nbar = Progress(min(percent($/a, $/b), 100), label=\"Share\")\nroot = Card(Column([Row([first, second]), Row([sum, difference]), Row([product, quotient]), Row([larger, share]), bar]))"
+  },
+  "surface_id": "s_4c1d77e0a952",
+  "expect": {
+    "ok": true,
+    "revision": 1,
+    "actions": []
+  },
+  "envelope": {
+    "schema": 1,
+    "surface_id": "s_4c1d77e0a952",
+    "name": "calculator",
+    "renderer": "a2ui",
+    "renderer_version": "1.0",
+    "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+    "revision": 1,
+    "title": "Calculator",
+    "fallback_text": "12 and 30: sum 42, difference -18, product 360, quotient 0.4, larger 30. 12 is 40% of 30.",
+    "status": "ready",
+    "actions": [],
+    "payload": {
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_4c1d77e0a952",
+            "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+            "components": [
+              {
+                "id": "first",
+                "component": "TextField",
+                "label": "First number",
+                "value": {
+                  "@path": "/a"
+                },
+                "variant": "number"
+              },
+              {
+                "id": "second",
+                "component": "TextField",
+                "label": "Second number",
+                "value": {
+                  "@path": "/b"
+                },
+                "variant": "number"
+              },
+              {
+                "id": "sum",
+                "component": "Metric",
+                "label": "Sum",
+                "value": {
+                  "@call": "formatNumber",
+                  "args": {
+                    "value": {
+                      "@call": "add",
+                      "args": {
+                        "a": {
+                          "@path": "/a"
+                        },
+                        "b": {
+                          "@path": "/b"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "id": "difference",
+                "component": "Metric",
+                "label": "Difference",
+                "value": {
+                  "@call": "formatNumber",
+                  "args": {
+                    "value": {
+                      "@call": "subtract",
+                      "args": {
+                        "a": {
+                          "@path": "/a"
+                        },
+                        "b": {
+                          "@path": "/b"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "id": "product",
+                "component": "Metric",
+                "label": "Product",
+                "value": {
+                  "@call": "formatNumber",
+                  "args": {
+                    "value": {
+                      "@call": "multiply",
+                      "args": {
+                        "a": {
+                          "@path": "/a"
+                        },
+                        "b": {
+                          "@path": "/b"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "id": "quotient",
+                "component": "Metric",
+                "label": "Quotient",
+                "value": {
+                  "@call": "formatNumber",
+                  "args": {
+                    "value": {
+                      "@call": "round",
+                      "args": {
+                        "value": {
+                          "@call": "divide",
+                          "args": {
+                            "a": {
+                              "@path": "/a"
+                            },
+                            "b": {
+                              "@path": "/b"
+                            }
+                          }
+                        },
+                        "decimals": 2
+                      }
+                    },
+                    "decimals": 2
+                  }
+                }
+              },
+              {
+                "id": "larger",
+                "component": "Metric",
+                "label": "Larger",
+                "value": {
+                  "@call": "formatNumber",
+                  "args": {
+                    "value": {
+                      "@call": "max",
+                      "args": {
+                        "a": {
+                          "@path": "/a"
+                        },
+                        "b": {
+                          "@path": "/b"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "id": "share",
+                "component": "Metric",
+                "label": "First as a share of second",
+                "value": {
+                  "@call": "formatNumber",
+                  "args": {
+                    "value": {
+                      "@call": "round",
+                      "args": {
+                        "value": {
+                          "@call": "percent",
+                          "args": {
+                            "value": {
+                              "@path": "/a"
+                            },
+                            "total": {
+                              "@path": "/b"
+                            }
+                          }
+                        },
+                        "decimals": 1
+                      }
+                    },
+                    "decimals": 1
+                  }
+                },
+                "caption": "percent"
+              },
+              {
+                "id": "bar",
+                "component": "Progress",
+                "value": {
+                  "@call": "min",
+                  "args": {
+                    "a": {
+                      "@call": "percent",
+                      "args": {
+                        "value": {
+                          "@path": "/a"
+                        },
+                        "total": {
+                          "@path": "/b"
+                        }
+                      }
+                    },
+                    "b": 100
+                  }
+                },
+                "label": "Share"
+              },
+              {
+                "id": "root",
+                "component": "Card",
+                "child": "root_child"
+              },
+              {
+                "id": "root_child",
+                "component": "Column",
+                "children": [
+                  "root_child_children_0",
+                  "root_child_children_1",
+                  "root_child_children_2",
+                  "root_child_children_3",
+                  "bar"
+                ]
+              },
+              {
+                "id": "root_child_children_0",
+                "component": "Row",
+                "children": [
+                  "first",
+                  "second"
+                ]
+              },
+              {
+                "id": "root_child_children_1",
+                "component": "Row",
+                "children": [
+                  "sum",
+                  "difference"
+                ]
+              },
+              {
+                "id": "root_child_children_2",
+                "component": "Row",
+                "children": [
+                  "product",
+                  "quotient"
+                ]
+              },
+              {
+                "id": "root_child_children_3",
+                "component": "Row",
+                "children": [
+                  "larger",
+                  "share"
+                ]
+              }
+            ],
+            "dataModel": {
+              "a": 12,
+              "b": 30
+            }
+          }
+        }
+      ]
+    },
+    "created_at": "2026-11-28T08:00:00Z",
+    "updated_at": "2026-11-28T08:00:00Z"
+  },
+  "local_evaluation": [
+    {
+      "data_model": {
+        "a": 12,
+        "b": 30
+      },
+      "values": {
+        "add": 42.0,
+        "subtract": -18.0,
+        "multiply": 360.0,
+        "round(divide, 2)": 0.4,
+        "max": 30.0,
+        "round(percent, 1)": 40.0,
+        "min(percent, 100)": 40.0
+      }
+    },
+    {
+      "data_model": {
+        "a": 7.5,
+        "b": 2
+      },
+      "values": {
+        "add": 9.5,
+        "subtract": 5.5,
+        "multiply": 15.0,
+        "round(divide, 2)": 3.75,
+        "max": 7.5,
+        "round(percent, 1)": 375.0,
+        "min(percent, 100)": 100.0
+      }
+    },
+    {
+      "data_model": {
+        "a": 5,
+        "b": 0
+      },
+      "values": {
+        "add": 5.0,
+        "subtract": 5.0,
+        "multiply": 0.0,
+        "round(divide, 2)": 0.0,
+        "max": 5.0,
+        "round(percent, 1)": 0.0,
+        "min(percent, 100)": 0.0
+      }
+    },
+    {
+      "data_model": {
+        "a": "8",
+        "b": ""
+      },
+      "values": {
+        "add": 8.0,
+        "subtract": 8.0,
+        "multiply": 0.0,
+        "round(divide, 2)": 0.0,
+        "max": 8.0,
+        "round(percent, 1)": 0.0,
+        "min(percent, 100)": 0.0
+      }
+    }
+  ]
+}

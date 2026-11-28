@@ -1,0 +1,23 @@
+{
+  "_comment": "ui.surface.get for an id this session does not have, including another session's surface: the same refusal as an action on it.",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 9,
+    "method": "ui.surface.get",
+    "params": {
+      "session_id": "ui-7f3a9c21",
+      "surface_id": "s_ffffffffffff"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 9,
+    "error": {
+      "code": 4004,
+      "message": "no such surface in this session",
+      "data": {
+        "reason": "unknown_surface"
+      }
+    }
+  }
+}
