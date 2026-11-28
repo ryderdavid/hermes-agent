@@ -98,8 +98,10 @@ launchctl kickstart -k gui/$(id -u)/ai.hermes.dashboard
 curl -s http://127.0.0.1:8642/health    # expect "status": "ok"
 ```
 
-If `pyproject.toml` or `uv.lock` changed between the two tags, run
-`hermes update` style dependency sync before restarting.
+If `pyproject.toml` or `uv.lock` changed between the two tags, the
+production environment must be re-synced before restarting. That step has
+not been needed or exercised yet; work it out and record it here the first
+time a release changes dependencies.
 
 ### Roll back to the last working release
 
