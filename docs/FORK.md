@@ -93,15 +93,22 @@ cd ~/.hermes/hermes-agent
 git status --short                      # must print nothing
 git fetch origin --tags
 git merge --ff-only v<version>          # on branch release
+# if dependencies changed: ./.hermes/bin/hermes pm install (see below)
 launchctl kickstart -k gui/$(id -u)/ai.hermes.gateway
 launchctl kickstart -k gui/$(id -u)/ai.hermes.dashboard
 curl -s http://127.0.0.1:8642/health    # expect "status": "ok"
 ```
 
-If `pyproject.toml` or `uv.lock` changed between the two tags, the
-production environment must be re-synced before restarting. That step has
-not been needed or exercised yet; work it out and record it here the first
-time a release changes dependencies.
+If `pyproject.toml` or `uv.lock` changed between the two tags, sync the
+production environment after the merge and before the restart:
+
+```bash
+./.hermes/bin/hermes pm install
+./.hermes/bin/hermes pm doctor          # every line should be ✓ or n/a
+```
+
+First used for `v0.23.0-you.2`, which added one dependency. The release
+notes say when a release needs this.
 
 ### Roll back to the last working release
 
