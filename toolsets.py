@@ -65,6 +65,9 @@ _CODING_TOOLS = _core_without("image_generate", "text_to_speech", "cronjob_manag
 # Toolsets a CLIENT adds to its own sessions (tui_gateway/server.py::_gui_surface_toolsets), never
 # config: another surface lacking them made no configuration choice.
 CLIENT_SURFACE_TOOLSETS = frozenset({"project", "desktop_ui", "catalog"})
+# Toolsets a session gets only when an attached viewer advertised the capability
+# (tui_gateway/methods_surfaces.py); never by source, so not part of the set above.
+VIEWER_NEGOTIATED_TOOLSETS = frozenset({"ui_surfaces"})
 
 # Core toolset definitions: individual tools or references to other toolsets.
 TOOLSETS = {
@@ -147,6 +150,10 @@ TOOLSETS = {
         ["manage_catalog"],
         platforms=frozenset({"desktop"}),
     ),
+    # Folded in per SESSION, only where an attached client advertised that it draws surfaces
+    # (tui_gateway/methods_surfaces.py); on no platform default, like desktop_ui.
+    "ui_surfaces": _ts("Draw interactive cards in the chat (clients that advertise surface support only)",
+                       ["ui_render"]),
     "clarify": _ts("Ask the user clarifying questions (multiple-choice or open-ended)", ["clarify"]),
     "code_execution": _ts("Run Python scripts that call tools programmatically (reduces LLM round trips)", ["execute_code"]),
     "delegation": _ts("Spawn subagents with isolated context for complex subtasks", ["delegate_task"]),

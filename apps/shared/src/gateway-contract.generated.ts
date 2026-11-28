@@ -1994,6 +1994,68 @@ export interface I18nCatalogResult {
   surface: LocaleSurface
   messages: Record<string, string>
 }
+export interface SurfaceGetParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+}
+export interface SurfaceGetResult {
+  surface: SurfaceEnvelope
+}
+/** One surface at one revision. ``payload`` is the renderer's own format: for ``a2ui``, ``{"messages": [...]}``, the A2UI v1.0 messages that rebuild the surface from nothing. */
+export interface SurfaceEnvelope {
+  schema: number
+  surface_id: string
+  name: string
+  renderer: string
+  renderer_version: string
+  catalog_id?: string | null
+  revision: number
+  title: string
+  fallback_text: string
+  status: SurfaceStatus
+  actions: string[]
+  message_id?: string | null
+  created_at: string
+  updated_at: string
+  payload: unknown
+}
+export type SurfaceStatus = 'streaming' | 'ready' | 'waiting' | 'answered' | 'error' | 'removed'
+export interface SurfaceListResult {
+  surfaces: SurfaceSummary[]
+  open_asks: string[]
+}
+/** The envelope without its payload (``ui.surface.list`` rows). */
+export interface SurfaceSummary {
+  schema: number
+  surface_id: string
+  name: string
+  renderer: string
+  renderer_version: string
+  catalog_id?: string | null
+  revision: number
+  title: string
+  fallback_text: string
+  status: SurfaceStatus
+  actions: string[]
+  message_id?: string | null
+  created_at: string
+  updated_at: string
+}
+export interface SurfaceActionParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  revision: number
+  action: string
+  request_id: string
+  context?: unknown
+}
+export interface SurfaceActionResult {
+  kind: SurfaceActionKind
+  revision: number
+}
+export type SurfaceActionKind = 'follow_up' | 'answer'
 export type PingParams = Record<string, never>
 export interface PingResult {
   pong: boolean
@@ -2004,11 +2066,28 @@ export interface GatewayCapabilitiesResult {
 export interface ClientCapabilitiesParams {
   server_requests?: boolean
   desktop_local?: boolean
+  surfaces?: ClientSurfaces | null
+}
+/** ``client.capabilities.surfaces``: what the calling client can draw. */
+export interface ClientSurfaces {
+  schema: number
+  renderers?: Record<string, SurfaceRendererSupport>
+  max_payload_bytes?: number | null
+}
+export interface SurfaceRendererSupport {
+  versions?: string[]
+  catalogs?: string[] | null
 }
 export interface ClientCapabilitiesResult {
   server_requests: string[]
   declines_not_shown?: boolean
   canonical_clarify_batch?: boolean
+  surfaces?: GatewaySurfaces | null
+}
+/** ``client.capabilities`` result ``surfaces``: the envelope schema and payload limit of this gateway. */
+export interface GatewaySurfaces {
+  schema: number
+  max_payload_bytes: number
 }
 /** Client→server method params / server→client request params. Unknown keys are rejected. */
 export type Params = Record<string, never>
@@ -6361,6 +6440,27 @@ export interface PetHatchProgressPayload {
 }
 /** ``change_watcher._CHANGE_WATCHES`` payload fn — ``{}`` for every watch except pet.changed. */
 export type ChangeSignalPayload = Record<string, unknown>
+export interface SurfaceSnapshotPayload {
+  surface: SurfaceEnvelope
+}
+export interface SurfacePatchPayload {
+  surface_id: string
+  base_revision: number
+  revision: number
+  messages: unknown[]
+  status?: SurfaceStatus | null
+  actions?: string[] | null
+}
+export interface SurfaceStatusPayload {
+  surface_id: string
+  revision: number
+  status: SurfaceStatus
+  reason?: string | null
+}
+export interface SurfaceRemovedPayload {
+  surface_id: string
+  revision: number
+}
 export type ConnectorErrorReason = 'INVALID_PARAMS' | 'NOT_OWNER' | 'UNSUPPORTED_RUNTIME' | 'CONNECTOR_REQUEST_FAILED' | 'INVALID_CONNECTOR_RESPONSE' | 'UNKNOWN_TARGET' | 'LINK_STILL_VALID' | 'REISSUE_REFUSED' | 'UNKNOWN_OPERATION' | 'INVALID_ANSWER' | 'NEEDS_NOUS_AUTH' | 'CONNECTOR_NOT_FOUND' | 'TOOLS_UNAVAILABLE' | 'CONNECTORS_UNAVAILABLE' | 'CATALOG_UNAVAILABLE' | 'ACCOUNTS_UNAVAILABLE' | 'CONNECTION_NOT_FOUND' | 'POLICY_UNAVAILABLE' | 'POLICY_CONFLICT' | 'FORBIDDEN_SCOPE' | 'ORG_REQUIRED' | 'ORG_ACCESS_DENIED' | 'INVALID_POLICY' | 'ALIAS_TAKEN'
 
 // ── Client→server methods ──
@@ -6857,6 +6957,12 @@ export interface RpcMethods {
   'tools.show': { params: _SessionScoped; result: ToolsShowResult }
   /** Toolset summaries (no tool names) for the desktop Toolsets tab. */
   'toolsets.list': { params: _SessionScoped; result: ToolsetsListResult }
+  /** Send a surface's action to the agent as a hidden turn. Idempotent per request_id; a refusal is an error whose data.reason is unknown_surface, stale_revision, unknown_action, too_large, not_actionable or busy. */
+  'ui.surface.action': { params: SurfaceActionParams; result: SurfaceActionResult }
+  /** One surface of this session at its current revision; 4004 for any id that is not this session's. */
+  'ui.surface.get': { params: SurfaceGetParams; result: SurfaceGetResult }
+  /** This session's surfaces, oldest first, without payloads. */
+  'ui.surface.list': { params: SessionParams; result: SurfaceListResult }
   /** Two-bar dollar usage view shared by /usage, /topup and /subscription; fail-open to unavailable. */
   'usage.bars': { params: ProfileParams; result: UsageModel }
   /** Add a login / payment / address item to the local vault. */
@@ -7144,6 +7250,9 @@ export const RPC_METHODS = [
   'tools.list',
   'tools.show',
   'toolsets.list',
+  'ui.surface.action',
+  'ui.surface.get',
+  'ui.surface.list',
   'usage.bars',
   'vault.add',
   'vault.list',
@@ -7526,6 +7635,14 @@ export interface BackendGatewayEventMap {
   'tool.progress': ToolProgressPayload
   /** A tool call began (stable id + full args). */
   'tool.start': ToolStartPayload
+  /** Renderer messages to apply on top of base_revision. */
+  'ui.surface.patch': SurfacePatchPayload
+  /** The surface was removed; its transcript row keeps the fallback text. */
+  'ui.surface.removed': SurfaceRemovedPayload
+  /** The whole surface at a revision: on create and on any change not sent as a patch. */
+  'ui.surface.snapshot': SurfaceSnapshotPayload
+  /** A status change with no payload change; it still raises revision. */
+  'ui.surface.status': SurfaceStatusPayload
   /** Barge-in: the spoken interjection interrupted the turn; no payload. */
   'voice.interrupted': Record<string, never>
   /** Live STT text so far while the user is still speaking. */
@@ -7614,6 +7731,10 @@ export const GATEWAY_EVENT_TYPES = [
   'tool.output_risk',
   'tool.progress',
   'tool.start',
+  'ui.surface.patch',
+  'ui.surface.removed',
+  'ui.surface.snapshot',
+  'ui.surface.status',
   'voice.interrupted',
   'voice.partial',
   'voice.status',

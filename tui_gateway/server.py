@@ -1547,7 +1547,7 @@ def _session_info(agent, session: dict | None = None) -> dict:
         info["update_command"] = recommended_update_command()
     if live_agent and (warn := _probe_credentials(agent)):
         info["credential_warning"] = warn
-    info.update(coordinator_mode=_coordinator_mode(sess), capabilities=list(THREAD_CAPABILITIES))  # methods_threads
+    info.update(coordinator_mode=_coordinator_mode(sess), capabilities=[*THREAD_CAPABILITIES, *SURFACE_CAPABILITIES])  # methods_threads, methods_surfaces
     return info
 
 
@@ -2030,7 +2030,7 @@ from . import (
     methods_display as _methods_display, methods_display_watch as _methods_display_watch,
     methods_onboarding as _methods_onboarding, methods_i18n as _methods_i18n, methods_machine as _methods_machine,
     methods_shared_metrics as _methods_shared_metrics, methods_plugin_catalog as _methods_plugin_catalog,
-    methods_threads as _methods_threads)
+    methods_threads as _methods_threads, methods_surfaces as _methods_surfaces)
 
 for _m in (
     _session_registry, _agent_factory, _slash_worker_client,
@@ -2043,6 +2043,6 @@ for _m in (
     _methods_bot_relay, _prompt_turn, _billing_view, _methods_projects, _methods_session_foreign,
     _methods_session_control, _methods_subagents, _methods_vault, _methods_free_tier, _methods_connectors,
     _methods_connectors_account, _methods_display, _methods_display_watch, _methods_onboarding,
-    _methods_i18n, _methods_machine, _methods_shared_metrics, _methods_plugin_catalog, _methods_threads):
+    _methods_i18n, _methods_machine, _methods_shared_metrics, _methods_plugin_catalog, _methods_threads, _methods_surfaces):
     _m.register(sys.modules[__name__])
 del _m

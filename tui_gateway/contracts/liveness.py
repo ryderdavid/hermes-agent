@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .base import Params, Result
 from .registry import method
+from .ui_surfaces import ClientSurfaces, GatewaySurfaces
 
 
 class PingParams(Params):
@@ -36,6 +37,9 @@ class ClientCapabilitiesParams(Params):
     #: private control socket; it is what makes the welcome trial and first-run onboarding available
     #: in a gateway that also serves the CLI, the TUI and bots.
     desktop_local: bool = False
+    #: The client draws UI surfaces: its renderers, their versions and catalogs, and the largest payload
+    #: it accepts (docs/ui-surfaces.md §1). Absent or null: it draws none.
+    surfaces: ClientSurfaces | None = None
 
 
 class ClientCapabilitiesResult(Result):
@@ -51,6 +55,8 @@ class ClientCapabilitiesResult(Result):
     #: one card per question. An older owner refuses the unknown key, so a client declares it only when
     #: this is true. (The legacy sidecar always asks the batch at once and is never sent the key.)
     canonical_clarify_batch: bool = False
+    #: This backend serves UI surfaces: its envelope schema and its payload limit.
+    surfaces: GatewaySurfaces | None = None
 
 
 method("client.capabilities", params=ClientCapabilitiesParams, result=ClientCapabilitiesResult,

@@ -229,3 +229,14 @@ JS-side assertions in vitest (root testing rules). Root TypeScript style rules a
 
 Related: `web/AGENTS.md` (dashboard embeds this TUI over a PTY), `apps/desktop/AGENTS.md` (own
 renderer on the same backend).
+
+## UI surfaces
+
+`methods_surfaces.py` + the `ui_surfaces/` package: `client.capabilities {surfaces}` kept per connection (on the
+transport object), the `ui_surfaces` toolset folded in by `_make_agent` only where an attached viewer advertised it
+(`_surface_session_toolsets`; an MCP refresh keeps the build-time decision via `_carry_surface_toolset`),
+`ui_render`'s gateway half (`ui_surfaces.runtime.bind_gateway`), `ui.surface.get` / `list` / `action`, the
+`ui.surface.*` events and the `ui.surfaces` / `ui.a2ui` keys in `session.info.capabilities`. The surface's tool-result
+row is annotated from the `tool.completed` progress event (installed into `_PROGRESS_HANDLERS` at register). An action
+never runs a tool: it becomes a hidden `prompt.submit`. Field-level wire contract (the Android app is coded against
+it): `docs/ui-surfaces.md`; golden fixtures: `tests/fixtures/ui_surfaces/` (`scripts/gen_ui_surface_fixtures.py`).
