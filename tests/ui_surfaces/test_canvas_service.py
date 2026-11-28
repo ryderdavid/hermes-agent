@@ -28,7 +28,7 @@ def test_a_new_name_creates_the_canvas_at_revision_1_with_only_the_document_stor
 
     surface = SurfaceStore(db).find_by_name("chat", "plan")
     assert edit.created and edit.surface == surface and surface.revision == 1
-    assert (surface.renderer, surface.renderer_version, surface.catalog_id, surface.actions) == ("canvas", "1", None, ())
+    assert (surface.renderer, surface.renderer_version, surface.catalog_id, surface.actions) == ("canvas", "1", None, ("ask_about", "start_thread"))
     assert list(surface.payload) == ["document"]  # facts are never stored
     assert [e["id"] for e in surface.payload["document"]["elements"]] == ["a", "b", "e1"]
     assert surface.fallback_text == "The release plan." and "catalog_id" not in surface.envelope()

@@ -192,7 +192,7 @@ def test_canvas_edit_on_a_new_name_creates_the_canvas_and_sends_a_snapshot(gw):
     envelope = snapshot["surface"]
     assert (envelope["renderer"], envelope["renderer_version"], envelope["revision"]) == ("canvas", "1", 1)
     assert envelope["payload"] == {"document": document(gw), "facts": {}}
-    assert "catalog_id" not in envelope and envelope["actions"] == []
+    assert "catalog_id" not in envelope and envelope["actions"] == ["ask_about", "start_thread"]
     (row_id,) = gw.db.tool_result_row_ids("chat", "call_1")
     row = next(m for m in gw.db.get_messages("chat") if m["id"] == row_id)
     assert row["display_kind"] == "ui_surface" and row["display_metadata"]["renderer"] == "canvas"

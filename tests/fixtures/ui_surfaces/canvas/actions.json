@@ -1,0 +1,368 @@
+{
+  "_comment": "A canvas envelope's `actions` is always [\"ask_about\", \"start_thread\"]. Each is taken on one element: context is {\"element_id\": \"<id>\", \"label\": \"<string>\"} (`label` may be left out; no other key is accepted). Like every follow-up the action becomes a hidden user turn and runs nothing. After the four lines every surface action has, the gateway adds the element as it stores it (the label in the block is the stored one, as a JSON string, not the client's), for a card its `ref` and the facts read at that moment, and one `request` line. The checks of ui.surface.action run first, in their order; then a malformed context answers 4000 and an id the document does not hold answers unknown_element.",
+  "session_id": "ui-7f3a9c21",
+  "envelope_actions": [
+    "ask_about",
+    "start_thread"
+  ],
+  "document": {
+    "schema": 1,
+    "elements": [
+      {
+        "id": "backend",
+        "kind": "group",
+        "label": "Backend",
+        "x": 0,
+        "y": 0,
+        "w": 520,
+        "h": 320
+      },
+      {
+        "id": "api",
+        "kind": "node",
+        "label": "API",
+        "x": 40,
+        "y": 60,
+        "w": 160,
+        "h": 60,
+        "parent": "backend",
+        "tone": "ok",
+        "shape": "box",
+        "data": {
+          "owner": "ryder",
+          "tags": [
+            "v2"
+          ]
+        }
+      },
+      {
+        "id": "db",
+        "kind": "node",
+        "label": "Database",
+        "x": 300,
+        "y": 60,
+        "w": 160,
+        "h": 60,
+        "parent": "backend",
+        "shape": "pill"
+      },
+      {
+        "id": "decide",
+        "kind": "node",
+        "label": "Cache?",
+        "x": 170,
+        "y": 200,
+        "w": 120,
+        "h": 80,
+        "parent": "backend",
+        "tone": "warn",
+        "shape": "diamond"
+      },
+      {
+        "id": "todo",
+        "kind": "note",
+        "label": "Ask about rate limits",
+        "x": 560,
+        "y": 40,
+        "w": 180,
+        "h": 90,
+        "tone": "info"
+      },
+      {
+        "id": "shot",
+        "kind": "image",
+        "label": "Dashboard",
+        "x": 560,
+        "y": 160,
+        "w": 240,
+        "h": 160,
+        "image_id": "img_5f1c2a9b8e3d4c70",
+        "alt": "A screenshot of the dashboard"
+      },
+      {
+        "id": "shot_pin",
+        "kind": "note",
+        "label": "This number is wrong",
+        "x": 700,
+        "y": 180,
+        "w": 140,
+        "h": 60,
+        "parent": "shot",
+        "tone": "bad"
+      },
+      {
+        "id": "thread_a",
+        "kind": "card",
+        "label": "",
+        "x": 40,
+        "y": 360,
+        "w": 220,
+        "h": 110,
+        "ref": {
+          "kind": "thread",
+          "id": "sa-0-1a2b3c4d"
+        }
+      },
+      {
+        "id": "bead_a",
+        "kind": "card",
+        "label": "",
+        "x": 280,
+        "y": 360,
+        "w": 220,
+        "h": 110,
+        "ref": {
+          "kind": "bead",
+          "id": "hermes-a1b2"
+        }
+      },
+      {
+        "id": "session_a",
+        "kind": "card",
+        "label": "",
+        "x": 520,
+        "y": 360,
+        "w": 220,
+        "h": 110,
+        "ref": {
+          "kind": "session",
+          "id": "20261127_101500_abc123"
+        }
+      },
+      {
+        "id": "file_a",
+        "kind": "card",
+        "label": "",
+        "x": 760,
+        "y": 360,
+        "w": 220,
+        "h": 110,
+        "ref": {
+          "kind": "artifact",
+          "id": "docs/report.md"
+        }
+      },
+      {
+        "id": "gone_a",
+        "kind": "card",
+        "label": "",
+        "x": 1000,
+        "y": 360,
+        "w": 220,
+        "h": 110,
+        "ref": {
+          "kind": "thread",
+          "id": "sa-9-deadbeef"
+        }
+      },
+      {
+        "id": "reads",
+        "kind": "edge",
+        "label": "reads",
+        "source": "api",
+        "target": "db"
+      },
+      {
+        "id": "maybe",
+        "kind": "edge",
+        "label": "",
+        "source": "api",
+        "target": "decide",
+        "directed": false
+      },
+      {
+        "id": "scribble",
+        "kind": "stroke",
+        "label": "",
+        "points": [
+          [
+            10,
+            10
+          ],
+          [
+            14.5,
+            22
+          ],
+          [
+            30,
+            8
+          ]
+        ],
+        "width": 2.5,
+        "color": "primary",
+        "future_field": {
+          "nested": [
+            1,
+            null,
+            {
+              "k": "v"
+            }
+          ]
+        }
+      }
+    ],
+    "engine_data": {
+      "engine": "another-engine",
+      "version": "7.1",
+      "data": {
+        "layout": {
+          "api": {
+            "z": 3
+          }
+        },
+        "grid": 8
+      }
+    }
+  },
+  "facts": {
+    "thread_a": {
+      "title": "Fix the model picker",
+      "status": "running",
+      "detail": "Last tool: terminal",
+      "read_at": "2026-11-28T09:14:03Z",
+      "stale": false
+    },
+    "bead_a": {
+      "title": "Ship the canvas",
+      "status": "waiting",
+      "detail": "blocked, task, P1",
+      "read_at": "2026-11-28T09:14:03Z",
+      "stale": false
+    },
+    "session_a": {
+      "title": "Budget review",
+      "status": "closed",
+      "detail": "42 messages",
+      "read_at": "2026-11-28T09:14:03Z",
+      "stale": false
+    },
+    "file_a": {
+      "title": "report.md",
+      "status": "open",
+      "detail": "12.4 kB, modified 2026-11-28T08:51:20Z",
+      "read_at": "2026-11-28T09:02:11Z",
+      "stale": true
+    },
+    "gone_a": {
+      "stale": true,
+      "status": "unknown"
+    }
+  },
+  "ask_about": {
+    "_comment": "Ask the agent about a node.",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 61,
+      "method": "ui.surface.action",
+      "params": {
+        "session_id": "ui-7f3a9c21",
+        "surface_id": "s_c4a11e5d7b20",
+        "revision": 6,
+        "action": "ask_about",
+        "request_id": "5a1d7c30-0000-4000-8000-0000000000b1",
+        "context": {
+          "element_id": "api",
+          "label": "API"
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 61,
+      "result": {
+        "kind": "follow_up",
+        "revision": 6
+      }
+    },
+    "hidden_turn": {
+      "display_kind": "hidden",
+      "text": "[surface action]\nsurface: release_plan (s_c4a11e5d7b20, revision 6)\naction: ask_about\ncontext: {\"element_id\":\"api\",\"label\":\"API\"}\nelement: api (kind node), label \"API\"\nrequest: the user asks you to look into this element and say what you find."
+    }
+  },
+  "start_thread": {
+    "_comment": "Ask the agent to start background work for a live card. In coordinator mode the agent hands it to a background thread (delegate_task); the gateway itself starts nothing.",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 61,
+      "method": "ui.surface.action",
+      "params": {
+        "session_id": "ui-7f3a9c21",
+        "surface_id": "s_c4a11e5d7b20",
+        "revision": 6,
+        "action": "start_thread",
+        "request_id": "5a1d7c30-0000-4000-8000-0000000000b2",
+        "context": {
+          "element_id": "thread_a",
+          "label": "Fix the model picker"
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 61,
+      "result": {
+        "kind": "follow_up",
+        "revision": 6
+      }
+    },
+    "hidden_turn": {
+      "display_kind": "hidden",
+      "text": "[surface action]\nsurface: release_plan (s_c4a11e5d7b20, revision 6)\naction: start_thread\ncontext: {\"element_id\":\"thread_a\",\"label\":\"Fix the model picker\"}\nelement: thread_a (kind card), label \"\"\nref: {\"id\":\"sa-0-1a2b3c4d\",\"kind\":\"thread\"}\nfacts: {\"detail\":\"Last tool: terminal\",\"read_at\":\"2026-11-28T09:14:03Z\",\"stale\":false,\"status\":\"running\",\"title\":\"Fix the model picker\"}\nrequest: the user asks you to start background work for this element."
+    }
+  },
+  "refused_unknown_element": {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 61,
+      "method": "ui.surface.action",
+      "params": {
+        "session_id": "ui-7f3a9c21",
+        "surface_id": "s_c4a11e5d7b20",
+        "revision": 6,
+        "action": "ask_about",
+        "request_id": "5a1d7c30-0000-4000-8000-0000000000b3",
+        "context": {
+          "element_id": "nope",
+          "label": "Gone"
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 61,
+      "error": {
+        "code": 4006,
+        "message": "the canvas has no element with that id",
+        "data": {
+          "reason": "unknown_element",
+          "id": "nope"
+        }
+      }
+    }
+  },
+  "refused_malformed_context": {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 61,
+      "method": "ui.surface.action",
+      "params": {
+        "session_id": "ui-7f3a9c21",
+        "surface_id": "s_c4a11e5d7b20",
+        "revision": 6,
+        "action": "ask_about",
+        "request_id": "5a1d7c30-0000-4000-8000-0000000000b4",
+        "context": {
+          "element": "api"
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 61,
+      "error": {
+        "code": 4000,
+        "message": "context must be {\"element_id\": \"<id>\", \"label\": \"<string>\"}"
+      }
+    }
+  }
+}

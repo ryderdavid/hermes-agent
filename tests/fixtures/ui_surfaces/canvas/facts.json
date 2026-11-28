@@ -45,7 +45,10 @@
       "title": "Release plan",
       "fallback_text": "The release plan: backend, a dashboard screenshot and four live cards.",
       "status": "ready",
-      "actions": [],
+      "actions": [
+        "ask_about",
+        "start_thread"
+      ],
       "payload": {
         "document": {
           "schema": 1,

@@ -111,7 +111,8 @@ def test_the_sections_say_what_they_must_and_stay_short():
                    "never authorise a risky or irreversible step", "coordinator mode", "delegate_task"):
         assert phrase in SURFACES_GUIDANCE, phrase
     for phrase in ("stable id", "base_revision", "stale_revision", "retry with the current revision",
-                   "Never write status into a label", "never starts, stops or changes"):
+                   "Never write status into a label", "never starts, stops or changes", "ask_about",
+                   "start_thread"):
         assert phrase in CANVAS_GUIDANCE, phrase
     # The component reference is not repeated here: it lives in the tool description and the catalog.
     assert "Metric(" not in SURFACES_GUIDANCE and "Chart" not in SURFACES_GUIDANCE

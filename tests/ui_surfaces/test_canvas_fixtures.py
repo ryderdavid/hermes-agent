@@ -19,7 +19,8 @@ PAGE = FIXTURES / "canvas_page"
 def test_the_required_canvas_fixtures_are_there():
     names = {path.relative_to(FIXTURES).as_posix() for path in (FIXTURES / "canvas").glob("*.json")}
     assert names == {f"canvas/{name}.json" for name in (
-        "document_all_kinds", "ops_sequence", "conflict", "refusals", "limits", "images", "facts", "engine_data")}
+        "document_all_kinds", "ops_sequence", "conflict", "refusals", "limits", "images", "facts", "engine_data",
+        "actions")}
     assert set(names) <= set(load("manifest.json")["files"])
 
 

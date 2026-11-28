@@ -27,7 +27,8 @@ def _stored(fixture: dict) -> Surface | None:
 def test_there_is_one_refusal_fixture_per_reason():
     assert sorted(path.stem.removeprefix("refusal_") for path in (FIXTURES / "actions").glob("refusal_*.json")) == (
         sorted(REASONS))
-    assert set(actions.REFUSAL_CODES) == set(REASONS)
+    # ``unknown_element`` belongs to a canvas's own actions: canvas/actions.json, test_canvas_actions.py.
+    assert set(actions.REFUSAL_CODES) == {*REASONS, "unknown_element"}
 
 
 @pytest.mark.parametrize("reason", [r for r in REASONS if r != "busy"])

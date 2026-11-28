@@ -14,6 +14,8 @@ DISPLAY_KIND = "ui_surface"
 STATUSES = ("streaming", "ready", "waiting", "answered", "error", "removed")
 # A surface in one of these takes no action (``ui.surface.action`` answers ``not_actionable``).
 NOT_ACTIONABLE = frozenset({"removed", "error", "answered"})
+# What a canvas offers on one of its elements (docs/ui-surfaces.md C9a). Both are requests to the agent.
+CANVAS_ACTIONS = ("ask_about", "start_thread")
 
 
 def new_surface_id() -> str:

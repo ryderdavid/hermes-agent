@@ -17,7 +17,7 @@ import json
 import sqlite3
 from typing import Any, Callable
 
-from .envelope import Surface, new_surface_id, utc_now
+from .envelope import CANVAS_ACTIONS, Surface, new_surface_id, utc_now
 from .limits import (
     MAX_ACTION_RECORDS_PER_CONVERSATION, MAX_REVISIONS_PER_SURFACE, MAX_SURFACES_PER_CONVERSATION)
 
@@ -131,7 +131,9 @@ def _surface(row) -> Surface:
         surface_id=row["surface_id"], conversation_id=row["conversation_id"], name=row["name"],
         renderer=row["renderer"], renderer_version=row["renderer_version"], catalog_id=row["catalog_id"],
         revision=row["revision"], title=row["title"], fallback_text=row["fallback_text"], status=row["status"],
-        actions=tuple(json.loads(row["actions"])), payload=json.loads(row["payload"]),
+        # A canvas's actions are the contract's, whatever an older build stored with it.
+        actions=CANVAS_ACTIONS if row["renderer"] == "canvas" else tuple(json.loads(row["actions"])),
+        payload=json.loads(row["payload"]),
         created_at=row["created_at"], updated_at=row["updated_at"], message_id=row["message_id"],
         anchor_tool_call_id=row["anchor_tool_call_id"])
 

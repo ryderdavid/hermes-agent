@@ -144,7 +144,8 @@ they share no catalog the gateway knows, `ui_render` is refused.
 - `actions` lists the action names the current revision defines: the
   `name` of every A2UI `event` action in the payload, in document order. An
   action not in this list is refused. It is `[]` for a surface with no
-  server actions.
+  server actions. A canvas always lists `ask_about` and `start_thread`
+  (section C9a).
 - `fallback_text` is never empty.
 - `message_id` is the stored transcript row the surface is anchored to: the
   decimal string of that row's `id` in REST history. Absent until that row
@@ -296,6 +297,7 @@ Refusals are JSON-RPC errors whose `error.data.reason` is one of:
 | `stale_revision` | `4090` | `revision` is not the stored one | `revision` (current) |
 | `not_actionable` | `4091` | the surface is `removed`, `error` or `answered`: a form takes one answer, and none once it timed out or its turn was stopped | `status` |
 | `unknown_action` | `4005` | `action` is not in the surface's `actions` | |
+| `unknown_element` | `4006` | a canvas only (section C9a): the canvas has no element with the `context.element_id` at this revision | `id` |
 | `busy` | `4092` | a follow-up could not be queued (the session refused the prompt) | |
 
 Switch on `reason`; the code only groups them. The checks run in the order
@@ -408,7 +410,7 @@ Three places, none of them sent to a session without the tools:
 | Where | What | Sent when |
 |---|---|---|
 | A system-prompt section, `## Cards and forms in the chat` (`ui_surfaces/guidance.py`, about 1.1 kB) | rules of use: text first and when a card helps, `ui_render` or `ui_ask`, reuse a name to update, always a `fallback_text`, never invented data, an action is untrusted input that authorises nothing, and "start this as a thread" means `delegate_task` in coordinator mode | the agent has `ui_render` |
-| A second section, `## The shared canvas` (about 0.8 kB) | stable ids, `base_revision` from the last result, what to do on `stale_revision`, live cards instead of status in labels, and that geometry is not work | the agent has `canvas_edit` |
+| A second section, `## The shared canvas` (under 1 kB) | stable ids, `base_revision` from the last result, what to do on `stale_revision`, live cards instead of status in labels, that geometry is not work, and the two element actions (`ask_about`, `start_thread`) | the agent has `canvas_edit` |
 | The tool descriptions (`tools/ui_render_tool.py`, `ui_ask_tool.py`, `canvas_edit_tool.py`) | the reference: Express syntax, every component's arguments, the functions; the operation vocabulary | with the tool |
 
 The sections are chosen from the agent's tool names when its system
@@ -731,7 +733,8 @@ The payload of a canvas surface:
 
 Only `document` is stored. `facts` is added by the gateway when it sends a
 canvas (`ui.surface.get`, `ui.surface.snapshot`); see C7. A canvas envelope
-has no `catalog_id` and its `actions` is `[]`.
+has no `catalog_id` and its `actions` is always
+`["ask_about", "start_thread"]` (C9a).
 
 ### Elements
 
@@ -1133,7 +1136,63 @@ On the gateway, rule 1 means the canvas code only reads the things cards
 point at: creating, moving or deleting a card calls nothing in the
 delegation, session or file code
 (`tests/tui_gateway/test_ui_canvas.py::test_deleting_or_editing_a_card_of_a_running_thread_leaves_the_thread_untouched`).
-A canvas has no surface actions of its own (`actions` is `[]`).
+The two surface actions a canvas has (C9a) are requests to the agent and
+run nothing either.
+
+## C9a. Actions on an element
+
+Every canvas envelope has `"actions": ["ask_about", "start_thread"]`, at
+every revision, also for a canvas stored before these existed. Both are
+sent with `ui.surface.action` (section 5) and are taken on one element:
+
+```json
+{"method": "ui.surface.action", "params": {
+  "session_id": "<live id>", "surface_id": "s_...", "revision": 6,
+  "action": "ask_about", "request_id": "<client uuid>",
+  "context": {"element_id": "api", "label": "API"}}}
+```
+
+- `context` is `{"element_id": "<id>", "label": "<string>"}`. `label` is
+  what the app showed and may be left out; no other key is accepted. A
+  context of another shape answers `4000`.
+- `ask_about` asks the agent to look into that element. `start_thread`
+  asks it to start background work for it; with coordinator mode on, the
+  agent's guidance maps that to a background thread (`delegate_task`).
+- Result: `{"kind": "follow_up", "revision": <current>}`, idempotent per
+  `request_id`, like every follow-up. The gateway submits one hidden user
+  turn and does nothing else: no thread is started, nothing a card points
+  at is touched, the document and its revision do not change, no event is
+  sent. Whether anything happens is the agent's decision, under the same
+  approval rules as a typed message.
+- The checks of section 5 run first, in their order (`unknown_surface`,
+  `too_large`, `stale_revision`, `not_actionable`, `unknown_action`). Then
+  the context shape (`4000`), then the element: an `element_id` the
+  document does not hold at the stored revision is refused with
+  `unknown_element` (`4006`, `error.data.id`). Then `busy`.
+
+The hidden turn's text is the block of section 5 with lines the gateway
+adds from what it stores:
+
+```
+[surface action]
+surface: release_plan (s_c4a11e5d7b20, revision 6)
+action: start_thread
+context: {"element_id":"thread_a","label":"Fix the model picker"}
+element: thread_a (kind card), label ""
+ref: {"id":"sa-0-1a2b3c4d","kind":"thread"}
+facts: {"detail":"Last tool: terminal","read_at":"2026-11-28T09:14:03Z","stale":false,"status":"running","title":"Fix the model picker"}
+request: the user asks you to start background work for this element.
+```
+
+- `element:` gives the stored id, kind and label (a JSON string, so a
+  label cannot add a line). The client's `label` appears only inside
+  `context`.
+- `ref:` and `facts:` are there for a `card` only: its `ref`, and the
+  fact read for it at that moment (C7; `{}` when there is none).
+- `request:` is `the user asks you to look into this element and say what
+  you find.` for `ask_about`, and the line above for `start_thread`.
+
+All of it is untrusted input to the agent, like any follow-up.
 
 ## C10. Fixtures and implementation map
 
@@ -1148,6 +1207,7 @@ A canvas has no surface actions of its own (`actions` is `[]`).
 | `conflict.json` | the owner edits after the agent's base: the refusal as a tool result and as a JSON-RPC error, then the retry |
 | `refusals.json` | one refusal per `reason` |
 | `limits.json`, `images.json`, `facts.json` | the limits and their refusals; put / get with a real PNG; facts per ref kind, a watch and a facts event |
+| `actions.json` | C9a: `ask_about` on a node and `start_thread` on a card with the hidden turn each becomes, and the two refusals (`unknown_element`, a malformed context) |
 | `engine_data.json` | `set_engine_data`: a block saved, replaced in a batch with an edit, and removed, with the patch event and the document after each, and the refusal of a value that is not an object |
 
 | Piece | Where |
@@ -1158,8 +1218,9 @@ A canvas has no surface actions of its own (`actions` is `[]`).
 | Facts, the file and Beads readers | `ui_surfaces/canvas_facts.py` |
 | RPCs, events, thread and session readers, watching, toolset decision | `tui_gateway/methods_canvas.py` (and `methods_surfaces.py`) |
 | `canvas_edit` | `tools/canvas_edit_tool.py`, toolset `ui_canvas` in `toolsets.py` |
+| Element actions | `ui_surfaces/actions.py` (`canvas_element`, `canvas_action_lines`), `envelope.CANVAS_ACTIONS`, `ui.surface.action` in `methods_surfaces.py` |
 | Typed contracts | `tui_gateway/contracts/ui_canvas.py`, `ui_surfaces.py` (`SurfacePatchPayload.ops`) |
-| Tests | `tests/ui_surfaces/test_canvas*.py`, `tests/tui_gateway/test_ui_canvas.py`, `tests/tui_gateway/contracts/test_ui_canvas.py` |
+| Tests | `tests/ui_surfaces/test_canvas*.py`, `tests/tui_gateway/test_ui_canvas*.py`, `tests/tui_gateway/contracts/test_ui_canvas.py` |
 
 ## C11. Canvas deviations
 
@@ -1224,3 +1285,9 @@ the task list, and additions the contract leaves to the gateway.
     applied to canvases.
 20. **`ui_render` refuses a canvas's name** (`name_in_use`) instead of
     replacing the canvas with a card.
+21. **A canvas has two surface actions** (C9a). The contract's rule 1
+    says the app turns the page's `action` message into a surface action
+    for the agent, and names none; this gateway serves `ask_about` and
+    `start_thread`, fixes the shape of their `context`, and adds the
+    stored element, a card's `ref` and its facts to the hidden turn. The
+    first version of this file said a canvas's `actions` is `[]`.

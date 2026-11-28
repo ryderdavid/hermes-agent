@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from typing import Callable
 
 from . import canvas, diagnostics
-from .envelope import Surface
+from .envelope import CANVAS_ACTIONS, Surface
 from .limits import (
     CANVAS_MAX_CHANGED_IDS, MAX_FALLBACK_CHARS, MAX_SURFACES_PER_CONVERSATION, MAX_TITLE_CHARS, NAME_RE)
 from .service import annotate_row
@@ -105,7 +105,7 @@ def _create(store: SurfaceStore, conversation: str, name: str, title: str, fallb
     try:
         surface = store.save(
             conversation, surface_id, name=name, renderer=canvas.RENDERER, renderer_version=canvas.VERSION,
-            catalog_id=None, title=title, fallback_text=fallback, actions=(), payload={"document": applied.document},
+            catalog_id=None, title=title, fallback_text=fallback, actions=CANVAS_ACTIONS, payload={"document": applied.document},
             tool_call_id=tool_call_id)
     except SurfaceLimitError:
         raise EditRefused("too_many_surfaces", f"This conversation already has {MAX_SURFACES_PER_CONVERSATION} "
@@ -126,7 +126,7 @@ def _edit(store: SurfaceStore, surface: Surface, base_revision, ops, title: str,
         saved = store.save(
             surface.conversation_id, surface.surface_id, name=surface.name, renderer=canvas.RENDERER,
             renderer_version=canvas.VERSION, catalog_id=None, title=title,
-            fallback_text=fallback or canvas.summary(title, applied.document), actions=(),
+            fallback_text=fallback or canvas.summary(title, applied.document), actions=CANVAS_ACTIONS,
             payload={"document": applied.document}, status=surface.status, expected_revision=surface.revision)
     except SurfaceRevisionConflict:  # another process wrote between the read and the write
         raise _stale(store, store.get(surface.conversation_id, surface.surface_id) or surface, base_revision) from None

@@ -9,8 +9,8 @@ from __future__ import annotations
 import base64
 import copy
 
-from ui_surfaces import canvas, limits
-from ui_surfaces.envelope import Surface
+from ui_surfaces import actions, canvas, limits
+from ui_surfaces.envelope import CANVAS_ACTIONS, Surface
 
 SESSION = "ui-7f3a9c21"
 SURFACE_ID = "s_c4a11e5d7b20"
@@ -68,7 +68,7 @@ def _surface(document: dict, revision: int = 1, *, fallback: str | None = None) 
         surface_id=SURFACE_ID, conversation_id="20261128_080000_a1b2c3", name="release_plan",
         renderer=canvas.RENDERER, renderer_version=canvas.VERSION, catalog_id=None, revision=revision,
         title="Release plan", fallback_text=fallback or canvas.summary("Release plan", document), status="ready",
-        actions=(), payload={"document": document}, created_at=CREATED,
+        actions=CANVAS_ACTIONS, payload={"document": document}, created_at=CREATED,
         updated_at=UPDATED if revision > 1 else CREATED, message_id=1907)
 
 
@@ -378,6 +378,53 @@ def _engine_data() -> dict:
         "expect": {"revision": revision, "document": document}}
 
 
+def _actions(document: dict) -> dict:
+    """``ui.surface.action`` on a canvas: the two actions every canvas offers on one of its elements."""
+    surface = _surface(document, 6)
+
+    def request(action: str, context: dict, request_id: str) -> dict:
+        return {"jsonrpc": "2.0", "id": 61, "method": "ui.surface.action", "params": {
+            "session_id": SESSION, "surface_id": SURFACE_ID, "revision": 6, "action": action,
+            "request_id": request_id, "context": context}}
+
+    def accepted(comment: str, action: str, context: dict, request_id: str) -> dict:
+        element = actions.canvas_element(surface, context)
+        lines = actions.canvas_action_lines(action, element, FACTS.get(element["id"]))
+        return {"_comment": comment, "request": request(action, context, request_id),
+                "response": {"jsonrpc": "2.0", "id": 61, "result": {"kind": "follow_up", "revision": 6}},
+                "hidden_turn": {"display_kind": "hidden",
+                                "text": actions.follow_up_text(surface, action, context, lines)}}
+
+    missing = actions.ActionRefused("unknown_element", id="nope")
+    return {
+        "_comment": "A canvas envelope's `actions` is always [\"ask_about\", \"start_thread\"]. Each is taken on "
+                    "one element: context is {\"element_id\": \"<id>\", \"label\": \"<string>\"} (`label` may be "
+                    "left out; no other key is accepted). Like every follow-up the action becomes a hidden user "
+                    "turn and runs nothing. After the four lines every surface action has, the gateway adds the "
+                    "element as it stores it (the label in the block is the stored one, as a JSON string, not "
+                    "the client's), for a card its `ref` and the facts read at that moment, and one `request` "
+                    "line. The checks of ui.surface.action run first, in their order; then a malformed "
+                    "context answers 4000 and an id the document does not hold answers unknown_element.",
+        "session_id": SESSION, "envelope_actions": list(surface.actions),
+        "document": document, "facts": FACTS,
+        "ask_about": accepted(
+            "Ask the agent about a node.", "ask_about", {"element_id": "api", "label": "API"},
+            "5a1d7c30-0000-4000-8000-0000000000b1"),
+        "start_thread": accepted(
+            "Ask the agent to start background work for a live card. In coordinator mode the agent hands it to "
+            "a background thread (delegate_task); the gateway itself starts nothing.", "start_thread",
+            {"element_id": "thread_a", "label": "Fix the model picker"}, "5a1d7c30-0000-4000-8000-0000000000b2"),
+        "refused_unknown_element": {
+            "request": request("ask_about", {"element_id": "nope", "label": "Gone"},
+                               "5a1d7c30-0000-4000-8000-0000000000b3"),
+            "response": {"jsonrpc": "2.0", "id": 61, "error": {
+                "code": missing.code, "message": missing.message, "data": missing.data}}},
+        "refused_malformed_context": {
+            "request": request("ask_about", {"element": "api"}, "5a1d7c30-0000-4000-8000-0000000000b4"),
+            "response": {"jsonrpc": "2.0", "id": 61, "error": {
+                "code": 4000, "message": 'context must be {"element_id": "<id>", "label": "<string>"}'}}}}
+
+
 def build() -> dict[str, object]:
     document = canvas.check_document(copy.deepcopy(ALL_KINDS))
     envelope = _envelope(document, 6, FACTS, fallback="The release plan: backend, a dashboard screenshot and four "
@@ -403,4 +450,5 @@ def build() -> dict[str, object]:
         "canvas/images.json": _images(),
         "canvas/facts.json": _facts(),
         "canvas/engine_data.json": _engine_data(),
+        "canvas/actions.json": _actions(document),
     }

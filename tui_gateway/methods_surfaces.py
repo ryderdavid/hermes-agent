@@ -406,8 +406,19 @@ def _(rid, params: dict) -> dict:
             refusal = actions.ActionRefused("not_actionable", status=closed.status)
             outcome(refusal.reason, closed)
             return _err(rid, refusal.code, refusal.message, refusal.data)
+        extra = ()
+        if surface.renderer == "canvas":  # ask_about / start_thread on one element: still only a request
+            try:
+                element = actions.canvas_element(surface, context)
+            except ValueError as wrong:
+                return _err(rid, 4000, str(wrong))
+            except actions.ActionRefused as refusal:
+                outcome(refusal.reason, surface)
+                return _err(rid, refusal.code, refusal.message, refusal.data)
+            extra = actions.canvas_action_lines(action, element, _canvas_card_fact(sid, session, surface, element))
         submitted = _methods["prompt.submit"](rid, {
-            "session_id": sid, "text": actions.follow_up_text(surface, action, context), "display_kind": "hidden"})
+            "session_id": sid, "text": actions.follow_up_text(surface, action, context, extra),
+            "display_kind": "hidden"})
         if not isinstance(submitted, dict) or "error" in submitted:
             refusal = actions.ActionRefused("busy")
             outcome("busy", surface)

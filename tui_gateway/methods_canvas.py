@@ -136,6 +136,16 @@ def _canvas_envelope(sid: str, session: dict, db, surface) -> dict:
     return envelope
 
 
+def _canvas_card_fact(sid: str, session: dict, surface, element: dict) -> dict | None:
+    """What one card points at, read now (``None`` for any other element): a canvas action tells the agent."""
+    if element.get("kind") != "card":
+        return None
+    from dataclasses import replace
+    only = replace(surface, payload={"document": {"elements": [element]}})  # ask nothing about the other cards
+    with _surface_store(session) as (db, _store, _conversation, _transcript):
+        return _canvas_facts(sid, session, db, only).get(element.get("id")) if db is not None else None
+
+
 def _canvas_push_facts(sid: str, surface_id: str, only: tuple = ()) -> dict:
     """Read a watched canvas's facts again and send its clients the entries that changed."""
     from ui_surfaces import canvas_facts, canvas_service, diagnostics
