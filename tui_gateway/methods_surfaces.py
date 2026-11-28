@@ -54,8 +54,11 @@ def _surface_toolset_offered(sid: str) -> bool:
 
 
 def _fold_surface_toolset(offered: bool, enabled, disabled, toolset: str = SURFACE_TOOLSET) -> tuple:
-    """``(enabled, disabled)`` with *toolset* present exactly when *offered*: added to a named
-    selection, and struck from an unrestricted one (``enabled is None``) when not."""
+    """``(enabled, disabled)`` with *toolset* present exactly when *offered*: added to a named selection.
+    An unrestricted selection (``enabled is None``) is left as it is and never carries a viewer-negotiated
+    toolset (``model_tools`` leaves those out of "no restriction", and it cannot be spelled as a list
+    without changing what else the agent gets): such a session has no surface tools. When not offered the
+    toolset is also named in *disabled*, which is subtracted last."""
     if offered:
         if enabled is not None and toolset not in enabled:
             enabled = [*enabled, toolset]
@@ -70,7 +73,8 @@ def _surface_session_toolsets(sid: str, enabled, disabled) -> tuple:
     prefix, so a viewer that attaches later changes nothing until the agent is rebuilt."""
     from ui_surfaces import diagnostics
     offered = _surface_toolset_offered(sid)
-    diagnostics.log("toolset", session_id=sid, tools=offered, viewers=len(_surface_viewers(sid)))
+    diagnostics.log("toolset", session_id=sid, tools=offered and enabled is not None,
+                    viewers=len(_surface_viewers(sid)))
     enabled, disabled = _fold_surface_toolset(offered, enabled, disabled)
     return _fold_surface_toolset(_canvas_toolset_offered(sid), enabled, disabled, CANVAS_TOOLSET)  # methods_canvas
 
@@ -79,9 +83,16 @@ def _carry_surface_toolset(agent, enabled, disabled) -> tuple:
     """A tool refresh keeps the build-time decision, whatever the viewers are now."""
     built = getattr(agent, "enabled_toolsets", None)
     for toolset in (SURFACE_TOOLSET, CANVAS_TOOLSET):
-        offered = (toolset in built if built is not None
-                   else toolset not in (getattr(agent, "disabled_toolsets", None) or ()))
+        offered = built is not None and toolset in built  # an unrestricted agent never had it
         enabled, disabled = _fold_surface_toolset(offered, enabled, disabled, toolset)
+    return enabled, disabled
+
+
+def _without_surface_toolsets(enabled, disabled) -> tuple:
+    """Toolsets for an agent that has no viewer of its own (a background side agent copies its parent's
+    selection): neither surface toolset, whatever the parent had."""
+    for toolset in (SURFACE_TOOLSET, CANVAS_TOOLSET):
+        enabled, disabled = _fold_surface_toolset(False, enabled, disabled, toolset)
     return enabled, disabled
 
 

@@ -192,7 +192,7 @@ def test_a_tool_refresh_keeps_the_build_time_decision(gw):
     assert server._carry_surface_toolset(built_with, ["file", "web"], None) == (["file", "web", "ui_surfaces"], None)
     gw.advertise()  # a viewer that attaches later does not change a built agent's tools
     assert server._carry_surface_toolset(built_without, ["file", "web"], None) == (["file", "web"], None)
-    assert server._carry_surface_toolset(unrestricted_without, None, []) == (None, ["ui_surfaces"])
+    assert server._carry_surface_toolset(unrestricted_without, None, []) == (None, ["ui_surfaces", "ui_canvas"])
 
 
 # ── ui_render ───────────────────────────────────────────────────────────────

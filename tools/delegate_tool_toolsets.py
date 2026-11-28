@@ -18,6 +18,7 @@ DELEGATE_BLOCKED_TOOLS = frozenset(
         "memory",  # no writes to shared MEMORY.md
         "send_message",  # no cross-platform side effects
         "cronjob_manage",  # no scheduling more work in the parent's name
+        "ui_render", "ui_ask", "canvas_edit",  # the user's chat is the parent's: a child has no viewer
     ]
 )
 DEFAULT_TOOLSETS = ["terminal", "file", "web"]

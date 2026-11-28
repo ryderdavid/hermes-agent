@@ -387,7 +387,7 @@ def resolve_toolset(name: str, visited: set[str] | None = None, *, include_regis
     if name in {"all", "*"}:
         all_tools: set[str] = set()
         for toolset_name in get_toolset_names():
-            if toolset_name not in TOOLSET_SESSION_PLATFORMS:
+            if toolset_name not in TOOLSET_SESSION_PLATFORMS and toolset_name not in VIEWER_NEGOTIATED_TOOLSETS:
                 all_tools.update(resolve_toolset(toolset_name, visited.copy(), include_registry=include_registry))
         return sorted(all_tools)
 
