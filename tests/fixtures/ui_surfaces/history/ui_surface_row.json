@@ -1,0 +1,19 @@
+{
+  "_comment": "The transcript row a surface is anchored to, as GET /api/sessions/{id}/messages returns it (other row fields left out). It is the tool-result row of the ui_render call that created the surface; role and content are what the model saw. Match on display_metadata.surface_id and fetch the payload with ui.surface.get.",
+  "row": {
+    "id": 1842,
+    "role": "tool",
+    "tool_name": "ui_render",
+    "content": "{\"surface_id\": \"s_b7e2a9015c3d\", \"name\": \"option_compare\", \"revision\": 1, \"viewer_can_draw\": true, \"actions\": [\"pick_option\", \"start_thread\"], \"message\": \"Surface option_compare (s_b7e2a9015c3d) created at revision 1. The user's app is drawing it.\"}",
+    "display_kind": "ui_surface",
+    "display_metadata": {
+      "surface_id": "s_b7e2a9015c3d",
+      "name": "option_compare",
+      "renderer": "a2ui",
+      "revision": 3,
+      "title": "Option comparison",
+      "status": "ready",
+      "fallback_text": "Three hosting options: A managed $1,900/mo, B self-hosted $1,240/mo, C hybrid $1,560/mo. B is cheapest."
+    }
+  }
+}

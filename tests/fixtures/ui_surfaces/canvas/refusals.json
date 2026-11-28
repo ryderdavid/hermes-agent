@@ -1,0 +1,1130 @@
+{
+  "_comment": "One ui.canvas.apply refusal per reason (stale_revision is in canvas/conflict.json). Every case is applied to `document` at revision 1 and leaves it unchanged. Switch on error.data.reason; the code only groups them.",
+  "session_id": "ui-7f3a9c21",
+  "surface_id": "s_c4a11e5d7b20",
+  "revision": 1,
+  "document": {
+    "schema": 1,
+    "elements": [
+      {
+        "id": "plan",
+        "kind": "node",
+        "label": "Plan",
+        "x": 0,
+        "y": 0,
+        "w": 160,
+        "h": 60
+      },
+      {
+        "id": "build",
+        "kind": "node",
+        "label": "Build",
+        "x": 220,
+        "y": 0,
+        "w": 160,
+        "h": 60
+      }
+    ]
+  },
+  "cases": [
+    {
+      "_comment": "An operation names an id the canvas does not have (also an edge end or a parent).",
+      "reason": "unknown_element",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "method": "ui.canvas.apply",
+        "params": {
+          "session_id": "ui-7f3a9c21",
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 1,
+          "request_id": "7d0c3f52-0000-4000-8000-0000000000b0",
+          "ops": [
+            {
+              "op": "update",
+              "id": "plan",
+              "patch": {
+                "x": 10
+              }
+            },
+            {
+              "op": "delete",
+              "id": "nope"
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "error": {
+          "code": 4006,
+          "message": "no element with that id",
+          "data": {
+            "reason": "unknown_element",
+            "id": "nope",
+            "index": 1
+          }
+        }
+      },
+      "expect": {
+        "revision": 1,
+        "events": []
+      }
+    },
+    {
+      "_comment": "A create or connect reuses an id.",
+      "reason": "duplicate_element",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "method": "ui.canvas.apply",
+        "params": {
+          "session_id": "ui-7f3a9c21",
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 1,
+          "request_id": "7d0c3f52-0000-4000-8000-0000000000b1",
+          "ops": [
+            {
+              "op": "create",
+              "element": {
+                "id": "plan",
+                "kind": "node",
+                "label": "Again",
+                "x": 0,
+                "y": 0,
+                "w": 160,
+                "h": 60
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "error": {
+          "code": 4093,
+          "message": "an element with that id already exists",
+          "data": {
+            "reason": "duplicate_element",
+            "id": "plan",
+            "index": 0
+          }
+        }
+      },
+      "expect": {
+        "revision": 1,
+        "events": []
+      }
+    },
+    {
+      "_comment": "An operation is malformed: `index` is its place in the batch, `message` says why.",
+      "reason": "invalid_op",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "method": "ui.canvas.apply",
+        "params": {
+          "session_id": "ui-7f3a9c21",
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 1,
+          "request_id": "7d0c3f52-0000-4000-8000-0000000000b2",
+          "ops": [
+            {
+              "op": "create",
+              "element": {
+                "id": "ok",
+                "kind": "node",
+                "label": "Fine",
+                "x": 0,
+                "y": 0,
+                "w": 160,
+                "h": 60
+              }
+            },
+            {
+              "op": "create",
+              "element": {
+                "id": "bad",
+                "kind": "node",
+                "label": "No size",
+                "x": 0,
+                "y": 0
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "error": {
+          "code": 4007,
+          "message": "w must be a number",
+          "data": {
+            "reason": "invalid_op",
+            "index": 1,
+            "message": "w must be a number"
+          }
+        }
+      },
+      "expect": {
+        "revision": 1,
+        "events": []
+      }
+    },
+    {
+      "_comment": "A patch may not change id or kind.",
+      "reason": "invalid_op",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "method": "ui.canvas.apply",
+        "params": {
+          "session_id": "ui-7f3a9c21",
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 1,
+          "request_id": "7d0c3f52-0000-4000-8000-0000000000b3",
+          "ops": [
+            {
+              "op": "update",
+              "id": "plan",
+              "patch": {
+                "kind": "note"
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "error": {
+          "code": 4007,
+          "message": "a patch may not change id or kind",
+          "data": {
+            "reason": "invalid_op",
+            "index": 0,
+            "message": "a patch may not change id or kind"
+          }
+        }
+      },
+      "expect": {
+        "revision": 1,
+        "events": []
+      }
+    },
+    {
+      "_comment": "An op this gateway does not know.",
+      "reason": "invalid_op",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "method": "ui.canvas.apply",
+        "params": {
+          "session_id": "ui-7f3a9c21",
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 1,
+          "request_id": "7d0c3f52-0000-4000-8000-0000000000b4",
+          "ops": [
+            {
+              "op": "duplicate",
+              "id": "plan"
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "error": {
+          "code": 4007,
+          "message": "unknown op 'duplicate': use create, update, delete, connect, set_engine_data, select or set_viewport",
+          "data": {
+            "reason": "invalid_op",
+            "index": 0,
+            "message": "unknown op 'duplicate': use create, update, delete, connect, set_engine_data, select or set_viewport"
+          }
+        }
+      },
+      "expect": {
+        "revision": 1,
+        "events": []
+      }
+    },
+    {
+      "_comment": "More than 200 operations in one batch.",
+      "reason": "limit_exceeded",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "method": "ui.canvas.apply",
+        "params": {
+          "session_id": "ui-7f3a9c21",
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 1,
+          "request_id": "7d0c3f52-0000-4000-8000-0000000000b5",
+          "ops": [
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            },
+            {
+              "op": "select",
+              "ids": []
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "error": {
+          "code": 4013,
+          "message": "limit exceeded: operations per batch (at most 200)",
+          "data": {
+            "reason": "limit_exceeded",
+            "limit": "operations per batch",
+            "max": 200
+          }
+        }
+      },
+      "expect": {
+        "revision": 1,
+        "events": []
+      }
+    },
+    {
+      "_comment": "Any surface_id that is not a canvas of this session: missing, another session's, a surface of another renderer, or a removed one. All answer alike.",
+      "reason": "unknown_surface",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "method": "ui.canvas.apply",
+        "params": {
+          "session_id": "ui-7f3a9c21",
+          "surface_id": "s_000000000000",
+          "base_revision": 1,
+          "request_id": "7d0c3f52-0000-4000-8000-0000000000c0",
+          "ops": [
+            {
+              "op": "delete",
+              "id": "plan"
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "error": {
+          "code": 4004,
+          "message": "no such canvas in this session",
+          "data": {
+            "reason": "unknown_surface"
+          }
+        }
+      },
+      "expect": {
+        "events": []
+      }
+    }
+  ]
+}

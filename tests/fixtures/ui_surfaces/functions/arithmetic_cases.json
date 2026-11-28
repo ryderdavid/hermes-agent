@@ -1,0 +1,209 @@
+{
+  "_comment": "What each Hermes arithmetic function returns. Arguments: a number is used as it is; a string that reads as a finite number counts as that number; anything else (missing, null, a boolean, other text) counts as 0. divide by 0 and percent of a 0 total return 0. round rounds halves away from zero on the double value * 10^decimals (in Dart: (value * pow(10, decimals)).round() / pow(10, decimals)), so 1.005 at two places is 1.0. Compare results numerically with a tolerance of 1e-9.",
+  "cases": [
+    {
+      "call": "add",
+      "args": {
+        "a": 2,
+        "b": 3
+      },
+      "result": 5.0
+    },
+    {
+      "call": "add",
+      "args": {
+        "a": 0.1,
+        "b": 0.2
+      },
+      "result": 0.30000000000000004
+    },
+    {
+      "call": "add",
+      "args": {
+        "a": "8",
+        "b": 1
+      },
+      "result": 9.0
+    },
+    {
+      "call": "add",
+      "args": {
+        "a": null,
+        "b": 4
+      },
+      "result": 4.0
+    },
+    {
+      "call": "add",
+      "args": {
+        "a": "abc",
+        "b": 4
+      },
+      "result": 4.0
+    },
+    {
+      "call": "add",
+      "args": {
+        "a": true,
+        "b": 4
+      },
+      "result": 4.0
+    },
+    {
+      "call": "add",
+      "args": {
+        "a": 5
+      },
+      "result": 5.0
+    },
+    {
+      "call": "subtract",
+      "args": {
+        "a": 12,
+        "b": 30
+      },
+      "result": -18.0
+    },
+    {
+      "call": "multiply",
+      "args": {
+        "a": 12,
+        "b": 30
+      },
+      "result": 360.0
+    },
+    {
+      "call": "multiply",
+      "args": {
+        "a": -1.5,
+        "b": 4
+      },
+      "result": -6.0
+    },
+    {
+      "call": "divide",
+      "args": {
+        "a": 12,
+        "b": 30
+      },
+      "result": 0.4
+    },
+    {
+      "call": "divide",
+      "args": {
+        "a": 5,
+        "b": 0
+      },
+      "result": 0.0
+    },
+    {
+      "call": "divide",
+      "args": {
+        "a": 1,
+        "b": 3
+      },
+      "result": 0.3333333333333333
+    },
+    {
+      "call": "round",
+      "args": {
+        "value": 0.4
+      },
+      "result": 0.0
+    },
+    {
+      "call": "round",
+      "args": {
+        "value": 2.5
+      },
+      "result": 3.0
+    },
+    {
+      "call": "round",
+      "args": {
+        "value": -2.5
+      },
+      "result": -3.0
+    },
+    {
+      "call": "round",
+      "args": {
+        "value": 1.005,
+        "decimals": 2
+      },
+      "result": 1.0
+    },
+    {
+      "call": "round",
+      "args": {
+        "value": 3.14159,
+        "decimals": 3
+      },
+      "result": 3.142
+    },
+    {
+      "call": "round",
+      "args": {
+        "value": 1234.5678,
+        "decimals": 0
+      },
+      "result": 1235.0
+    },
+    {
+      "call": "min",
+      "args": {
+        "a": 40,
+        "b": 100
+      },
+      "result": 40.0
+    },
+    {
+      "call": "min",
+      "args": {
+        "a": -3,
+        "b": "2"
+      },
+      "result": -3.0
+    },
+    {
+      "call": "max",
+      "args": {
+        "a": 12,
+        "b": 30
+      },
+      "result": 30.0
+    },
+    {
+      "call": "max",
+      "args": {
+        "a": "",
+        "b": -1
+      },
+      "result": 0.0
+    },
+    {
+      "call": "percent",
+      "args": {
+        "value": 12,
+        "total": 30
+      },
+      "result": 40.0
+    },
+    {
+      "call": "percent",
+      "args": {
+        "value": 5,
+        "total": 0
+      },
+      "result": 0.0
+    },
+    {
+      "call": "percent",
+      "args": {
+        "value": 1,
+        "total": 3
+      },
+      "result": 33.33333333333333
+    }
+  ]
+}

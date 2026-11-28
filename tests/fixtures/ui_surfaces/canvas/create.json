@@ -1,0 +1,202 @@
+{
+  "_comment": "The app creates an empty canvas: revision 1, named canvas_<n> (or `name` when that is a valid name the conversation does not have yet), fallback text \"Empty canvas.\". The result is the whole envelope, and every client of the session gets it as a ui.surface.snapshot. `message_id` is there at once: the gateway writes the canvas's transcript row itself (`history_row`, as GET /api/sessions/{id}/messages?include_compacted=true returns it). That row is shown by display reads only: it is never part of what the model is sent, and a read without include_compacted does not return it. The same request_id again returns the canvas as it is now and creates nothing.",
+  "session_id": "ui-7f3a9c21",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 81,
+    "method": "ui.canvas.create",
+    "params": {
+      "session_id": "ui-7f3a9c21",
+      "title": "Trip plan",
+      "request_id": "9e2b4a10-0000-4000-8000-0000000000c1"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 81,
+    "result": {
+      "surface": {
+        "schema": 1,
+        "surface_id": "s_e7a90b3c11d4",
+        "name": "canvas_1",
+        "renderer": "canvas",
+        "renderer_version": "1",
+        "revision": 1,
+        "title": "Trip plan",
+        "fallback_text": "Empty canvas.",
+        "status": "ready",
+        "actions": [
+          "ask_about",
+          "start_thread"
+        ],
+        "payload": {
+          "document": {
+            "schema": 1,
+            "elements": []
+          },
+          "facts": {}
+        },
+        "message_id": "1912",
+        "created_at": "2026-11-28T09:14:03Z",
+        "updated_at": "2026-11-28T09:14:03Z"
+      }
+    }
+  },
+  "events": [
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.surface.snapshot",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface": {
+            "schema": 1,
+            "surface_id": "s_e7a90b3c11d4",
+            "name": "canvas_1",
+            "renderer": "canvas",
+            "renderer_version": "1",
+            "revision": 1,
+            "title": "Trip plan",
+            "fallback_text": "Empty canvas.",
+            "status": "ready",
+            "actions": [
+              "ask_about",
+              "start_thread"
+            ],
+            "payload": {
+              "document": {
+                "schema": 1,
+                "elements": []
+              },
+              "facts": {}
+            },
+            "message_id": "1912",
+            "created_at": "2026-11-28T09:14:03Z",
+            "updated_at": "2026-11-28T09:14:03Z"
+          }
+        }
+      }
+    }
+  ],
+  "history_row": {
+    "id": 1912,
+    "role": "assistant",
+    "content": "Empty canvas.",
+    "display_kind": "ui_surface",
+    "display_metadata": {
+      "surface_id": "s_e7a90b3c11d4",
+      "name": "canvas_1",
+      "renderer": "canvas",
+      "revision": 1,
+      "title": "Trip plan",
+      "status": "ready",
+      "fallback_text": "Empty canvas."
+    }
+  },
+  "repeat": {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 81,
+      "method": "ui.canvas.create",
+      "params": {
+        "session_id": "ui-7f3a9c21",
+        "title": "Trip plan",
+        "request_id": "9e2b4a10-0000-4000-8000-0000000000c1"
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 81,
+      "result": {
+        "surface": {
+          "schema": 1,
+          "surface_id": "s_e7a90b3c11d4",
+          "name": "canvas_1",
+          "renderer": "canvas",
+          "renderer_version": "1",
+          "revision": 1,
+          "title": "Trip plan",
+          "fallback_text": "Empty canvas.",
+          "status": "ready",
+          "actions": [
+            "ask_about",
+            "start_thread"
+          ],
+          "payload": {
+            "document": {
+              "schema": 1,
+              "elements": []
+            },
+            "facts": {}
+          },
+          "message_id": "1912",
+          "created_at": "2026-11-28T09:14:03Z",
+          "updated_at": "2026-11-28T09:14:03Z"
+        }
+      }
+    },
+    "events": []
+  },
+  "with_name": {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 81,
+      "method": "ui.canvas.create",
+      "params": {
+        "session_id": "ui-7f3a9c21",
+        "title": "Trip plan",
+        "request_id": "9e2b4a10-0000-4000-8000-0000000000c2",
+        "name": "trip"
+      }
+    },
+    "expect": {
+      "name": "trip"
+    }
+  },
+  "refused_at_the_limit": {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 81,
+      "method": "ui.canvas.create",
+      "params": {
+        "session_id": "ui-7f3a9c21",
+        "title": "Trip plan",
+        "request_id": "9e2b4a10-0000-4000-8000-0000000000c1"
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 81,
+      "error": {
+        "code": 4013,
+        "message": "limit exceeded: surfaces per conversation (at most 200)",
+        "data": {
+          "reason": "limit_exceeded",
+          "limit": "surfaces per conversation",
+          "max": 200
+        }
+      }
+    }
+  },
+  "refused_malformed": {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 81,
+      "method": "ui.canvas.create",
+      "params": {
+        "session_id": "ui-7f3a9c21",
+        "title": "",
+        "request_id": "9e2b4a10-0000-4000-8000-0000000000c1"
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 81,
+      "error": {
+        "code": 4000,
+        "message": "title is missing or has the wrong type"
+      }
+    }
+  }
+}

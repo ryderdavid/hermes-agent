@@ -132,6 +132,15 @@ event("notice", NoticePayload, doc="Informational one-liner for the session (cap
 # ── turn stream ───────────────────────────────────────────────────────────────────────────────
 
 
+class MessageOrigin(Payload):
+    """Why the gateway started this turn itself (docs/ui-surfaces.md section 5): a surface action."""
+
+    kind: str  # ``surface_action``
+    surface_id: str | None = None
+    request_id: str | None = None
+    action: str | None = None
+
+
 class MessageStartPayload(Payload):
     """``message.start``. Empty from the TUI gateway's emitters and for an ordinary admission;
     ``gateway/session_authority._stamp_claim`` adds an automation admission's async-result card
@@ -145,6 +154,8 @@ class MessageStartPayload(Payload):
     #: ``stream_segments.TurnSegments`` identity of the prompt turn; a client that sees the same id again is
     #: looking at a re-sent frame of the turn it already has, not a new turn.
     turn_id: str | None = None
+    #: Present only on a turn the gateway started for a ``ui.surface.action`` follow-up.
+    origin: MessageOrigin | None = None
 
 
 event("message.start", MessageStartPayload,

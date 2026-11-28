@@ -1,0 +1,4 @@
+{
+  "c_thread": {"title": "Fix the model picker", "status": "running", "detail": "Running the test suite", "progress": 0.6, "read_at": "2026-11-28T09:14:03Z", "stale": false},
+  "c_lost": {"title": "Old session", "status": "done", "read_at": "2026-11-27T18:02:00Z", "stale": true}
+}

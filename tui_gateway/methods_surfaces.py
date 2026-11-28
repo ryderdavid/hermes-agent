@@ -1,0 +1,579 @@
+"""UI surfaces for shared clients (docs/ui-surfaces.md): the per-connection ``surfaces`` advertisement,
+the per-session ``ui_surfaces`` toolset, the gateway half of the ``ui_render`` and ``ui_ask`` tools,
+``ui.surface.get`` / ``ui.surface.list`` / ``ui.surface.action``, the four ``ui.surface.*`` events and the
+capability keys ``session.info`` advertises. The logic lives in the ``ui_surfaces`` package; this module resolves the
+live session, its viewers and its database, and publishes."""
+
+import contextlib
+import threading
+
+from .method_ctx import HandlerRegistry, bind_module
+
+_registry = HandlerRegistry()
+method = _registry.method
+
+# Feature keys of this gateway, reported in ``session.info.capabilities`` beside the thread keys.
+SURFACE_CAPABILITIES = ("ui.surfaces", "ui.a2ui", "ui.ask", "ui.canvas", "ui.canvas.create", "ui.canvas.actions",
+                        "ui.canvas.selection", "ui.canvas.patch_meta")
+SURFACE_TOOLSET = "ui_surfaces"
+# Follow-ups being submitted right now, by (conversation, request id): a retry that arrives meanwhile waits
+# for the first one's outcome instead of racing it, without any lock being held across the submit.
+_surface_inflight: dict = {}
+
+
+def _surface_lock(conversation: str):
+    """One action at a time per conversation: its checks and its record see one state. A form's end (timeout,
+    stop) takes the same lock, so an answer and a timeout cannot both win. Re-entrant: closing a form nobody
+    waits on happens both inside an action and on a read. Never held across ``prompt.submit``."""
+    from ui_surfaces.locks import conversation_lock
+    return conversation_lock("action", conversation)
+
+
+# ── negotiation ───────────────────────────────────────────────────────────────────────────────
+
+def _client_capabilities_surfaces(transport, params: dict) -> dict:
+    """``client.capabilities``: record what the calling connection draws when the call names ``surfaces``
+    (an explicit ``null`` withdraws it; a call without the key changes nothing, like the other keys),
+    and return the ``surfaces`` object of the result: what this gateway serves."""
+    from ui_surfaces import capabilities, diagnostics, limits
+    if "surfaces" in params:
+        advert = capabilities.advertise(transport, params.get("surfaces"))
+        a2ui = advert.renderers.get("a2ui") if advert is not None else None
+        diagnostics.log(
+            "negotiated", reason="supported" if advert is not None else "none",
+            catalogs=len(a2ui.catalogs) if a2ui is not None else 0,
+            max_payload_bytes=advert.max_payload_bytes if advert is not None else None)
+    return {"schema": limits.SCHEMA, "max_payload_bytes": limits.MAX_PAYLOAD_BYTES}
+
+
+def _surface_viewers(sid: str) -> list:
+    """The client transports whose advertisement counts for *sid*: every live one attached to it, and the
+    connection whose request is being served (a session is built for its caller before the record names it)."""
+    viewers = _session_live_transports(_sessions.get(sid))
+    if (caller := current_transport()) is not None and all(caller is not peer for peer in viewers):
+        viewers.append(caller)
+    return viewers
+
+
+def _surface_toolset_offered(sid: str) -> bool:
+    from ui_surfaces import capabilities
+    return capabilities.any_advertised(_surface_viewers(sid))
+
+
+def _fold_surface_toolset(offered: bool, enabled, disabled, toolset: str = SURFACE_TOOLSET) -> tuple:
+    """``(enabled, disabled)`` with *toolset* present exactly when *offered*. Offered, it is added to the
+    selection; an unrestricted one (``None``, which never spans a viewer-negotiated toolset) is first
+    spelled out (``toolsets.spelled_unrestricted``, as the onboarding fold-in does), so the agent keeps
+    exactly its other tools. Not offered, it is struck from a named selection, and named in *disabled*
+    (subtracted last) for an unrestricted one."""
+    if offered:
+        if enabled is None:
+            from toolsets import spelled_unrestricted
+            enabled = spelled_unrestricted()
+        return (enabled if toolset in enabled else [*enabled, toolset]), disabled
+    if enabled is not None:
+        return [name for name in enabled if name != toolset], disabled
+    return enabled, disabled if toolset in (disabled or ()) else [*(disabled or ()), toolset]
+
+
+def _surface_session_toolsets(sid: str, enabled, disabled) -> tuple:
+    """Toolsets for the agent being built for *sid*. Decided once: the tool list is part of the cached
+    prefix, so a viewer that attaches later changes nothing until the agent is rebuilt."""
+    from ui_surfaces import diagnostics
+    offered = _surface_toolset_offered(sid)
+    diagnostics.log("toolset", session_id=sid, tools=offered, viewers=len(_surface_viewers(sid)))
+    enabled, disabled = _fold_surface_toolset(offered, enabled, disabled)
+    return _fold_surface_toolset(_canvas_toolset_offered(sid), enabled, disabled, CANVAS_TOOLSET)  # methods_canvas
+
+
+def _carry_surface_toolset(agent, enabled, disabled) -> tuple:
+    """A tool refresh keeps the build-time decision, whatever the viewers are now."""
+    built = getattr(agent, "enabled_toolsets", None)
+    for toolset in (SURFACE_TOOLSET, CANVAS_TOOLSET):
+        offered = built is not None and toolset in built  # an agent built with it names it
+        enabled, disabled = _fold_surface_toolset(offered, enabled, disabled, toolset)
+    return enabled, disabled
+
+
+def _without_surface_toolsets(enabled, disabled) -> tuple:
+    """Toolsets for an agent that has no viewer of its own (a background side agent copies its parent's
+    selection): neither surface toolset, whatever the parent had."""
+    for toolset in (SURFACE_TOOLSET, CANVAS_TOOLSET):
+        enabled, disabled = _fold_surface_toolset(False, enabled, disabled, toolset)
+    return enabled, disabled
+
+
+# ── events ────────────────────────────────────────────────────────────────────────────────────
+
+def _publish_surface_snapshot(sid: str, surface) -> None:
+    _emit("ui.surface.snapshot", sid, {"surface": surface.envelope()})
+
+
+def _publish_surface_patch(sid: str, surface, base_revision: int, messages: list, *, status: bool = False,
+                           actions: bool = False) -> None:
+    """Renderer messages that take a client from *base_revision* to the surface's revision."""
+    payload = {"surface_id": surface.surface_id, "base_revision": base_revision, "revision": surface.revision,
+               "messages": messages}
+    if status:
+        payload["status"] = surface.status
+    if actions:
+        payload["actions"] = list(surface.actions)
+    _emit("ui.surface.patch", sid, payload)
+
+
+def _publish_surface_status(sid: str, surface, reason: str = "") -> None:
+    payload = {"surface_id": surface.surface_id, "revision": surface.revision, "status": surface.status}
+    if reason:
+        payload["reason"] = reason
+    if surface.status == "answered" and isinstance(surface.payload.get("answer"), dict):
+        payload["answer"] = surface.payload["answer"]
+    _emit("ui.surface.status", sid, payload)
+
+
+def _publish_surface_removed(sid: str, surface) -> None:
+    _emit("ui.surface.removed", sid, {"surface_id": surface.surface_id, "revision": surface.revision})
+
+
+@contextlib.contextmanager
+def _surface_store(session: dict):
+    """``(db, store, conversation, transcript session id)`` for a live session, or four ``None`` when its
+    database cannot be opened."""
+    from ui_surfaces.store import SurfaceStore, conversation_id
+    key = str(session.get("session_key") or "")
+    with _session_db(session) as db:
+        if db is None or not key:
+            yield None, None, None, None
+        else:
+            yield db, SurfaceStore(db), conversation_id(db, key), db.get_compression_tip(key) or key
+
+
+def _surface_set_status(sid: str, surface_id: str, status: str, reason: str = "", *, session: dict | None = None,
+                        payload: dict | None = None, expected: str | None = None):
+    """Change one surface's status (and, with *payload*, what it stores), refresh its transcript row and
+    tell the session's clients (``removed`` goes out as ``ui.surface.removed``). Returns the surface, or
+    ``None`` when *sid* has no such surface. *session* is the record to use when *sid* may already be
+    closed: a form is closed after its session is."""
+    from ui_surfaces import diagnostics, service
+    if (session := session or _sessions.get(sid)) is None:
+        return None
+    with _surface_store(session) as (db, store, conversation, transcript):
+        if store is None or (before := store.get(conversation, surface_id)) is None:
+            return None
+        surface = store.set_status(conversation, surface_id, status, payload=payload, expected=expected)
+        if surface.revision == before.revision:
+            return surface
+        surface = service.annotate_row(db, transcript, surface)
+    if status == "removed":
+        _publish_surface_removed(sid, surface)
+    else:
+        _publish_surface_status(sid, surface, reason)
+    diagnostics.log("status", session_id=sid, surface_id=surface.surface_id, name=surface.name,
+                    renderer=surface.renderer, revision=surface.revision, reason=reason or status)
+    return surface
+
+
+# ── the ui_render tool's gateway half ─────────────────────────────────────────────────────────
+
+def _surface_tool_session() -> tuple[str, dict | None]:
+    """The live session a tool call belongs to: the turn's ``HERMES_UI_SESSION_ID``, else the live record
+    of its stored session."""
+    from gateway.session_context import get_session_env
+    sid = get_session_env("HERMES_UI_SESSION_ID", "")
+    if (session := _sessions.get(sid)) is not None:
+        return sid, session
+    key = get_session_env("HERMES_SESSION_KEY", "")
+    with _sessions_lock:
+        return next(((live, record) for live, record in _sessions.items()
+                     if key and record.get("session_key") == key), ("", None))
+
+
+def _surface_tool_render(args: dict, tool_call_id: str | None):
+    """``ui_render`` for the session whose turn is calling: render, store, send the snapshot."""
+    from ui_surfaces import a2ui, asks, capabilities, service
+    sid, session = _surface_tool_session()
+    if session is None:
+        raise service.RenderRefused("no_session", ["This chat cannot show surfaces. Answer in text."])
+    support = capabilities.viewer_support(_session_live_transports(session), a2ui.RENDERER, a2ui.VERSION)
+    with _surface_store(session) as (db, store, conversation, transcript):
+        if db is None:
+            raise service.RenderRefused("storage_unavailable", [
+                "The surface could not be stored. Answer in text."])
+        name = args.get("name") if isinstance(args.get("name"), str) else ""
+        if (existing := store.find_by_name(conversation, name.strip())) is not None and asks.find(
+                conversation, existing.surface_id) is not None:
+            raise service.RenderRefused("ask_pending", [
+                f"{existing.name} is a form still waiting for the user's answer. It cannot be redrawn until "
+                "it is answered or its ui_ask call ends."])
+        rendered = service.render(db, transcript, args, support, tool_call_id=tool_call_id, session_id=sid)
+    _publish_surface_snapshot(sid, rendered.surface)
+    return rendered
+
+
+# ── the ui_ask tool's gateway half ────────────────────────────────────────────────────────────
+
+def _surface_ask_stopped(sid: str, session: dict) -> bool:
+    """Whether the turn a form is holding was stopped, or its session closed. The interrupt bit of the
+    calling (tool) thread is the one the agent loop sets for every tool when a turn is interrupted; the
+    session checks cover a close, which may not interrupt the agent first."""
+    from tools.interrupt import is_interrupted
+    return bool(is_interrupted() or _sessions.get(sid) is not session or session.get("_closing")
+                or session.get("_finalized"))
+
+
+def _surface_tool_ask(args: dict, tool_call_id: str | None) -> dict:
+    """``ui_ask`` for the session whose turn is calling: draw the form as ``waiting`` and hold the call
+    until the form is answered, the timeout passes, or the turn or session ends. Returns the outcome
+    ``{"answered", "reason"?, "action"?, "context"?, "surface"?, "seconds"?}``."""
+    from tools.approval_human_wait import activity_heartbeat, human_wait_window
+    from tools.human_input_hooks import human_input_request
+    from ui_surfaces import a2ui, asks, capabilities, diagnostics, service
+    sid, session = _surface_tool_session()
+    if session is None:
+        raise service.RenderRefused("no_session", ["This chat cannot show forms. Ask in plain text."])
+    if (seconds := asks.timeout_seconds(args.get("timeout_seconds"))) is None:
+        raise service.RenderRefused("invalid_timeout", [
+            f"timeout_seconds must be a positive number of seconds, at most {asks.MAX_TIMEOUT_SECONDS}."])
+    support = capabilities.viewer_support(_session_live_transports(session), a2ui.RENDERER, a2ui.VERSION)
+    if not support.can_draw:
+        diagnostics.log("ask", session_id=sid, reason="no_viewer", viewers=support.viewers)
+        return {"answered": False, "reason": "no_viewer"}
+    with _surface_store(session) as (db, _store, conversation, transcript):
+        if db is None:
+            raise service.RenderRefused("storage_unavailable", ["The form could not be stored. Ask in plain text."])
+        try:
+            ask = asks.begin(conversation, sid)
+        except asks.AskPending:
+            diagnostics.log("ask", session_id=sid, reason="ask_pending")
+            raise service.RenderRefused("ask_pending", [
+                "Another form is still waiting for the user's answer in this chat. Only one ui_ask can wait at "
+                "a time: wait for that call to end."]) from None
+        try:
+            rendered = service.render(db, transcript, args, support, tool_call_id=tool_call_id, session_id=sid,
+                                      status="waiting")
+        except BaseException:
+            asks.settle(ask, "interrupted")
+            raise
+        surface = rendered.surface
+        ask.surface_id = surface.surface_id
+    ended = {"state": "interrupted"}  # what an exception anywhere below counts as
+
+    def close() -> None:
+        # An answer settles the ask inside ``ui.surface.action``, under this lock: whoever is first wins, and
+        # the loser sees the winner's outcome. Settling twice is harmless, so every way out calls this.
+        with _surface_lock(ask.conversation):
+            if asks.settle(ask, "timeout" if ended["state"] == "timeout" else "interrupted"):
+                _surface_set_status(sid, surface.surface_id, "error", ask.outcome, session=session,
+                                    expected="waiting")
+    try:
+        # From here the conversation's one ask slot is taken and a form is stored as waiting. Whatever
+        # fails (the publish, the log line, the wait itself) must release both.
+        _publish_surface_snapshot(sid, surface)
+        diagnostics.log("ask", session_id=sid, surface_id=surface.surface_id, name=surface.name,
+                        revision=surface.revision, reason="waiting")
+        with human_input_request("ui_ask", prompt=surface.title) as human, human_wait_window():
+            try:
+                ended["state"] = asks.wait(ask, seconds, stopped=lambda: _surface_ask_stopped(sid, session),
+                                           tick=activity_heartbeat("waiting for the user's answer"))
+            finally:
+                close()
+                human.outcome = str(ask.outcome)
+    finally:
+        close()
+    diagnostics.log("ask", session_id=sid, surface_id=surface.surface_id, name=surface.name, reason=ask.outcome)
+    out = {"answered": ask.outcome == "answered", "surface": surface, "seconds": seconds}
+    return {**out, **ask.answer} if ask.outcome == "answered" else {**out, "reason": ask.outcome}
+
+
+def _surface_close_orphan_ask(sid: str, session: dict, surface):
+    """A ``waiting`` surface with no call parked on it (the gateway that asked has stopped) can never be
+    answered: mark it ``error`` / ``interrupted``. Returns the surface as it now is."""
+    from ui_surfaces import asks
+    if surface.status != "waiting" or asks.find(surface.conversation_id, surface.surface_id) is not None:
+        return surface
+    with _surface_lock(surface.conversation_id):  # a form whose wait just ended is closed by its own call, under this lock
+        # *surface* was read before the lock was taken: an answer may have landed since (and taken its ask
+        # away with it). Read again, and let the store change the status only if it is still ``waiting``.
+        with _surface_store(session) as (_db, store, conversation, _transcript):
+            current = store.get(conversation, surface.surface_id) if store is not None else None
+        if current is None or current.status != "waiting" or asks.find(
+                current.conversation_id, current.surface_id) is not None:
+            return current or surface
+        return _surface_set_status(sid, surface.surface_id, "error", "interrupted", session=session,
+                                   expected="waiting") or current
+
+
+def _surface_answer(sid: str, session: dict, surface, action: str, context: dict, request_id: str):
+    """An action on a waiting form: the answer its ``ui_ask`` call is parked on. Stores the surface as
+    ``answered`` with what was submitted, remembers the request id, wakes the call. Returns the result
+    of ``ui.surface.action``, or ``None`` when no call is parked (the caller refuses the action). The
+    caller holds the action lock."""
+    from ui_surfaces import asks
+    from ui_surfaces.envelope import utc_now
+    if (ask := asks.find(surface.conversation_id, surface.surface_id)) is None:
+        return None
+    answer = {"action": action, "context": context}
+    stored = _surface_set_status(sid, surface.surface_id, "answered", session=session, payload={
+        **surface.payload, "answer": {**answer, "answered_at": utc_now()}})
+    if stored is None or stored.status != "answered":
+        return None
+    asks.settle(ask, "answered", answer)
+    result = {"kind": "answer", "revision": stored.revision}
+    with _surface_store(session) as (_db, store, conversation, _transcript):
+        if store is not None:
+            result = store.record_action(conversation, request_id, surface.surface_id, action, result)
+    if ask.session_id != sid:  # the form's own session hears it too when the answer came in on another
+        _publish_surface_status(ask.session_id, stored)
+    return result
+
+
+def _surface_tool_completed(sid: str, name, _preview, _kw) -> None:
+    """``tool.completed`` fires after the tool-result row is flushed: annotate the surface's row now, so
+    REST history shows it as a surface without waiting for a read."""
+    from ui_surfaces import service
+    if name not in ("ui_render", "ui_ask", "canvas_edit") or (session := _sessions.get(sid)) is None:
+        return
+    with contextlib.suppress(Exception), _surface_store(session) as (db, _store, _conversation, transcript):
+        if db is not None:
+            service.annotate_pending(db, transcript)
+
+
+# ── reads ─────────────────────────────────────────────────────────────────────────────────────
+
+def _surface_unavailable(rid) -> dict:
+    return _err(rid, 5031, "surface storage is unavailable")
+
+
+@method("ui.surface.get")
+def _(rid, params: dict) -> dict:
+    """One surface of this session, whole. Any id that is not this session's answers like a missing one."""
+    from ui_surfaces import actions, diagnostics, service
+    session, err = _sess_nowait(params, rid)
+    if err is not None:
+        return err
+    if not (surface_id := _str_param(params, "surface_id")):
+        return _err(rid, 4000, "surface_id required")
+    sid = params.get("session_id", "")
+    with _surface_store(session) as (db, store, conversation, transcript):
+        if store is None:
+            return _surface_unavailable(rid)
+        if (surface := store.get(conversation, surface_id)) is None:
+            diagnostics.log("read", session_id=sid, reason="unknown_surface")
+            refusal = actions.ActionRefused("unknown_surface")
+            return _err(rid, refusal.code, refusal.message, refusal.data)
+        surface = service.annotate_row(db, transcript, _surface_close_orphan_ask(sid, session, surface))
+        envelope = _canvas_envelope(sid, session, db, surface)  # methods_canvas: a canvas also carries facts
+    diagnostics.log("read", session_id=sid, surface_id=surface.surface_id, name=surface.name,
+                    renderer=surface.renderer, revision=surface.revision, reason="get")
+    return _ok(rid, {"surface": envelope})
+
+
+@method("ui.surface.list")
+def _(rid, params: dict) -> dict:
+    """This session's surfaces without payloads, oldest first, and the forms a ``ui_ask`` call is waiting
+    on (``open_asks``), so a client that reconnects shows them again."""
+    from ui_surfaces import service
+    session, err = _sess_nowait(params, rid)
+    if err is not None:
+        return err
+    sid = params.get("session_id", "")
+    with _surface_store(session) as (db, store, conversation, transcript):
+        if store is None:
+            return _surface_unavailable(rid)
+        service.annotate_pending(db, transcript)
+        with contextlib.suppress(Exception):
+            _canvas_purge_deleted(session, store)  # methods_canvas: files of canvases whose session was deleted
+        surfaces = [_surface_close_orphan_ask(sid, session, surface)
+                    for surface in store.list_for(conversation, with_payload=False)]
+    return _ok(rid, {"surfaces": [surface.envelope(with_payload=False) for surface in surfaces],
+                     "open_asks": [surface.surface_id for surface in surfaces if surface.status == "waiting"]})
+
+
+# ── actions ───────────────────────────────────────────────────────────────────────────────────
+
+def _surface_action_params(params: dict):
+    """``(surface_id, revision, action, request_id, context)`` or the name of the first bad param."""
+    surface_id, action = _str_param(params, "surface_id"), _str_param(params, "action")
+    request_id, revision, context = _str_param(params, "request_id"), params.get("revision"), params.get("context", {})
+    for name, ok in (("surface_id", bool(surface_id)), ("action", bool(action)),
+                     ("request_id", bool(request_id) and len(request_id) <= 128),
+                     ("revision", isinstance(revision, int) and not isinstance(revision, bool)),
+                     ("context", isinstance(context, dict))):
+        if not ok:
+            return name
+    return surface_id, revision, action, request_id, context
+
+
+@method("ui.surface.action")
+def _(rid, params: dict) -> dict:
+    """A surface's action: the answer to its waiting ``ui_ask``, or else a hidden user turn. It never runs
+    a tool: the agent reads the answer as a tool result, or a labelled block as input, and decides, under
+    the same approval rules as a typed message."""
+    from ui_surfaces import actions, diagnostics
+    session, err = _sess_nowait(params, rid)
+    if err is not None:
+        return err
+    if isinstance(checked := _surface_action_params(params), str):
+        return _err(rid, 4000, f"{checked} is missing or has the wrong type")
+    surface_id, revision, action, request_id, context = checked
+    sid = params.get("session_id", "")
+
+    def outcome(reason: str, surface=None):
+        # Only an action the surface defines is named: any other string is the client's own text.
+        diagnostics.log("action", session_id=sid, surface_id=surface.surface_id if surface else None,
+                        name=surface.name if surface else None, revision=surface.revision if surface else None,
+                        action=action if surface is not None and action in surface.actions else None,
+                        request_id=request_id, reason=reason)
+
+    with _surface_store(session) as (_db, store, conversation, _transcript):
+        if store is None:
+            return _surface_unavailable(rid)
+    key, lock = (conversation, request_id), _surface_lock(conversation)
+    with lock:
+        with _surface_store(session) as (_db, store, conversation, _transcript):
+            if store is None:
+                return _surface_unavailable(rid)
+            if (earlier := store.find_action(conversation, request_id)) is not None:
+                outcome("repeat", store.get(conversation, earlier["surface_id"]))
+                return _ok(rid, earlier["result"])
+            stored = store.get(conversation, surface_id)
+            try:
+                surface = actions.check_action(stored, revision=revision, action=action, context=context)
+            except actions.ActionRefused as refusal:
+                outcome(refusal.reason, stored)
+                return _err(rid, refusal.code, refusal.message, refusal.data)
+        if surface.status == "waiting":
+            if (result := _surface_answer(sid, session, surface, action, context, request_id)) is not None:
+                outcome("answer", surface)
+                return _ok(rid, result)
+            closed = _surface_close_orphan_ask(sid, session, surface)
+            refusal = actions.ActionRefused("not_actionable", status=closed.status)
+            outcome(refusal.reason, closed)
+            return _err(rid, refusal.code, refusal.message, refusal.data)
+        extra = ()
+        if surface.renderer == "canvas":  # ask_about / start_thread on one element: still only a request
+            try:
+                element = actions.canvas_element(surface, context)
+            except ValueError as wrong:
+                return _err(rid, 4000, str(wrong))
+            except actions.ActionRefused as refusal:
+                outcome(refusal.reason, surface)
+                return _err(rid, refusal.code, refusal.message, refusal.data)
+            extra = actions.canvas_action_lines(action, element, _canvas_card_fact(sid, session, surface, element))
+        if (first := _surface_inflight.get(key)) is None:
+            _surface_inflight[key] = done = threading.Event()
+    if first is not None:  # the same request id is being submitted right now: answer with its outcome
+        first.wait(60)
+        return _methods["ui.surface.action"](rid, params) if first.is_set() else _err(
+            rid, actions.REFUSAL_CODES["busy"], "the first request with this id is still being submitted",
+            {"reason": "busy"})
+    try:  # the submit runs with no lock held: it may wait on the turn it interrupts
+        result = _surface_follow_up(rid, sid, session, surface, action, request_id,
+                                    actions.follow_up_text(surface, action, context, extra))
+    finally:
+        with lock:
+            _surface_inflight.pop(key, None)
+        done.set()
+    outcome("follow_up" if result is not None else "busy", surface)
+    if result is None:
+        refusal = actions.ActionRefused("busy")
+        return _err(rid, refusal.code, refusal.message, refusal.data)
+    return _ok(rid, result)
+
+
+def _surface_follow_up(rid, sid: str, session: dict, surface, action: str, request_id: str, block: str):
+    """Submit a follow-up's block as a hidden turn and remember the outcome under its request id. Returns the
+    ``ui.surface.action`` result, or ``None`` when the session refused the prompt (nothing is recorded)."""
+    import uuid
+
+    from tui_gateway.gateway_text import gateway_text
+    from tui_gateway.stream_segments import SESSION_KEY
+    # The block is data from a surface: as a gateway text nothing on the submit path acts on its content,
+    # and it names its turn, so the client can match the reply exactly.
+    turn_id = uuid.uuid4().hex
+    submitted = _methods["prompt.submit"](rid, {
+        "session_id": sid, "display_kind": "hidden", "text": gateway_text(block, turn_id=turn_id, origin={
+            "kind": "surface_action", "surface_id": surface.surface_id, "request_id": request_id,
+            "action": action})})
+    if not isinstance(submitted, dict) or "error" in submitted:
+        return None
+    accepted = submitted.get("result") if isinstance(submitted.get("result"), dict) else {}
+    status = accepted.get("status")
+    if status in ("steered", "redirected"):  # folded into the running turn: the reply is that turn's
+        turn_id = getattr(session.get(SESSION_KEY), "turn_id", None)
+    elif status not in ("streaming", "queued") or accepted.get("forwarded"):
+        turn_id = None  # another process runs it and names the turn itself
+    result = {"kind": "follow_up", "revision": surface.revision, "turn_id": turn_id, "queued": status == "queued"}
+    with _surface_lock(surface.conversation_id), _surface_store(session) as (_db, store, conversation, _transcript):
+        if store is not None:
+            result = store.record_action(conversation, request_id, surface.surface_id, action, result)
+    return result
+
+
+# ── a canvas selection sent with a message ────────────────────────────────────────────────────
+
+def _surface_selection_block(sid: str, session: dict, chosen) -> str:
+    """The model-only block for a ``surface_context``, or ``""`` when its canvas is not this session's
+    (missing, another session's, removed, not a canvas): a message is never refused for that."""
+    from ui_surfaces import canvas_service, diagnostics, selection
+    with _surface_store(session) as (_db, store, conversation, _transcript):
+        surface = store.get(conversation, chosen.surface_id) if store is not None else None
+    if not canvas_service.is_canvas(surface):
+        diagnostics.log("selection", session_id=sid, reason="unknown_surface" if store is not None else "no_storage")
+        return ""
+    diagnostics.log("selection", session_id=sid, surface_id=surface.surface_id, name=surface.name,
+                    revision=surface.revision, elements=len(chosen.element_ids), reason="attached")
+    return selection.note(surface, chosen)
+
+
+def _surface_context_submit(inner):
+    """``prompt.submit`` with ``surface_context``: check it, hold its block for the turn that runs this
+    prompt, and hand the rest to the ordinary handler. The block reaches the model in front of that turn's
+    text (``_surface_context_note``) and is never shown: the stored message stays what the user typed."""
+    def submit(rid, params: dict) -> dict:
+        if not isinstance(params, dict) or params.get("surface_context") is None:
+            return inner(rid, params)
+        from hermes_cli.input_sanitize import sanitize_user_prompt_text
+        from ui_surfaces import diagnostics, selection
+        try:
+            chosen = selection.parse(params["surface_context"])
+        except ValueError as wrong:
+            return _err(rid, 4000, f"surface_context {wrong}")
+        rest = {key: value for key, value in params.items() if key != "surface_context"}
+        sid, text = rest.get("session_id", ""), rest.get("text", "")
+        session, staged = _sessions.get(sid), None
+        if session is not None and (block := _surface_selection_block(sid, session, chosen)):
+            # Staged before the handler runs: an idle session's turn may start before it returns.
+            staged = selection.stage(
+                session, sanitize_user_prompt_text(text) if isinstance(text, str) else text, block)
+        response = inner(rid, rest)
+        result = response.get("result") if isinstance(response, dict) else None
+        runs_here = isinstance(result, dict) and result.get("status") in ("streaming", "queued") and not (
+            result.get("forwarded") or result.get("turn_isolation"))
+        if staged is not None and not runs_here:
+            # Refused, steered into the running turn, or run by another process: no turn here will carry it.
+            selection.withdraw(session, staged)
+            diagnostics.log("selection", session_id=sid, surface_id=chosen.surface_id, reason="not_delivered")
+        return response
+    return submit
+
+
+def _surface_context_note(session: dict, text) -> str:
+    """The selection block staged for the prompt this turn runs (``prompt_turn._prepare_turn_input``)."""
+    from ui_surfaces import selection
+    return selection.take(session, text)
+
+
+def register(server) -> None:
+    from ui_surfaces import runtime
+    bind_module(globals(), server, skip=("_",))
+    server._methods["prompt.submit"] = server._surface_context_submit(server._methods["prompt.submit"])
+    runtime.bind_gateway(server._surface_tool_render)
+    runtime.bind_asker(server._surface_tool_ask)
+    # ``tool.completed`` is the one progress event sent after a tool-result row is durable.
+    earlier = server._PROGRESS_HANDLERS.get("tool.completed")
+
+    def completed(sid, name, preview, kw):
+        if earlier is not None:
+            earlier[0](sid, name, preview, kw)
+        server._surface_tool_completed(sid, name, preview, kw)
+    server._PROGRESS_HANDLERS["tool.completed"] = (completed, None)

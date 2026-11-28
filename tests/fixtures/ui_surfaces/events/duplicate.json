@@ -1,0 +1,384 @@
+{
+  "_comment": "The patch to revision 2 arrives twice. The second copy must leave the surface as it is; a client may ignore it or repair with a read, and ends at the same state. Client rule (docs/ui-surfaces.md §3): apply a patch when base_revision equals the revision held, a status event when revision - 1 equals it, a snapshot when its revision is higher. Anything else is repaired with ui.surface.get, which returns `get_result`.",
+  "session_id": "ui-7f3a9c21",
+  "surface_id": "s_b7e2a9015c3d",
+  "events": [
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.surface.snapshot",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface": {
+            "schema": 1,
+            "surface_id": "s_b7e2a9015c3d",
+            "name": "option_compare",
+            "renderer": "a2ui",
+            "renderer_version": "1.0",
+            "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+            "revision": 1,
+            "title": "Option comparison",
+            "fallback_text": "Three hosting options: A managed $1,900/mo, B self-hosted $1,240/mo, C hybrid $1,560/mo. B is cheapest.",
+            "status": "ready",
+            "actions": [
+              "pick_option",
+              "start_thread"
+            ],
+            "payload": {
+              "messages": [
+                {
+                  "version": "1.0",
+                  "createSurface": {
+                    "surfaceId": "s_b7e2a9015c3d",
+                    "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+                    "components": [
+                      {
+                        "id": "managed",
+                        "component": "Metric",
+                        "label": "A: Managed",
+                        "value": "$1,900/mo",
+                        "caption": "No ops work"
+                      },
+                      {
+                        "id": "selfhosted",
+                        "component": "Metric",
+                        "label": "B: Self-hosted",
+                        "value": "$1,240/mo",
+                        "caption": "About 4 h of ops a month"
+                      },
+                      {
+                        "id": "hybrid",
+                        "component": "Metric",
+                        "label": "C: Hybrid",
+                        "value": "$1,560/mo",
+                        "caption": "Two vendors"
+                      },
+                      {
+                        "id": "pick",
+                        "component": "ChoicePicker",
+                        "label": "Your pick",
+                        "variant": "mutuallyExclusive",
+                        "options": [
+                          {
+                            "label": "A",
+                            "value": "A"
+                          },
+                          {
+                            "label": "B",
+                            "value": "B"
+                          },
+                          {
+                            "label": "C",
+                            "value": "C"
+                          }
+                        ],
+                        "value": {
+                          "@path": "/choice"
+                        }
+                      },
+                      {
+                        "id": "go",
+                        "component": "Button",
+                        "child": "go_child",
+                        "variant": "primary",
+                        "action": {
+                          "event": {
+                            "name": "pick_option",
+                            "context": {
+                              "option": {
+                                "@path": "/choice"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "id": "go_child",
+                        "component": "Text",
+                        "text": "Go with this option"
+                      },
+                      {
+                        "id": "thread",
+                        "component": "Button",
+                        "child": "thread_child",
+                        "action": {
+                          "event": {
+                            "name": "start_thread",
+                            "context": {
+                              "option": "B"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "id": "thread_child",
+                        "component": "Text",
+                        "text": "Research B in a thread"
+                      },
+                      {
+                        "id": "root",
+                        "component": "Card",
+                        "child": "root_child"
+                      },
+                      {
+                        "id": "root_child",
+                        "component": "Column",
+                        "children": [
+                          "root_child_children_0",
+                          "pick",
+                          "root_child_children_2"
+                        ]
+                      },
+                      {
+                        "id": "root_child_children_0",
+                        "component": "Row",
+                        "children": [
+                          "managed",
+                          "selfhosted",
+                          "hybrid"
+                        ]
+                      },
+                      {
+                        "id": "root_child_children_2",
+                        "component": "Row",
+                        "children": [
+                          "go",
+                          "thread"
+                        ]
+                      }
+                    ],
+                    "dataModel": {
+                      "choice": [
+                        "B"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "created_at": "2026-11-28T08:00:00Z",
+            "updated_at": "2026-11-28T08:00:00Z"
+          }
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.surface.patch",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface_id": "s_b7e2a9015c3d",
+          "base_revision": 1,
+          "revision": 2,
+          "messages": [
+            {
+              "version": "1.0",
+              "updateDataModel": {
+                "surfaceId": "s_b7e2a9015c3d",
+                "path": "/choice",
+                "value": [
+                  "C"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.surface.patch",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface_id": "s_b7e2a9015c3d",
+          "base_revision": 1,
+          "revision": 2,
+          "messages": [
+            {
+              "version": "1.0",
+              "updateDataModel": {
+                "surfaceId": "s_b7e2a9015c3d",
+                "path": "/choice",
+                "value": [
+                  "C"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "get_result": {
+    "surface": {
+      "schema": 1,
+      "surface_id": "s_b7e2a9015c3d",
+      "name": "option_compare",
+      "renderer": "a2ui",
+      "renderer_version": "1.0",
+      "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+      "revision": 2,
+      "title": "Option comparison",
+      "fallback_text": "Three hosting options: A managed $1,900/mo, B self-hosted $1,240/mo, C hybrid $1,560/mo. B is cheapest.",
+      "status": "ready",
+      "actions": [
+        "pick_option",
+        "start_thread"
+      ],
+      "payload": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s_b7e2a9015c3d",
+              "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+              "components": [
+                {
+                  "id": "managed",
+                  "component": "Metric",
+                  "label": "A: Managed",
+                  "value": "$1,900/mo",
+                  "caption": "No ops work"
+                },
+                {
+                  "id": "selfhosted",
+                  "component": "Metric",
+                  "label": "B: Self-hosted",
+                  "value": "$1,240/mo",
+                  "caption": "About 4 h of ops a month"
+                },
+                {
+                  "id": "hybrid",
+                  "component": "Metric",
+                  "label": "C: Hybrid",
+                  "value": "$1,560/mo",
+                  "caption": "Two vendors"
+                },
+                {
+                  "id": "pick",
+                  "component": "ChoicePicker",
+                  "label": "Your pick",
+                  "variant": "mutuallyExclusive",
+                  "options": [
+                    {
+                      "label": "A",
+                      "value": "A"
+                    },
+                    {
+                      "label": "B",
+                      "value": "B"
+                    },
+                    {
+                      "label": "C",
+                      "value": "C"
+                    }
+                  ],
+                  "value": {
+                    "@path": "/choice"
+                  }
+                },
+                {
+                  "id": "go",
+                  "component": "Button",
+                  "child": "go_child",
+                  "variant": "primary",
+                  "action": {
+                    "event": {
+                      "name": "pick_option",
+                      "context": {
+                        "option": {
+                          "@path": "/choice"
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": "go_child",
+                  "component": "Text",
+                  "text": "Go with this option"
+                },
+                {
+                  "id": "thread",
+                  "component": "Button",
+                  "child": "thread_child",
+                  "action": {
+                    "event": {
+                      "name": "start_thread",
+                      "context": {
+                        "option": "B"
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": "thread_child",
+                  "component": "Text",
+                  "text": "Research B in a thread"
+                },
+                {
+                  "id": "root",
+                  "component": "Card",
+                  "child": "root_child"
+                },
+                {
+                  "id": "root_child",
+                  "component": "Column",
+                  "children": [
+                    "root_child_children_0",
+                    "pick",
+                    "root_child_children_2"
+                  ]
+                },
+                {
+                  "id": "root_child_children_0",
+                  "component": "Row",
+                  "children": [
+                    "managed",
+                    "selfhosted",
+                    "hybrid"
+                  ]
+                },
+                {
+                  "id": "root_child_children_2",
+                  "component": "Row",
+                  "children": [
+                    "go",
+                    "thread"
+                  ]
+                }
+              ],
+              "dataModel": {
+                "choice": [
+                  "C"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "created_at": "2026-11-28T08:00:00Z",
+      "updated_at": "2026-11-28T08:00:04Z"
+    }
+  },
+  "expect": {
+    "applied": [
+      true,
+      true,
+      false
+    ],
+    "repair_reads_at_most": 1,
+    "revision": 2,
+    "status": "ready",
+    "data_model": {
+      "choice": [
+        "C"
+      ]
+    }
+  }
+}

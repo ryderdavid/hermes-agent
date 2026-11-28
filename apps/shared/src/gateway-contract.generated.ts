@@ -1994,6 +1994,70 @@ export interface I18nCatalogResult {
   surface: LocaleSurface
   messages: Record<string, string>
 }
+export interface SurfaceGetParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+}
+export interface SurfaceGetResult {
+  surface: SurfaceEnvelope
+}
+/** One surface at one revision. ``payload`` is the renderer's own format: for ``a2ui``, ``{"messages": [...]}``, the A2UI v1.0 messages that rebuild the surface from nothing. */
+export interface SurfaceEnvelope {
+  schema: number
+  surface_id: string
+  name: string
+  renderer: string
+  renderer_version: string
+  catalog_id?: string | null
+  revision: number
+  title: string
+  fallback_text: string
+  status: SurfaceStatus
+  actions: string[]
+  message_id?: string | null
+  created_at: string
+  updated_at: string
+  payload: unknown
+}
+export type SurfaceStatus = 'streaming' | 'ready' | 'waiting' | 'answered' | 'error' | 'removed'
+export interface SurfaceListResult {
+  surfaces: SurfaceSummary[]
+  open_asks: string[]
+}
+/** The envelope without its payload (``ui.surface.list`` rows). */
+export interface SurfaceSummary {
+  schema: number
+  surface_id: string
+  name: string
+  renderer: string
+  renderer_version: string
+  catalog_id?: string | null
+  revision: number
+  title: string
+  fallback_text: string
+  status: SurfaceStatus
+  actions: string[]
+  message_id?: string | null
+  created_at: string
+  updated_at: string
+}
+export interface SurfaceActionParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  revision: number
+  action: string
+  request_id: string
+  context?: unknown
+}
+export interface SurfaceActionResult {
+  kind: SurfaceActionKind
+  revision: number
+  turn_id?: string | null
+  queued?: boolean | null
+}
+export type SurfaceActionKind = 'follow_up' | 'answer'
 export type PingParams = Record<string, never>
 export interface PingResult {
   pong: boolean
@@ -2004,11 +2068,28 @@ export interface GatewayCapabilitiesResult {
 export interface ClientCapabilitiesParams {
   server_requests?: boolean
   desktop_local?: boolean
+  surfaces?: ClientSurfaces | null
+}
+/** ``client.capabilities.surfaces``: what the calling client can draw. */
+export interface ClientSurfaces {
+  schema: number
+  renderers?: Record<string, SurfaceRendererSupport>
+  max_payload_bytes?: number | null
+}
+export interface SurfaceRendererSupport {
+  versions?: string[]
+  catalogs?: string[] | null
 }
 export interface ClientCapabilitiesResult {
   server_requests: string[]
   declines_not_shown?: boolean
   canonical_clarify_batch?: boolean
+  surfaces?: GatewaySurfaces | null
+}
+/** ``client.capabilities`` result ``surfaces``: the envelope schema and payload limit of this gateway. */
+export interface GatewaySurfaces {
+  schema: number
+  max_payload_bytes: number
 }
 /** Client→server method params / server→client request params. Unknown keys are rejected. */
 export type Params = Record<string, never>
@@ -2891,6 +2972,7 @@ export interface PromptSubmitParams {
   surface?: string | null
   voice_context?: string | null
   voice_turn?: boolean | null
+  surface_context?: SurfaceContext | null
   title_preview?: string | null
   truncate_before_user_ordinal?: number | null
   truncate_before_row_id?: number | null
@@ -2899,6 +2981,13 @@ export interface PromptSubmitParams {
   confirm_empty_truncate?: boolean | null
   confirm_deep_truncate?: boolean | null
   rebind_survivor_row_ids?: number[] | null
+}
+/** What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b). */
+export interface SurfaceContext {
+  surface_id: string
+  revision: number
+  element_ids: string[]
+  labels?: string[] | null
 }
 /** ``status`` is absent only on the typed-stop-phrase reply (``voice_stopped``). After a truncation the survivor row ids let the client rebind its cached ``rowId``s (``None`` map entries: drop the cached id). ``turn_isolation`` marks a compute-host dispatch. */
 export interface PromptSubmitResult {
@@ -4742,6 +4831,65 @@ export interface PluginCatalogLookupEntry {
   subdir: string
   tier?: string
 }
+export interface CanvasApplyParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  base_revision: number
+  request_id: string
+  ops: unknown[]
+}
+export interface CanvasApplyResult {
+  revision: number
+}
+export interface CanvasCreateParams {
+  session_id: string
+  profile?: string | null
+  title: string
+  request_id: string
+  name?: string | null
+}
+export interface CanvasCreateResult {
+  surface: SurfaceEnvelope
+}
+export interface CanvasImagePutParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  data_base64: string
+}
+export interface CanvasImageResult {
+  image_id: string
+  content_type: string
+  bytes: number
+}
+export interface CanvasImageGetParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  image_id: string
+}
+export interface CanvasImageGetResult {
+  image_id: string
+  content_type: string
+  bytes: number
+  data_base64: string
+}
+export interface CanvasParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+}
+export interface CanvasWatchResult {
+  surface_id: string
+  revision: number
+  facts: Record<string, unknown>
+  refresh_seconds: number
+}
+export interface CanvasUnwatchResult {
+  surface_id: string
+  watching: boolean
+}
 export interface GroupsAttachmentUploadParams {
   profile?: string | null
   room_id: string
@@ -5935,6 +6083,14 @@ export interface MessageStartPayload {
   notification_category?: string | null
   text?: string | null
   turn_id?: string | null
+  origin?: MessageOrigin | null
+}
+/** Why the gateway started this turn itself (docs/ui-surfaces.md section 5): a surface action. */
+export interface MessageOrigin {
+  kind: string
+  surface_id?: string | null
+  request_id?: string | null
+  action?: string | null
 }
 /** ``message.delta``. A session-authority local-viewer turn also publishes ``text: null``: the reply segment boundary (the agent's ``stream_delta_callback(None)``, before tool lines) that closes the classic CLI's reply box. Every other viewer ignores an empty chunk. A prompt turn stamps ``turn_id`` + ``segment`` (interim seals before it) + ``offset`` (UTF-16 code units of that segment already sent): a client drops a re-sent chunk it already applied. */
 export interface MessageDeltaPayload {
@@ -6361,6 +6517,46 @@ export interface PetHatchProgressPayload {
 }
 /** ``change_watcher._CHANGE_WATCHES`` payload fn — ``{}`` for every watch except pet.changed. */
 export type ChangeSignalPayload = Record<string, unknown>
+export interface SurfaceSnapshotPayload {
+  surface: SurfaceEnvelope
+}
+export interface SurfacePatchPayload {
+  surface_id: string
+  base_revision: number
+  revision: number
+  messages?: unknown[] | null
+  ops?: unknown[] | null
+  status?: SurfaceStatus | null
+  actions?: string[] | null
+  updated_at?: string | null
+  title?: string | null
+  fallback_text?: string | null
+}
+export interface SurfaceStatusPayload {
+  surface_id: string
+  revision: number
+  status: SurfaceStatus
+  reason?: string | null
+  answer?: unknown | null
+}
+export interface SurfaceRemovedPayload {
+  surface_id: string
+  revision: number
+}
+export interface CanvasFactsPayload {
+  surface_id: string
+  facts: Record<string, unknown>
+}
+export interface CanvasHintPayload {
+  surface_id: string
+  select?: string[] | null
+  viewport?: CanvasViewport | null
+}
+export interface CanvasViewport {
+  x: number
+  y: number
+  zoom: number
+}
 export type ConnectorErrorReason = 'INVALID_PARAMS' | 'NOT_OWNER' | 'UNSUPPORTED_RUNTIME' | 'CONNECTOR_REQUEST_FAILED' | 'INVALID_CONNECTOR_RESPONSE' | 'UNKNOWN_TARGET' | 'LINK_STILL_VALID' | 'REISSUE_REFUSED' | 'UNKNOWN_OPERATION' | 'INVALID_ANSWER' | 'NEEDS_NOUS_AUTH' | 'CONNECTOR_NOT_FOUND' | 'TOOLS_UNAVAILABLE' | 'CONNECTORS_UNAVAILABLE' | 'CATALOG_UNAVAILABLE' | 'ACCOUNTS_UNAVAILABLE' | 'CONNECTION_NOT_FOUND' | 'POLICY_UNAVAILABLE' | 'POLICY_CONFLICT' | 'FORBIDDEN_SCOPE' | 'ORG_REQUIRED' | 'ORG_ACCESS_DENIED' | 'INVALID_POLICY' | 'ALIAS_TAKEN'
 
 // ── Client→server methods ──
@@ -6857,6 +7053,24 @@ export interface RpcMethods {
   'tools.show': { params: _SessionScoped; result: ToolsShowResult }
   /** Toolset summaries (no tool names) for the desktop Toolsets tab. */
   'toolsets.list': { params: _SessionScoped; result: ToolsetsListResult }
+  /** Apply a batch of canvas operations atomically on top of base_revision. Idempotent per request_id. A refusal is an error whose data.reason is unknown_surface, stale_revision, unknown_element, duplicate_element, invalid_op or limit_exceeded. */
+  'ui.canvas.apply': { params: CanvasApplyParams; result: CanvasApplyResult }
+  /** Create an empty canvas in this session (revision 1), anchored to a display-only transcript row and announced with ui.surface.snapshot. Idempotent per request_id. Refused with limit_exceeded (surfaces per conversation). */
+  'ui.canvas.create': { params: CanvasCreateParams; result: CanvasCreateResult }
+  /** The bytes of an image of a canvas of this session, with the content type its bytes have. unknown_surface for any canvas that is not this session's; unknown_image for an id it does not store. */
+  'ui.canvas.image.get': { params: CanvasImageGetParams; result: CanvasImageGetResult }
+  /** Store an image for a canvas of this session and get its image_id. Refused with limit_exceeded (image bytes, image types, images per canvas) or unknown_surface. */
+  'ui.canvas.image.put': { params: CanvasImagePutParams; result: CanvasImageResult }
+  /** The calling client closed this canvas. */
+  'ui.canvas.unwatch': { params: CanvasParams; result: CanvasUnwatchResult }
+  /** The calling client has this canvas open: returns its facts and keeps them fresh with ui.canvas.facts until ui.canvas.unwatch or the end of the connection. */
+  'ui.canvas.watch': { params: CanvasParams; result: CanvasWatchResult }
+  /** Send a surface's action to the agent: the answer to a waiting ui_ask form (kind answer), else a hidden turn (kind follow_up). Idempotent per request_id; a refusal is an error whose data.reason is unknown_surface, stale_revision, unknown_action, too_large, not_actionable or busy. */
+  'ui.surface.action': { params: SurfaceActionParams; result: SurfaceActionResult }
+  /** One surface of this session at its current revision; 4004 for any id that is not this session's. */
+  'ui.surface.get': { params: SurfaceGetParams; result: SurfaceGetResult }
+  /** This session's surfaces, oldest first, without payloads, and the ids of the forms waiting for an answer (open_asks). */
+  'ui.surface.list': { params: SessionParams; result: SurfaceListResult }
   /** Two-bar dollar usage view shared by /usage, /topup and /subscription; fail-open to unavailable. */
   'usage.bars': { params: ProfileParams; result: UsageModel }
   /** Add a login / payment / address item to the local vault. */
@@ -7144,6 +7358,15 @@ export const RPC_METHODS = [
   'tools.list',
   'tools.show',
   'toolsets.list',
+  'ui.canvas.apply',
+  'ui.canvas.create',
+  'ui.canvas.image.get',
+  'ui.canvas.image.put',
+  'ui.canvas.unwatch',
+  'ui.canvas.watch',
+  'ui.surface.action',
+  'ui.surface.get',
+  'ui.surface.list',
   'usage.bars',
   'vault.add',
   'vault.list',
@@ -7526,6 +7749,18 @@ export interface BackendGatewayEventMap {
   'tool.progress': ToolProgressPayload
   /** A tool call began (stable id + full args). */
   'tool.start': ToolStartPayload
+  /** Changed facts of a watched canvas's live cards, by element id. Partial; never part of the document. */
+  'ui.canvas.facts': CanvasFactsPayload
+  /** A transient pointer from the other editor: a selection and/or a viewport. Changes no revision. */
+  'ui.canvas.hint': CanvasHintPayload
+  /** What takes a client from base_revision to revision: A2UI messages, or a canvas's operations. */
+  'ui.surface.patch': SurfacePatchPayload
+  /** The surface was removed; its transcript row keeps the fallback text. */
+  'ui.surface.removed': SurfaceRemovedPayload
+  /** The whole surface at a revision: on create and on any change not sent as a patch. */
+  'ui.surface.snapshot': SurfaceSnapshotPayload
+  /** A status change; it raises revision. The payload is unchanged, except that an answered form's payload gains the `answer` this event carries. */
+  'ui.surface.status': SurfaceStatusPayload
   /** Barge-in: the spoken interjection interrupted the turn; no payload. */
   'voice.interrupted': Record<string, never>
   /** Live STT text so far while the user is still speaking. */
@@ -7614,6 +7849,12 @@ export const GATEWAY_EVENT_TYPES = [
   'tool.output_risk',
   'tool.progress',
   'tool.start',
+  'ui.canvas.facts',
+  'ui.canvas.hint',
+  'ui.surface.patch',
+  'ui.surface.removed',
+  'ui.surface.snapshot',
+  'ui.surface.status',
   'voice.interrupted',
   'voice.partial',
   'voice.status',

@@ -65,6 +65,9 @@ _CODING_TOOLS = _core_without("image_generate", "text_to_speech", "cronjob_manag
 # Toolsets a CLIENT adds to its own sessions (tui_gateway/server.py::_gui_surface_toolsets), never
 # config: another surface lacking them made no configuration choice.
 CLIENT_SURFACE_TOOLSETS = frozenset({"project", "desktop_ui", "catalog"})
+# Toolsets a session gets only when an attached viewer advertised the capability
+# (tui_gateway/methods_surfaces.py); never by source, so not part of the set above.
+VIEWER_NEGOTIATED_TOOLSETS = frozenset({"ui_surfaces", "ui_canvas"})
 
 # Core toolset definitions: individual tools or references to other toolsets.
 TOOLSETS = {
@@ -147,6 +150,13 @@ TOOLSETS = {
         ["manage_catalog"],
         platforms=frozenset({"desktop"}),
     ),
+    # Folded in per SESSION, only where an attached client advertised that it draws surfaces
+    # (tui_gateway/methods_surfaces.py); on no platform default, like desktop_ui.
+    "ui_surfaces": _ts("Draw interactive cards in the chat (clients that advertise surface support only)",
+                       ["ui_render", "ui_ask"]),
+    # The canvas half of the same negotiation: only where a viewer advertised renderer ``canvas``.
+    "ui_canvas": _ts("Edit a shared canvas in the chat (clients that advertise the canvas renderer only)",
+                     ["canvas_edit"]),
     "clarify": _ts("Ask the user clarifying questions (multiple-choice or open-ended)", ["clarify"]),
     "code_execution": _ts("Run Python scripts that call tools programmatically (reduces LLM round trips)", ["execute_code"]),
     "delegation": _ts("Spawn subagents with isolated context for complex subtasks", ["delegate_task"]),
@@ -377,7 +387,7 @@ def resolve_toolset(name: str, visited: set[str] | None = None, *, include_regis
     if name in {"all", "*"}:
         all_tools: set[str] = set()
         for toolset_name in get_toolset_names():
-            if toolset_name not in TOOLSET_SESSION_PLATFORMS:
+            if toolset_name not in TOOLSET_SESSION_PLATFORMS and toolset_name not in VIEWER_NEGOTIATED_TOOLSETS:
                 all_tools.update(resolve_toolset(toolset_name, visited.copy(), include_registry=include_registry))
         return sorted(all_tools)
 
@@ -434,6 +444,20 @@ def get_all_toolsets() -> dict[str, dict[str, Any]]:
     for name in TOOLSETS.keys() & aliases.keys():
         result[name] = get_toolset(name) or result[name]
     return result
+
+
+def unrestricted_toolset_names() -> list[str]:
+    """What no selection (``None``) spans, by name: every toolset except the session-gated ones and the
+    ones only a viewer can grant."""
+    return [name for name in get_all_toolsets()
+            if name not in TOOLSET_SESSION_PLATFORMS and name not in VIEWER_NEGOTIATED_TOOLSETS]
+
+
+def spelled_unrestricted() -> list[str]:
+    """``None`` as a list, for a caller that must add one toolset to "no restriction": ``all`` for the tools
+    (a toolset registered later is still spanned) and each name for the gates that read names. ``kanban``
+    stays unnamed: naming it is a workflow opt-in (``tools/kanban_toolset_context.py``), which None is not."""
+    return ["all", *(name for name in unrestricted_toolset_names() if name != "kanban")]
 
 
 def get_toolset_names() -> list[str]:

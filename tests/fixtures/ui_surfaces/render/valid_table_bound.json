@@ -1,0 +1,74 @@
+{
+  "_comment": "Hermes catalog component fixture `table_bound`: the Express the model wrote and the payload a renderer receives. Every literal list is within the catalog's limits; `actions` lists the event names the component's actions define.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "table_bound",
+    "title": "Largest files",
+    "fallback_text": "a.py has 120 lines, b.py has 48.",
+    "a2ui": "$/rows = [{file: \"a.py\", lines: 120}, {file: \"b.py\", lines: 48}]\nroot = Table([{key: \"file\", label: \"File\"}, {key: \"lines\", label: \"Lines\", format: \"number\"}], $/rows)"
+  },
+  "surface_id": "s_c0de00000002",
+  "expect": {
+    "ok": true,
+    "revision": 1,
+    "actions": []
+  },
+  "envelope": {
+    "schema": 1,
+    "surface_id": "s_c0de00000002",
+    "name": "table_bound",
+    "renderer": "a2ui",
+    "renderer_version": "1.0",
+    "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+    "revision": 1,
+    "title": "Largest files",
+    "fallback_text": "a.py has 120 lines, b.py has 48.",
+    "status": "ready",
+    "actions": [],
+    "payload": {
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_c0de00000002",
+            "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+            "components": [
+              {
+                "id": "root",
+                "component": "Table",
+                "columns": [
+                  {
+                    "key": "file",
+                    "label": "File"
+                  },
+                  {
+                    "key": "lines",
+                    "label": "Lines",
+                    "format": "number"
+                  }
+                ],
+                "rows": {
+                  "@path": "/rows"
+                }
+              }
+            ],
+            "dataModel": {
+              "rows": [
+                {
+                  "file": "a.py",
+                  "lines": 120
+                },
+                {
+                  "file": "b.py",
+                  "lines": 48
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "created_at": "2026-11-28T08:00:00Z",
+    "updated_at": "2026-11-28T08:00:00Z"
+  }
+}

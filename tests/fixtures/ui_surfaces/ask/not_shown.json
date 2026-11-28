@@ -1,0 +1,27 @@
+{
+  "_comment": "ui_ask calls that never wait. `no_viewer`: no attached client can draw the form, so nothing is stored or sent and the model is told to ask in plain text. `ask_pending` (a tool error): another form is already waiting in this chat; one ask at a time.",
+  "tool": "ui_ask",
+  "tool_args": {
+    "name": "signup",
+    "title": "Sign up",
+    "fallback_text": "Your name and plan, then Continue.",
+    "a2ui": "$/name = \"\"\n$/plan = [\"pro\"]\nname = TextField(\"Name\", $/name)\nplan = ChoicePicker(\"Plan\", \"mutuallyExclusive\", [{label: \"Free\", value: \"free\"}, {label: \"Pro\", value: \"pro\"}], $/plan)\ngo = Button(Text(\"Continue\"), \"primary\", Event(\"submit\", {name: $/name, plan: $/plan}))\nroot = Card(Column([name, plan, go]))"
+  },
+  "no_viewer": {
+    "tool_result": {
+      "answered": false,
+      "reason": "no_viewer",
+      "message": "No attached app can draw this form, so it was not shown and nothing is waiting. Ask the question in plain text instead."
+    },
+    "stored": false,
+    "events": []
+  },
+  "ask_pending": {
+    "tool_result": {
+      "error": "Another form is still waiting for the user's answer in this chat. Only one ui_ask can wait at a time: wait for that call to end.",
+      "reason": "ask_pending"
+    },
+    "stored": false,
+    "events": []
+  }
+}

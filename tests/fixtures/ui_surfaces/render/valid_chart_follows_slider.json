@@ -1,0 +1,105 @@
+{
+  "_comment": "Hermes catalog component fixture `chart_follows_slider`: the Express the model wrote and the payload a renderer receives. Every literal list is within the catalog's limits; `actions` lists the event names the component's actions define.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "chart_follows_slider",
+    "title": "Savings",
+    "fallback_text": "Balance now 1000; after a year at 4% it is 1040. Move the slider to change the rate.",
+    "a2ui": "$/rate = 4\nrate = Slider(\"Rate (%)\", 0, 10, $/rate)\nchart = Chart(\"bar\", [{name: \"Balance\", points: [{x: \"Now\", y: 1000}, {x: \"In a year\", y: add(1000, multiply(10, $/rate))}]}], \"Balance now and after one year at the chosen rate.\")\nroot = Card(Column([rate, chart]))"
+  },
+  "surface_id": "s_c0de00000007",
+  "expect": {
+    "ok": true,
+    "revision": 1,
+    "actions": []
+  },
+  "envelope": {
+    "schema": 1,
+    "surface_id": "s_c0de00000007",
+    "name": "chart_follows_slider",
+    "renderer": "a2ui",
+    "renderer_version": "1.0",
+    "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+    "revision": 1,
+    "title": "Savings",
+    "fallback_text": "Balance now 1000; after a year at 4% it is 1040. Move the slider to change the rate.",
+    "status": "ready",
+    "actions": [],
+    "payload": {
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_c0de00000007",
+            "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+            "components": [
+              {
+                "id": "rate",
+                "component": "Slider",
+                "label": "Rate (%)",
+                "min": 0,
+                "max": 10,
+                "value": {
+                  "@path": "/rate"
+                }
+              },
+              {
+                "id": "chart",
+                "component": "Chart",
+                "kind": "bar",
+                "series": [
+                  {
+                    "name": "Balance",
+                    "points": [
+                      {
+                        "x": "Now",
+                        "y": 1000
+                      },
+                      {
+                        "x": "In a year",
+                        "y": {
+                          "@call": "add",
+                          "args": {
+                            "a": 1000,
+                            "b": {
+                              "@call": "multiply",
+                              "args": {
+                                "a": 10,
+                                "b": {
+                                  "@path": "/rate"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "summary": "Balance now and after one year at the chosen rate."
+              },
+              {
+                "id": "root",
+                "component": "Card",
+                "child": "root_child"
+              },
+              {
+                "id": "root_child",
+                "component": "Column",
+                "children": [
+                  "rate",
+                  "chart"
+                ]
+              }
+            ],
+            "dataModel": {
+              "rate": 4
+            }
+          }
+        }
+      ]
+    },
+    "created_at": "2026-11-28T08:00:00Z",
+    "updated_at": "2026-11-28T08:00:00Z"
+  }
+}

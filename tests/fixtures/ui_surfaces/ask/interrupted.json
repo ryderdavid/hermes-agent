@@ -1,0 +1,197 @@
+{
+  "_comment": "ui_ask that ends with no answer. The owner stopped the turn, or the session was closed, while the form waited. The same event is sent for a `waiting` surface found with no tool call parked on it (a gateway that restarted). The surface becomes `error` at the next revision, told by ui.surface.status with reason `interrupted`; the form can no longer be submitted (`late_action`), and the tool call returns `tool_result`. A client shows the form as closed, not as a failure of its own.",
+  "session_id": "ui-7f3a9c21",
+  "surface_id": "s_a5c0ffee0001",
+  "tool": "ui_ask",
+  "tool_args": {
+    "name": "signup",
+    "title": "Sign up",
+    "fallback_text": "Your name and plan, then Continue.",
+    "a2ui": "$/name = \"\"\n$/plan = [\"pro\"]\nname = TextField(\"Name\", $/name)\nplan = ChoicePicker(\"Plan\", \"mutuallyExclusive\", [{label: \"Free\", value: \"free\"}, {label: \"Pro\", value: \"pro\"}], $/plan)\ngo = Button(Text(\"Continue\"), \"primary\", Event(\"submit\", {name: $/name, plan: $/plan}))\nroot = Card(Column([name, plan, go]))",
+    "timeout_seconds": 900
+  },
+  "events": [
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.surface.snapshot",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface": {
+            "schema": 1,
+            "surface_id": "s_a5c0ffee0001",
+            "name": "signup",
+            "renderer": "a2ui",
+            "renderer_version": "1.0",
+            "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+            "revision": 1,
+            "title": "Sign up",
+            "fallback_text": "Your name and plan, then Continue.",
+            "status": "waiting",
+            "actions": [
+              "submit"
+            ],
+            "payload": {
+              "messages": [
+                {
+                  "version": "1.0",
+                  "createSurface": {
+                    "surfaceId": "s_a5c0ffee0001",
+                    "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+                    "components": [
+                      {
+                        "id": "name",
+                        "component": "TextField",
+                        "label": "Name",
+                        "value": {
+                          "@path": "/name"
+                        }
+                      },
+                      {
+                        "id": "plan",
+                        "component": "ChoicePicker",
+                        "label": "Plan",
+                        "variant": "mutuallyExclusive",
+                        "options": [
+                          {
+                            "label": "Free",
+                            "value": "free"
+                          },
+                          {
+                            "label": "Pro",
+                            "value": "pro"
+                          }
+                        ],
+                        "value": {
+                          "@path": "/plan"
+                        }
+                      },
+                      {
+                        "id": "go",
+                        "component": "Button",
+                        "child": "go_child",
+                        "variant": "primary",
+                        "action": {
+                          "event": {
+                            "name": "submit",
+                            "context": {
+                              "name": {
+                                "@path": "/name"
+                              },
+                              "plan": {
+                                "@path": "/plan"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "id": "go_child",
+                        "component": "Text",
+                        "text": "Continue"
+                      },
+                      {
+                        "id": "root",
+                        "component": "Card",
+                        "child": "root_child"
+                      },
+                      {
+                        "id": "root_child",
+                        "component": "Column",
+                        "children": [
+                          "name",
+                          "plan",
+                          "go"
+                        ]
+                      }
+                    ],
+                    "dataModel": {
+                      "name": "",
+                      "plan": [
+                        "pro"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "created_at": "2026-11-28T08:00:00Z",
+            "updated_at": "2026-11-28T08:00:00Z"
+          }
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.surface.status",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface_id": "s_a5c0ffee0001",
+          "revision": 2,
+          "status": "error",
+          "reason": "interrupted"
+        }
+      }
+    }
+  ],
+  "tool_result": {
+    "answered": false,
+    "reason": "interrupted",
+    "message": "The turn was stopped before the user answered. The form is closed and can no longer be submitted.",
+    "surface_id": "s_a5c0ffee0001",
+    "name": "signup"
+  },
+  "late_action": {
+    "stored_surface": {
+      "surface_id": "s_a5c0ffee0001",
+      "name": "signup",
+      "revision": 2,
+      "status": "error",
+      "actions": [
+        "submit"
+      ]
+    },
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 52,
+      "method": "ui.surface.action",
+      "params": {
+        "session_id": "ui-7f3a9c21",
+        "surface_id": "s_a5c0ffee0001",
+        "revision": 2,
+        "action": "submit",
+        "request_id": "7c1e0a52-93b4-4d6f-8f21-5a6b7c8d9e0f",
+        "context": {
+          "name": "Ada",
+          "plan": [
+            "pro"
+          ]
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 52,
+      "error": {
+        "code": 4091,
+        "message": "the surface no longer takes actions",
+        "data": {
+          "reason": "not_actionable",
+          "status": "error"
+        }
+      }
+    }
+  },
+  "expect": {
+    "applied": [
+      true,
+      true
+    ],
+    "revision": 2,
+    "status": "error",
+    "open_asks_after": []
+  }
+}

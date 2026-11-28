@@ -1,0 +1,125 @@
+{
+  "_comment": "Image storage over JSON-RPC. put takes base64 and returns the id to place in an image element; the type is read from the bytes (png, jpeg or webp), never from a name or a declared type, and an id is `img_` plus 16 hex digits of the content's SHA-256, so the same bytes give the same id. get returns the bytes with that type. Both are scoped to the session and the canvas together.",
+  "session_id": "ui-7f3a9c21",
+  "surface_id": "s_c4a11e5d7b20",
+  "put": {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 61,
+      "method": "ui.canvas.image.put",
+      "params": {
+        "session_id": "ui-7f3a9c21",
+        "surface_id": "s_c4a11e5d7b20",
+        "data_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 61,
+      "result": {
+        "image_id": "img_497790947d466676",
+        "content_type": "image/png",
+        "bytes": 70
+      }
+    }
+  },
+  "get": {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 62,
+      "method": "ui.canvas.image.get",
+      "params": {
+        "session_id": "ui-7f3a9c21",
+        "surface_id": "s_c4a11e5d7b20",
+        "image_id": "img_497790947d466676"
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 62,
+      "result": {
+        "image_id": "img_497790947d466676",
+        "content_type": "image/png",
+        "bytes": 70,
+        "data_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+      }
+    }
+  },
+  "place": {
+    "op": "create",
+    "element": {
+      "id": "shot",
+      "kind": "image",
+      "label": "Dashboard",
+      "x": 0,
+      "y": 0,
+      "w": 240,
+      "h": 160,
+      "image_id": "img_497790947d466676",
+      "alt": "A screenshot"
+    }
+  },
+  "refused": [
+    {
+      "_comment": "An SVG, whatever the client calls it.",
+      "data_base64": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz4=",
+      "error": {
+        "code": 4013,
+        "message": "limit exceeded: image types (at most ['image/png', 'image/jpeg', 'image/webp'])",
+        "data": {
+          "reason": "limit_exceeded",
+          "limit": "image types",
+          "max": [
+            "image/png",
+            "image/jpeg",
+            "image/webp"
+          ]
+        }
+      }
+    },
+    {
+      "_comment": "More than 5242880 bytes once decoded (payload not shown).",
+      "error": {
+        "code": 4013,
+        "message": "limit exceeded: image bytes (at most 5242880)",
+        "data": {
+          "reason": "limit_exceeded",
+          "limit": "image bytes",
+          "max": 5242880
+        }
+      }
+    },
+    {
+      "_comment": "A twenty-first image on one canvas.",
+      "error": {
+        "code": 4013,
+        "message": "limit exceeded: images per canvas (at most 20)",
+        "data": {
+          "reason": "limit_exceeded",
+          "limit": "images per canvas",
+          "max": 20
+        }
+      }
+    },
+    {
+      "_comment": "get for an id this canvas does not store.",
+      "error": {
+        "code": 4004,
+        "message": "this canvas stores no image with that id",
+        "data": {
+          "reason": "unknown_image"
+        }
+      }
+    },
+    {
+      "_comment": "put or get naming a canvas of another session.",
+      "error": {
+        "code": 4004,
+        "message": "no such canvas in this session",
+        "data": {
+          "reason": "unknown_surface"
+        }
+      }
+    }
+  ]
+}

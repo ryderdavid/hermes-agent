@@ -1,0 +1,42 @@
+{
+  "_comment": "The client acted on revision 2; the stored surface is at 3. error.data.revision is the current one: refresh with ui.surface.get.",
+  "stored_surface": {
+    "surface_id": "s_b7e2a9015c3d",
+    "name": "option_compare",
+    "revision": 3,
+    "status": "ready",
+    "actions": [
+      "pick_option",
+      "start_thread"
+    ]
+  },
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 41,
+    "method": "ui.surface.action",
+    "params": {
+      "session_id": "ui-7f3a9c21",
+      "surface_id": "s_b7e2a9015c3d",
+      "revision": 2,
+      "action": "pick_option",
+      "request_id": "0b9c2f6e-5d1a-4e7b-9a3c-1f2e3d4c5b6a",
+      "context": {
+        "option": [
+          "B"
+        ]
+      }
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 41,
+    "error": {
+      "code": 4090,
+      "message": "the surface changed; refresh it and try again",
+      "data": {
+        "reason": "stale_revision",
+        "revision": 3
+      }
+    }
+  }
+}

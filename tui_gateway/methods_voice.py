@@ -538,7 +538,8 @@ def _(rid, params: dict) -> dict:
             from tui_gateway import server
             server.begin_local_desktop_boot()
     return _ok(rid, {"server_requests": sorted(contracts.SERVER_REQUESTS), "declines_not_shown": True,
-                     "canonical_clarify_batch": True})
+                     "canonical_clarify_batch": True,
+                     "surfaces": _client_capabilities_surfaces(transport, params)})  # methods_surfaces
 
 
 @method("ping")

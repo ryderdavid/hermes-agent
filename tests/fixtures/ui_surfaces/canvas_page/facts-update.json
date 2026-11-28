@@ -1,0 +1,4 @@
+{
+  "c_thread": {"title": "Fix the model picker", "status": "done", "detail": "All tests passed", "progress": 1, "read_at": "2026-11-28T09:20:41Z", "stale": false},
+  "c_bead": {"title": "Canvas page", "status": "open", "read_at": "2026-11-28T09:20:41Z", "stale": false}
+}

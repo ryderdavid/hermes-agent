@@ -342,10 +342,9 @@ def _select_tool_names(enabled_toolsets: Optional[list[str]], disabled_toolsets:
             enabled.append("kanban")
         _apply_toolset_selection(tools, enabled, quiet_mode, disable=False)
     else:
-        from toolsets import TOOLSET_SESSION_PLATFORMS, get_all_toolsets
-        for ts_name in get_all_toolsets():
-            if ts_name not in TOOLSET_SESSION_PLATFORMS:
-                tools.update(resolve_toolset(ts_name))
+        from toolsets import unrestricted_toolset_names
+        for ts_name in unrestricted_toolset_names():  # never a toolset only a session or a viewer can grant
+            tools.update(resolve_toolset(ts_name))
     # Disabled toolsets are always subtracted LAST, so a tool in a disabled
     # toolset is stripped even when a composite (hermes-cli) re-enables it.
     # This ensures that even if a composite toolset (like hermes-cli) is enabled, any tools belonging to a

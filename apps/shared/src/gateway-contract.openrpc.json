@@ -4435,6 +4435,168 @@
       }
     },
     {
+      "name": "ui.canvas.apply",
+      "summary": "Apply a batch of canvas operations atomically on top of base_revision. Idempotent per request_id. A refusal is an error whose data.reason is unknown_surface, stale_revision, unknown_element, duplicate_element, invalid_op or limit_exceeded.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CanvasApplyParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CanvasApplyResult"
+        }
+      }
+    },
+    {
+      "name": "ui.canvas.create",
+      "summary": "Create an empty canvas in this session (revision 1), anchored to a display-only transcript row and announced with ui.surface.snapshot. Idempotent per request_id. Refused with limit_exceeded (surfaces per conversation).",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CanvasCreateParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CanvasCreateResult"
+        }
+      }
+    },
+    {
+      "name": "ui.canvas.image.get",
+      "summary": "The bytes of an image of a canvas of this session, with the content type its bytes have. unknown_surface for any canvas that is not this session's; unknown_image for an id it does not store.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CanvasImageGetParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CanvasImageGetResult"
+        }
+      }
+    },
+    {
+      "name": "ui.canvas.image.put",
+      "summary": "Store an image for a canvas of this session and get its image_id. Refused with limit_exceeded (image bytes, image types, images per canvas) or unknown_surface.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CanvasImagePutParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CanvasImageResult"
+        }
+      }
+    },
+    {
+      "name": "ui.canvas.unwatch",
+      "summary": "The calling client closed this canvas.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CanvasParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CanvasUnwatchResult"
+        }
+      }
+    },
+    {
+      "name": "ui.canvas.watch",
+      "summary": "The calling client has this canvas open: returns its facts and keeps them fresh with ui.canvas.facts until ui.canvas.unwatch or the end of the connection.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/CanvasParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CanvasWatchResult"
+        }
+      }
+    },
+    {
+      "name": "ui.surface.action",
+      "summary": "Send a surface's action to the agent: the answer to a waiting ui_ask form (kind answer), else a hidden turn (kind follow_up). Idempotent per request_id; a refusal is an error whose data.reason is unknown_surface, stale_revision, unknown_action, too_large, not_actionable or busy.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/SurfaceActionParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SurfaceActionResult"
+        }
+      }
+    },
+    {
+      "name": "ui.surface.get",
+      "summary": "One surface of this session at its current revision; 4004 for any id that is not this session's.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/SurfaceGetParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SurfaceGetResult"
+        }
+      }
+    },
+    {
+      "name": "ui.surface.list",
+      "summary": "This session's surfaces, oldest first, without payloads, and the ids of the forms waiting for an answer (open_asks).",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/SessionParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SurfaceListResult"
+        }
+      }
+    },
+    {
       "name": "usage.bars",
       "summary": "Two-bar dollar usage view shared by /usage, /topup and /subscription; fail-open to unavailable.",
       "params": [
@@ -11929,6 +12091,417 @@
         "title": "CanonicalVoiceStopped",
         "type": "object"
       },
+      "CanvasApplyParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "base_revision": {
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "ops": {
+            "items": {},
+            "title": "Ops",
+            "type": "array"
+          }
+        },
+        "required": [
+          "session_id",
+          "surface_id",
+          "base_revision",
+          "request_id",
+          "ops"
+        ],
+        "title": "CanvasApplyParams",
+        "type": "object"
+      },
+      "CanvasApplyResult": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "CanvasApplyResult",
+        "type": "object"
+      },
+      "CanvasCreateParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Name"
+          }
+        },
+        "required": [
+          "session_id",
+          "title",
+          "request_id"
+        ],
+        "title": "CanvasCreateParams",
+        "type": "object"
+      },
+      "CanvasCreateResult": {
+        "additionalProperties": false,
+        "properties": {
+          "surface": {
+            "$ref": "#/components/schemas/SurfaceEnvelope"
+          }
+        },
+        "required": [
+          "surface"
+        ],
+        "title": "CanvasCreateResult",
+        "type": "object"
+      },
+      "CanvasFactsPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": true,
+            "title": "Facts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "surface_id",
+          "facts"
+        ],
+        "title": "CanvasFactsPayload",
+        "type": "object"
+      },
+      "CanvasHintPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "select": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Select"
+          },
+          "viewport": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CanvasViewport"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "surface_id"
+        ],
+        "title": "CanvasHintPayload",
+        "type": "object"
+      },
+      "CanvasImageGetParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "image_id": {
+            "title": "Image Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "surface_id",
+          "image_id"
+        ],
+        "title": "CanvasImageGetParams",
+        "type": "object"
+      },
+      "CanvasImageGetResult": {
+        "additionalProperties": false,
+        "properties": {
+          "image_id": {
+            "title": "Image Id",
+            "type": "string"
+          },
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "data_base64": {
+            "title": "Data Base64",
+            "type": "string"
+          }
+        },
+        "required": [
+          "image_id",
+          "content_type",
+          "bytes",
+          "data_base64"
+        ],
+        "title": "CanvasImageGetResult",
+        "type": "object"
+      },
+      "CanvasImagePutParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "data_base64": {
+            "title": "Data Base64",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "surface_id",
+          "data_base64"
+        ],
+        "title": "CanvasImagePutParams",
+        "type": "object"
+      },
+      "CanvasImageResult": {
+        "additionalProperties": false,
+        "properties": {
+          "image_id": {
+            "title": "Image Id",
+            "type": "string"
+          },
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "image_id",
+          "content_type",
+          "bytes"
+        ],
+        "title": "CanvasImageResult",
+        "type": "object"
+      },
+      "CanvasParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "surface_id"
+        ],
+        "title": "CanvasParams",
+        "type": "object"
+      },
+      "CanvasUnwatchResult": {
+        "additionalProperties": false,
+        "properties": {
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "watching": {
+            "title": "Watching",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "surface_id",
+          "watching"
+        ],
+        "title": "CanvasUnwatchResult",
+        "type": "object"
+      },
+      "CanvasViewport": {
+        "additionalProperties": false,
+        "properties": {
+          "x": {
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "title": "Y",
+            "type": "number"
+          },
+          "zoom": {
+            "title": "Zoom",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "zoom"
+        ],
+        "title": "CanvasViewport",
+        "type": "object"
+      },
+      "CanvasWatchResult": {
+        "additionalProperties": false,
+        "properties": {
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "facts": {
+            "additionalProperties": true,
+            "title": "Facts",
+            "type": "object"
+          },
+          "refresh_seconds": {
+            "title": "Refresh Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "surface_id",
+          "revision",
+          "facts",
+          "refresh_seconds"
+        ],
+        "title": "CanvasWatchResult",
+        "type": "object"
+      },
       "CapabilityEntry": {
         "additionalProperties": false,
         "properties": {
@@ -12410,6 +12983,17 @@
             "default": false,
             "title": "Desktop Local",
             "type": "boolean"
+          },
+          "surfaces": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClientSurfaces"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "title": "ClientCapabilitiesParams",
@@ -12434,12 +13018,56 @@
             "default": false,
             "title": "Canonical Clarify Batch",
             "type": "boolean"
+          },
+          "surfaces": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GatewaySurfaces"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
           "server_requests"
         ],
         "title": "ClientCapabilitiesResult",
+        "type": "object"
+      },
+      "ClientSurfaces": {
+        "description": "``client.capabilities.surfaces``: what the calling client can draw.",
+        "properties": {
+          "schema": {
+            "title": "Schema",
+            "type": "integer"
+          },
+          "renderers": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SurfaceRendererSupport"
+            },
+            "title": "Renderers",
+            "type": "object"
+          },
+          "max_payload_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Payload Bytes"
+          }
+        },
+        "required": [
+          "schema"
+        ],
+        "title": "ClientSurfaces",
         "type": "object"
       },
       "ClipboardPasteParams": {
@@ -19356,6 +19984,26 @@
         "title": "GatewayReadyPayload",
         "type": "object"
       },
+      "GatewaySurfaces": {
+        "additionalProperties": false,
+        "description": "``client.capabilities`` result ``surfaces``: the envelope schema and payload limit of this gateway.",
+        "properties": {
+          "schema": {
+            "title": "Schema",
+            "type": "integer"
+          },
+          "max_payload_bytes": {
+            "title": "Max Payload Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "schema",
+          "max_payload_bytes"
+        ],
+        "title": "GatewaySurfaces",
+        "type": "object"
+      },
       "GoalContractSnapshot": {
         "additionalProperties": false,
         "description": "``hermes_cli/goals.py::GoalContract.to_dict``.",
@@ -24682,6 +25330,57 @@
         "title": "MessageInterimPayload",
         "type": "object"
       },
+      "MessageOrigin": {
+        "additionalProperties": false,
+        "description": "Why the gateway started this turn itself (docs/ui-surfaces.md section 5): a surface action.",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "surface_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Surface Id"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Request Id"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Action"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "MessageOrigin",
+        "type": "object"
+      },
       "MessageReactParams": {
         "additionalProperties": false,
         "description": "``row_id`` is ``messages.id``; a not-yet-persisted live message names ``newest_role`` instead.\n``emoji`` null clears; the same emoji again retracts.",
@@ -24913,6 +25612,17 @@
             ],
             "default": null,
             "title": "Turn Id"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "title": "MessageStartPayload",
@@ -33534,6 +34244,17 @@
             ],
             "default": null,
             "title": "Voice Turn"
+          },
+          "surface_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SurfaceContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "title_preview": {
             "anyOf": [
@@ -45996,6 +46717,642 @@
         "title": "SudoRequestParams",
         "type": "object"
       },
+      "SurfaceActionKind": {
+        "enum": [
+          "follow_up",
+          "answer"
+        ],
+        "title": "SurfaceActionKind",
+        "type": "string"
+      },
+      "SurfaceActionParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "context": {
+            "title": "Context"
+          }
+        },
+        "required": [
+          "session_id",
+          "surface_id",
+          "revision",
+          "action",
+          "request_id"
+        ],
+        "title": "SurfaceActionParams",
+        "type": "object"
+      },
+      "SurfaceActionResult": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/SurfaceActionKind"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
+          },
+          "queued": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Queued"
+          }
+        },
+        "required": [
+          "kind",
+          "revision"
+        ],
+        "title": "SurfaceActionResult",
+        "type": "object"
+      },
+      "SurfaceContext": {
+        "additionalProperties": false,
+        "description": "What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b).",
+        "properties": {
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "element_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Element Ids",
+            "type": "array"
+          },
+          "labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Labels"
+          }
+        },
+        "required": [
+          "surface_id",
+          "revision",
+          "element_ids"
+        ],
+        "title": "SurfaceContext",
+        "type": "object"
+      },
+      "SurfaceEnvelope": {
+        "additionalProperties": false,
+        "description": "One surface at one revision. ``payload`` is the renderer's own format: for ``a2ui``,\n``{\"messages\": [...]}``, the A2UI v1.0 messages that rebuild the surface from nothing.",
+        "properties": {
+          "schema": {
+            "title": "Schema",
+            "type": "integer"
+          },
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "renderer": {
+            "title": "Renderer",
+            "type": "string"
+          },
+          "renderer_version": {
+            "title": "Renderer Version",
+            "type": "string"
+          },
+          "catalog_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Catalog Id"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "fallback_text": {
+            "title": "Fallback Text",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SurfaceStatus"
+          },
+          "actions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message Id"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "payload": {
+            "title": "Payload"
+          }
+        },
+        "required": [
+          "schema",
+          "surface_id",
+          "name",
+          "renderer",
+          "renderer_version",
+          "revision",
+          "title",
+          "fallback_text",
+          "status",
+          "actions",
+          "created_at",
+          "updated_at",
+          "payload"
+        ],
+        "title": "SurfaceEnvelope",
+        "type": "object"
+      },
+      "SurfaceGetParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "surface_id"
+        ],
+        "title": "SurfaceGetParams",
+        "type": "object"
+      },
+      "SurfaceGetResult": {
+        "additionalProperties": false,
+        "properties": {
+          "surface": {
+            "$ref": "#/components/schemas/SurfaceEnvelope"
+          }
+        },
+        "required": [
+          "surface"
+        ],
+        "title": "SurfaceGetResult",
+        "type": "object"
+      },
+      "SurfaceListResult": {
+        "additionalProperties": false,
+        "properties": {
+          "surfaces": {
+            "items": {
+              "$ref": "#/components/schemas/SurfaceSummary"
+            },
+            "title": "Surfaces",
+            "type": "array"
+          },
+          "open_asks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Open Asks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "surfaces",
+          "open_asks"
+        ],
+        "title": "SurfaceListResult",
+        "type": "object"
+      },
+      "SurfacePatchPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "base_revision": {
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "messages": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Messages"
+          },
+          "ops": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ops"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SurfaceStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Actions"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Updated At"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Title"
+          },
+          "fallback_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fallback Text"
+          }
+        },
+        "required": [
+          "surface_id",
+          "base_revision",
+          "revision"
+        ],
+        "title": "SurfacePatchPayload",
+        "type": "object"
+      },
+      "SurfaceRemovedPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "surface_id",
+          "revision"
+        ],
+        "title": "SurfaceRemovedPayload",
+        "type": "object"
+      },
+      "SurfaceRendererSupport": {
+        "properties": {
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Versions",
+            "type": "array"
+          },
+          "catalogs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Catalogs"
+          }
+        },
+        "title": "SurfaceRendererSupport",
+        "type": "object"
+      },
+      "SurfaceSnapshotPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "surface": {
+            "$ref": "#/components/schemas/SurfaceEnvelope"
+          }
+        },
+        "required": [
+          "surface"
+        ],
+        "title": "SurfaceSnapshotPayload",
+        "type": "object"
+      },
+      "SurfaceStatus": {
+        "enum": [
+          "streaming",
+          "ready",
+          "waiting",
+          "answered",
+          "error",
+          "removed"
+        ],
+        "title": "SurfaceStatus",
+        "type": "string"
+      },
+      "SurfaceStatusPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SurfaceStatus"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "answer": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Answer"
+          }
+        },
+        "required": [
+          "surface_id",
+          "revision",
+          "status"
+        ],
+        "title": "SurfaceStatusPayload",
+        "type": "object"
+      },
+      "SurfaceSummary": {
+        "additionalProperties": false,
+        "description": "The envelope without its payload (``ui.surface.list`` rows).",
+        "properties": {
+          "schema": {
+            "title": "Schema",
+            "type": "integer"
+          },
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "renderer": {
+            "title": "Renderer",
+            "type": "string"
+          },
+          "renderer_version": {
+            "title": "Renderer Version",
+            "type": "string"
+          },
+          "catalog_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Catalog Id"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "fallback_text": {
+            "title": "Fallback Text",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SurfaceStatus"
+          },
+          "actions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message Id"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "surface_id",
+          "name",
+          "renderer",
+          "renderer_version",
+          "revision",
+          "title",
+          "fallback_text",
+          "status",
+          "actions",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SurfaceSummary",
+        "type": "object"
+      },
       "SystemBatteryParams": {
         "additionalProperties": false,
         "properties": {
@@ -52492,6 +53849,78 @@
           "name": "payload",
           "schema": {
             "$ref": "#/components/schemas/ToolStartPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ui.canvas.facts",
+      "summary": "Changed facts of a watched canvas's live cards, by element id. Partial; never part of the document.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/CanvasFactsPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ui.canvas.hint",
+      "summary": "A transient pointer from the other editor: a selection and/or a viewport. Changes no revision.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/CanvasHintPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ui.surface.patch",
+      "summary": "What takes a client from base_revision to revision: A2UI messages, or a canvas's operations.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/SurfacePatchPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ui.surface.removed",
+      "summary": "The surface was removed; its transcript row keeps the fallback text.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/SurfaceRemovedPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ui.surface.snapshot",
+      "summary": "The whole surface at a revision: on create and on any change not sent as a patch.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/SurfaceSnapshotPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ui.surface.status",
+      "summary": "A status change; it raises revision. The payload is unchanged, except that an answered form's payload gains the `answer` this event carries.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/SurfaceStatusPayload"
           }
         }
       ]

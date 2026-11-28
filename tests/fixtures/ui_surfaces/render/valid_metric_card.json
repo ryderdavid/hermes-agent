@@ -1,0 +1,93 @@
+{
+  "_comment": "A status card: one Metric, two StatusRows and a Progress bar. No actions, no data model.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "deploy_status",
+    "title": "Deploy status",
+    "fallback_text": "Monthly cost $1,240 (down 8%). Build ok: 412 tests passed. Deploy running in 2 of 5 regions, rollout 40%. (as of 14:02)",
+    "a2ui": "cost = Metric(\"Monthly cost\", \"$1,240\", delta=\"-8%\", trend=\"down\", caption=\"as of 14:02\")\nbuild = StatusRow(\"Build\", \"ok\", \"412 tests passed\")\ndeploy = StatusRow(\"Deploy\", \"running\", \"2 of 5 regions\")\nrollout = Progress(40, label=\"Rollout\")\nroot = Card(Column([cost, Divider(), build, deploy, rollout]))"
+  },
+  "surface_id": "s_9f2c41a07b3e",
+  "expect": {
+    "ok": true,
+    "revision": 1,
+    "actions": []
+  },
+  "envelope": {
+    "schema": 1,
+    "surface_id": "s_9f2c41a07b3e",
+    "name": "deploy_status",
+    "renderer": "a2ui",
+    "renderer_version": "1.0",
+    "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+    "revision": 1,
+    "title": "Deploy status",
+    "fallback_text": "Monthly cost $1,240 (down 8%). Build ok: 412 tests passed. Deploy running in 2 of 5 regions, rollout 40%. (as of 14:02)",
+    "status": "ready",
+    "actions": [],
+    "payload": {
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_9f2c41a07b3e",
+            "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+            "components": [
+              {
+                "id": "cost",
+                "component": "Metric",
+                "label": "Monthly cost",
+                "value": "$1,240",
+                "delta": "-8%",
+                "trend": "down",
+                "caption": "as of 14:02"
+              },
+              {
+                "id": "build",
+                "component": "StatusRow",
+                "label": "Build",
+                "status": "ok",
+                "detail": "412 tests passed"
+              },
+              {
+                "id": "deploy",
+                "component": "StatusRow",
+                "label": "Deploy",
+                "status": "running",
+                "detail": "2 of 5 regions"
+              },
+              {
+                "id": "rollout",
+                "component": "Progress",
+                "value": 40,
+                "label": "Rollout"
+              },
+              {
+                "id": "root",
+                "component": "Card",
+                "child": "root_child"
+              },
+              {
+                "id": "root_child",
+                "component": "Column",
+                "children": [
+                  "cost",
+                  "root_child_children_1",
+                  "build",
+                  "deploy",
+                  "rollout"
+                ]
+              },
+              {
+                "id": "root_child_children_1",
+                "component": "Divider"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "created_at": "2026-11-28T08:00:00Z",
+    "updated_at": "2026-11-28T08:00:00Z"
+  }
+}

@@ -1,0 +1,415 @@
+{
+  "_comment": "Facts for live cards. `facts` maps a card's element id to a reading of what its ref points at. They come only from the gateway: in ui.surface.get (payload.facts), in ui.surface.snapshot, in the ui.canvas.watch result, and as partial ui.canvas.facts events while the canvas is watched. They are never stored, never part of the document, and never change the revision. file_a is stale with its last good reading; gone_a was never read. A card with no entry is drawn as stale.",
+  "session_id": "ui-7f3a9c21",
+  "surface_id": "s_c4a11e5d7b20",
+  "status_values": [
+    "running",
+    "waiting",
+    "done",
+    "failed",
+    "open",
+    "closed",
+    "unknown"
+  ],
+  "status_by_ref_kind": {
+    "thread": {
+      "running": "a live thread",
+      "waiting": "it asked a question and waits for the answer",
+      "done": "it finished with status completed",
+      "failed": "it finished failed, interrupted, error or timeout"
+    },
+    "bead": {
+      "open": "open",
+      "running": "in_progress or hooked",
+      "waiting": "blocked or deferred",
+      "closed": "closed",
+      "unknown": "any other Beads status (not stale)"
+    },
+    "session": {
+      "running": "a live session of it is mid-turn",
+      "open": "not ended",
+      "closed": "ended"
+    },
+    "artifact": {
+      "open": "the file or folder exists inside the allowed roots"
+    }
+  },
+  "get_result": {
+    "surface": {
+      "schema": 1,
+      "surface_id": "s_c4a11e5d7b20",
+      "name": "release_plan",
+      "renderer": "canvas",
+      "renderer_version": "1",
+      "revision": 6,
+      "title": "Release plan",
+      "fallback_text": "The release plan: backend, a dashboard screenshot and four live cards.",
+      "status": "ready",
+      "actions": [
+        "ask_about",
+        "start_thread"
+      ],
+      "payload": {
+        "document": {
+          "schema": 1,
+          "elements": [
+            {
+              "id": "backend",
+              "kind": "group",
+              "label": "Backend",
+              "x": 0,
+              "y": 0,
+              "w": 520,
+              "h": 320
+            },
+            {
+              "id": "api",
+              "kind": "node",
+              "label": "API",
+              "x": 40,
+              "y": 60,
+              "w": 160,
+              "h": 60,
+              "parent": "backend",
+              "tone": "ok",
+              "shape": "box",
+              "data": {
+                "owner": "ryder",
+                "tags": [
+                  "v2"
+                ]
+              }
+            },
+            {
+              "id": "db",
+              "kind": "node",
+              "label": "Database",
+              "x": 300,
+              "y": 60,
+              "w": 160,
+              "h": 60,
+              "parent": "backend",
+              "shape": "pill"
+            },
+            {
+              "id": "decide",
+              "kind": "node",
+              "label": "Cache?",
+              "x": 170,
+              "y": 200,
+              "w": 120,
+              "h": 80,
+              "parent": "backend",
+              "tone": "warn",
+              "shape": "diamond"
+            },
+            {
+              "id": "todo",
+              "kind": "note",
+              "label": "Ask about rate limits",
+              "x": 560,
+              "y": 40,
+              "w": 180,
+              "h": 90,
+              "tone": "info"
+            },
+            {
+              "id": "shot",
+              "kind": "image",
+              "label": "Dashboard",
+              "x": 560,
+              "y": 160,
+              "w": 240,
+              "h": 160,
+              "image_id": "img_5f1c2a9b8e3d4c70",
+              "alt": "A screenshot of the dashboard"
+            },
+            {
+              "id": "shot_pin",
+              "kind": "note",
+              "label": "This number is wrong",
+              "x": 700,
+              "y": 180,
+              "w": 140,
+              "h": 60,
+              "parent": "shot",
+              "tone": "bad"
+            },
+            {
+              "id": "thread_a",
+              "kind": "card",
+              "label": "",
+              "x": 40,
+              "y": 360,
+              "w": 220,
+              "h": 110,
+              "ref": {
+                "kind": "thread",
+                "id": "sa-0-1a2b3c4d"
+              }
+            },
+            {
+              "id": "bead_a",
+              "kind": "card",
+              "label": "",
+              "x": 280,
+              "y": 360,
+              "w": 220,
+              "h": 110,
+              "ref": {
+                "kind": "bead",
+                "id": "hermes-a1b2"
+              }
+            },
+            {
+              "id": "session_a",
+              "kind": "card",
+              "label": "",
+              "x": 520,
+              "y": 360,
+              "w": 220,
+              "h": 110,
+              "ref": {
+                "kind": "session",
+                "id": "20261127_101500_abc123"
+              }
+            },
+            {
+              "id": "file_a",
+              "kind": "card",
+              "label": "",
+              "x": 760,
+              "y": 360,
+              "w": 220,
+              "h": 110,
+              "ref": {
+                "kind": "artifact",
+                "id": "docs/report.md"
+              }
+            },
+            {
+              "id": "gone_a",
+              "kind": "card",
+              "label": "",
+              "x": 1000,
+              "y": 360,
+              "w": 220,
+              "h": 110,
+              "ref": {
+                "kind": "thread",
+                "id": "sa-9-deadbeef"
+              }
+            },
+            {
+              "id": "reads",
+              "kind": "edge",
+              "label": "reads",
+              "source": "api",
+              "target": "db"
+            },
+            {
+              "id": "maybe",
+              "kind": "edge",
+              "label": "",
+              "source": "api",
+              "target": "decide",
+              "directed": false
+            },
+            {
+              "id": "scribble",
+              "kind": "stroke",
+              "label": "",
+              "points": [
+                [
+                  10,
+                  10
+                ],
+                [
+                  14.5,
+                  22
+                ],
+                [
+                  30,
+                  8
+                ]
+              ],
+              "width": 2.5,
+              "color": "primary",
+              "future_field": {
+                "nested": [
+                  1,
+                  null,
+                  {
+                    "k": "v"
+                  }
+                ]
+              }
+            }
+          ],
+          "engine_data": {
+            "engine": "another-engine",
+            "version": "7.1",
+            "data": {
+              "layout": {
+                "api": {
+                  "z": 3
+                }
+              },
+              "grid": 8
+            }
+          }
+        },
+        "facts": {
+          "thread_a": {
+            "title": "Fix the model picker",
+            "status": "running",
+            "detail": "Last tool: terminal",
+            "read_at": "2026-11-28T09:14:03Z",
+            "stale": false
+          },
+          "bead_a": {
+            "title": "Ship the canvas",
+            "status": "waiting",
+            "detail": "blocked, task, P1",
+            "read_at": "2026-11-28T09:14:03Z",
+            "stale": false
+          },
+          "session_a": {
+            "title": "Budget review",
+            "status": "closed",
+            "detail": "42 messages",
+            "read_at": "2026-11-28T09:14:03Z",
+            "stale": false
+          },
+          "file_a": {
+            "title": "report.md",
+            "status": "open",
+            "detail": "12.4 kB, modified 2026-11-28T08:51:20Z",
+            "read_at": "2026-11-28T09:02:11Z",
+            "stale": true
+          },
+          "gone_a": {
+            "stale": true,
+            "status": "unknown"
+          }
+        }
+      },
+      "message_id": "1907",
+      "created_at": "2026-11-28T09:00:00Z",
+      "updated_at": "2026-11-28T09:14:03Z"
+    }
+  },
+  "watch": {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 71,
+      "method": "ui.canvas.watch",
+      "params": {
+        "session_id": "ui-7f3a9c21",
+        "surface_id": "s_c4a11e5d7b20"
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 71,
+      "result": {
+        "surface_id": "s_c4a11e5d7b20",
+        "revision": 6,
+        "facts": {
+          "thread_a": {
+            "title": "Fix the model picker",
+            "status": "running",
+            "detail": "Last tool: terminal",
+            "read_at": "2026-11-28T09:14:03Z",
+            "stale": false
+          },
+          "bead_a": {
+            "title": "Ship the canvas",
+            "status": "waiting",
+            "detail": "blocked, task, P1",
+            "read_at": "2026-11-28T09:14:03Z",
+            "stale": false
+          },
+          "session_a": {
+            "title": "Budget review",
+            "status": "closed",
+            "detail": "42 messages",
+            "read_at": "2026-11-28T09:14:03Z",
+            "stale": false
+          },
+          "file_a": {
+            "title": "report.md",
+            "status": "open",
+            "detail": "12.4 kB, modified 2026-11-28T08:51:20Z",
+            "read_at": "2026-11-28T09:02:11Z",
+            "stale": true
+          },
+          "gone_a": {
+            "stale": true,
+            "status": "unknown"
+          }
+        },
+        "refresh_seconds": 15.0
+      }
+    }
+  },
+  "events": [
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.canvas.facts",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface_id": "s_c4a11e5d7b20",
+          "facts": {
+            "thread_a": {
+              "title": "Fix the model picker",
+              "status": "done",
+              "detail": "All green",
+              "read_at": "2026-11-28T09:20:41Z",
+              "stale": false
+            }
+          }
+        }
+      }
+    }
+  ],
+  "expect": {
+    "revision": 6,
+    "facts": {
+      "thread_a": {
+        "title": "Fix the model picker",
+        "status": "done",
+        "detail": "All green",
+        "read_at": "2026-11-28T09:20:41Z",
+        "stale": false
+      },
+      "bead_a": {
+        "title": "Ship the canvas",
+        "status": "waiting",
+        "detail": "blocked, task, P1",
+        "read_at": "2026-11-28T09:14:03Z",
+        "stale": false
+      },
+      "session_a": {
+        "title": "Budget review",
+        "status": "closed",
+        "detail": "42 messages",
+        "read_at": "2026-11-28T09:14:03Z",
+        "stale": false
+      },
+      "file_a": {
+        "title": "report.md",
+        "status": "open",
+        "detail": "12.4 kB, modified 2026-11-28T08:51:20Z",
+        "read_at": "2026-11-28T09:02:11Z",
+        "stale": true
+      },
+      "gone_a": {
+        "stale": true,
+        "status": "unknown"
+      }
+    }
+  }
+}

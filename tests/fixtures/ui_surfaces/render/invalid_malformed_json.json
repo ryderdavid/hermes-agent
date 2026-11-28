@@ -1,0 +1,20 @@
+{
+  "_comment": "A2UI JSON that is not valid JSON.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "deploy_status",
+    "title": "Deploy status",
+    "fallback_text": "Build ok.",
+    "a2ui": "[{\"version\": \"1.0\", \"createSurface\": {\"surfaceId\": \"main\", \"components\": ["
+  },
+  "expect": {
+    "ok": false,
+    "reason": "malformed_json",
+    "tool_result": {
+      "error": "The a2ui argument starts like JSON but is not valid JSON: Expecting value at line 1, column 75.",
+      "reason": "malformed_json"
+    },
+    "stored": false,
+    "events": []
+  }
+}

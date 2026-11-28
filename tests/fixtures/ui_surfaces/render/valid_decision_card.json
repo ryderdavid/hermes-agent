@@ -1,0 +1,83 @@
+{
+  "_comment": "Hermes catalog component fixture `decision_card`: the Express the model wrote and the payload a renderer receives. Every literal list is within the catalog's limits; `actions` lists the event names the component's actions define.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "decision_card",
+    "title": "Release",
+    "fallback_text": "Ship the release today, or wait until Monday? The changelog is not reviewed yet.",
+    "a2ui": "root = DecisionCard(\"Ship the release today?\", [{id: \"ship\", label: \"Ship\", detail: \"All 412 tests pass\", action: Event(\"decide\", {choice: \"ship\"})}, {id: \"wait\", label: \"Wait until Monday\", tone: \"warn\", action: Event(\"decide\", {choice: \"wait\"})}], \"The changelog is not reviewed yet.\", \"ship\")"
+  },
+  "surface_id": "s_c0de0000000a",
+  "expect": {
+    "ok": true,
+    "revision": 1,
+    "actions": [
+      "decide"
+    ]
+  },
+  "envelope": {
+    "schema": 1,
+    "surface_id": "s_c0de0000000a",
+    "name": "decision_card",
+    "renderer": "a2ui",
+    "renderer_version": "1.0",
+    "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+    "revision": 1,
+    "title": "Release",
+    "fallback_text": "Ship the release today, or wait until Monday? The changelog is not reviewed yet.",
+    "status": "ready",
+    "actions": [
+      "decide"
+    ],
+    "payload": {
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_c0de0000000a",
+            "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+            "components": [
+              {
+                "id": "root",
+                "component": "DecisionCard",
+                "question": "Ship the release today?",
+                "choices": [
+                  {
+                    "id": "ship",
+                    "label": "Ship",
+                    "detail": "All 412 tests pass",
+                    "action": {
+                      "event": {
+                        "name": "decide",
+                        "context": {
+                          "choice": "ship"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "id": "wait",
+                    "label": "Wait until Monday",
+                    "tone": "warn",
+                    "action": {
+                      "event": {
+                        "name": "decide",
+                        "context": {
+                          "choice": "wait"
+                        }
+                      }
+                    }
+                  }
+                ],
+                "context": "The changelog is not reviewed yet.",
+                "recommendation": "ship"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "created_at": "2026-11-28T08:00:00Z",
+    "updated_at": "2026-11-28T08:00:00Z"
+  }
+}

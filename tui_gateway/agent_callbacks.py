@@ -405,14 +405,16 @@ def _background_agent_kwargs(agent, task_id: str) -> dict:
                     else _load_fallback_model())
     # Detached tasks declare platform="tui" (no UI sid for renderer-routed events), so resolve
     # toolsets against it — never GUI schema they can't use.
+    # A side agent has no viewer: it never draws in, or parks a form on, the parent's chat.
+    enabled_toolsets, disabled_toolsets = _without_surface_toolsets(
+        g("enabled_toolsets") or _load_enabled_toolsets("tui"), g("disabled_toolsets") or _load_disabled_toolsets())
     return {
         **{k: g(k) or None for k in ("base_url", "api_key", "provider", "api_mode", "acp_command",
                                      "acp_args", "ephemeral_system_prompt")},
         **{k: g(k) for k in ("providers_allowed", "providers_ignored", "providers_order", "provider_sort",
                              "provider_data_collection", "openrouter_min_coding_score")},
         "model": g("model") or _resolve_model(), "max_iterations": _cfg_max_turns(cfg, 25),
-        "enabled_toolsets": g("enabled_toolsets") or _load_enabled_toolsets("tui"),
-        "disabled_toolsets": g("disabled_toolsets") or _load_disabled_toolsets(),
+        "enabled_toolsets": enabled_toolsets, "disabled_toolsets": disabled_toolsets,
         "quiet_mode": True, "verbose_logging": False,
         "provider_require_parameters": g("provider_require_parameters", False), "session_id": task_id,
         "reasoning_config": g("reasoning_config") or _load_reasoning_config(str(g("model", "") or "")),

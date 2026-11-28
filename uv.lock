@@ -25,6 +25,38 @@ overrides = [
 ]
 
 [[package]]
+name = "a2ui-agent-sdk"
+version = "0.12.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "a2ui-core" },
+    { name = "antlr4-python3-runtime" },
+    { name = "jsonschema" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/6c/db/166e4b178125a31c37713d81c4d3ac8085d0030ed21be903a3ef83c449b0/a2ui_agent_sdk-0.12.1.tar.gz", hash = "sha256:4cfc6450d06e87a7fbbe4419cd474c1fadb1006bc0f309067cbae8839db7d062", size = 519614, upload-time = "2026-11-23T18:52:54.949Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8e/03/dcc29fde34103cc4607c4342f7ce977f214dda6daaec6cfa29e7712f833e/a2ui_agent_sdk-0.12.1-py3-none-any.whl", hash = "sha256:834a7b8491c6d39285f55cb6f5ffddaa37b45013f0fa667c672f8137dfd3f5e4", size = 367957, upload-time = "2026-11-23T18:52:51.918Z" },
+]
+
+[[package]]
+name = "a2ui-core"
+version = "0.7.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "babel" },
+    { name = "jsonschema" },
+    { name = "pydantic" },
+    { name = "referencing" },
+    { name = "regex" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/1c/f1/8faa8e814c6990616dd8b0706434fc95246ac07215951f7cc9ee07546715/a2ui_core-0.7.1.tar.gz", hash = "sha256:796b65007cb2ae7e45823503003216afca397beeb0a21aac5c5c82fe4f674a71", size = 423792, upload-time = "2026-11-23T18:52:56.1Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2d/75/cd3ab128cdaeda54ab973a72126d93ad9756e287a31a19d35d5e5ea4f525/a2ui_core-0.7.1-py3-none-any.whl", hash = "sha256:ac7dab01d40f4a172ce8bec3b8695d06515fd4ea56511b38f83eb7291a30671e", size = 324967, upload-time = "2026-11-23T18:52:53.535Z" },
+]
+
+[[package]]
 name = "addict"
 version = "2.4.0"
 source = { registry = "https://pypi.org/simple" }
@@ -382,6 +414,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/62/f8/6f0560884b5363848347bd640b6c1d04abc25e7aa61787a232f790c6b60a/anthropic-0.125.0.tar.gz", hash = "sha256:e0cdd336580cb7411c1cdab69f80973e9bf4bff7f8e08141811d46307d45c682", size = 1112593, upload-time = "2026-08-19T22:00:42.837Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/2f/1a/b1bd30cda3790557e8791bec5922a6ec8fabb6fa8b008c76a39cf7be6152/anthropic-0.125.0-py3-none-any.whl", hash = "sha256:3486013602eca76d8b12540764e53654f02cf4951110bca86cf06e67428a9f21", size = 1184067, upload-time = "2026-08-19T22:00:44.596Z" },
+]
+
+[[package]]
+name = "antlr4-python3-runtime"
+version = "4.13.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/33/5f/2cdf6f7aca3b20d3f316e9f505292e1f256a32089bd702034c29ebde6242/antlr4_python3_runtime-4.13.2.tar.gz", hash = "sha256:909b647e1d2fc2b70180ac586df3933e38919c85f98ccc656a96cd3f25ef3916", size = 117467, upload-time = "2024-08-03T19:00:12.757Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/89/03/a851e84fcbb85214dc637b6378121ef9a0dd61b4c65264675d8a5c9b1ae7/antlr4_python3_runtime-4.13.2-py3-none-any.whl", hash = "sha256:fe3835eb8d33daece0e799090eda89719dbccee7aa39ef94eed3818cafa5a7e8", size = 144462, upload-time = "2024-08-03T19:00:11.134Z" },
 ]
 
 [[package]]
@@ -2298,6 +2339,7 @@ version = "0.0.0"
 source = { editable = "." }
 default-groups = []
 dependencies = [
+    { name = "a2ui-agent-sdk" },
     { name = "browser-harness" },
     { name = "certifi" },
     { name = "concurrent-log-handler", marker = "sys_platform == 'win32'" },
@@ -2610,6 +2652,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "a2ui-agent-sdk", marker = "python_full_version >= '3.14'", specifier = "==0.12.1" },
     { name = "agent-client-protocol", marker = "extra == 'acp'", specifier = "==0.9.0" },
     { name = "aiohttp", marker = "sys_platform == 'linux' and extra == 'matrix'", specifier = "==3.14.5" },
     { name = "aiohttp", marker = "extra == 'messaging'", specifier = "==3.14.5" },

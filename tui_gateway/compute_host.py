@@ -245,6 +245,8 @@ class ComputeHost:
             # no borrow, legacy self-claim path, unchanged behaviour.
             server._install_borrowed_lease(sid, session, frame)
             text = frame["text"] if "text" in frame else frame.get("prompt", "")
+            from tui_gateway.gateway_text import from_frame
+            text = from_frame(text, frame.get("gateway_text"))
             inflight = frame["text"] if "text" in frame else frame.get("prompt")
             with session["history_lock"]:
                 queued_gen = frame.get("queued_prompt_generation")
