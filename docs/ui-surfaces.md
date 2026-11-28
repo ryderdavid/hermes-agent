@@ -745,9 +745,9 @@ Unknown fields on an element are preserved.
 
 What the gateway checks, and refuses as `invalid_op`: the four common
 fields; for the six known kinds the fields above (numbers finite, `w` and
-`h` not negative, `tone` and `shape` from their lists, `image_id` a short
-identifier (`[A-Za-z0-9_-]{1,128}`) that, when an operation places it, is
-stored for this canvas (C6), `ref.kind` and
+`h` not negative, `tone` and `shape` from their lists, `image_id` a
+non-empty string that, when an operation places it, is stored for this
+canvas (C6), `ref.kind` and
 `ref.id` non-empty strings, `ref.id` at most 1024 characters, `directed` a
 boolean); that an edge's `source` and `target` exist (`unknown_element`
 otherwise) and are not edges; that a `parent` exists (`unknown_element`
@@ -782,8 +782,11 @@ page or the model.
 `engine_data` is optional: `{"engine": "<name>", "version": "<v>", "data": {}}`.
 An engine may keep private layout hints there. A party that does not
 recognise `engine` keeps the field untouched. Nothing outside
-`engine_data` may be engine-specific. The gateway never reads it. No
-operation sets it (C11, item 12).
+`engine_data` may be engine-specific. The gateway never reads it: it
+checks only that it is a JSON object, and stores and returns it as it
+came (as a JSON value: key order and number values are kept). It is
+written with the `set_engine_data` operation (C2) and counts toward the
+document byte limit.
 
 ### Limits
 
@@ -814,6 +817,7 @@ the same vocabulary.
 {"op": "update",  "id": "n1", "patch": {"label": "New", "x": 40}}
 {"op": "delete",  "id": "n1"}
 {"op": "connect", "id": "e1", "source": "n1", "target": "n2", "label": "then"}
+{"op": "set_engine_data", "engine_data": {"engine": "<name>", "version": "<v>", "data": {}}}
 ```
 
 - `update.patch` may set any field except `id` and `kind`. A patch value
@@ -821,6 +825,13 @@ the same vocabulary.
 - `delete` on an element also deletes every edge that touches it, and
   clears `parent` on its children.
 - `connect` is shorthand for creating an `edge`.
+- `set_engine_data` replaces the document's `engine_data` whole;
+  `"engine_data": null` removes it. It is a document operation like the
+  other four: it needs the current `base_revision`, raises the revision
+  and goes out in a `ui.surface.patch`, whose `ops` carry it unchanged.
+  Anything but a JSON object or `null` is an `invalid_op`. It changes no
+  element, so it adds nothing to a `stale_revision`'s `changed`. Only the
+  engine that owns the block sends it; the agent is not told about it.
 - A batch is atomic. If any operation is invalid the whole batch is
   refused and the document is unchanged.
 
@@ -969,8 +980,16 @@ conversation and canvas:
   document does not use and that are older than 10 minutes are deleted
   first.
 - The id is issued by the gateway: `img_` and the first 16 hex digits of
-  the content's SHA-256. Storing the same bytes again returns the same id.
+  the content's SHA-256 (`img_[0-9a-f]{16}`). Storing the same bytes again
+  returns the same id. **The gateway issues, stores and serves ids of
+  this shape only.** An id of any other shape, such as the `img_shot_1`
+  of the canvas page's own sample document, never came from this
+  gateway: no operation can place it and `ui.canvas.image.get` answers
+  `unknown_image` for it. Fixtures that stand for gateway data use real
+  ids (`tests/fixtures/ui_surfaces/canvas/images.json`).
 - Placing an `image_id` this canvas does not store is an `invalid_op`.
+  The document check asks no shape of `image_id` beyond a non-empty
+  string: being stored is the rule, and only issued ids are stored.
 
 In, for the app, and out, for every client, are JSON-RPC methods on the
 existing socket (C11, item 13, says why):
@@ -1099,6 +1118,7 @@ A canvas has no surface actions of its own (`actions` is `[]`).
 | `conflict.json` | the owner edits after the agent's base: the refusal as a tool result and as a JSON-RPC error, then the retry |
 | `refusals.json` | one refusal per `reason` |
 | `limits.json`, `images.json`, `facts.json` | the limits and their refusals; put / get with a real PNG; facts per ref kind, a watch and a facts event |
+| `engine_data.json` | `set_engine_data`: a block saved, replaced in a batch with an edit, and removed, with the patch event and the document after each, and the refusal of a value that is not an object |
 
 | Piece | Where |
 |---|---|
@@ -1130,7 +1150,9 @@ the task list, and additions the contract leaves to the gateway.
 5. **More is checked than the contract states**: edge ends and parents
    must exist, an edge end may not be an edge, a parent must be a group (an
    image for a note) and make no loop, `w` and `h` may not be negative,
-   and a placed `image_id` must be stored for that canvas.
+   and a placed `image_id` must be stored for that canvas. No shape is
+   asked of an `image_id` already in a document (C6): the page's sample
+   document carries `img_shot_1`, which this gateway would never issue.
 6. **`changed` when the base is not kept.** Every current id (up to 50),
    because only 50 revisions are stored.
 7. **Hints are never stale** and an empty batch is a no-op that returns
@@ -1143,11 +1165,11 @@ the task list, and additions the contract leaves to the gateway.
 10. **Unknown `ref.kind`.** Accepted and kept; its card is stale.
 11. **A rename is a snapshot**, and a patch never carries `title` or
     `fallback_text`.
-12. **`engine_data` cannot be written through operations.** The contract
-    defines no operation for it, so the gateway keeps whatever a document
-    holds but a page has no way to save layout hints there yet. A page
-    that needs to persist engine-private data per element can use an
-    element's `data` (2048 bytes) or unknown fields, which are preserved.
+12. **`set_engine_data` is an addition.** The contract defines no
+    operation that writes `engine_data`, so a page had no way to save its
+    layout hints. This gateway serves `{"op": "set_engine_data",
+    "engine_data": {...} | null}` (C2). A page that does not send it
+    loses nothing: the block it loaded is kept across every other edit.
 13. **Images use JSON-RPC, not a REST route.** `ui.canvas.image.put` /
     `get` are session-scoped by the same lookup as every other surface
     method, need no second authentication path, and a 5 MiB image is about
