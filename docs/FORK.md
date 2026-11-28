@@ -74,18 +74,43 @@ working release to return to.
 
 Production on the Mac Studio runs from a clone at `~/.hermes/hermes-agent`
 under launchd (`ai.hermes.gateway`, `ai.hermes.dashboard`,
-`ai.hermes.autoupdate`). That clone tracks a branch of the development
-checkout at `~/Code/hermes-agent`.
+`ai.hermes.autoupdate`). The clone sits on a local branch named `release`
+that points at a release tag. It follows releases, not `main` and not a work
+branch.
 
-To roll back, check out the last good release tag in the production clone
-and restart the gateway and dashboard services **between sessions** (a
-running session rides on the current gateway process):
+`release` is deliberately not `main`. The nightly `hermes update` job treats
+any other branch as parked and, with `updates.auto_switch_parked_branch:
+false` in `config.yaml`, skips the code update. So nothing reaches
+production until someone moves `release`. (The job reports "code update
+SKIPPED" and exits 1 every night; that is expected.)
+
+Restart **between sessions**: a restart ends any turn that is running.
+
+### Deploy a release
 
 ```bash
-git -C ~/.hermes/hermes-agent fetch --tags devclone
-git -C ~/.hermes/hermes-agent checkout v0.23.0-you.1
+cd ~/.hermes/hermes-agent
+git status --short                      # must print nothing
+git fetch origin --tags
+git merge --ff-only v<version>          # on branch release
+launchctl kickstart -k gui/$(id -u)/ai.hermes.gateway
+launchctl kickstart -k gui/$(id -u)/ai.hermes.dashboard
+curl -s http://127.0.0.1:8642/health    # expect "status": "ok"
+```
+
+If `pyproject.toml` or `uv.lock` changed between the two tags, run
+`hermes update` style dependency sync before restarting.
+
+### Roll back to the last working release
+
+```bash
+cd ~/.hermes/hermes-agent
+git switch -C release v<last good version>
 launchctl kickstart -k gui/$(id -u)/ai.hermes.gateway
 launchctl kickstart -k gui/$(id -u)/ai.hermes.dashboard
 ```
 
-Never switch the running gateway mid-session.
+`release` exists only in the production clone, so moving it backwards
+rewrites nothing that was pushed. Session data in `~/.hermes` is not
+touched by either procedure. A release that changes the state database
+schema must say so in its notes, with its own downgrade step.
