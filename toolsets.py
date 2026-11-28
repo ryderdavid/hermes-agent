@@ -446,6 +446,20 @@ def get_all_toolsets() -> dict[str, dict[str, Any]]:
     return result
 
 
+def unrestricted_toolset_names() -> list[str]:
+    """What no selection (``None``) spans, by name: every toolset except the session-gated ones and the
+    ones only a viewer can grant."""
+    return [name for name in get_all_toolsets()
+            if name not in TOOLSET_SESSION_PLATFORMS and name not in VIEWER_NEGOTIATED_TOOLSETS]
+
+
+def spelled_unrestricted() -> list[str]:
+    """``None`` as a list, for a caller that must add one toolset to "no restriction": ``all`` for the tools
+    (a toolset registered later is still spanned) and each name for the gates that read names. ``kanban``
+    stays unnamed: naming it is a workflow opt-in (``tools/kanban_toolset_context.py``), which None is not."""
+    return ["all", *(name for name in unrestricted_toolset_names() if name != "kanban")]
+
+
 def get_toolset_names() -> list[str]:
     """Sorted names of all toolsets (static + plugin), excluding aliases."""
     return sorted(set(TOOLSETS.keys()) | set(_plugin_display_names()))

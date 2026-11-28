@@ -1,6 +1,7 @@
 """Only a tui_gateway session with a viewer that can draw gets the surface tools and their prompt section
-(docs/ui-surfaces.md section 1). Every other way an agent is built gets neither: an unrestricted toolset
-selection (the CLI), ``all``, a delegated child, a background side agent, a tool refresh, a rebuilt session."""
+(docs/ui-surfaces.md section 1), whether its toolset selection is named or unrestricted. Every other way an
+agent is built gets neither: no viewer, an unrestricted selection elsewhere (the CLI), ``all``, a delegated
+child, a background side agent, a tool refresh, a rebuilt session."""
 
 from types import SimpleNamespace
 
@@ -40,12 +41,30 @@ def test_a_session_whose_viewer_draws_gets_them_added_to_its_named_selection(gw)
     assert "## Cards and forms in the chat" in prompt_section(_names(enabled, disabled))
 
 
-def test_an_unrestricted_selection_stays_unrestricted_and_without_them_even_with_a_viewer(gw):
-    """The gateway's selection is ``None`` only when no toolsets are configured at all. That cannot be
-    spelled as a list without changing what else the agent gets, so such a session has no surface tools."""
+def test_an_unrestricted_session_whose_viewer_draws_gets_them_and_keeps_every_other_tool(gw):
+    """``None`` is the usual chat (no toolsets configured). It is spelled out by name with the two toolsets
+    added, so the agent has exactly what no restriction gives it, plus the surface tools."""
+    from toolsets import spelled_unrestricted
     gw.advertise()
     enabled, disabled = server._surface_session_toolsets("ui-1", None, None)
-    assert enabled is None and not (SURFACE_TOOLS & _names(enabled, disabled))
+    assert enabled == [*spelled_unrestricted(), "ui_surfaces", "ui_canvas"] and not disabled
+    assert _names(enabled, disabled) == _names(None) | SURFACE_TOOLS
+    assert "context_engine" in enabled and "memory" in enabled  # the gates that read names, as they read None
+    assert "kanban" not in enabled  # naming it would opt the chat into the kanban workflow, which None does not
+
+
+@pytest.mark.parametrize("selection", [None, ["file", "terminal"]])
+def test_a_viewer_that_draws_cards_but_no_canvas_gets_no_canvas_tool(gw, selection):
+    gw.advertise(surfaces=canvas_tests.A2UI_ONLY)
+    enabled, disabled = server._surface_session_toolsets("ui-1", selection, None)
+    assert _names(enabled, disabled) == _names(selection) | {"ui_render", "ui_ask"}
+
+
+@pytest.mark.parametrize("selection", [None, ["file", "terminal"]])
+def test_a_session_with_no_viewer_keeps_its_selection_without_them(gw, selection):
+    enabled, disabled = server._surface_session_toolsets("ui-1", selection, None)
+    assert enabled == selection  # an unrestricted selection stays unrestricted
+    assert _names(enabled, disabled) == _names(selection) and not (SURFACE_TOOLS & _names(enabled, disabled))
 
 
 def test_a_session_with_no_viewer_gets_neither_whatever_its_selection_names(gw):
@@ -68,6 +87,16 @@ def test_a_delegated_child_never_inherits_them(gw):
         assert not (SURFACE_TOOLS & _names(enabled, disabled))
 
 
+def test_a_child_of_an_unrestricted_session_with_a_viewer_never_inherits_them(gw):
+    from tools.delegate_tool_toolsets import DELEGATE_BLOCKED_TOOLS, _resolve_child_toolsets
+    gw.advertise()
+    built, _ = server._surface_session_toolsets("ui-1", None, None)
+    parent = SimpleNamespace(enabled_toolsets=built, disabled_toolsets=None, valid_tool_names=_names(built))
+    enabled, disabled = _resolve_child_toolsets(parent, None, "leaf")
+    assert "terminal" in _names(enabled, disabled)
+    assert not (DELEGATE_BLOCKED_TOOLS & _names(enabled, disabled))  # the surface tools among them
+
+
 def test_a_background_side_agent_never_copies_them_from_its_parent(gw, monkeypatch):
     monkeypatch.setattr(server, "_load_cfg", dict)
     monkeypatch.setattr(server, "_load_reasoning_config", lambda *a, **kw: None)
@@ -86,6 +115,11 @@ def test_a_background_side_agent_never_copies_them_from_its_parent(gw, monkeypat
     monkeypatch.setattr(server, "_load_disabled_toolsets", lambda: None)
     kwargs = server._background_agent_kwargs(unrestricted, "bg_2")
     assert not (SURFACE_TOOLS & _names(kwargs["enabled_toolsets"], kwargs["disabled_toolsets"]))
+    # The parent of the usual chat: unrestricted, built for a viewer that draws.
+    gw.advertise()
+    unrestricted.enabled_toolsets, _ = server._surface_session_toolsets("ui-1", None, None)
+    kwargs = server._background_agent_kwargs(unrestricted, "bg_3")
+    assert _names(kwargs["enabled_toolsets"], kwargs["disabled_toolsets"]) == _names(None)
 
 
 @pytest.mark.parametrize("built, expected", [
@@ -101,8 +135,14 @@ def test_a_tool_refresh_keeps_what_the_agent_was_built_with(gw, built, expected)
     assert server._carry_surface_toolset(agent, ["file", "web", "ui_surfaces", "ui_canvas"], None) == expected
 
 
-def test_a_refresh_of_an_unrestricted_agent_does_not_add_them(gw):
+def test_a_refresh_of_an_unrestricted_agent_keeps_what_it_was_built_with(gw):
+    """The refresh loads ``None`` again: an agent built without a viewer stays without, whoever attached
+    since; one built with a viewer keeps them, whoever left."""
     gw.advertise()
     agent = SimpleNamespace(enabled_toolsets=None, disabled_toolsets=None)
     enabled, disabled = server._carry_surface_toolset(agent, None, None)
-    assert enabled is None and not (SURFACE_TOOLS & _names(enabled, disabled))
+    assert enabled is None and _names(enabled, disabled) == _names(None)
+    agent.enabled_toolsets, _ = server._surface_session_toolsets("ui-1", None, None)
+    gw.advertise(surfaces=None)  # the viewer withdraws
+    enabled, disabled = server._carry_surface_toolset(agent, None, None)
+    assert _names(enabled, disabled) == _names(None) | SURFACE_TOOLS

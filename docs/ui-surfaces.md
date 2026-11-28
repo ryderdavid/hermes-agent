@@ -114,10 +114,10 @@ Nothing else gets the tools or the prompt sections of 7b:
 
 | How the agent is built | Surface tools |
 |---|---|
-| a tui_gateway session, a viewer advertised `surfaces`, the session has a named toolset selection | yes |
-| the same, but the selection is unrestricted (`None`: no toolsets configured at all) | no: "no restriction" never includes a viewer-negotiated toolset, and the session stays text-only |
-| any agent with an unrestricted selection or the `all` toolset (the CLI, cron, messaging platforms, the API server) | no |
-| a session with no capable viewer, whatever its selection names; a resumed or rebuilt session is decided again the same way | no |
+| a tui_gateway session, a viewer advertised `surfaces`, the session has a named toolset selection | yes: the toolsets are added to the selection (`ui_canvas` only for a viewer that draws the canvas) |
+| the same, but the selection is unrestricted (`None`: no toolsets configured, the usual chat) | yes: the selection is spelled out (`all`, plus each toolset's name for the gates that read names; `toolsets.spelled_unrestricted`) with the toolsets added, so the agent has exactly the tools of "no restriction" plus these |
+| a tui_gateway session with no capable viewer, named or unrestricted selection, whatever the selection names; a resumed or rebuilt session is decided again the same way | no |
+| any other agent with an unrestricted selection or the `all` toolset (the CLI, cron, messaging platforms, the API server) | no: "no restriction" and `all` never span a viewer-negotiated toolset |
 | a delegated child (`delegate_task`) | no: the three tools are in `DELEGATE_BLOCKED_TOOLS`, so the toolsets are stripped and also named in the child's disabled list |
 | a background side agent (`prompt.background`) | no: it copies its parent's selection without the two toolsets |
 | a tool refresh of a live agent (an MCP reload) | unchanged: what the agent was built with |
