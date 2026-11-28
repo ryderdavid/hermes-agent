@@ -2,7 +2,7 @@
 
 Gateway side of the `generative-ui-and-interactive-artifacts` change in
 `ryderdavid/hermes-android` (`openspec/changes/generative-ui-and-interactive-artifacts/`,
-decisions D2–D9). The Android app is coded against this file: every field
+decisions D2–D11). The Android app is coded against this file: every field
 name below is the name on the wire.
 
 A **surface** is a titled, versioned interface that the agent creates in a
@@ -16,9 +16,10 @@ like `docs/coordinator-threads.md`, and follows that file's conventions:
 rejected with `4000`, and fields documented "absent" are omitted, not
 `null`.
 
-Status of this file: sections 1–12 are milestone A and are served. The
-part [Canvas](#canvas) at the end is milestone C and is served. Items
-marked *(later)* are reserved and not yet served. [Deviations](#deviations)
+Status of this file: everything in it is served. Sections 1–12 are
+milestone A, with `ui_ask` (section 7a) and the full catalog (section 10)
+added since; the part [Canvas](#canvas) at the end is milestone C.
+[Deviations](#deviations)
 lists where the implementation differs from the first draft of this file;
 [Canvas deviations](#c11-canvas-deviations) does the same for the canvas
 contract.
@@ -82,26 +83,28 @@ seen" rule as the thread keys:
 |---|---|
 | `ui.surfaces` | the envelope, `ui.surface.get`, `ui.surface.list`, `ui.surface.action`, the `ui.surface.*` events, the `ui_surface` history row |
 | `ui.a2ui` | renderer `a2ui`, the `ui_render` tool |
-| `ui.ask` | *(later)* the `ui_ask` tool, `open_asks`, the `answer` action kind |
+| `ui.ask` | the `ui_ask` tool (section 7a), `open_asks` in `ui.surface.list`, the `answer` action kind, the statuses `waiting` and `answered`, `ui.surface.status` with `reason` or `answer` |
 | `ui.canvas` | renderer `canvas`, the `canvas_edit` tool, `ui.canvas.apply`, `ui.canvas.image.put` / `get`, `ui.canvas.watch` / `unwatch`, the `ui.canvas.facts` and `ui.canvas.hint` events, `ui.surface.patch` with `ops` |
 
 ### When the agent gets the tools
 
-The `ui_surfaces` toolset is added when a session's agent is built and at
-least one client attached to that session (or the connection whose request
-causes the build) advertised `surfaces`. The tool list is fixed for the
-life of that agent: a capable client that attaches later gets the tool only
-after the agent is rebuilt (a new or resumed session). Background threads
-(`delegate_task` children) never draw: the tool refuses there.
+The `ui_surfaces` toolset (`ui_render`, `ui_ask`) is added when a
+session's agent is built and at least one client attached to that session
+(or the connection whose request causes the build) advertised `surfaces`.
+The tool list is fixed for the life of that agent: a capable client that
+attaches later gets the tools only after the agent is rebuilt (a new or
+resumed session). Background threads (`delegate_task` children) never
+draw or ask: both tools refuse there.
 
 The `ui_canvas` toolset (`canvas_edit`) is decided at the same moment and
 in the same way, but only when one of those clients advertised renderer
 `canvas` with version `"1"`. A client that draws only A2UI gets `ui_render`
 and not `canvas_edit`.
 
-At call time, if no attached client can draw the surface's renderer, the
-surface is still stored and the tool result says that the user sees only
-text.
+At call time, if no attached client can draw the surface's renderer, a
+`ui_render` surface is still stored and the tool result says that the user
+sees only text. A `ui_ask` form is not stored and does not wait (section
+7a).
 
 When several attached clients can draw A2UI, a surface is written against a
 catalog **all** of them advertised (the Hermes catalog if they all have it,
@@ -134,8 +137,10 @@ they share no catalog the gateway knows, `ui_render` is refused.
   with the same `name` in the same conversation updates that surface.
 - `revision` starts at 1 and rises by 1 on every accepted change.
 - `status` is one of `streaming`, `ready`, `waiting` (a form holding the
-  turn), `answered`, `error`, `removed`. Milestone A produces `ready` only
-  (and `removed`, which no model tool triggers yet).
+  turn), `answered`, `error`, `removed`. `ui_render` produces `ready`.
+  `ui_ask` produces `waiting`, then `answered`, or `error` when the form
+  ends with no answer (section 7a). Nothing produces `streaming` yet, and
+  no model tool triggers `removed`.
 - `actions` lists the action names the current revision defines: the
   `name` of every A2UI `event` action in the payload, in document order. An
   action not in this list is refused. It is `[]` for a surface with no
@@ -167,6 +172,17 @@ equals the envelope's `surface_id`, `catalogId` equals `catalog_id`, and
 A2UI's own camelCase is kept. `deleteSurface`, `callRendererFunction` and
 `agentFunctionResponse` never appear.
 
+An answered form (section 7a) has one more key beside `messages`:
+
+```json
+{"messages": [ ... ],
+ "answer": {"action": "submit", "context": {"name": "Ada"}, "answered_at": "2026-11-28T08:00:04Z"}}
+```
+
+`messages` is the form exactly as it was drawn; `answer` is what was
+submitted. A client draws an answered form read-only and takes the
+submitted values from `answer.context`.
+
 ## 3. Events
 
 Delivered as ordinary async events (`"method": "event"`,
@@ -179,7 +195,7 @@ the in-memory replay ring that `session.events.since` reads.
 |---|---|
 | `ui.surface.snapshot` | `{"surface": <envelope>}` — the whole surface at a revision. Sent on create and on any change that is not sent as a patch. |
 | `ui.surface.patch` | `{"surface_id", "base_revision", "revision", "messages": [...], "status"?, "actions"?}` — A2UI messages to apply on top of `base_revision`. For a canvas: `{"surface_id", "base_revision", "revision", "ops": [...]}` (section C5); `messages` is then absent. |
-| `ui.surface.status` | `{"surface_id", "revision", "status", "reason"?}` — a status change with no payload change. It still raises `revision`. |
+| `ui.surface.status` | `{"surface_id", "revision", "status", "reason"?, "answer"?}` — a status change. It raises `revision`. `reason` comes with `error` (`timeout` or `interrupted` for a form nobody answered). `answer` comes with `answered` and is the `payload.answer` the surface now has; apart from that the payload is unchanged. |
 | `ui.surface.removed` | `{"surface_id", "revision"}` |
 
 Client rule: apply a patch or status event only when `base_revision` (for
@@ -188,10 +204,12 @@ revision held. A snapshot with a higher revision always replaces. Anything
 else — a duplicate, a gap, an unknown `ui.surface.*` type, a reconnect, a
 new replay epoch — is repaired with `ui.surface.get`.
 
-What milestone A sends: `ui_render` sends one `ui.surface.snapshot` per
-accepted call (create and update alike). The other three types are declared
-and published by the gateway (`tui_gateway/methods_surfaces.py`), but no
-model tool of milestone A causes them; a client must still handle them.
+What is sent: `ui_render` and `ui_ask` send one `ui.surface.snapshot` per
+accepted call (create and update alike). A form's end is a
+`ui.surface.status` (`answered`, or `error` with a `reason`). A canvas
+edit is a `ui.surface.patch` with `ops` (section C3). No tool causes a
+patch with `messages` or a `ui.surface.removed` yet; a client must still
+handle them.
 
 ## 4. Reads
 
@@ -215,9 +233,12 @@ exactly the same); `5031` surface storage unavailable.
 ```
 
 Result: `{"surfaces": [<envelope without payload>...], "open_asks": ["s_..."]}`,
-oldest surface first. `open_asks` is always present and is empty until
-`ui.ask` is served. Removed surfaces stay in the list with
-`status: "removed"`.
+oldest surface first. `open_asks` is always present: the `surface_id` of
+every form a `ui_ask` call is waiting on right now (at most one per
+conversation), each also in `surfaces` with `status: "waiting"`. A client
+that connects or reconnects reads the list, fetches each open ask with
+`ui.surface.get` and shows the form again. Removed surfaces stay in the
+list with `status: "removed"`.
 
 Surfaces belong to the stored conversation, not to the live session id, so
 both reads return the same data after a reconnect, a resume or a gateway
@@ -260,7 +281,11 @@ Result: `{"kind": "follow_up" | "answer", "revision": <current>}`.
   as untrusted user input. It never runs a tool directly. If the session is
   mid-turn the hidden prompt follows the session's busy rule (queued, or
   steered into the running turn); that is still an accepted action.
-- `answer` *(later)*: the action resolved the surface's waiting `ui_ask`.
+- `answer`: the surface was a waiting form (section 7a) and the action
+  answered it. `revision` is the surface's new revision, at which its
+  status is `answered`. No hidden turn is submitted: the action and its
+  context are the result of the `ui_ask` tool call, and the turn that was
+  waiting goes on. Every action a waiting form defines is an answer.
 
 Refusals are JSON-RPC errors whose `error.data.reason` is one of:
 
@@ -269,7 +294,7 @@ Refusals are JSON-RPC errors whose `error.data.reason` is one of:
 | `unknown_surface` | `4004` | no such surface in this session (also used for another session's surface) | |
 | `too_large` | `4013` | `context` exceeds the limit | `limit` |
 | `stale_revision` | `4090` | `revision` is not the stored one | `revision` (current) |
-| `not_actionable` | `4091` | the surface is `removed`, `error` or `answered` | `status` |
+| `not_actionable` | `4091` | the surface is `removed`, `error` or `answered`: a form takes one answer, and none once it timed out or its turn was stopped | `status` |
 | `unknown_action` | `4005` | `action` is not in the surface's `actions` | |
 | `busy` | `4092` | a follow-up could not be queued (the session refused the prompt) | |
 
@@ -294,8 +319,8 @@ fetches the payload with `ui.surface.get`. A client that does not sees an
 ordinary row. `display_metadata` is refreshed when the surface's
 revision, title, status or fallback changes.
 
-The row is the **tool-result row** (`role: "tool"`, `tool_name: "ui_render"`)
-of the call that **created** the surface, so the surface sits where the
+The row is the **tool-result row** (`role: "tool"`, `tool_name: "ui_render"`
+or `"ui_ask"`) of the call that **created** the surface, so the surface sits where the
 agent drew it, between the text before and after. A later `ui_render` with
 the same name updates the surface and refreshes that first row; its own
 tool-result row stays an ordinary tool row. `role`, `content` and
@@ -311,6 +336,70 @@ you do not know.
 During the live turn the same call is visible as the existing `tool.start`
 / `tool.complete` events (`name: "ui_render"`); the `tool.complete` result
 is the tool result of section 7 and names the `surface_id`.
+
+A `ui_ask` row is stored when its tool call returns, that is after the
+answer. While the form waits it has no row and no `message_id`: a client
+places it at the end of the transcript and finds it through `open_asks`.
+
+## 7a. The `ui_ask` tool
+
+A form that holds the turn. Arguments: those of `ui_render` (section 7),
+plus
+
+| Name | Required | Meaning |
+|---|---|---|
+| `timeout_seconds` | no | how long to wait for the answer; default 900, at most 3600 (a larger value is taken as 3600); a value that is not a positive number is refused (`invalid_timeout`) |
+
+The form is an ordinary surface, compiled and checked like `ui_render`'s,
+and it must define at least one action (`no_actions` otherwise). What
+happens:
+
+1. The surface is stored with `status: "waiting"` and sent as a
+   `ui.surface.snapshot`. `ui.surface.list` names it in `open_asks`.
+2. The tool call does not return. The turn is waiting for the owner; the
+   wait counts as time spent on a human, like an approval prompt.
+3. It ends in exactly one of three ways:
+
+| End | Surface | Event | Tool result |
+|---|---|---|---|
+| `ui.surface.action` with one of the form's actions (result `kind: "answer"`) | `answered`; `payload.answer` holds the action, its context and the time | `ui.surface.status` with `answer` | `{"answered": true, "action", "context", "surface_id", "name"}` |
+| `timeout_seconds` pass | `error` | `ui.surface.status`, `reason: "timeout"` | `{"answered": false, "reason": "timeout", "message", "surface_id", "name"}` |
+| the turn is interrupted or stopped, or the session is closed | `error` | `ui.surface.status`, `reason: "interrupted"` | `{"answered": false, "reason": "interrupted", "message", "surface_id", "name"}` |
+
+Each end is the surface's next revision. The answer and the other two
+ends are settled under one lock: when an answer and a timeout meet, one
+of them wins and the RPC result, the stored status and the tool result
+agree. After any end the form takes no action (`not_actionable`). A
+repeat of the answering call with the same `request_id` returns the
+first result.
+
+- **One at a time.** A conversation has at most one waiting form. A second
+  `ui_ask` while one waits is a tool error (`ask_pending`), and so is a
+  `ui_render` that would redraw the waiting form. `ui_ask` is never run in
+  parallel with other tool calls of its batch.
+- **No capable viewer.** If no attached client can draw A2UI, nothing is
+  stored and the call returns at once with `{"answered": false, "reason":
+  "no_viewer", "message"}`, telling the model to ask in plain text. A
+  client that disconnects after the form was drawn does not end the wait:
+  it finds the form in `open_asks` when it returns.
+- **How the wait sees a stop.** The call polls, at most every 0.25
+  seconds, the interrupt flag the agent loop sets for the thread a tool
+  runs on (`tools.interrupt.is_interrupted`, the same one a terminal
+  command or an approval prompt watches) and whether its live session is
+  still registered. So `session.interrupt`, the Stop button, a message
+  that interrupts the turn and a session close all end it within about a
+  quarter of a second.
+- **A gateway that stopped while a form waited** leaves a surface stored
+  as `waiting` with no call parked on it. The next `ui.surface.get`,
+  `ui.surface.list` or action on it marks it `error` with reason
+  `interrupted`; it is never listed in `open_asks`.
+- **The answer is untrusted input**, like a follow-up's context: it
+  reaches the model as a tool result and grants nothing.
+- The `clarify` tool and its dialog are a separate, unchanged mechanism.
+
+Refusals are tool errors `{"error", "reason"}` with the reasons of
+section 7 plus `no_actions`, `invalid_timeout` and `ask_pending`.
+`ui_render` can also answer `ask_pending`.
 
 ## 7. The `ui_render` tool
 
@@ -383,7 +472,14 @@ ui_surface rendered session_id=ui-1 surface_id=s_… name=option_compare rendere
 ui_surface read session_id=ui-1 surface_id=s_… name=option_compare renderer=a2ui revision=1 reason=get
 ui_surface action session_id=ui-1 surface_id=s_… name=option_compare revision=1 action=pick_option request_id=… reason=follow_up
 ui_surface status session_id=ui-1 surface_id=s_… name=option_compare renderer=a2ui revision=2 reason=removed
+ui_surface ask session_id=ui-1 surface_id=s_… name=signup revision=1 reason=waiting
+ui_surface ask session_id=ui-1 surface_id=s_… name=signup reason=answered
 ```
+
+`reason` on `ask` is `waiting`, then `answered`, `timeout` or
+`interrupted`, or `no_viewer` / `ask_pending` for a call that never
+waited. `reason` on `status` is the new status, or for a form that ended
+unanswered `timeout` or `interrupted`.
 
 `reason` on `render_refused` is the rule of section 7, never the message
 given to the model. `action` is written only when the surface defines it. A
@@ -491,6 +587,7 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 
 | Directory | Content |
 |---|---|
+| `ask/` | `ui_ask`: a form answered (`answered.json`: the waiting envelope, the list while it waits, the answering action, the events, the read afterwards and the tool result), the two ends without an answer (`timeout.json`, `interrupted.json`, each with the refused late action) and the calls that never wait (`not_shown.json`) |
 | `render/` | `ui_render` calls: valid (metric card, calculator, follow-up card, JSON input, and one per Hermes component: `valid_badge`, `valid_table`, `valid_table_bound`, `valid_bar_list`, `valid_sparkline`, `valid_chart_line`, `valid_chart_pie`, `valid_chart_follows_slider`, `valid_diagram`, `valid_option_compare`, `valid_decision_card`, `valid_code_block`, `valid_file_ref`, `valid_toggle`) with the envelope each produces; refused (unknown component, oversized, missing fallback, malformed Express / JSON / A2UI, a list over its limit, a value outside an enum, a dangling reference) with the tool result, and a `client_case` envelope a client must show as fallback |
 | `events/` | sequences in order, with a duplicate, with a gap, out of order, and a removal, each with the state a client must end in |
 | `actions/` | an accepted follow-up with its hidden turn text, and one refusal per `reason` |
@@ -507,12 +604,13 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | A2UI compile and validation, catalog | `ui_surfaces/a2ui.py`, `ui_surfaces/catalog_checks.py`, `ui_surfaces/catalogs/hermes_v1.json` |
 | Viewer capabilities | `ui_surfaces/capabilities.py` |
 | `ui_render` | `tools/ui_render_tool.py`, `ui_surfaces/service.py`, toolset `ui_surfaces` in `toolsets.py` |
+| `ui_ask` | `tools/ui_ask_tool.py`, `ui_surfaces/asks.py` (the waiting forms and the wait), `_surface_tool_ask` and `_surface_answer` in `tui_gateway/methods_surfaces.py` |
 | Action checks, follow-up text | `ui_surfaces/actions.py` |
 | Diagnostics | `ui_surfaces/diagnostics.py` |
 | RPCs, events, toolset fold-in, capability keys | `tui_gateway/methods_surfaces.py` |
 | Row annotation | `hermes_state_display.py` (`SessionDB.set_message_display`, `tool_result_row_ids`) |
 | Typed contracts | `tui_gateway/contracts/ui_surfaces.py`, `liveness.py`; generated `apps/shared/src/gateway-contract.*` |
-| Tests | `tests/ui_surfaces/`, `tests/tui_gateway/test_ui_surfaces.py`, `tests/tui_gateway/contracts/test_ui_surfaces.py`, `tests/hermes_cli/test_ui_surface_history.py`, `tests/hermes_state/test_display_annotation.py`, `tests/agent/test_ui_surface_row_annotation.py` |
+| Tests | `tests/ui_surfaces/`, `tests/tui_gateway/test_ui_surfaces.py`, `tests/tui_gateway/test_ui_ask.py`, `tests/tui_gateway/test_ui_ask_turn.py`, `tests/tui_gateway/contracts/test_ui_surfaces.py`, `tests/hermes_cli/test_ui_surface_history.py`, `tests/hermes_state/test_display_annotation.py`, `tests/agent/test_ui_surface_row_annotation.py` |
 
 Storage: tables `ui_surfaces`, `ui_surface_revisions`, `ui_surface_actions`
 and the one-row `ui_surface_schema` in the session state database, created
@@ -542,8 +640,8 @@ from `design.md` in the app repo.
    advertisement (the Desktop sends a second call naming other keys only).
 5. **Result `surfaces`.** Returned on every `client.capabilities` result,
    also to a client that sent no `surfaces`.
-6. **Events served but unused.** `ui.surface.patch`, `ui.surface.status`
-   and `ui.surface.removed` are declared and published, but no milestone A
+6. **Events served but unused.** `ui.surface.removed`, and
+   `ui.surface.patch` with `messages`, are declared and published, but no
    tool causes them. Every `ui_render` change is a snapshot.
 7. **Refusal codes and order.** The draft gave reasons only. The codes and
    the check order of section 5 are additions.
@@ -567,6 +665,26 @@ from `design.md` in the app repo.
 14. **After context compression** a carried-forward copy of the tool row
     is annotated on the next surface read or `ui_render` completion, not at
     the moment of compression.
+15. **`ui.surface.status` can carry `answer`.** The draft said a status
+    event has no payload change. An answered form's payload gains
+    `answer`, and the event carries it so a client needs no read. Design
+    D9 does not say where the submitted values are kept; they are kept in
+    `payload.answer`, not written back into the A2UI data model, because
+    an action's context is the only thing the app sends and its keys are
+    the model's own, not data-model paths.
+16. **A waiting form has no transcript row** until its tool call returns
+    (section 6), so it is found through `open_asks`, not through history.
+17. **Extra `ui_ask` rules**: one waiting form per conversation, a form
+    must define an action, `ui_render` may not redraw a waiting form, a
+    `timeout_seconds` over 3600 is capped rather than refused, and an
+    orphaned `waiting` surface is closed on the next read. `timeout` in
+    design D5 is the argument `timeout_seconds`.
+18. **`ui_ask` with no capable viewer stores nothing**, unlike
+    `ui_render`, which stores the surface for a later viewer.
+19. **The Hermes catalog** (section 10) goes beyond the component list of
+    design D11 in three ways: list and number values that can be bound
+    (`Chart` `series` / `points` / `y`, `BarList` `value`), reference
+    checks outside the schema, and `Toggle` without `@checks`.
 
 # Canvas
 
