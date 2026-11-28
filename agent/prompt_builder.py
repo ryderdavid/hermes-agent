@@ -693,10 +693,14 @@ PLATFORM_HINTS = {
         "deliver a file by stating its absolute path or URL in plain text; the user opens it themselves."
     ),
     "tui": (
-        # Same file-delivery reality as the CLI: no MEDIA: interception in tui/.
-        "You are in the Hermes terminal UI (TUI). Files: there is no attachment channel and MEDIA:/path tags "
-        "are NOT intercepted here (they print as literal text) — deliver a file by stating its absolute path "
-        "or URL in plain text."
+        # "tui" is also the platform of every session opened over the tui_gateway socket, so the same chat
+        # may be read in the Ink TUI (ui-tui markdown.tsx MEDIA_LINE_RE: a whole-line tag becomes a file
+        # link) and in a remote gateway client (hermes-android splitMediaTags: inline image / HTML preview).
+        "You are in the Hermes terminal UI (TUI); the same chat may also be open in a remote client such as the "
+        "Hermes Android app. Deliver a file by writing MEDIA:/absolute/path alone on its own line, no backticks: "
+        "the terminal shows it as a clickable file link, and the app renders images inline and an HTML file as a "
+        "live sandboxed preview card. For a mockup or visual, send a self-contained HTML file that way, not only "
+        "a plain path."
     ),
     "desktop": (
         # Every claim verified against the shipping renderer (inline-preview-directive.tsx). Widget text is
