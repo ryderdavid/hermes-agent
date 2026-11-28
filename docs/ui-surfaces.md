@@ -194,7 +194,7 @@ the in-memory replay ring that `session.events.since` reads.
 | `type` | `payload` |
 |---|---|
 | `ui.surface.snapshot` | `{"surface": <envelope>}` — the whole surface at a revision. Sent on create and on any change that is not sent as a patch. |
-| `ui.surface.patch` | `{"surface_id", "base_revision", "revision", "messages": [...], "status"?, "actions"?}` — A2UI messages to apply on top of `base_revision`. For a canvas: `{"surface_id", "base_revision", "revision", "ops": [...]}` (section C5); `messages` is then absent. |
+| `ui.surface.patch` | `{"surface_id", "base_revision", "revision", "messages": [...], "status"?, "actions"?}` — A2UI messages to apply on top of `base_revision`. For a canvas: `{"surface_id", "base_revision", "revision", "ops": [...], "updated_at", "title"?, "fallback_text"?}` (section C3); `messages` is then absent. |
 | `ui.surface.status` | `{"surface_id", "revision", "status", "reason"?, "answer"?}` — a status change. It raises `revision`. `reason` comes with `error` (`timeout` or `interrupted` for a form nobody answered). `answer` comes with `answered` and is the `payload.answer` the surface now has; apart from that the payload is unchanged. |
 | `ui.surface.removed` | `{"surface_id", "revision"}` |
 
@@ -918,7 +918,7 @@ published again. A refused batch may be retried with the same id.
 
 | `type` | `payload` |
 |---|---|
-| `ui.surface.patch` | for a canvas: `{"surface_id", "base_revision", "revision", "ops": [...]}`. The originating client receives it too; it matches its `request_id` by the `revision` it was told. |
+| `ui.surface.patch` | for a canvas: `{"surface_id", "base_revision", "revision", "ops": [...], "updated_at", "title"?, "fallback_text"?}`. The originating client receives it too; it matches its `request_id` by the `revision` it was told. |
 | `ui.canvas.facts` | `{"surface_id", "facts": {"<element id>": {...}}}`. Partial: only changed entries. |
 | `ui.canvas.hint` | `{"surface_id", "select"?: [...], "viewport"?: {"x","y","zoom"}}` |
 
@@ -930,11 +930,22 @@ their defined keys. The client rule of section 3 applies unchanged: apply
 a patch only when `base_revision` equals the revision held, otherwise
 repair with `ui.surface.get`.
 
+A patch carries what the envelope changed besides the document, so a
+client that applies it holds the whole envelope at `revision` with no
+read:
+
+- `updated_at`: always, the envelope's `updated_at` at `revision`.
+- `fallback_text`: only when the edit changed it. The gateway rewrites the
+  summary on every edit that gives none (C4), so most edits that add,
+  remove or relabel an element carry it; a move does not.
+- `title`: only when the edit changed it (only the agent can, with `title`
+  on a `canvas_edit`). A rename is a patch like any other edit.
+
+An absent `title` or `fallback_text` means "as before". `status`,
+`actions`, `name` and `message_id` never change with an edit.
+
 A new canvas is announced with `ui.surface.snapshot` (revision 1, the
-whole envelope with `payload.document` and `payload.facts`). An edit that
-also changes the title (only the agent can) is sent as a snapshot instead
-of a patch. A patch does not carry `fallback_text`; read it with
-`ui.surface.get` or `ui.surface.list`, or from the transcript row.
+whole envelope with `payload.document` and `payload.facts`).
 
 ## C4. The `canvas_edit` tool
 
@@ -1182,8 +1193,10 @@ the task list, and additions the contract leaves to the gateway.
    remembered, in the 200-record store shared with `ui.surface.action`; a
    long burst of edits can push an old request id out.
 10. **Unknown `ref.kind`.** Accepted and kept; its card is stale.
-11. **A rename is a snapshot**, and a patch never carries `title` or
-    `fallback_text`.
+11. **A patch carries `updated_at`, and `title` and `fallback_text` when
+    they changed** (C3). The contract's patch has only `ops`. Until this
+    was added a rename went out as a snapshot and the fallback text had to
+    be read; a rename is now a patch.
 12. **`set_engine_data` is an addition.** The contract defines no
     operation that writes `engine_data`, so a page had no way to save its
     layout hints. This gateway serves `{"op": "set_engine_data",

@@ -9,7 +9,7 @@ its cards refer to are read when asked for (``canvas_facts``) and are never stor
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable
 
 from . import canvas, diagnostics
@@ -45,7 +45,8 @@ class Edit:
     created: bool = False
     repeat: bool = False  # a request id seen before: nothing was applied again
     first_revision: int | None = None  # repeat only: the revision the first call was told
-    retitled: bool = False  # the edit also changed the title, which a patch cannot carry
+    retitled: bool = False  # the edit also changed the title: its patch carries ``title``
+    refallback: bool = False  # the fallback text changed with the edit: its patch carries ``fallback_text``
 
     @property
     def revision(self) -> int:
@@ -129,7 +130,8 @@ def _edit(store: SurfaceStore, surface: Surface, base_revision, ops, title: str,
             payload={"document": applied.document}, status=surface.status, expected_revision=surface.revision)
     except SurfaceRevisionConflict:  # another process wrote between the read and the write
         raise _stale(store, store.get(surface.conversation_id, surface.surface_id) or surface, base_revision) from None
-    return Edit(saved, surface.revision, applied.ops, applied.hints, retitled=title != surface.title)
+    return Edit(saved, surface.revision, applied.ops, applied.hints, retitled=title != surface.title,
+                refallback=saved.fallback_text != surface.fallback_text)
 
 
 def apply(db, session_key: str, ops, *, surface_id: str | None = None, name: str | None = None,
@@ -190,4 +192,4 @@ def apply(db, session_key: str, ops, *, surface_id: str | None = None, name: str
     diagnostics.log("canvas_applied", **logged, surface_id=surface.surface_id, name=surface.name,
                     revision=surface.revision, ops=len(edit.ops), elements=len(document_of(surface)["elements"]),
                     reason="created" if edit.created else "edited" if edit.ops else "hints")
-    return Edit(surface, edit.base_revision, edit.ops, edit.hints, edit.created, retitled=edit.retitled)
+    return replace(edit, surface=surface)

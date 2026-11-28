@@ -254,11 +254,13 @@ def test_the_apps_edit_is_published_as_a_patch_with_ops_to_every_client_includin
         "id": "n", "kind": "note", "x": 0, "y": 0, "w": 5, "h": 5}}], 1)
 
     assert response["result"] == {"revision": 2}
-    surface_id = gw.store.find_by_name("chat", "plan").surface_id
+    surface = gw.store.find_by_name("chat", "plan")
     assert gw.emitted == [("ui.surface.patch", "ui-1", {
-        "surface_id": surface_id, "base_revision": 1, "revision": 2,
+        "surface_id": surface.surface_id, "base_revision": 1, "revision": 2,
         "ops": [{"op": "update", "id": "a", "patch": {"x": 40}},
-                {"op": "create", "element": {"id": "n", "kind": "note", "x": 0, "y": 0, "w": 5, "h": 5, "label": ""}}]})]
+                {"op": "create", "element": {"id": "n", "kind": "note", "x": 0, "y": 0, "w": 5, "h": 5, "label": ""}}],
+        "updated_at": surface.updated_at,
+        "fallback_text": 'Canvas "Release plan": 2 nodes, 1 note, 1 edge. Labels: A; B.'})]
     gw.events("ui.surface.patch")  # validates against the declared payload
     assert document(gw)["elements"][0]["x"] == 40
 
@@ -273,8 +275,10 @@ def test_a_page_saves_its_engine_data_with_an_operation_and_reads_it_back_unchan
 
     assert saved["result"] == {"revision": 2}
     (patch,) = gw.events("ui.surface.patch")
+    stored = gw.store.get("chat", surface_id)
     assert patch == {"surface_id": surface_id, "base_revision": 1, "revision": 2,
-                     "ops": [{"op": "set_engine_data", "engine_data": mine}]}
+                     "ops": [{"op": "set_engine_data", "engine_data": mine}],
+                     "updated_at": stored.updated_at, "fallback_text": stored.fallback_text}
     got = gw.call("ui.surface.get", surface_id=surface_id)["result"]["surface"]
     assert json.dumps(got["payload"]["document"]["engine_data"]) == json.dumps(mine)  # key order and values kept
     assert len(got["payload"]["document"]["elements"]) == len(document(gw)["elements"])
@@ -332,15 +336,24 @@ def test_when_the_app_edited_after_the_agents_base_the_agent_is_told_what_change
     assert document(gw)["elements"] == [node("a", label="Owner's label", x=300, tone="ok")]
 
 
-def test_an_edit_that_renames_the_canvas_goes_out_as_a_snapshot(gw):
+def test_a_patch_carries_the_time_and_the_title_and_fallback_text_an_edit_changed(gw):
     gw.edit()
     gw.emitted.clear()
 
-    gw.edit([{"op": "delete", "id": "b"}], tool_call_id="call_2", base_revision=1, title="Release plan v2")
+    gw.apply([{"op": "update", "id": "a", "patch": {"label": "Ship"}}], 1)
+    gw.apply([{"op": "update", "id": "a", "patch": {"x": 40}}], 2)  # a move: the summary does not change
+    gw.edit([{"op": "delete", "id": "b"}], tool_call_id="call_2", base_revision=3, title="Release plan v2")
 
-    (snapshot,) = gw.events("ui.surface.snapshot")
-    assert (snapshot["surface"]["title"], snapshot["surface"]["revision"]) == ("Release plan v2", 2)
-    assert gw.events("ui.surface.patch") == [] and len(snapshot["surface"]["payload"]["document"]["elements"]) == 1
+    relabelled, moved, renamed = gw.events("ui.surface.patch")
+    surface = gw.store.find_by_name("chat", "plan")
+    assert set(moved) == {"surface_id", "base_revision", "revision", "ops", "updated_at"}
+    assert set(relabelled) == set(moved) | {"fallback_text"}
+    assert relabelled["fallback_text"] == 'Canvas "Release plan": 2 nodes, 1 edge. Labels: Ship; B.'
+    assert set(renamed) == set(moved) | {"fallback_text", "title"}
+    assert (renamed["title"], renamed["revision"]) == ("Release plan v2", 4)
+    assert renamed["fallback_text"] == surface.fallback_text == 'Canvas "Release plan v2": 1 node. Labels: Ship.'
+    assert renamed["updated_at"] == surface.updated_at and renamed["updated_at"].endswith("Z")
+    assert gw.events("ui.surface.snapshot") == []  # a rename is a patch too: nothing is resent whole
 
 
 def test_an_edit_without_a_base_revision_is_told_the_current_one(gw):

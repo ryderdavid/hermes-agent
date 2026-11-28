@@ -1,5 +1,5 @@
 {
-  "_comment": "A canvas edited in turn by the app (ui.canvas.apply) and the agent (canvas_edit), on one revision line. Each step gives the batch, the events every client of the session receives (the sender too), and the document afterwards. `events` is every event in order. In a tool call `ops` travels as a JSON string; it is shown parsed here. When a step changes the document and gives no fallback_text, the stored one becomes `fallback_text_after`.",
+  "_comment": "A canvas edited in turn by the app (ui.canvas.apply) and the agent (canvas_edit), on one revision line. Each step gives the batch, the events every client of the session receives (the sender too), and the document afterwards. `events` is every event in order. In a tool call `ops` travels as a JSON string; it is shown parsed here. When a step changes the document and gives no fallback_text, the stored one becomes `fallback_text_after`. A patch carries `updated_at`, and `fallback_text` and `title` when the edit changed them, so a client that applies it needs no read.",
   "session_id": "ui-7f3a9c21",
   "surface_id": "s_c4a11e5d7b20",
   "start": {
@@ -33,7 +33,8 @@
           "kind": "edge"
         }
       ]
-    }
+    },
+    "fallback_text": "Canvas \"Release plan\": 2 nodes, 1 edge. Labels: Plan; Build."
   },
   "steps": [
     {
@@ -116,7 +117,9 @@
                   "target": "ship",
                   "label": ""
                 }
-              ]
+              ],
+              "updated_at": "2026-11-28T09:14:03Z",
+              "fallback_text": "Canvas \"Release plan\": 3 nodes, 1 group, 2 edges. Labels: Plan; Build; Release."
             }
           }
         }
@@ -316,7 +319,9 @@
                     "shape": null
                   }
                 }
-              ]
+              ],
+              "updated_at": "2026-11-28T09:14:03Z",
+              "fallback_text": "Canvas \"Release plan\": 3 nodes, 1 group, 2 edges. Labels: Plan; Build; Release; Ship."
             }
           }
         }
@@ -595,7 +600,9 @@
                   "op": "delete",
                   "id": "build"
                 }
-              ]
+              ],
+              "updated_at": "2026-11-28T09:14:03Z",
+              "fallback_text": "Canvas \"Release plan\": 2 nodes, 1 group. Labels: Plan; Release; Ship."
             }
           }
         },
@@ -710,7 +717,9 @@
                   "op": "delete",
                   "id": "release"
                 }
-              ]
+              ],
+              "updated_at": "2026-11-28T09:14:03Z",
+              "fallback_text": "Canvas \"Release plan\": 2 nodes. Labels: Plan; Ship."
             }
           }
         }
@@ -753,6 +762,186 @@
             "id": "release"
           }
         ]
+      }
+    },
+    {
+      "_comment": "A move changes no label and no count, so the summary stands: the patch carries `updated_at` and no `fallback_text`.",
+      "origin": "app",
+      "ops": [
+        {
+          "op": "update",
+          "id": "ship",
+          "patch": {
+            "x": 480
+          }
+        }
+      ],
+      "base_revision": 5,
+      "events": [
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": {
+            "type": "ui.surface.patch",
+            "session_id": "ui-7f3a9c21",
+            "payload": {
+              "surface_id": "s_c4a11e5d7b20",
+              "base_revision": 5,
+              "revision": 6,
+              "ops": [
+                {
+                  "op": "update",
+                  "id": "ship",
+                  "patch": {
+                    "x": 480
+                  }
+                }
+              ],
+              "updated_at": "2026-11-28T09:14:03Z"
+            }
+          }
+        }
+      ],
+      "revision_after": 6,
+      "document_after": {
+        "schema": 1,
+        "elements": [
+          {
+            "id": "plan",
+            "kind": "node",
+            "label": "Plan",
+            "x": -40,
+            "y": 0,
+            "w": 160,
+            "h": 60,
+            "data": {
+              "owner": "ryder"
+            }
+          },
+          {
+            "id": "ship",
+            "kind": "node",
+            "x": 480,
+            "y": 20,
+            "w": 160,
+            "h": 60,
+            "label": "Ship",
+            "tone": "ok"
+          }
+        ]
+      },
+      "fallback_text_after": "Canvas \"Release plan\": 2 nodes. Labels: Plan; Ship.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "method": "ui.canvas.apply",
+        "params": {
+          "session_id": "ui-7f3a9c21",
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 5,
+          "request_id": "7d0c3f52-0000-4000-8000-000000000006",
+          "ops": [
+            {
+              "op": "update",
+              "id": "ship",
+              "patch": {
+                "x": 480
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "result": {
+          "revision": 6
+        }
+      }
+    },
+    {
+      "_comment": "The agent renames the canvas in the call that edits it (`title` beside `ops`): the patch carries the new `title`, and the `fallback_text` that names it.",
+      "origin": "agent",
+      "ops": [
+        {
+          "op": "update",
+          "id": "plan",
+          "patch": {
+            "tone": "info"
+          }
+        }
+      ],
+      "base_revision": 6,
+      "events": [
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": {
+            "type": "ui.surface.patch",
+            "session_id": "ui-7f3a9c21",
+            "payload": {
+              "surface_id": "s_c4a11e5d7b20",
+              "base_revision": 6,
+              "revision": 7,
+              "ops": [
+                {
+                  "op": "update",
+                  "id": "plan",
+                  "patch": {
+                    "tone": "info"
+                  }
+                }
+              ],
+              "updated_at": "2026-11-28T09:14:03Z",
+              "title": "Release plan v2",
+              "fallback_text": "Canvas \"Release plan v2\": 2 nodes. Labels: Plan; Ship."
+            }
+          }
+        }
+      ],
+      "revision_after": 7,
+      "document_after": {
+        "schema": 1,
+        "elements": [
+          {
+            "id": "plan",
+            "kind": "node",
+            "label": "Plan",
+            "x": -40,
+            "y": 0,
+            "w": 160,
+            "h": 60,
+            "data": {
+              "owner": "ryder"
+            },
+            "tone": "info"
+          },
+          {
+            "id": "ship",
+            "kind": "node",
+            "x": 480,
+            "y": 20,
+            "w": 160,
+            "h": 60,
+            "label": "Ship",
+            "tone": "ok"
+          }
+        ]
+      },
+      "fallback_text_after": "Canvas \"Release plan v2\": 2 nodes. Labels: Plan; Ship.",
+      "tool_args": {
+        "surface": "release_plan",
+        "base_revision": 6,
+        "ops": [
+          {
+            "op": "update",
+            "id": "plan",
+            "patch": {
+              "tone": "info"
+            }
+          }
+        ],
+        "title": "Release plan v2"
       }
     }
   ],
@@ -800,7 +989,9 @@
               "target": "ship",
               "label": ""
             }
-          ]
+          ],
+          "updated_at": "2026-11-28T09:14:03Z",
+          "fallback_text": "Canvas \"Release plan\": 3 nodes, 1 group, 2 edges. Labels: Plan; Build; Release."
         }
       }
     },
@@ -849,7 +1040,9 @@
                 "shape": null
               }
             }
-          ]
+          ],
+          "updated_at": "2026-11-28T09:14:03Z",
+          "fallback_text": "Canvas \"Release plan\": 3 nodes, 1 group, 2 edges. Labels: Plan; Build; Release; Ship."
         }
       }
     },
@@ -888,7 +1081,9 @@
               "op": "delete",
               "id": "build"
             }
-          ]
+          ],
+          "updated_at": "2026-11-28T09:14:03Z",
+          "fallback_text": "Canvas \"Release plan\": 2 nodes, 1 group. Labels: Plan; Release; Ship."
         }
       }
     },
@@ -921,13 +1116,63 @@
               "op": "delete",
               "id": "release"
             }
-          ]
+          ],
+          "updated_at": "2026-11-28T09:14:03Z",
+          "fallback_text": "Canvas \"Release plan\": 2 nodes. Labels: Plan; Ship."
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.surface.patch",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 5,
+          "revision": 6,
+          "ops": [
+            {
+              "op": "update",
+              "id": "ship",
+              "patch": {
+                "x": 480
+              }
+            }
+          ],
+          "updated_at": "2026-11-28T09:14:03Z"
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.surface.patch",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface_id": "s_c4a11e5d7b20",
+          "base_revision": 6,
+          "revision": 7,
+          "ops": [
+            {
+              "op": "update",
+              "id": "plan",
+              "patch": {
+                "tone": "info"
+              }
+            }
+          ],
+          "updated_at": "2026-11-28T09:14:03Z",
+          "title": "Release plan v2",
+          "fallback_text": "Canvas \"Release plan v2\": 2 nodes. Labels: Plan; Ship."
         }
       }
     }
   ],
   "end": {
-    "revision": 5,
+    "revision": 7,
     "document": {
       "schema": 1,
       "elements": [
@@ -941,12 +1186,13 @@
           "h": 60,
           "data": {
             "owner": "ryder"
-          }
+          },
+          "tone": "info"
         },
         {
           "id": "ship",
           "kind": "node",
-          "x": 460,
+          "x": 480,
           "y": 20,
           "w": 160,
           "h": 60,
@@ -954,6 +1200,7 @@
           "tone": "ok"
         }
       ]
-    }
+    },
+    "title": "Release plan v2"
   }
 }

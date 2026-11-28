@@ -278,8 +278,8 @@ def _canvas_attach_paths(session: dict, store, conversation: str, surface_id: st
 
 def _canvas_apply(sid: str, session: dict, ops, *, agent: bool = False, **edit):
     """Apply one batch for the agent or the app, then tell every client of the session (the originator
-    too): a new canvas (or an edit that also renames it) as ``ui.surface.snapshot``, an edit as
-    ``ui.surface.patch`` with ``ops``, hints as ``ui.canvas.hint``. Returns ``(edit, envelope of the canvas now)``; ``None`` when storage is unavailable."""
+    too): a new canvas as ``ui.surface.snapshot``, an edit as ``ui.surface.patch`` with ``ops`` (and the
+    ``updated_at``, and the title and fallback text when the edit changed them), hints as ``ui.canvas.hint``. Returns ``(edit, envelope of the canvas now)``; ``None`` when storage is unavailable."""
     from ui_surfaces import canvas_service
     stored_now, target = [], {}
     with _surface_store(session) as (db, store, conversation, transcript):
@@ -303,11 +303,14 @@ def _canvas_apply(sid: str, session: dict, ops, *, agent: bool = False, **edit):
             raise
         envelope = _canvas_envelope(sid, session, db, applied.surface)
     surface = applied.surface
-    if applied.created or applied.retitled:
+    if applied.created:
         _emit("ui.surface.snapshot", sid, {"surface": envelope})
     elif applied.ops and not applied.repeat:
-        _emit("ui.surface.patch", sid, {"surface_id": surface.surface_id, "base_revision": applied.base_revision,
-                                        "revision": surface.revision, "ops": applied.ops})
+        _emit("ui.surface.patch", sid, {
+            "surface_id": surface.surface_id, "base_revision": applied.base_revision, "revision": surface.revision,
+            "ops": applied.ops, "updated_at": surface.updated_at,
+            **({"title": surface.title} if applied.retitled else {}),
+            **({"fallback_text": surface.fallback_text} if applied.refallback else {})})
     if applied.hints:
         _emit("ui.canvas.hint", sid, {"surface_id": surface.surface_id, **applied.hints})
     if applied.ops and _canvas_watched(sid):

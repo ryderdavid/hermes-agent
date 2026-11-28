@@ -26,7 +26,8 @@
           "h": 60
         }
       ]
-    }
+    },
+    "fallback_text": "Canvas \"Plan\": 2 nodes. Labels: Plan; Build."
   },
   "steps": [
     {
@@ -100,7 +101,8 @@
                   }
                 }
               }
-            ]
+            ],
+            "updated_at": "2026-11-28T09:14:03Z"
           }
         }
       },
@@ -217,7 +219,8 @@
                   }
                 }
               }
-            ]
+            ],
+            "updated_at": "2026-11-28T09:14:03Z"
           }
         }
       },
@@ -296,7 +299,8 @@
                 "op": "set_engine_data",
                 "engine_data": null
               }
-            ]
+            ],
+            "updated_at": "2026-11-28T09:14:03Z"
           }
         }
       },
@@ -356,7 +360,8 @@
                 }
               }
             }
-          ]
+          ],
+          "updated_at": "2026-11-28T09:14:03Z"
         }
       }
     },
@@ -391,7 +396,8 @@
                 }
               }
             }
-          ]
+          ],
+          "updated_at": "2026-11-28T09:14:03Z"
         }
       }
     },
@@ -410,7 +416,8 @@
               "op": "set_engine_data",
               "engine_data": null
             }
-          ]
+          ],
+          "updated_at": "2026-11-28T09:14:03Z"
         }
       }
     }

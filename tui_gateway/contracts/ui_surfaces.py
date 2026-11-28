@@ -136,6 +136,9 @@ class SurfacePatchPayload(Payload):
     ops: list[JsonValue] | None = None  # renderer ``canvas``: the document operations that were applied
     status: SurfaceStatus | None = None
     actions: list[str] | None = None
+    updated_at: str | None = None  # renderer ``canvas``: the surface's ``updated_at`` at ``revision``
+    title: str | None = None  # renderer ``canvas``: present when the edit changed it
+    fallback_text: str | None = None  # renderer ``canvas``: present when the edit changed it
 
 
 event("ui.surface.patch", SurfacePatchPayload,

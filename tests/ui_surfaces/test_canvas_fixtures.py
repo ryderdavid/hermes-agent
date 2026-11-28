@@ -61,13 +61,14 @@ def test_the_sample_document_survives_load_edit_save_through_the_store(db):
 def test_the_ops_sequence_replays_to_each_document_and_event(db):
     fixture = load("canvas/ops_sequence.json")
     surface = SurfaceStore(db).save("chat", fixture["surface_id"], name="release_plan", renderer="canvas",
-                                    renderer_version="1", catalog_id=None, title="Release plan", fallback_text="x",
+                                    renderer_version="1", catalog_id=None, title="Release plan",
+                                    fallback_text=fixture["start"]["fallback_text"],
                                     actions=(), payload={"document": fixture["start"]["document"]})
     assert {step["origin"] for step in fixture["steps"]} == {"app", "agent"}
 
     for step in fixture["steps"]:
         edit = canvas_service.apply(db, "chat", copy.deepcopy(step["ops"]), surface_id=surface.surface_id,
-                                    base_revision=step["base_revision"])
+                                    base_revision=step["base_revision"], title=step.get("tool_args", {}).get("title"))
         patches = [e["params"]["payload"] for e in step["events"] if e["params"]["type"] == "ui.surface.patch"]
         hints = [e["params"]["payload"] for e in step["events"] if e["params"]["type"] == "ui.canvas.hint"]
         assert edit.surface.payload["document"] == step["document_after"]
@@ -77,13 +78,21 @@ def test_the_ops_sequence_replays_to_each_document_and_event(db):
         if edit.ops:
             assert (patches[0]["base_revision"], patches[0]["revision"]) == (step["base_revision"], step["revision_after"])
             assert edit.surface.fallback_text == step["fallback_text_after"]
+            # What a patch carries beyond the operations: the time, and the texts the edit changed.
+            assert patches[0]["updated_at"].endswith("Z")
+            assert patches[0].get("fallback_text") == (edit.surface.fallback_text if edit.refallback else None)
+            assert patches[0].get("title") == (edit.surface.title if edit.retitled else None)
         if "request" in step:
             METHODS["ui.canvas.apply"].params.model_validate(step["request"]["params"])
             check_result(METHODS["ui.canvas.apply"], step["response"]["result"])
         for event in step["events"]:
             check_payload(event["params"]["type"], event["params"]["payload"])
-    assert fixture["end"] == {"revision": edit.revision, "document": edit.surface.payload["document"]}
+    assert fixture["end"] == {"revision": edit.revision, "document": edit.surface.payload["document"],
+                              "title": edit.surface.title}
     assert fixture["events"] == [event for step in fixture["steps"] for event in step["events"]]
+    carried = [sorted(set(e["params"]["payload"]) & {"fallback_text", "title"}) for e in fixture["events"]
+               if e["params"]["type"] == "ui.surface.patch"]
+    assert [] in carried and ["fallback_text"] in carried and ["fallback_text", "title"] in carried
     ids = [e["id"] for e in fixture["end"]["document"]["elements"]]
     assert ids == ["plan", "ship"] and "parent" not in fixture["end"]["document"]["elements"][1]  # cascade, parent cleared
 
@@ -92,7 +101,7 @@ def test_the_engine_data_fixture_replays_through_the_store(db):
     fixture = load("canvas/engine_data.json")
     store = SurfaceStore(db)
     surface = store.save("chat", fixture["surface_id"], name="plan", renderer="canvas", renderer_version="1",
-                         catalog_id=None, title="Plan", fallback_text="x", actions=(),
+                         catalog_id=None, title="Plan", fallback_text=fixture["start"]["fallback_text"], actions=(),
                          payload={"document": fixture["start"]["document"]})
 
     for step in fixture["steps"]:
@@ -103,6 +112,7 @@ def test_the_engine_data_fixture_replays_through_the_store(db):
         assert {"revision": edit.revision} == step["response"]["result"]
         assert (edit.base_revision, edit.surface.revision, edit.ops) == (
             patch["base_revision"], patch["revision"], patch["ops"])
+        assert "updated_at" in patch and ("fallback_text" in patch) == edit.refallback  # layout hints change no summary
         stored = store.get("chat", surface.surface_id).payload["document"]
         assert canvas.dumps(stored) == canvas.dumps(step["document_after"])
         check_payload("ui.surface.patch", patch)

@@ -82,6 +82,18 @@ def _event(kind: str, payload: dict) -> dict:
     return {"jsonrpc": "2.0", "method": "event", "params": {"type": kind, "session_id": SESSION, "payload": payload}}
 
 
+def _patch(base: int, ops: list, before: dict, after: dict, *, was: str = "Release plan",
+           title: str = "Release plan") -> dict:
+    """A canvas ``ui.surface.patch``: the operations, the time, and the title and fallback text when the
+    edit changed them (the fallback is the summary the gateway writes when an edit gives none)."""
+    patch = {"surface_id": SURFACE_ID, "base_revision": base, "revision": base + 1, "ops": ops, "updated_at": UPDATED}
+    if title != was:
+        patch["title"] = title
+    if canvas.summary(title, after) != canvas.summary(was, before):
+        patch["fallback_text"] = canvas.summary(title, after)
+    return patch
+
+
 def _apply_request(ops: list, base_revision: int, request_id: str, rid: int = 51) -> dict:
     return {"jsonrpc": "2.0", "id": rid, "method": "ui.canvas.apply", "params": {
         "session_id": SESSION, "surface_id": SURFACE_ID, "base_revision": base_revision, "request_id": request_id,
@@ -132,24 +144,32 @@ def _sequence() -> dict:
          [{"op": "delete", "id": "build"}, {"op": "select", "ids": ["plan"]}]),
         ("agent", "Deleting the group clears `parent` on its child; the child stays.",
          [{"op": "delete", "id": "release"}]),
+        ("app", "A move changes no label and no count, so the summary stands: the patch carries `updated_at` "
+                "and no `fallback_text`.",
+         [{"op": "update", "id": "ship", "patch": {"x": 480}}]),
+        ("agent", "The agent renames the canvas in the call that edits it (`title` beside `ops`): the patch "
+                  "carries the new `title`, and the `fallback_text` that names it.",
+         [{"op": "update", "id": "plan", "patch": {"tone": "info"}}], "Release plan v2"),
     ]
-    for number, (origin, comment, ops) in enumerate(batches, start=1):
+    title = "Release plan"
+    for number, (origin, comment, ops, *renamed) in enumerate(batches, start=1):
         applied = canvas.apply_ops(document, ops)
-        step_events = []
+        step_events, was, title = [], title, (renamed[0] if renamed else title)
         if applied.ops:
-            step_events.append(_event("ui.surface.patch", {
-                "surface_id": SURFACE_ID, "base_revision": revision, "revision": revision + 1, "ops": applied.ops}))
+            step_events.append(_event("ui.surface.patch", _patch(
+                revision, applied.ops, document, applied.document, was=was, title=title)))
         if applied.hints:
             step_events.append(_event("ui.canvas.hint", {"surface_id": SURFACE_ID, **applied.hints}))
         base, revision, document = revision, revision + (1 if applied.ops else 0), applied.document
         step = {"_comment": comment, "origin": origin, "ops": ops, "base_revision": base, "events": step_events,
                 "revision_after": revision, "document_after": copy.deepcopy(document),
-                "fallback_text_after": canvas.summary("Release plan", document) if applied.ops else None}
+                "fallback_text_after": canvas.summary(title, document) if applied.ops else None}
         if origin == "app":
             step["request"] = _apply_request(ops, base, f"7d0c3f52-0000-4000-8000-00000000000{number}")
             step["response"] = {"jsonrpc": "2.0", "id": 51, "result": {"revision": revision}}
         else:
-            step["tool_args"] = {"surface": "release_plan", "base_revision": base, "ops": ops}
+            step["tool_args"] = {"surface": "release_plan", "base_revision": base, "ops": ops,
+                                 **({"title": title} if renamed else {})}
         steps.append(step)
         events += step_events
     return {
@@ -157,10 +177,13 @@ def _sequence() -> dict:
                     "revision line. Each step gives the batch, the events every client of the session receives "
                     "(the sender too), and the document afterwards. `events` is every event in order. In a "
                     "tool call `ops` travels as a JSON string; it is shown parsed here. When a step changes "
-                    "the document and gives no fallback_text, the stored one becomes `fallback_text_after`.",
+                    "the document and gives no fallback_text, the stored one becomes `fallback_text_after`. A "
+                    "patch carries `updated_at`, and `fallback_text` and `title` when the edit changed them, "
+                    "so a client that applies it needs no read.",
         "session_id": SESSION, "surface_id": SURFACE_ID,
-        "start": {"revision": 1, "document": start}, "steps": steps, "events": events,
-        "end": {"revision": revision, "document": document}}
+        "start": {"revision": 1, "document": start, "fallback_text": canvas.summary("Release plan", start)},
+        "steps": steps, "events": events,
+        "end": {"revision": revision, "document": document, "title": title}}
 
 
 def _conflict() -> dict:
@@ -333,7 +356,7 @@ def _engine_data() -> dict:
     ]
     for index, (comment, ops) in enumerate(batches):
         applied = canvas.apply_ops(document, ops)
-        patch = {"surface_id": SURFACE_ID, "base_revision": revision, "revision": revision + 1, "ops": applied.ops}
+        patch = _patch(revision, applied.ops, document, applied.document, was="Plan", title="Plan")
         steps.append({"_comment": comment, "request": _apply_request(ops, revision, f"req-engine-{index + 1}"),
                       "response": {"jsonrpc": "2.0", "id": 51, "result": {"revision": revision + 1}},
                       "event": _event("ui.surface.patch", patch), "document_after": applied.document})
@@ -347,7 +370,8 @@ def _engine_data() -> dict:
                     "`ops` carry it unchanged, and counts toward the document byte limit. The gateway checks "
                     "only that the value is a JSON object (or null) and never reads it. A client that does not "
                     "recognise `engine_data.engine` keeps the block and does not send this operation.",
-        "session_id": SESSION, "surface_id": SURFACE_ID, "start": {"revision": 1, "document": start},
+        "session_id": SESSION, "surface_id": SURFACE_ID,
+        "start": {"revision": 1, "document": start, "fallback_text": canvas.summary("Plan", start)},
         "steps": steps, "events": events,
         "refused": {"request": _apply_request(bad, revision, "req-engine-bad"),
                     "response": _error(_refusal_of(document, bad))},

@@ -6500,6 +6500,9 @@ export interface SurfacePatchPayload {
   ops?: unknown[] | null
   status?: SurfaceStatus | null
   actions?: string[] | null
+  updated_at?: string | null
+  title?: string | null
+  fallback_text?: string | null
 }
 export interface SurfaceStatusPayload {
   surface_id: string
