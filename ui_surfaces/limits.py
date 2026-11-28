@@ -14,3 +14,23 @@ MAX_ACTION_RECORDS_PER_CONVERSATION = 200
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,47}")
 SURFACE_ID_RE = re.compile(r"s_[0-9a-f]{12}")
+
+# Canvas (docs/ui-surfaces.md, part "Canvas"). The names in ``CANVAS_LIMIT_NAMES`` are the ``limit``
+# values of a ``limit_exceeded`` refusal.
+CANVAS_MAX_ELEMENTS = 500
+CANVAS_MAX_DOCUMENT_BYTES = 262144
+CANVAS_MAX_OPS_PER_BATCH = 200
+CANVAS_MAX_IMAGES = 20
+CANVAS_MAX_IMAGE_BYTES = 5242880
+CANVAS_IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp")
+CANVAS_MAX_LABEL_CHARS = 500
+CANVAS_MAX_DATA_BYTES = 2048
+CANVAS_MAX_CHANGED_IDS = 50
+CANVAS_LIMITS = {
+    "elements": CANVAS_MAX_ELEMENTS, "document bytes": CANVAS_MAX_DOCUMENT_BYTES,
+    "operations per batch": CANVAS_MAX_OPS_PER_BATCH, "images per canvas": CANVAS_MAX_IMAGES,
+    "image bytes": CANVAS_MAX_IMAGE_BYTES, "image types": list(CANVAS_IMAGE_TYPES)}
+ELEMENT_ID_RE = re.compile(r"[a-z][a-z0-9_]{0,47}")
+# What this gateway issues for a stored image, and the looser shape an element's ``image_id`` must have.
+IMAGE_ID_RE = re.compile(r"img_[0-9a-f]{16}")
+IMAGE_REF_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
