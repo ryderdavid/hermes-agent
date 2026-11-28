@@ -1,0 +1,275 @@
+"""Surface storage in the session state database.
+
+Two tables, ``ui_surfaces`` (one row per surface at its current revision) and ``ui_surface_revisions``
+(a bounded history), plus ``ui_surface_actions`` (remembered ``request_id`` results) and a one-row version
+table. The package owns them: ``migrate`` creates or upgrades them inside the caller's write transaction,
+``downgrade`` drops them again (a row annotated ``display_kind: "ui_surface"`` then reads as an ordinary
+tool row).
+
+Surfaces belong to a CONVERSATION: the root of a stored session's compression lineage, so a surface
+survives the session id rotating at a compaction. Every read takes the conversation and the surface id
+together; a surface of another conversation is indistinguishable from a missing one.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from typing import Any, Callable
+
+from .envelope import Surface, new_surface_id, utc_now
+from .limits import (
+    MAX_ACTION_RECORDS_PER_CONVERSATION, MAX_REVISIONS_PER_SURFACE, MAX_SURFACES_PER_CONVERSATION)
+
+SCHEMA_VERSION = 1
+
+# version -> (statements that reach it from the version below, statements that undo them)
+_MIGRATIONS: dict[int, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    1: ((
+        """CREATE TABLE ui_surfaces (
+            surface_id TEXT PRIMARY KEY,
+            conversation_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            renderer TEXT NOT NULL,
+            renderer_version TEXT NOT NULL,
+            catalog_id TEXT,
+            revision INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            fallback_text TEXT NOT NULL,
+            status TEXT NOT NULL,
+            actions TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            anchor_tool_call_id TEXT,
+            message_id INTEGER,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (conversation_id, name))""",
+        """CREATE TABLE ui_surface_revisions (
+            surface_id TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            fallback_text TEXT NOT NULL,
+            status TEXT NOT NULL,
+            actions TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (surface_id, revision))""",
+        """CREATE TABLE ui_surface_actions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id TEXT NOT NULL,
+            request_id TEXT NOT NULL,
+            surface_id TEXT NOT NULL,
+            action TEXT NOT NULL,
+            result TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (conversation_id, request_id))""",
+    ), (
+        "DROP TABLE IF EXISTS ui_surface_actions",
+        "DROP TABLE IF EXISTS ui_surface_revisions",
+        "DROP TABLE IF EXISTS ui_surfaces",
+    )),
+}
+
+_COLUMNS = ("surface_id, conversation_id, name, renderer, renderer_version, catalog_id, revision, title, "
+            "fallback_text, status, actions, payload, anchor_tool_call_id, message_id, created_at, updated_at")
+
+
+class SurfaceLimitError(Exception):
+    """The conversation already holds the most surfaces it may."""
+
+
+def _current_version(conn: sqlite3.Connection) -> int:
+    conn.execute("CREATE TABLE IF NOT EXISTS ui_surface_schema (version INTEGER NOT NULL)")
+    row = conn.execute("SELECT version FROM ui_surface_schema").fetchone()
+    return int(row[0]) if row else 0
+
+
+def migrate(conn: sqlite3.Connection, target: int = SCHEMA_VERSION) -> int:
+    """Bring the surface tables to *target* (0 removes them) inside the caller's transaction; returns the
+    version it left. A store written by a newer build than this one is left as it is."""
+    version = _current_version(conn)
+    if version > SCHEMA_VERSION:
+        return version
+    while version < target:
+        version += 1
+        for statement in _MIGRATIONS[version][0]:
+            conn.execute(statement)
+    while version > target:
+        for statement in _MIGRATIONS[version][1]:
+            conn.execute(statement)
+        version -= 1
+    conn.execute("DELETE FROM ui_surface_schema")
+    if version:
+        conn.execute("INSERT INTO ui_surface_schema (version) VALUES (?)", (version,))
+    else:
+        conn.execute("DROP TABLE ui_surface_schema")
+    return version
+
+
+def downgrade(db, target: int = 0) -> int:
+    """Undo the surface migrations down to *target* on *db* (a ``SessionDB``)."""
+    return db._execute_write(lambda conn: migrate(conn, target))
+
+
+def conversation_id(db, session_key: str) -> str:
+    """The conversation a stored session belongs to: the root of its compression lineage. A session with
+    no stored row yet (a draft chat) is its own conversation, which is also what its first row will be."""
+    lineage = db.get_compression_lineage(db.get_compression_tip(session_key) or session_key)
+    return lineage[0] if lineage else session_key
+
+
+def _surface(row) -> Surface:
+    return Surface(
+        surface_id=row["surface_id"], conversation_id=row["conversation_id"], name=row["name"],
+        renderer=row["renderer"], renderer_version=row["renderer_version"], catalog_id=row["catalog_id"],
+        revision=row["revision"], title=row["title"], fallback_text=row["fallback_text"], status=row["status"],
+        actions=tuple(json.loads(row["actions"])), payload=json.loads(row["payload"]),
+        created_at=row["created_at"], updated_at=row["updated_at"], message_id=row["message_id"],
+        anchor_tool_call_id=row["anchor_tool_call_id"])
+
+
+def _dump(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+class SurfaceStore:
+    """Surfaces of the conversations in one ``SessionDB``."""
+
+    def __init__(self, db) -> None:
+        self._db = db
+
+    # ── reads ────────────────────────────────────────────────────────────────────────────────
+
+    def _rows(self, sql: str, params: tuple) -> list:
+        try:
+            return self._db._read_all(sql, params)
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc):  # nothing was ever stored in this database
+                return []
+            raise
+
+    def get(self, conversation: str, surface_id: str) -> Surface | None:
+        rows = self._rows(f"SELECT {_COLUMNS} FROM ui_surfaces WHERE surface_id = ? AND conversation_id = ?",
+                          (surface_id, conversation))
+        return _surface(rows[0]) if rows else None
+
+    def find_by_name(self, conversation: str, name: str) -> Surface | None:
+        rows = self._rows(f"SELECT {_COLUMNS} FROM ui_surfaces WHERE conversation_id = ? AND name = ?",
+                          (conversation, name))
+        return _surface(rows[0]) if rows else None
+
+    def list_for(self, conversation: str) -> list[Surface]:
+        """The conversation's surfaces, oldest first."""
+        return [_surface(row) for row in self._rows(
+            f"SELECT {_COLUMNS} FROM ui_surfaces WHERE conversation_id = ? ORDER BY created_at, rowid",
+            (conversation,))]
+
+    def revisions(self, conversation: str, surface_id: str) -> list[int]:
+        """Revision numbers still kept for a surface, oldest first."""
+        return [row[0] for row in self._rows(
+            "SELECT r.revision FROM ui_surface_revisions r JOIN ui_surfaces s ON s.surface_id = r.surface_id "
+            "WHERE r.surface_id = ? AND s.conversation_id = ? ORDER BY r.revision", (surface_id, conversation))]
+
+    def find_action(self, conversation: str, request_id: str) -> dict | None:
+        """The remembered outcome of a ``ui.surface.action`` request id: ``{surface_id, action, result}``."""
+        rows = self._rows("SELECT surface_id, action, result FROM ui_surface_actions WHERE conversation_id = ? "
+                          "AND request_id = ?", (conversation, request_id))
+        if not rows:
+            return None
+        return {"surface_id": rows[0]["surface_id"], "action": rows[0]["action"],
+                "result": json.loads(rows[0]["result"])}
+
+    # ── writes ───────────────────────────────────────────────────────────────────────────────
+
+    def _write(self, fn: Callable[[sqlite3.Connection], Any]) -> Any:
+        def _do(conn):
+            migrate(conn)
+            return fn(conn)
+        return self._db._execute_write(_do)
+
+    @staticmethod
+    def _select(conn, where: str, params: tuple):
+        return conn.execute(f"SELECT {_COLUMNS} FROM ui_surfaces WHERE {where}", params).fetchone()
+
+    @staticmethod
+    def _record_revision(conn, surface: Surface) -> None:
+        conn.execute(
+            "INSERT OR REPLACE INTO ui_surface_revisions (surface_id, revision, title, fallback_text, status, "
+            "actions, payload, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (surface.surface_id, surface.revision, surface.title, surface.fallback_text, surface.status,
+             _dump(list(surface.actions)), _dump(surface.payload), surface.updated_at))
+        conn.execute("DELETE FROM ui_surface_revisions WHERE surface_id = ? AND revision <= ?",
+                     (surface.surface_id, surface.revision - MAX_REVISIONS_PER_SURFACE))
+
+    def reserve_id(self, conversation: str, name: str) -> str:
+        """The id a surface called *name* has in this conversation, or a fresh one for a new surface."""
+        existing = self.find_by_name(conversation, name)
+        return existing.surface_id if existing else new_surface_id()
+
+    def save(self, conversation: str, surface_id: str, *, name: str, renderer: str, renderer_version: str,
+             catalog_id: str | None, title: str, fallback_text: str, actions: tuple[str, ...], payload: dict,
+             status: str = "ready", tool_call_id: str | None = None) -> Surface:
+        """Create the conversation's surface *name*, or replace its content as the next revision. The row a
+        surface is anchored to never changes: *tool_call_id* is recorded only when the surface is created."""
+        def _do(conn):
+            now = utc_now()
+            row = self._select(conn, "conversation_id = ? AND name = ?", (conversation, name))
+            if row is None:
+                count = conn.execute("SELECT COUNT(*) FROM ui_surfaces WHERE conversation_id = ?",
+                                     (conversation,)).fetchone()[0]
+                if count >= MAX_SURFACES_PER_CONVERSATION:
+                    raise SurfaceLimitError(conversation)
+                conn.execute(
+                    f"INSERT INTO ui_surfaces ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
+                    (surface_id, conversation, name, renderer, renderer_version, catalog_id, title, fallback_text,
+                     status, _dump(list(actions)), _dump(payload), tool_call_id, now, now))
+            else:
+                conn.execute(
+                    "UPDATE ui_surfaces SET renderer = ?, renderer_version = ?, catalog_id = ?, "
+                    "revision = revision + 1, title = ?, fallback_text = ?, status = ?, actions = ?, payload = ?, "
+                    "updated_at = ? WHERE surface_id = ?",
+                    (renderer, renderer_version, catalog_id, title, fallback_text, status, _dump(list(actions)),
+                     _dump(payload), now, row["surface_id"]))
+            surface = _surface(self._select(conn, "conversation_id = ? AND name = ?", (conversation, name)))
+            self._record_revision(conn, surface)
+            return surface
+        return self._write(_do)
+
+    def set_status(self, conversation: str, surface_id: str, status: str) -> Surface | None:
+        """Change a surface's status as its next revision; ``None`` when the conversation has no such
+        surface, the surface unchanged when it already has that status."""
+        def _do(conn):
+            row = self._select(conn, "surface_id = ? AND conversation_id = ?", (surface_id, conversation))
+            if row is None or row["status"] == status:
+                return _surface(row) if row is not None else None
+            conn.execute("UPDATE ui_surfaces SET status = ?, revision = revision + 1, updated_at = ? "
+                         "WHERE surface_id = ?", (status, utc_now(), surface_id))
+            surface = _surface(self._select(conn, "surface_id = ?", (surface_id,)))
+            self._record_revision(conn, surface)
+            return surface
+        return self._write(_do)
+
+    def remove(self, conversation: str, surface_id: str) -> Surface | None:
+        """Mark a surface removed. Its row stays, so the transcript keeps its title and fallback text."""
+        return self.set_status(conversation, surface_id, "removed")
+
+    def set_anchor(self, conversation: str, surface_id: str, message_id: int) -> None:
+        self._write(lambda conn: conn.execute(
+            "UPDATE ui_surfaces SET message_id = ? WHERE surface_id = ? AND conversation_id = ?",
+            (int(message_id), surface_id, conversation)))
+
+    def record_action(self, conversation: str, request_id: str, surface_id: str, action: str, result: dict) -> dict:
+        """Remember the outcome of a request id and return the outcome that stands: the first one stored."""
+        def _do(conn):
+            conn.execute(
+                "INSERT OR IGNORE INTO ui_surface_actions (conversation_id, request_id, surface_id, action, "
+                "result, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (conversation, request_id, surface_id, action, _dump(result), utc_now()))
+            conn.execute(
+                "DELETE FROM ui_surface_actions WHERE conversation_id = ? AND id NOT IN (SELECT id FROM "
+                "ui_surface_actions WHERE conversation_id = ? ORDER BY id DESC LIMIT ?)",
+                (conversation, conversation, MAX_ACTION_RECORDS_PER_CONVERSATION))
+            stored = conn.execute("SELECT result FROM ui_surface_actions WHERE conversation_id = ? AND "
+                                  "request_id = ?", (conversation, request_id)).fetchone()
+            return json.loads(stored[0])
+        return self._write(_do)

@@ -1,0 +1,135 @@
+"""What ``ui_render`` does once the gateway has resolved the session (docs/ui-surfaces.md §7): check the
+arguments, compile and validate the A2UI, store the surface, and keep its transcript row annotated."""
+
+from __future__ import annotations
+
+import json
+import threading
+from dataclasses import dataclass
+from typing import Any
+
+from . import a2ui, diagnostics
+from .capabilities import ViewerSupport
+from .envelope import DISPLAY_KIND, Surface
+from .limits import MAX_FALLBACK_CHARS, MAX_PAYLOAD_BYTES, MAX_SURFACES_PER_CONVERSATION, MAX_TITLE_CHARS, NAME_RE
+from .store import SurfaceLimitError, SurfaceStore, conversation_id
+
+# One render at a time per process: a surface id is chosen from the name before the payload is compiled
+# against it, and two calls with one new name must not choose two ids.
+_render_lock = threading.Lock()
+
+
+class RenderRefused(Exception):
+    """``ui_render`` refused the call. ``code`` is the rule that failed; ``messages`` go back to the model."""
+
+    def __init__(self, code: str, messages: list[str]) -> None:
+        self.code, self.messages = code, messages
+        super().__init__(code)
+
+
+@dataclass(frozen=True)
+class Rendered:
+    surface: Surface
+    viewer_can_draw: bool
+    created: bool
+
+
+def _text(args: dict, key: str) -> str:
+    value = args.get(key)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _checked_arguments(args: dict) -> tuple[str, str, str, dict | None]:
+    name, title, fallback = _text(args, "name"), _text(args, "title"), _text(args, "fallback_text")
+    if not NAME_RE.fullmatch(name):
+        raise RenderRefused("invalid_name", [
+            "name must be a short identifier: a lowercase letter, then up to 47 lowercase letters, digits or "
+            "underscores (for example option_compare)."])
+    if not title or len(title) > MAX_TITLE_CHARS:
+        raise RenderRefused("invalid_title", [f"title is required and at most {MAX_TITLE_CHARS} characters."])
+    if not fallback:
+        raise RenderRefused("missing_fallback", [
+            "fallback_text is required: say in plain text what the surface shows, for a client that cannot "
+            "draw it."])
+    if len(fallback) > MAX_FALLBACK_CHARS:
+        raise RenderRefused("fallback_too_long", [f"fallback_text is at most {MAX_FALLBACK_CHARS} characters."])
+    data: Any = None
+    if (raw := args.get("data")) not in (None, ""):
+        try:
+            data = json.loads(raw) if isinstance(raw, str) else raw
+        except json.JSONDecodeError as exc:
+            raise RenderRefused("invalid_data", [f"data is not valid JSON: {exc.msg} at line {exc.lineno}, "
+                                                 f"column {exc.colno}."]) from None
+        if not isinstance(data, dict):
+            raise RenderRefused("invalid_data", ["data must be a JSON object: it becomes the surface's data model."])
+    return name, title, fallback, data
+
+
+def render(db, session_key: str, args: dict, support: ViewerSupport, *, tool_call_id: str | None = None,
+           session_id: str | None = None) -> Rendered:
+    """Create or update the surface ``args["name"]`` of *session_key*'s conversation. Nothing is stored
+    when the call is refused."""
+    name = _text(args, "name")
+    try:
+        name, title, fallback, data = _checked_arguments(args)
+        catalog = a2ui.choose_catalog(support.catalogs if support.can_draw else None)
+        if catalog is None:
+            raise RenderRefused("no_shared_catalog", [
+                "The app and this gateway share no A2UI catalog, so nothing can be drawn. Answer in text."])
+        store, conversation = SurfaceStore(db), conversation_id(db, session_key)
+        with _render_lock:
+            existing = store.find_by_name(conversation, name)
+            surface_id = existing.surface_id if existing else store.reserve_id(conversation, name)
+            try:
+                compiled = a2ui.compile_surface(
+                    _text(args, "a2ui"), surface_id=surface_id, catalog_id=catalog, data=data,
+                    max_payload_bytes=min(support.max_payload_bytes, MAX_PAYLOAD_BYTES))
+            except a2ui.A2uiError as exc:
+                raise RenderRefused(exc.code, exc.messages) from None
+            try:
+                surface = store.save(
+                    conversation, surface_id, name=name, renderer=a2ui.RENDERER, renderer_version=a2ui.VERSION,
+                    catalog_id=compiled.catalog_id, title=title, fallback_text=fallback, actions=compiled.actions,
+                    payload=compiled.payload, tool_call_id=tool_call_id)
+            except SurfaceLimitError:
+                raise RenderRefused("too_many_surfaces", [
+                    f"This conversation already has {MAX_SURFACES_PER_CONVERSATION} surfaces. Update one by "
+                    "reusing its name."]) from None
+    except RenderRefused as refused:
+        diagnostics.log("render_refused", session_id=session_id, renderer=a2ui.RENDERER, reason=refused.code,
+                        name=name if NAME_RE.fullmatch(name) else None)
+        raise
+    if existing is not None:
+        annotate_row(db, session_key, surface)
+    diagnostics.log("rendered", session_id=session_id, surface_id=surface.surface_id, name=surface.name,
+                    renderer=surface.renderer, revision=surface.revision,
+                    reason="drawn" if support.can_draw else "no_capable_viewer")
+    return Rendered(surface, support.can_draw, existing is None)
+
+
+def annotate_row(db, session_key: str, surface: Surface) -> Surface:
+    """Keep the surface's transcript row annotated (§6): find the tool-result row of the call that created
+    it, in every generation a compaction left, stamp ``display_kind`` and the current metadata, and
+    remember the newest as ``message_id``. A no-op until that row is stored."""
+    if not surface.anchor_tool_call_id:
+        return surface
+    rows = db.tool_result_row_ids(session_key, surface.anchor_tool_call_id)
+    if not rows:
+        return surface
+    for row_id in rows:
+        db.set_message_display(session_key, row_id, display_kind=DISPLAY_KIND, display_metadata=surface.row_metadata())
+    if surface.message_id == rows[-1]:
+        return surface
+    store = SurfaceStore(db)
+    store.set_anchor(surface.conversation_id, surface.surface_id, rows[-1])
+    return store.get(surface.conversation_id, surface.surface_id) or surface
+
+
+def annotate_pending(db, session_key: str) -> list[Surface]:
+    """Annotate every surface of the conversation; returns those whose row was found for the first time."""
+    newly = []
+    for surface in SurfaceStore(db).list_for(conversation_id(db, session_key)):
+        annotated = annotate_row(db, session_key, surface)
+        if surface.message_id is None and annotated.message_id is not None:
+            newly.append(annotated)
+    return newly

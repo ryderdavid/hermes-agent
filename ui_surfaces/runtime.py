@@ -1,0 +1,25 @@
+"""The seam between the ``ui_render`` tool and the gateway that owns the session.
+
+A tool handler runs on an agent thread and knows nothing of sockets; the gateway that serves the session
+installs the function that resolves the live session, its viewers and its database, renders, and sends
+the snapshot. Without one (a surface the tool was never meant for) the tool reports that plainly.
+"""
+
+from __future__ import annotations
+
+from typing import Callable, Optional
+
+from .service import Rendered
+
+# (args, tool_call_id) -> Rendered; raises service.RenderRefused.
+_renderer: Optional[Callable[[dict, Optional[str]], Rendered]] = None
+
+
+def bind_gateway(renderer: Optional[Callable[[dict, Optional[str]], Rendered]]) -> None:
+    """Install (or clear) the gateway's renderer."""
+    global _renderer
+    _renderer = renderer
+
+
+def gateway_renderer() -> Optional[Callable[[dict, Optional[str]], Rendered]]:
+    return _renderer
