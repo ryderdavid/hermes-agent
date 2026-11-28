@@ -11,10 +11,12 @@ from typing import Any
 from . import a2ui, diagnostics
 from .capabilities import ViewerSupport
 from .envelope import DISPLAY_KIND, Surface
-from .limits import MAX_FALLBACK_CHARS, MAX_PAYLOAD_BYTES, MAX_SURFACES_PER_CONVERSATION, MAX_TITLE_CHARS, NAME_RE
+from .limits import MAX_ACTION_CONTEXT_BYTES, MAX_FALLBACK_CHARS, MAX_PAYLOAD_BYTES, MAX_SURFACES_PER_CONVERSATION, MAX_TITLE_CHARS, NAME_RE
 from .locks import conversation_lock
 from .store import SurfaceLimitError, SurfaceStore, conversation_id
 
+# What an answered form's payload holds beside its messages: the context, and the keys and time around it.
+ANSWER_RESERVE_BYTES = MAX_ACTION_CONTEXT_BYTES + 512
 # The tools whose result row a surface is anchored to. A row of any other tool is never annotated, whatever
 # its call id: annotation makes the API server expose the row's display metadata.
 SURFACE_TOOLS = ("ui_render", "ui_ask", "canvas_edit")
@@ -88,9 +90,12 @@ def render(db, session_key: str, args: dict, support: ViewerSupport, *, tool_cal
                     f"{name} is a {existing.renderer} surface in this chat. Use another name."])
             surface_id = existing.surface_id if existing else store.reserve_id(conversation, name)
             try:
+                # A form's payload later gains its answer (the submitted context, at most
+                # MAX_ACTION_CONTEXT_BYTES): room for it is kept now, so an answer never passes the limit.
                 compiled = a2ui.compile_surface(
                     _text(args, "a2ui"), surface_id=surface_id, catalog_id=catalog, data=data,
-                    max_payload_bytes=min(support.max_payload_bytes, MAX_PAYLOAD_BYTES))
+                    max_payload_bytes=min(support.max_payload_bytes, MAX_PAYLOAD_BYTES)
+                    - (ANSWER_RESERVE_BYTES if status == "waiting" else 0))
             except a2ui.A2uiError as exc:
                 raise RenderRefused(exc.code, exc.messages) from None
             if status == "waiting" and not compiled.actions:

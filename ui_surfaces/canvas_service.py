@@ -17,7 +17,8 @@ from .limits import (
     CANVAS_MAX_CHANGED_IDS, MAX_FALLBACK_CHARS, MAX_SURFACES_PER_CONVERSATION, MAX_TITLE_CHARS, NAME_RE)
 from .locks import conversation_lock
 from .service import annotate_row
-from .store import SurfaceLimitError, SurfaceRevisionConflict, SurfaceStore, conversation_id
+from .store import (
+    APPLY_KIND, CREATE_KIND, SurfaceLimitError, SurfaceRevisionConflict, SurfaceStore, conversation_id)
 
 # Remembered request ids share the surface-action table; this is the ``action`` such a row carries.
 APPLY_ACTION = "canvas.apply"
@@ -89,8 +90,8 @@ def create_empty(db, session_key: str, *, title, name=None, request_id: str | No
     store, conversation, title = SurfaceStore(db), conversation_id(db, session_key), _text(title)
     logged = {"session_id": session_id, "renderer": canvas.RENDERER, "request_id": request_id}
     with conversation_lock("canvas", conversation):
-        if request_id and (earlier := store.find_action(conversation, request_id)) is not None \
-                and earlier["action"] == CREATE_ACTION and (surface := store.get(conversation, earlier["surface_id"])):
+        if request_id and (earlier := store.find_action(conversation, request_id, CREATE_KIND)) is not None \
+                and (surface := store.get(conversation, earlier["surface_id"])):
             diagnostics.log("canvas_applied", **logged, surface_id=surface.surface_id, name=surface.name,
                             revision=surface.revision, reason="repeat")
             return Edit(surface, 0, repeat=True)
@@ -110,7 +111,7 @@ def create_empty(db, session_key: str, *, title, name=None, request_id: str | No
         store.set_anchor(conversation, surface.surface_id, row)
         if request_id:
             store.record_action(conversation, request_id, surface.surface_id, CREATE_ACTION,
-                                {"surface_id": surface.surface_id})
+                                {"surface_id": surface.surface_id}, CREATE_KIND)
         surface = store.get(conversation, surface.surface_id)
     diagnostics.log("canvas_applied", **logged, surface_id=surface.surface_id, name=surface.name,
                     revision=surface.revision, ops=0, elements=0, reason="created")
@@ -211,8 +212,7 @@ def apply(db, session_key: str, ops, *, surface_id: str | None = None, name: str
         if len(fallback) > MAX_FALLBACK_CHARS:
             raise EditRefused("fallback_too_long", f"fallback_text is at most {MAX_FALLBACK_CHARS} characters.")
         with conversation_lock("canvas", conversation):
-            if request_id and (earlier := store.find_action(conversation, request_id)) is not None \
-                    and earlier["action"] == APPLY_ACTION:
+            if request_id and (earlier := store.find_action(conversation, request_id, APPLY_KIND)) is not None:
                 surface = store.get(conversation, earlier["surface_id"])
                 if is_canvas(surface):
                     diagnostics.log("canvas_applied", **logged, surface_id=surface.surface_id, name=surface.name,
@@ -237,7 +237,7 @@ def apply(db, session_key: str, ops, *, surface_id: str | None = None, name: str
                 edit = _edit(store, surface, base_revision, ops, title, fallback, stored)
             if request_id and edit.ops:
                 store.record_action(conversation, request_id, edit.surface.surface_id, APPLY_ACTION,
-                                    {"revision": edit.surface.revision})
+                                    {"revision": edit.surface.revision}, APPLY_KIND)
     except (canvas.CanvasRefused, EditRefused) as refused:
         diagnostics.log("canvas_refused", **logged, surface_id=surface.surface_id if surface else None,
                         name=surface.name if surface else None, revision=surface.revision if surface else None,

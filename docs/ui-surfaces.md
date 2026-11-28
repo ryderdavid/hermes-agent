@@ -287,7 +287,12 @@ restart, and across context compression.
 - `revision` is a JSON integer. `request_id` is a non-empty string of at
   most 128 characters. A missing or mistyped param answers `4000`.
 - `request_id` makes the call idempotent: a repeat returns the first
-  result and has no further effect. Only an **accepted** action is
+  result and has no further effect. The id is remembered per kind of
+  call: the same string used for a `ui.surface.action`, a
+  `ui.canvas.apply` and a `ui.canvas.create` names three separate
+  records, so one kind is never answered with another's result. (Records
+  are stored as `<kind>:<request id>` in one table; the 200 kept per
+  conversation are shared by the three kinds.) Only an **accepted** action is
   remembered (the newest 200 per conversation, stored, so it survives a
   gateway restart); a refused call records nothing and may be retried with
   the same id.
@@ -599,6 +604,7 @@ the name is written into the action's block, so it is an identifier),
 | Limit | Value |
 |---|---|
 | `payload` bytes (compact UTF-8 JSON) | 262144 |
+| `payload` bytes of a `ui_ask` form when it is drawn | 245248 (16896 are kept free for its answer, so the answered payload never passes 262144) |
 | action `context` bytes (compact UTF-8 JSON) | 16384 |
 | revisions kept per surface | 50 |
 | surfaces per conversation | 200 |
@@ -773,7 +779,11 @@ Storage: tables `ui_surfaces`, `ui_surface_revisions`, `ui_surface_actions`,
 `ui_surface_deleted` and the one-row `ui_surface_schema` in the session
 state database, created on the first write by `ui_surfaces.store.migrate`
 and removed by `ui_surfaces.store.downgrade` (after which an annotated row
-reads as an ordinary tool row).
+reads as an ordinary tool row). `downgrade` is a one-time removal, not a
+switch: nothing records that it ran, and the next surface write by any
+gateway migrates the tables back in, empty. To keep them out, stop
+offering the feature (no viewer advertises `surfaces`) before removing
+them.
 
 ### What a deleted session takes with it
 
@@ -1624,7 +1634,11 @@ the task list, and additions the contract leaves to the gateway.
 13. **Images use JSON-RPC, not a REST route.** `ui.canvas.image.put` /
     `get` are session-scoped by the same lookup as every other surface
     method, need no second authentication path, and a 5 MiB image is about
-    7 MB of base64, far below this socket's frame limit (384 MiB). The
+    7 MB of base64 (6990508 characters for the 5242880-byte maximum),
+    far below this socket's frame limit: both launchers of the `/api/ws`
+    server set `ws_max_size` to 402653184 bytes (384 MiB,
+    `hermes_cli/web_server_boundary.py`). The image limit, not the frame
+    limit, is what bounds a put. The
     page still receives images as data URLs from the app.
 14. **The agent's way in is an operation helper** (`image_path` on a
     `create`), not a separate tool.

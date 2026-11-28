@@ -213,3 +213,16 @@ def test_annotating_rows_that_are_already_right_opens_no_write_transaction(db):
     assert writes == []  # every later list and tool completion is a read
     row = next(m for m in db.get_messages("chat") if m["role"] == "tool")
     assert row["display_kind"] == "ui_surface" and row["display_metadata"]["surface_id"] == "s_0123456789ab"
+
+
+def test_one_request_id_names_a_separate_record_for_each_kind_of_call(db):
+    from ui_surfaces.store import ACTION_KIND, APPLY_KIND, CREATE_KIND
+    store = SurfaceStore(db)
+    surface = _save(store)
+    store.record_action("chat", "same-id", surface.surface_id, "canvas.apply", {"revision": 7}, APPLY_KIND)
+    assert store.find_action("chat", "same-id") is None  # an action with that id has not been taken
+    action = store.record_action("chat", "same-id", surface.surface_id, "go", {"kind": "follow_up", "revision": 1})
+    assert action == {"kind": "follow_up", "revision": 1}  # not the canvas batch's {"revision": 7}
+    assert store.find_action("chat", "same-id", ACTION_KIND)["result"] == action
+    assert store.find_action("chat", "same-id", APPLY_KIND)["result"] == {"revision": 7}
+    assert store.find_action("chat", "same-id", CREATE_KIND) is None

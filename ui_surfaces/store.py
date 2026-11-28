@@ -157,6 +157,16 @@ def _surface(row) -> Surface:
         anchor_tool_call_id=row["anchor_tool_call_id"])
 
 
+# The kinds of request a client's ``request_id`` makes idempotent. They share one table and one per-
+# conversation budget, and are stored as ``<kind>:<request id>``, so a reused id cannot answer one kind
+# of call with another kind's record.
+ACTION_KIND, APPLY_KIND, CREATE_KIND = "action", "canvas.apply", "canvas.create"
+
+
+def _request_key(kind: str, request_id: str) -> str:
+    return f"{kind}:{request_id}"
+
+
 def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
@@ -209,10 +219,12 @@ class SurfaceStore:
             "WHERE r.surface_id = ? AND s.conversation_id = ? AND r.revision = ?", (surface_id, conversation, revision))
         return json.loads(rows[0]["payload"]) if rows else None
 
-    def find_action(self, conversation: str, request_id: str) -> dict | None:
-        """The remembered outcome of a ``ui.surface.action`` request id: ``{surface_id, action, result}``."""
+    def find_action(self, conversation: str, request_id: str, kind: str = ACTION_KIND) -> dict | None:
+        """The remembered outcome of a request id of one *kind* (a surface action, a canvas batch, a canvas
+        creation): ``{surface_id, action, result}``. The kinds share the table and not the ids: the same
+        client id used for an action and for a canvas batch names two different records."""
         rows = self._rows("SELECT surface_id, action, result FROM ui_surface_actions WHERE conversation_id = ? "
-                          "AND request_id = ?", (conversation, request_id))
+                          "AND request_id = ?", (conversation, _request_key(kind, request_id)))
         if not rows:
             return None
         return {"surface_id": rows[0]["surface_id"], "action": rows[0]["action"],
@@ -316,12 +328,12 @@ class SurfaceStore:
             "UPDATE ui_surfaces SET message_id = ? WHERE surface_id = ? AND conversation_id = ?",
             (int(message_id), surface_id, conversation)))
 
-    def forget_action(self, conversation: str, request_id: str) -> None:
-        self._write(lambda conn: conn.execute(
-            "DELETE FROM ui_surface_actions WHERE conversation_id = ? AND request_id = ?", (conversation, request_id)))
+    def record_action(self, conversation: str, request_id: str, surface_id: str, action: str, result: dict,
+                      kind: str = ACTION_KIND) -> dict:
+        """Remember the outcome of a request id of *kind* and return the outcome that stands: the first one
+        stored."""
+        request_id = _request_key(kind, request_id)
 
-    def record_action(self, conversation: str, request_id: str, surface_id: str, action: str, result: dict) -> dict:
-        """Remember the outcome of a request id and return the outcome that stands: the first one stored."""
         def _do(conn):
             conn.execute(
                 "INSERT OR IGNORE INTO ui_surface_actions (conversation_id, request_id, surface_id, action, "
