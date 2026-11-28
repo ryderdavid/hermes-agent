@@ -8,7 +8,6 @@ its cards refer to are read when asked for (``canvas_facts``) and are never stor
 
 from __future__ import annotations
 
-import threading
 from dataclasses import dataclass, field, replace
 from typing import Callable
 
@@ -16,6 +15,7 @@ from . import canvas, diagnostics
 from .envelope import CANVAS_ACTIONS, DISPLAY_KIND, Surface
 from .limits import (
     CANVAS_MAX_CHANGED_IDS, MAX_FALLBACK_CHARS, MAX_SURFACES_PER_CONVERSATION, MAX_TITLE_CHARS, NAME_RE)
+from .locks import conversation_lock
 from .service import annotate_row
 from .store import SurfaceLimitError, SurfaceRevisionConflict, SurfaceStore, conversation_id
 
@@ -25,8 +25,8 @@ CREATE_ACTION = "canvas.create"
 # What an app-created canvas says until someone draws on it, and the role of its transcript row.
 EMPTY_FALLBACK = "Empty canvas."
 ANCHOR_ROLE = "assistant"
-# One edit at a time per process, so the base-revision check and the write see the same document.
-_apply_lock = threading.Lock()
+# One edit at a time per conversation (``locks.conversation_lock``), so the base-revision check and the
+# write see the same document. The store's own ``expected_revision`` covers another process.
 
 
 class EditRefused(Exception):
@@ -88,7 +88,7 @@ def create_empty(db, session_key: str, *, title, name=None, request_id: str | No
     Raises :class:`canvas.CanvasRefused` (``limit_exceeded``) at the surface limit."""
     store, conversation, title = SurfaceStore(db), conversation_id(db, session_key), _text(title)
     logged = {"session_id": session_id, "renderer": canvas.RENDERER, "request_id": request_id}
-    with _apply_lock:
+    with conversation_lock("canvas", conversation):
         if request_id and (earlier := store.find_action(conversation, request_id)) is not None \
                 and earlier["action"] == CREATE_ACTION and (surface := store.get(conversation, earlier["surface_id"])):
             diagnostics.log("canvas_applied", **logged, surface_id=surface.surface_id, name=surface.name,
@@ -210,7 +210,7 @@ def apply(db, session_key: str, ops, *, surface_id: str | None = None, name: str
     try:
         if len(fallback) > MAX_FALLBACK_CHARS:
             raise EditRefused("fallback_too_long", f"fallback_text is at most {MAX_FALLBACK_CHARS} characters.")
-        with _apply_lock:
+        with conversation_lock("canvas", conversation):
             if request_id and (earlier := store.find_action(conversation, request_id)) is not None \
                     and earlier["action"] == APPLY_ACTION:
                 surface = store.get(conversation, earlier["surface_id"])

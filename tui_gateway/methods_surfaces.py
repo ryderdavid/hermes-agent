@@ -16,10 +16,17 @@ method = _registry.method
 SURFACE_CAPABILITIES = ("ui.surfaces", "ui.a2ui", "ui.ask", "ui.canvas", "ui.canvas.create", "ui.canvas.actions",
                         "ui.canvas.selection", "ui.canvas.patch_meta")
 SURFACE_TOOLSET = "ui_surfaces"
-# One action at a time: a retried request id must find the first one's outcome, not race it. A form's
-# end (timeout, stop) takes the same lock, so an answer and a timeout cannot both win. Re-entrant: closing
-# a form nobody waits on happens both inside an action and on a read.
-_surface_action_lock = threading.RLock()
+# Follow-ups being submitted right now, by (conversation, request id): a retry that arrives meanwhile waits
+# for the first one's outcome instead of racing it, without any lock being held across the submit.
+_surface_inflight: dict = {}
+
+
+def _surface_lock(conversation: str):
+    """One action at a time per conversation: its checks and its record see one state. A form's end (timeout,
+    stop) takes the same lock, so an answer and a timeout cannot both win. Re-entrant: closing a form nobody
+    waits on happens both inside an action and on a read. Never held across ``prompt.submit``."""
+    from ui_surfaces.locks import conversation_lock
+    return conversation_lock("action", conversation)
 
 
 # ── negotiation ───────────────────────────────────────────────────────────────────────────────
@@ -253,7 +260,7 @@ def _surface_tool_ask(args: dict, tool_call_id: str | None) -> dict:
     def close() -> None:
         # An answer settles the ask inside ``ui.surface.action``, under this lock: whoever is first wins, and
         # the loser sees the winner's outcome. Settling twice is harmless, so every way out calls this.
-        with _surface_action_lock:
+        with _surface_lock(ask.conversation):
             if asks.settle(ask, "timeout" if ended["state"] == "timeout" else "interrupted"):
                 _surface_set_status(sid, surface.surface_id, "error", ask.outcome, session=session,
                                     expected="waiting")
@@ -283,7 +290,7 @@ def _surface_close_orphan_ask(sid: str, session: dict, surface):
     from ui_surfaces import asks
     if surface.status != "waiting" or asks.find(surface.conversation_id, surface.surface_id) is not None:
         return surface
-    with _surface_action_lock:  # a form whose wait just ended is closed by its own call, under this lock
+    with _surface_lock(surface.conversation_id):  # a form whose wait just ended is closed by its own call, under this lock
         # *surface* was read before the lock was taken: an answer may have landed since (and taken its ask
         # away with it). Read again, and let the store change the status only if it is still ``waiting``.
         with _surface_store(session) as (_db, store, conversation, _transcript):
@@ -417,7 +424,11 @@ def _(rid, params: dict) -> dict:
                         action=action if surface is not None and action in surface.actions else None,
                         request_id=request_id, reason=reason)
 
-    with _surface_action_lock:
+    with _surface_store(session) as (_db, store, conversation, _transcript):
+        if store is None:
+            return _surface_unavailable(rid)
+    key, lock = (conversation, request_id), _surface_lock(conversation)
+    with lock:
         with _surface_store(session) as (_db, store, conversation, _transcript):
             if store is None:
                 return _surface_unavailable(rid)
@@ -448,35 +459,54 @@ def _(rid, params: dict) -> dict:
                 outcome(refusal.reason, surface)
                 return _err(rid, refusal.code, refusal.message, refusal.data)
             extra = actions.canvas_action_lines(action, element, _canvas_card_fact(sid, session, surface, element))
-        import uuid
-
-        from tui_gateway.gateway_text import gateway_text
-        from tui_gateway.stream_segments import SESSION_KEY
-        # The block is data from a surface: as a gateway text nothing on the submit path acts on its content,
-        # and it names its turn, so the client can match the reply exactly.
-        turn_id = uuid.uuid4().hex
-        submitted = _methods["prompt.submit"](rid, {
-            "session_id": sid, "display_kind": "hidden", "text": gateway_text(
-                actions.follow_up_text(surface, action, context, extra), turn_id=turn_id,
-                origin={"kind": "surface_action", "surface_id": surface_id, "request_id": request_id,
-                        "action": action})})
-        if not isinstance(submitted, dict) or "error" in submitted:
-            refusal = actions.ActionRefused("busy")
-            outcome("busy", surface)
-            return _err(rid, refusal.code, refusal.message, refusal.data)
-        accepted = submitted.get("result") if isinstance(submitted.get("result"), dict) else {}
-        status = accepted.get("status")
-        if status in ("steered", "redirected"):  # folded into the running turn: the reply is that turn's
-            turn_id = getattr(session.get(SESSION_KEY), "turn_id", None)
-        elif status not in ("streaming", "queued") or accepted.get("forwarded"):
-            turn_id = None  # another process runs it and names the turn itself
-        result = {"kind": "follow_up", "revision": surface.revision, "turn_id": turn_id,
-                  "queued": status == "queued"}
-        with _surface_store(session) as (_db, store, conversation, _transcript):
-            if store is not None:
-                result = store.record_action(conversation, request_id, surface_id, action, result)
-    outcome("follow_up", surface)
+        if (first := _surface_inflight.get(key)) is None:
+            _surface_inflight[key] = done = threading.Event()
+    if first is not None:  # the same request id is being submitted right now: answer with its outcome
+        first.wait(60)
+        return _methods["ui.surface.action"](rid, params) if first.is_set() else _err(
+            rid, actions.REFUSAL_CODES["busy"], "the first request with this id is still being submitted",
+            {"reason": "busy"})
+    try:  # the submit runs with no lock held: it may wait on the turn it interrupts
+        result = _surface_follow_up(rid, sid, session, surface, action, request_id,
+                                    actions.follow_up_text(surface, action, context, extra))
+    finally:
+        with lock:
+            _surface_inflight.pop(key, None)
+        done.set()
+    outcome("follow_up" if result is not None else "busy", surface)
+    if result is None:
+        refusal = actions.ActionRefused("busy")
+        return _err(rid, refusal.code, refusal.message, refusal.data)
     return _ok(rid, result)
+
+
+def _surface_follow_up(rid, sid: str, session: dict, surface, action: str, request_id: str, block: str):
+    """Submit a follow-up's block as a hidden turn and remember the outcome under its request id. Returns the
+    ``ui.surface.action`` result, or ``None`` when the session refused the prompt (nothing is recorded)."""
+    import uuid
+
+    from tui_gateway.gateway_text import gateway_text
+    from tui_gateway.stream_segments import SESSION_KEY
+    # The block is data from a surface: as a gateway text nothing on the submit path acts on its content,
+    # and it names its turn, so the client can match the reply exactly.
+    turn_id = uuid.uuid4().hex
+    submitted = _methods["prompt.submit"](rid, {
+        "session_id": sid, "display_kind": "hidden", "text": gateway_text(block, turn_id=turn_id, origin={
+            "kind": "surface_action", "surface_id": surface.surface_id, "request_id": request_id,
+            "action": action})})
+    if not isinstance(submitted, dict) or "error" in submitted:
+        return None
+    accepted = submitted.get("result") if isinstance(submitted.get("result"), dict) else {}
+    status = accepted.get("status")
+    if status in ("steered", "redirected"):  # folded into the running turn: the reply is that turn's
+        turn_id = getattr(session.get(SESSION_KEY), "turn_id", None)
+    elif status not in ("streaming", "queued") or accepted.get("forwarded"):
+        turn_id = None  # another process runs it and names the turn itself
+    result = {"kind": "follow_up", "revision": surface.revision, "turn_id": turn_id, "queued": status == "queued"}
+    with _surface_lock(surface.conversation_id), _surface_store(session) as (_db, store, conversation, _transcript):
+        if store is not None:
+            result = store.record_action(conversation, request_id, surface.surface_id, action, result)
+    return result
 
 
 # ── a canvas selection sent with a message ────────────────────────────────────────────────────

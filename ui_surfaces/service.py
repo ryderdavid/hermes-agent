@@ -5,7 +5,6 @@ annotated."""
 from __future__ import annotations
 
 import json
-import threading
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,14 +12,14 @@ from . import a2ui, diagnostics
 from .capabilities import ViewerSupport
 from .envelope import DISPLAY_KIND, Surface
 from .limits import MAX_FALLBACK_CHARS, MAX_PAYLOAD_BYTES, MAX_SURFACES_PER_CONVERSATION, MAX_TITLE_CHARS, NAME_RE
+from .locks import conversation_lock
 from .store import SurfaceLimitError, SurfaceStore, conversation_id
 
 # The tools whose result row a surface is anchored to. A row of any other tool is never annotated, whatever
 # its call id: annotation makes the API server expose the row's display metadata.
 SURFACE_TOOLS = ("ui_render", "ui_ask", "canvas_edit")
-# One render at a time per process: a surface id is chosen from the name before the payload is compiled
-# against it, and two calls with one new name must not choose two ids.
-_render_lock = threading.Lock()
+# One render at a time per conversation (``locks.conversation_lock``): a surface id is chosen from the
+# name before the payload is compiled against it, and two calls with one new name must not choose two ids.
 
 
 class RenderRefused(Exception):
@@ -82,7 +81,7 @@ def render(db, session_key: str, args: dict, support: ViewerSupport, *, tool_cal
             raise RenderRefused("no_shared_catalog", [
                 "The app and this gateway share no A2UI catalog, so nothing can be drawn. Answer in text."])
         store, conversation = SurfaceStore(db), conversation_id(db, session_key)
-        with _render_lock:
+        with conversation_lock("render", conversation):
             existing = store.find_by_name(conversation, name)
             if existing is not None and existing.renderer != a2ui.RENDERER:
                 raise RenderRefused("name_in_use", [

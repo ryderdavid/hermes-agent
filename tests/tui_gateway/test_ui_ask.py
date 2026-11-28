@@ -346,7 +346,7 @@ def test_a_waiting_surface_nobody_is_parked_on_is_closed_on_the_next_read_or_act
 def test_an_answer_that_meets_the_timeout_wins_and_every_party_agrees(gw):
     """The timeout and the answer settle under one lock. Here the answer holds it while the wait runs out:
     the parked call then finds the form answered, and returns the answer, not a timeout."""
-    with server._surface_action_lock:
+    with server._surface_lock("chat"):
         pending = gw.ask(timeout_seconds=0.2)
         form = gw.waiting()
         deadline = time.monotonic() + 0.6  # well past the timeout: the call is now waiting for this lock

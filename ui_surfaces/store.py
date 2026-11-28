@@ -316,6 +316,10 @@ class SurfaceStore:
             "UPDATE ui_surfaces SET message_id = ? WHERE surface_id = ? AND conversation_id = ?",
             (int(message_id), surface_id, conversation)))
 
+    def forget_action(self, conversation: str, request_id: str) -> None:
+        self._write(lambda conn: conn.execute(
+            "DELETE FROM ui_surface_actions WHERE conversation_id = ? AND request_id = ?", (conversation, request_id)))
+
     def record_action(self, conversation: str, request_id: str, surface_id: str, action: str, result: dict) -> dict:
         """Remember the outcome of a request id and return the outcome that stands: the first one stored."""
         def _do(conn):

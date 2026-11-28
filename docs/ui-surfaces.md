@@ -333,6 +333,15 @@ Refusals are JSON-RPC errors whose `error.data.reason` is one of:
 | `unknown_element` | `4006` | a canvas only (section C9a): the canvas has no element with the `context.element_id` at this revision | `id` |
 | `busy` | `4092` | a follow-up could not be queued (the session refused the prompt) | |
 
+**Locking.** An action's checks and its record run one at a time per
+conversation, not per process, and no lock is held while the follow-up
+is submitted (the submit may wait on the turn it interrupts, and a form
+parked in that turn needs the same lock to end). A retry with the same
+`request_id` that arrives while the first is still being submitted waits
+for it and returns its result. Drawing a card (`ui_render`, including
+its A2UI compilation) and editing a canvas are likewise serialized per
+conversation only.
+
 Switch on `reason`; the code only groups them. The checks run in the order
 of the table, so a stale client is told `stale_revision` before anything
 that depends on the current revision.
