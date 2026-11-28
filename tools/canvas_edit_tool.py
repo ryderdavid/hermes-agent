@@ -16,9 +16,9 @@ from tools.registry import registry, tool_error
 CANVAS_EDIT_SCHEMA = {
     "name": "canvas_edit",
     "description": (
-        "Create or edit a canvas: a diagram of boxes, notes, images, groups, live cards and arrows that the "
-        "user also edits by hand. Use it for structure worth keeping and reworking (a plan, a map of work, "
-        "an architecture); answer in text otherwise. A new `surface` name creates the canvas (give title "
+        "Create or edit a canvas: a diagram the user also edits by hand. It holds boxes, notes, images, "
+        "groups, live cards and arrows. Use it for structure worth keeping and reworking (a plan, a map of "
+        "work, an architecture); answer in text otherwise. A new `surface` name creates the canvas (give title "
         "and fallback_text, no base_revision). To change one, pass base_revision: the revision you last "
         "saw. If the user edited since, the call is refused and names the changed elements and the current "
         "revision: look at them and send the batch again with that revision. ops \"[]\" reads the canvas "
