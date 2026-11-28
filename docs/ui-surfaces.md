@@ -394,22 +394,89 @@ value that is not a short identifier is written as `<redacted>`.
 Source of truth: `ui_surfaces/catalogs/hermes_v1.json`, an A2UI v1.0
 catalog file (`protocolVersion: "1.0"`, `instructions` in Markdown). It is
 the A2UI v1.0 basic catalog of the pinned `a2ui-agent-sdk` without `Video`
-and `AudioPlayer`, plus:
+and `AudioPlayer`, plus the components of design D11:
 
 | Component | Properties (Express order) |
 |---|---|
 | `Metric` | `label`, `value`, `delta`?, `trend`? (`up`/`down`/`flat`), `caption`? |
 | `StatusRow` | `label`, `status` (`ok`/`warning`/`error`/`info`/`pending`/`running`), `detail`? |
 | `Progress` | `value`? (0 to `max`; absent means indeterminate), `max`? (default 100), `label`? |
+| `Badge` | `label`, `tone`? (`neutral`/`ok`/`warn`/`bad`/`info`, default `neutral`) |
+| `Table` | `columns` (1 to 8 of `{key, label, align?: start\|end, format?: text\|number}`), `rows` (**list**, at most 200 objects of string, number, boolean or null cells), `caption`? |
+| `BarList` | `items` (**list**, at most 30 of `{label, value: number*, display?}`), `max`? |
+| `Sparkline` | `values` (**list**, at most 500 numbers), `label`?, `latest`? |
+| `Chart` | `kind` (`line`/`bar`/`scatter`/`pie`), `series` (**list**, 1 to 6 of `{name, points}`; `points` is a **list** of at most 500 `{x: number\|string, y: number*}`), `summary` (required), `xLabel`?, `yLabel`? |
+| `Diagram` | `nodes` (1 to 40 of `{id, label, tone?, shape?: box\|pill\|diamond}`), `edges` (at most 80 of `{from, to, label?, directed?}`), `summary` (required), `direction`? (`down`/`right`, default `down`), `groups`? (at most 10 of `{id, label, members}`) |
+| `OptionCompare` | `options` (2 to 4 of `{id, title, summary?, points, recommended?, action?}`; `points` is at most 8 of `{label, value: string\|number, tone?}`) |
+| `DecisionCard` | `question`, `choices` (2 to 5 of `{id, label, detail?, tone?, action}`), `context`?, `recommendation`? (a choice id) |
+| `CodeBlock` | `code` (at most 20000 characters), `language`?, `wrap`? |
+| `FileRef` | `path`, `label`?, `kind`? (`file`/`image`/`artifact`, default `file`) |
+| `Toggle` | `label`, `value` (two-way boolean), `detail`?, `icon`? (a name of the basic `Icon` enum), `action`? |
 
-and the pure functions `add`, `subtract`, `multiply`, `divide`, `min`,
-`max` (arguments `a`, `b`), `round` (`value`, `decimals`?) and `percent`
-(`value`, `total`), all returning a number. They run on the device. Their
+What a renderer needs to know beyond the table:
+
+- **Dynamic text.** Top-level display strings (`label`, `caption`,
+  `summary`, `question`, `context`, `xLabel`, `yLabel`, `latest`, `detail`)
+  are `DynamicString`, as in the basic catalog: a literal, `{"@path"}` or
+  a function call. Strings inside list items (`columns[].label`, a node's
+  `label`, an option's `title`) are plain literals with a `maxLength`.
+- **Lists from the data model.** A property marked **list** is either a
+  literal array or `{"@path": "..."}` naming an array of the same items in
+  the data model. A literal is bounded by the schema. A bound list is
+  checked against the same limit in the surface's first data model; after
+  that a renderer draws at most the limit (the last 500 values of a
+  `Sparkline`, the first items of the others).
+- **Numbers marked `*`** are `DynamicNumber`: a literal, a binding or a
+  function call (`{"@call": "multiply", ...}`), so a chart or a bar can
+  follow an input on the same surface with no round trip
+  (`render/valid_chart_follows_slider.json`). Inside a list read from the
+  data model they are plain numbers.
+- **Pie.** `kind: "pie"` takes exactly one series of at most 12 points,
+  each `{x: <slice label>, y: <value>}` (an `if`/`then` in the schema).
+- **`summary`** on `Chart` and `Diagram` is required: it is the text
+  alternative a screen reader reads, and what to show if the drawing
+  fails.
+- **No geometry, colour or markup.** `Diagram` has no coordinates: layout
+  is the renderer's. Colour comes only from `tone`
+  (`neutral`/`ok`/`warn`/`bad`/`info`). `CodeBlock.code` and every string
+  are shown as text.
+- **Actions** are ordinary A2UI `Action` values (section 5), on each
+  `OptionCompare` option (optional: an option with one shows a choose
+  button), on each `DecisionCard` choice (required) and on `Toggle`
+  (optional, run after each change with the new value already written to
+  the data model). The model puts the option or choice id in the event's
+  `context` itself (`{"event": {"name": "decide", "context": {"choice":
+  "ship"}}}`); the renderer adds nothing. Their names are in the
+  envelope's `actions` like a `Button`'s.
+- **`Toggle`** takes no `@checks` (it is not `Checkable`); `CheckBox` does.
+- **`FileRef`** displays a reference. Whether and how `path` opens is the
+  app's decision; the gateway does not read, check or serve the path.
+- **Closed schemas.** Every Hermes component refuses unknown properties
+  (`unevaluatedProperties: false`; nested objects
+  `additionalProperties: false`). `@accessibility` and `weight` are
+  accepted on all of them, as on basic components.
+
+Beyond the schema the gateway refuses (`invalid_payload`,
+`ui_surfaces/catalog_checks.py`): repeated ids in a `Diagram` (nodes and
+groups share one namespace), an edge or group member that names no node, a
+node in two groups, repeated `OptionCompare` option ids or more than one
+`recommended`, repeated `DecisionCard` choice ids or a `recommendation`
+that is no choice, and repeated `Table` column keys.
+
+The catalog also has the pure functions `add`, `subtract`, `multiply`,
+`divide`, `min`, `max` (arguments `a`, `b`), `round` (`value`,
+`decimals`?) and `percent` (`value`, `total`), all returning a number.
+They run on the device. Their
 semantics are fixed by `ui_surfaces/arithmetic.py` and the golden cases in
 `tests/fixtures/ui_surfaces/functions/arithmetic_cases.json`: a string that
 reads as a finite number counts as that number, anything else that is not a
 number counts as 0, `divide` by 0 and `percent` of a 0 total return 0, and
 `round` rounds halves away from zero on the double `value * 10^decimals`.
+
+The catalog's `instructions` say when to draw a surface at all, give one
+Express example per Hermes component, and explain actions and local
+calculation; `tests/ui_surfaces/test_catalog_components.py` compiles every
+example in them.
 
 To extend the catalog, add the component or function entry and its
 `$ref` in `$defs.anyComponent` / `$defs.anyFunction`
@@ -424,7 +491,7 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 
 | Directory | Content |
 |---|---|
-| `render/` | `ui_render` calls: valid (metric card, calculator, follow-up card, JSON input) with the envelope each produces; refused (unknown component, oversized, missing fallback, malformed Express / JSON / A2UI) with the tool result, and a `client_case` envelope a client must show as fallback |
+| `render/` | `ui_render` calls: valid (metric card, calculator, follow-up card, JSON input, and one per Hermes component: `valid_badge`, `valid_table`, `valid_table_bound`, `valid_bar_list`, `valid_sparkline`, `valid_chart_line`, `valid_chart_pie`, `valid_chart_follows_slider`, `valid_diagram`, `valid_option_compare`, `valid_decision_card`, `valid_code_block`, `valid_file_ref`, `valid_toggle`) with the envelope each produces; refused (unknown component, oversized, missing fallback, malformed Express / JSON / A2UI, a list over its limit, a value outside an enum, a dangling reference) with the tool result, and a `client_case` envelope a client must show as fallback |
 | `events/` | sequences in order, with a duplicate, with a gap, out of order, and a removal, each with the state a client must end in |
 | `actions/` | an accepted follow-up with its hidden turn text, and one refusal per `reason` |
 | `reads/`, `history/`, `capabilities/` | `ui.surface.get` / `list` results, the REST row, the capability exchange |
@@ -437,7 +504,7 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | Piece | Where |
 |---|---|
 | Envelope, limits, store and migration | `ui_surfaces/envelope.py`, `limits.py`, `store.py` |
-| A2UI compile and validation, catalog | `ui_surfaces/a2ui.py`, `ui_surfaces/catalogs/hermes_v1.json` |
+| A2UI compile and validation, catalog | `ui_surfaces/a2ui.py`, `ui_surfaces/catalog_checks.py`, `ui_surfaces/catalogs/hermes_v1.json` |
 | Viewer capabilities | `ui_surfaces/capabilities.py` |
 | `ui_render` | `tools/ui_render_tool.py`, `ui_surfaces/service.py`, toolset `ui_surfaces` in `toolsets.py` |
 | Action checks, follow-up text | `ui_surfaces/actions.py` |
