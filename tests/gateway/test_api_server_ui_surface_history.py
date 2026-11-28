@@ -23,6 +23,8 @@ def test_other_kinds_do_not_expose_display_metadata():
     assert "display_metadata" not in plain
 
 
-def test_ui_surface_row_with_broken_metadata_is_an_ordinary_row():
-    out = APIServerAdapter._message_response(_row(display_kind="ui_surface", display_metadata="not a dict"))
+def test_ui_surface_row_without_metadata_has_none_to_expose():
+    """The phone reads history here and needs the anchor (docs/ui-surfaces.md section 6); a row that
+    never got one stays an ordinary row for the client."""
+    out = APIServerAdapter._message_response(_row(display_kind="ui_surface"))
     assert "display_metadata" not in out

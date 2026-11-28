@@ -2477,14 +2477,8 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         safe_keys = (
             "id", "session_id", "role", "content", "tool_call_id", "tool_calls", "tool_name",
             "timestamp", "token_count", "finish_reason", "reasoning", "reasoning_content",
-            "display_kind")
-        response = {key: message.get(key) for key in safe_keys if key in message}
-        # A UI surface row carries its anchor (surface id, title, fallback text) in display_metadata;
-        # the phone reads history from this endpoint and cannot redraw the surface without it
-        # (docs/ui-surfaces.md section 6). Other kinds keep their metadata private, as before.
-        if message.get("display_kind") == "ui_surface" and isinstance(message.get("display_metadata"), dict):
-            response["display_metadata"] = message["display_metadata"]
-        return response
+            "display_kind") + (("display_metadata",) if message.get("display_kind") == "ui_surface" else ())
+        return {key: message.get(key) for key in safe_keys if key in message}
 
     async def _read_json_body(self, request: web.Request) -> tuple[dict[str, Any], Optional[web.Response]]:
         try:
