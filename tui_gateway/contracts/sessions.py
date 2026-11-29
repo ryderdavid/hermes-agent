@@ -421,8 +421,13 @@ method("session.close", params=SessionCloseParams, result=SessionCloseResult,
 class SessionBranchParams(SessionParams):
     name: str | None = None
     count: int | None = None  # keep only the first N rows of the source history
+    # Exact cutoff: the stored row id of an assistant reply in this session's display lineage; the child
+    # keeps the visible history through it. Refused (no child) when unknown, foreign, ambiguous or not an
+    # assistant reply, or combined with ``count``. Advertised as ``session.branch.through_message``.
+    through_message_id: int | None = None
     # #65410: the desktop's mid-chat branch retry reuses the SAME key so a
-    # lost-response retry returns the SAME child instead of a duplicate.
+    # lost-response retry returns the SAME child instead of a duplicate; a key
+    # that made a branch of another parent or cutoff is refused.
     idempotency_key: str | None = None
 
 
@@ -434,6 +439,7 @@ class SessionBranchResult(Result):
     message_count: int
     messages: list[TranscriptMessage]
     info: SessionLiveInfo
+    through_message_id: int | None = None  # echoes an honored exact cutoff
 
 
 method("session.branch", params=SessionBranchParams, result=SessionBranchResult,

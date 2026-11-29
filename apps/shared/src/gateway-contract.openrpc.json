@@ -37643,6 +37643,18 @@
             "default": null,
             "title": "Count"
           },
+          "through_message_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Through Message Id"
+          },
           "idempotency_key": {
             "anyOf": [
               {
@@ -37694,6 +37706,18 @@
           },
           "info": {
             "$ref": "#/components/schemas/SessionLiveInfo"
+          },
+          "through_message_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Through Message Id"
           }
         },
         "required": [

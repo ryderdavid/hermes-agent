@@ -1547,7 +1547,9 @@ def _session_info(agent, session: dict | None = None) -> dict:
         info["update_command"] = recommended_update_command()
     if live_agent and (warn := _probe_credentials(agent)):
         info["credential_warning"] = warn
-    info.update(coordinator_mode=_coordinator_mode(sess), capabilities=[*THREAD_CAPABILITIES, *SURFACE_CAPABILITIES])  # methods_threads, methods_surfaces
+    # methods_threads, methods_surfaces, methods_session_branch
+    info.update(coordinator_mode=_coordinator_mode(sess),
+                capabilities=[*THREAD_CAPABILITIES, *SURFACE_CAPABILITIES, *BRANCH_CAPABILITIES])
     return info
 
 

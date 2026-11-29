@@ -9,6 +9,16 @@ from .method_ctx import HandlerRegistry, bind_module
 
 _registry = HandlerRegistry()
 
+#: ``session.info.capabilities`` key: ``session.branch`` accepts ``through_message_id``, an exact cutoff at
+#: a stored assistant reply. A client sends the field only after seeing this key: a gateway without it
+#: refuses the key (closed params) or, before params were closed, ignored it and copied every row.
+BRANCH_CAPABILITIES = ("session.branch.through_message",)
+
+
+class _BranchRefused(Exception):
+    """A branch refused before any child row or runtime exists; ``args`` is ``(code, message)``."""
+
+
 # ── session.branch ───────────────────────────────────────────────────
 def _branch_title(db, parent_key: str) -> str:
     """Next title in the parent's lineage (mirrors the TUI /branch naming)."""
@@ -81,31 +91,86 @@ def _branch_source_history(db, session: dict, old_key: str) -> list:
     return history or _visible_branch_history(in_memory_history)
 
 
+def _branch_cutoff_param(params: dict):
+    """The requested ``through_message_id`` (a positive stored row id), or None for a count/whole branch."""
+    through = params.get("through_message_id")
+    if through is None:
+        return None
+    if type(through) is not int or through <= 0:
+        raise _BranchRefused(4000, "through_message_id must be a positive message row id")
+    if params.get("count") is not None:
+        raise _BranchRefused(4000, "count and through_message_id cannot be combined")
+    return through
+
+
+def _branch_history_through(db, old_key: str, through: int) -> list:
+    """Visible history up to and including the stored assistant row *through* of this parent's display
+    lineage. Only the persisted projection addresses row ids, and the unflushed live tail is newer than any
+    stored row, so it is never needed. A missing, foreign, rewound, duplicated, non-assistant or textless
+    boundary is refused; it never widens to the whole history."""
+    try:
+        _, display = db.get_resume_conversations(old_key)
+    except Exception:
+        logger.debug("branch boundary projection read failed", exc_info=True)
+        raise _BranchRefused(5008, "branch boundary could not be read") from None
+    matches = [index for index, message in enumerate(display or [])
+               if isinstance(message, dict) and message.get("_row_id") == through]
+    if not matches:
+        raise _BranchRefused(4008, "branch boundary is not a stored message of this session")
+    if len(matches) > 1:
+        raise _BranchRefused(4008, "branch boundary is ambiguous")
+    boundary = display[matches[0]]
+    if boundary.get("role") != "assistant" or not _coerce_message_text(boundary.get("content")).strip():
+        raise _BranchRefused(4008, "branch boundary is not an assistant reply")
+    return _visible_branch_history(display[: matches[0] + 1])
+
+
+def _idempotent_branch(rid, idem_key: str, scope: dict, omit_messages: bool):
+    """The child an earlier attempt with *idem_key* made (#65410), a refusal when that key made a branch of
+    another parent or cutoff, or None for a fresh branch (first attempt, or the child is gone)."""
+    with _sessions_lock:
+        now_gc = time.time()
+        existing_sid, ts = _idempotency_keys.get(idem_key, (None, 0.0))
+        if existing_sid is None or existing_sid not in _sessions:
+            return None
+        if now_gc - ts > _IDEMPOTENCY_KEY_TTL:
+            _idempotency_keys.pop(idem_key, None)
+            return None
+        child = _sessions[existing_sid]
+        made = child.get("branch_scope")
+        # A key that minted something without a recorded scope keeps the legacy answer for a legacy
+        # request; an exact cutoff only accepts the child it provably made.
+        if made != scope and (made is not None or scope["through"] is not None):
+            return _err(rid, 4008, "idempotency_key already names a different branch")
+        # Refresh the TTL so back-to-back retries don't age out mid-flight.
+        _idempotency_keys[idem_key] = (existing_sid, now_gc)
+        return _ok(rid, _branch_idempotent_hit(existing_sid, child, omit_messages))
+
+
 def _branch_live(rid, params: dict, session: dict, *, omit_messages: bool = False) -> dict:
+    try:
+        through = _branch_cutoff_param(params)
+    except _BranchRefused as refused:
+        return _err(rid, *refused.args)
+    scope = {"parent": session.get("session_key"), "through": through}
     # Idempotency (#65410, same registry as session.create): a client retrying a
     # branch whose first response was lost gets the SAME child, not a duplicate.
     idem_key = _str_param(params, "idempotency_key") or None
-    if idem_key is not None:
-        with _sessions_lock:
-            now_gc = time.time()
-            existing_sid, ts = _idempotency_keys.get(idem_key, (None, 0.0))
-            if existing_sid is not None and existing_sid in _sessions:
-                if now_gc - ts <= _IDEMPOTENCY_KEY_TTL:
-                    # Refresh the TTL so back-to-back retries don't age out mid-flight.
-                    _idempotency_keys[idem_key] = (existing_sid, now_gc)
-                    return _ok(rid, _branch_idempotent_hit(existing_sid, _sessions[existing_sid], omit_messages))
-                _idempotency_keys.pop(idem_key, None)
-            # Stale key (child closed) or first attempt: fall through to a fresh
-            # branch, which re-registers the key below.
+    if idem_key is not None and (hit := _idempotent_branch(rid, idem_key, scope, omit_messages)) is not None:
+        return hit
     # Write into the parent's profile-scoped state.db; the launch handle would orphan rows.
     with _session_db(session) as db:
         if db is None:
             return _db_unavailable_error(rid, code=5008)
         old_key = session["session_key"]
-        history = _branch_source_history(db, session, old_key)
+        try:
+            history = (_branch_source_history(db, session, old_key) if through is None
+                       else _branch_history_through(db, old_key, through))
+        except _BranchRefused as refused:
+            return _err(rid, *refused.args)
         if not history:
             return _err(rid, 4008, "nothing to branch — send a message first")
-        if isinstance(count := params.get("count"), int) and count > 0:
+        if through is None and isinstance(count := params.get("count"), int) and count > 0:
             history = history[:count]
         new_key, new_sid, source = _new_session_key(), uuid.uuid4().hex[:8], _session_source(session)
         try:
@@ -123,15 +188,18 @@ def _branch_live(rid, params: dict, session: dict, *, omit_messages: bool = Fals
         agent = _build_branch_agent(session, new_sid, new_key, history, source)
     except Exception as e:
         return _err(rid, 5000, f"agent init failed on branch: {e}")
-    if idem_key is not None:
-        with _sessions_lock:
-            _idempotency_keys[idem_key] = (new_sid, time.time())
+    with _sessions_lock:
+        if new_sid in _sessions:
             # The fresh reply's title, so an idempotent hit answers the SAME one
-            # without a DB round-trip.
-            if new_sid in _sessions:
-                _sessions[new_sid]["branch_title"] = title
+            # without a DB round-trip; the scope lets a retry prove it asks for this child.
+            _sessions[new_sid]["branch_title"] = title
+            _sessions[new_sid]["branch_scope"] = scope
+        if idem_key is not None:
+            _idempotency_keys[idem_key] = (new_sid, time.time())
     response = {"session_id": new_sid, "stored_session_id": new_key, "title": title, "parent": old_key,
                 "message_count": len(history), "info": _session_info(agent, _sessions.get(new_sid))}
+    if through is not None:
+        response["through_message_id"] = through
     if omit_messages:
         response["messages_omitted"] = True
     else:
@@ -147,6 +215,8 @@ def _branch_idempotent_hit(existing_sid: str, session: dict, omit_messages: bool
                 "title": session.get("branch_title") or _branch_title_for(session),
                 "parent": session.get("parent_session_id"), "message_count": len(history),
                 "info": _fallback_session_info(session)}
+    if (through := (session.get("branch_scope") or {}).get("through")) is not None:
+        response["through_message_id"] = through
     if omit_messages:
         response["messages_omitted"] = True
     else:
