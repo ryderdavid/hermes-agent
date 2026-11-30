@@ -282,6 +282,8 @@ class AuthorityConnection:
         handlers.update(onboarding_handlers(self))
         from gateway.session_stored_reads import handlers as stored_read_handlers
         handlers.update(stored_read_handlers(self))
+        from gateway.session_kanban_threads import handlers as kanban_thread_handlers
+        handlers.update(kanban_thread_handlers(self))
         return handlers
 
     async def dispatch(self, request):
