@@ -1,0 +1,53 @@
+# LOCAL-ONLY catalog entry for the ryderdavid fork on this Mac. Not an upstream
+# Nous catalog entry: never propose it upstream or publish it in a public release.
+# Deployment source of truth: ~/Code/HomeAgentic/open-design/deployment/README.md
+manifest_version: 1
+
+name: open-design
+description: Local Open Design daemon in this Mac's Colima container (stdio via docker exec).
+source: https://github.com/nexu-io/open-design
+
+# The server runs inside the dedicated Colima profile "open-design" (docker
+# context colima-open-design), container "open-design", image
+# ghcr.io/nexu-io/od:0.27.1 pinned by digest in the deployment compose.yaml.
+# The daemon binds 127.0.0.1:7456 inside the container with no published ports;
+# docker exec stdio is the only access path, and loopback requests skip the
+# daemon token, so there is no secret to prompt for. No env passthrough.
+transport:
+  type: stdio
+  command: /opt/homebrew/bin/docker
+  args:
+    - --context
+    - colima-open-design
+    - exec
+    - -i
+    - open-design
+    - node
+    - apps/daemon/dist/cli.js
+    - mcp
+    - --daemon-url
+    - http://127.0.0.1:7456
+
+auth:
+  type: none
+
+# Exclude-mode keeps the destructive project delete and the hosted Vela login
+# flow off by default; everything else (22 tools at 0.27.1) stays enabled.
+tools:
+  default_excluded:
+    - delete_project
+    - start_vela_login
+    - get_vela_login_status
+
+post_install: |
+  This entry targets a private local deployment on this Mac only.
+  The Colima profile and container must be running:
+
+    colima start open-design --activate=false
+    docker --context colima-open-design compose \
+      -f ~/Code/HomeAgentic/open-design/deployment/compose.yaml up -d
+
+  The stdio server exits after 30 minutes idle and Hermes reconnects.
+  Model-backed start_run returns AGENT_UNAVAILABLE: the image bundles no agent
+  CLI. Review tools with `hermes mcp configure open-design`, then start a new
+  session or use /reload-mcp.
