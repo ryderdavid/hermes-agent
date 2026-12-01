@@ -10,6 +10,7 @@ method = _registry.method
 # Feature keys of this gateway, reported as ``session.info.capabilities``.
 THREAD_CAPABILITIES = (
     "threads.roster", "threads.steer", "threads.messages", "threads.continue", "threads.approvals", "coordinator_mode",
+    "threads.external_workers",
 )
 # ``sessions.model_config`` key: conversation-wide, copied onto compression continuations.
 _COORDINATOR_CONFIG_KEY = "coordinator_mode"
@@ -71,7 +72,12 @@ def _thread_approval_without_a_person(payload: dict, session_key: str, *, asked:
     from tools.delegate_tool_config import _get_subagent_approval_callback, subagent_approval_mode
     if not payload.get("subagent_id") or not (asked or subagent_approval_mode() == "auto"):
         return False
-    choice = _get_subagent_approval_callback()(str(payload.get("command") or ""), str(payload.get("description") or ""))
+    from agent.antigravity_permissions import PATTERN_KEY
+    if payload.get("pattern_key") == PATTERN_KEY and subagent_approval_mode() != "auto":
+        choice = "deny"  # D9: an external worker's grant needs `auto` + auto-approve, never ask-mode fallback
+    else:
+        choice = _get_subagent_approval_callback()(str(payload.get("command") or ""),
+                                                   str(payload.get("description") or ""))
     approval.resolve_gateway_approval(session_key, choice, request_id=str(payload.get("request_id") or "") or None)
     return True
 

@@ -4,6 +4,8 @@ Async projection adapted from JoaoMarcos44's PR #70899; controls reuse the
 existing subagent.steer RPC rather than introducing a second steering runtime.
 """
 
+from tools.delegate_tool_worker_rows import stop_idle_worker, worker_row_fields
+
 from .method_ctx import HandlerRegistry, bind_module
 
 _registry = HandlerRegistry()
@@ -59,7 +61,7 @@ def _(rid, params):
     live = _visible_subagent_records(session_id, transport, owner)
     return _ok(rid, {
         "subagents": [{**{key: r.get(key) for key in _SUBAGENT_SNAPSHOT_FIELDS},
-                       "child_session_id": _child_session_id(r)} for r in live],
+                       **worker_row_fields(r), "child_session_id": _child_session_id(r)} for r in live],
         "delegations": _failed_delegations(session_id, owner),
         "queued": _queued_continuations(owner),
     })
@@ -185,7 +187,9 @@ def _(rid, params):
     agent = record.get("agent") if record else None
     # Interrupt the authorized object, never re-resolve a globally recyclable id.
     found = False
-    if agent is not None:
+    if agent is not None and stop_idle_worker(agent):
+        found = True
+    elif agent is not None:
         try:
             found = bool(request_hard_interrupt(agent, f"Interrupted via TUI ({subagent_id})"))
         except Exception:

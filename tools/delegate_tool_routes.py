@@ -39,6 +39,10 @@ class TaskRoute:
     label: Optional[str] = None
     backend: str = "default"
     error: Optional[str] = None
+    # An external worker runtime's resolved selection (tools/delegate_tool_workers.py); None = native child.
+    external: Optional[dict[str, Any]] = None
+    # A native task's explicit reasoning_effort provenance (agent/task_effort.py); None = route default.
+    effort_provenance: Optional[dict[str, Any]] = None
 
     def report(self) -> Optional[dict[str, Any]]:
         """The ``route`` a backend-routed task's result carries (None for the default backend's unlabelled route)."""
@@ -322,11 +326,16 @@ def resolve_task_routes(task_list: list[dict[str, Any]], config: Mapping[str, An
     declared = _declared_parameters(provider, config)
     cache: dict[str, TaskRoute] = {}
     routes: list[TaskRoute] = []
+    from tools.delegate_tool_workers import apply_task_effort, external_task_route, wants_external_runtime
     for i, task in enumerate(task_list):
         try:
+            if wants_external_runtime(task):
+                routes.append(external_task_route(i, task, config))  # never the provider, model or fallback chain
+                continue
             route = _route_one(provider, declared, i, task, config)
             _check_backend_effort(i, route, config)
-            routes.append(_route_to_task_route(route, parent_agent, cache, config, provider.name))
+            routes.append(apply_task_effort(
+                _route_to_task_route(route, parent_agent, cache, config, provider.name), i, task, parent_agent))
         except ValueError as exc:  # DelegationRouteError, the credential resolver's and the tier check's refusals
             routes.append(TaskRoute({}, {}, backend=provider.name, error=str(exc)))
     return routes, None
