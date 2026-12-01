@@ -19,12 +19,13 @@ GEMINI_API = {"provider": "gemini", "model": "gemini-3-pro", "api_key": "g", "ba
 
 
 class _Backend(DelegationProvider):
-    def __init__(self, routes, params=None):
+    def __init__(self, routes, params=None, name="workers-test"):
         self.routes, self.params = routes, params or {}
+        self._name = name
 
     @property
     def name(self):
-        return "workers-test"
+        return self._name
 
     def task_parameters(self, config):
         return self.params
@@ -60,11 +61,11 @@ def _cfg(tmp_path, *, enabled: object = "auto", mode="ok"):
     return {"external_workers": {"antigravity": {"enabled": enabled, "command": str(shim)}}}
 
 
-def _spawn(tasks, *, cfg, routes=None, parent=None):
+def _spawn(tasks, *, cfg, routes=None, parent=None, backend="default"):
     batches = []
     with (
         patch("tools.delegate_tool._load_config", return_value=cfg),
-        patch("tools.delegate_tool_routes._active_provider", return_value=_Backend(routes or [])),
+        patch("tools.delegate_tool_routes._active_provider", return_value=_Backend(routes or [], name=backend)),
         patch("run_agent.AIAgent", side_effect=_construct) as agent,
         patch("tools.delegate_tool._run_batch", side_effect=lambda batch, background: batches.append(batch) or
               json.dumps({"status": "built", **({"refused": batch.refused} if batch.refused else {})})),
@@ -93,7 +94,7 @@ def test_schema_offers_runtime_fields_only_when_available(tmp_path):
     for cfg in (_cfg(tmp_path, enabled=False), {"external_workers": {"antigravity": {"command": str(tmp_path / "x")}}}):
         off = _schema(cfg)
         props = off["parameters"]["properties"]["tasks"]["items"]["properties"]
-        assert "worker_runtime" not in props and "worker_model" not in props and "reasoning_effort" in props
+        assert "worker_runtime" not in props and {"worker_model", "reasoning_effort"} <= props.keys()
         assert "Antigravity" not in off["description"]
 
 
@@ -118,7 +119,7 @@ def test_runtime_task_refused_alone_when_unavailable(tmp_path):
 def test_worker_model_without_runtime_refused(tmp_path):
     result, built, _ = _spawn([{"goal": "a task with a stray model", "worker_model": "gemini-4-neon"}],
                               cfg=_cfg(tmp_path))
-    assert built == [] and "valid only together with worker_runtime" in result["error"]
+    assert built == [] and "not found" in result["error"]
 
 
 # -- routing -----------------------------------------------------------------------------------------
@@ -154,6 +155,92 @@ def test_route_defaults_feed_the_worker(tmp_path):
 
 
 # -- native per-task effort --------------------------------------------------------------------------
+
+def test_native_named_worker_resolves_model_then_effort():
+    models = ["claude-opus-5-5", "claude-sonnet-5-5"]
+    with patch("hermes_cli.models.cached_provider_model_ids", return_value=models):
+        result, built, _ = _spawn(
+            [{"goal": "sonnet, not opus", "model": "Sonnet 5.5", "reasoning_effort": "High"},
+             {"goal": "keep the default"}], cfg={"model": "claude-opus-5-5"})
+    assert result == {"status": "built"}
+    requested, sibling = built
+    assert requested["model"] == "claude-sonnet-5-5"
+    assert requested["reasoning_config"] == {"enabled": True, "effort": "high"}
+    assert requested["fallback_model"] in (None, [])
+    assert sibling["model"] == "claude-opus-5-5"
+
+
+def test_native_ambiguous_worker_name_builds_no_child():
+    models = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-4-6"]
+    with patch("hermes_cli.models.cached_provider_model_ids", return_value=models):
+        result, built, _ = _spawn([{"goal": "ambiguous", "worker_model": "Sonnet"}], cfg={})
+    assert built == [] and "ambiguous" in result["error"].lower()
+
+
+def test_native_model_request_cannot_override_named_route():
+    models = ["claude-opus-5-5", "claude-sonnet-5-5"]
+    with patch("hermes_cli.models.cached_provider_model_ids", return_value=models):
+        result, built, _ = _spawn([{"goal": "wrong route", "worker_model": "Sonnet 5.5"}],
+                                  cfg={}, backend="model_map")
+    assert built == [] and "route pins 'claude-opus-5-5'" in result["error"]
+
+
+def test_native_provider_profile_alias_and_1m_catalog_model():
+    from providers.base import ProviderProfile
+    profile = ProviderProfile(
+        name="claude-directsdk",
+        display_name="Claude Direct SDK",
+        auth_type="external_process",
+        api_mode="anthropic_messages",
+        supports_model_listing=False,
+        fallback_models=("claude-opus-5-5[1m]", "claude-sonnet-5-5[1m]", "claude-sonnet-4-6[1m]"),
+        model_aliases={"opus": "claude-opus-5-5[1m]", "sonnet": "claude-sonnet-5-5[1m]"},
+    )
+    parent = _parent(provider="claude-directsdk", model="claude-opus-5-5[1m]", api_mode="anthropic_messages")
+    cfg = {"fallback_providers": [{"provider": "openrouter", "model": "x"}]}
+    with (
+        patch("hermes_cli.models.cached_provider_model_ids", return_value=[]),
+        patch("providers.get_provider_profile", return_value=profile),
+    ):
+        result, built, _ = _spawn(
+            [
+                {"goal": "sonnet alias high", "worker_model": "Sonnet", "reasoning_effort": "High"},
+                {"goal": "sonnet 4.6 high", "worker_model": "Sonnet 4.6", "reasoning_effort": "High"},
+                {"goal": "keep default opus"},
+            ],
+            cfg=cfg,
+            parent=parent,
+        )
+    assert result == {"status": "built"}
+    alias_child, versioned_child, sibling = built
+    assert alias_child["provider"] == "claude-directsdk"
+    assert alias_child["model"] == "claude-sonnet-5-5[1m]"
+    assert alias_child["reasoning_config"] == {"enabled": True, "effort": "high"}
+    assert alias_child["fallback_model"] in (None, [])
+    assert versioned_child["provider"] == "claude-directsdk"
+    assert versioned_child["model"] == "claude-sonnet-4-6[1m]"
+    assert versioned_child["reasoning_config"] == {"enabled": True, "effort": "high"}
+    assert versioned_child["fallback_model"] in (None, [])
+    assert sibling["model"] == "claude-opus-5-5[1m]"
+
+
+@pytest.mark.parametrize("override", [
+    {"provider": "anthropic"},
+    {"base_url": "https://other.example/v1"},
+    {"api_key": "sk-other"},
+    {"api_mode": "chat_completions"},
+])
+def test_native_unapproved_route_override_builds_no_child(override):
+    parent = _parent(provider="claude-directsdk", model="claude-opus-5-5[1m]", api_mode="anthropic_messages")
+    models = ["claude-opus-5-5[1m]", "claude-sonnet-5-5[1m]"]
+    with patch("hermes_cli.models.cached_provider_model_ids", return_value=models):
+        result, built, _ = _spawn(
+            [{"goal": "unauthorized route change", "worker_model": "claude-sonnet-5-5[1m]", **override}],
+            cfg={},
+            parent=parent,
+        )
+    assert built == [] and "error" in result
+
 
 def test_native_opus_medium_binds_only_that_child(tmp_path):
     parent = _parent()

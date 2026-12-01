@@ -5,8 +5,7 @@ Three core task fields (all in ``RESERVED_TASK_PARAMETERS``):
 - ``worker_runtime`` — enum ``["antigravity"]``, offered only when the runtime is enabled and an
   ACP-capable ``agy`` is installed. Such a task runs as a direct ``agy acp`` worker and never consults
   the delegation provider, ``delegation.model`` or a fallback chain.
-- ``worker_model`` — free string, valid only with ``worker_runtime``; matched exactly against the
-  models the ACP session advertises.
+- ``worker_model`` — catalog ID or name on the selected route, never a provider switch.
 - ``reasoning_effort`` — free string, shared: a native child's explicit effort (agent/task_effort.py)
   or an Antigravity worker's thinking level (agent/transports/antigravity_acp_options.py). Either way it
   is checked, never clamped, and refused before the task is prompted.
@@ -15,6 +14,7 @@ Three core task fields (all in ``RESERVED_TASK_PARAMETERS``):
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import replace
 from typing import Any, Mapping, Optional
 
@@ -31,9 +31,14 @@ _EFFORT_DESCRIPTION = (
 
 
 def worker_schema_extension(config: Mapping[str, Any]) -> tuple[dict[str, dict[str, Any]], str]:
-    """``(extra task properties, description sentence)``: ``reasoning_effort`` always, the runtime
-    fields only while Antigravity is available. Deterministic for the same config and install."""
-    props: dict[str, dict[str, Any]] = {"reasoning_effort": {"type": "string", "description": _EFFORT_DESCRIPTION}}
+    """Model and effort are always selectable; ACP is selectable only when available."""
+    props: dict[str, dict[str, Any]] = {
+        "reasoning_effort": {"type": "string", "description": _EFFORT_DESCRIPTION},
+        "worker_model": {"type": "string", "description": (
+            "Requested model ID, catalog name or unambiguous alias on the selected worker route. "
+            "It does not switch providers or override a model pinned by a named route. "
+            "Pass reasoning_effort separately.")},
+    }
     from tools.external_worker_runtime import antigravity_offered
     if not antigravity_offered(config):
         return props, ""
@@ -43,34 +48,121 @@ def worker_schema_extension(config: Mapping[str, Any]) -> tuple[dict[str, dict[s
         "type": "string", "enum": ["antigravity"],
         "description": "Run this task as a direct Antigravity CLI worker (explicit user request only).",
     }
-    props["worker_model"] = {
-        "type": "string",
-        "description": ("Antigravity model for this task, e.g. Gemini Neon or gemini-4-neon. "
-                        "Pass thinking level separately as reasoning_effort only if requested; do not add a suffix."),
-    }
     return props, WORKER_RUNTIME_GUIDANCE
 
 
 def wants_external_runtime(task: Mapping[str, Any]) -> bool:
-    return task.get("worker_runtime") is not None or task.get("worker_model") is not None
+    return task.get("worker_runtime") is not None
+
+
+_FORBIDDEN_TASK_ROUTE_FIELDS = ("base_url", "api_key", "api_mode")
+
+
+def _model_words(value: str) -> str:
+    return re.sub(r"[.\s_-]+", "-", value.strip().casefold())
+
+
+def _base_model_words(value: str) -> str:
+    return re.sub(r"\[[^\]]+\]$", "", _model_words(value))
+
+
+def _reject_unapproved_route_fields(task: Mapping[str, Any]) -> None:
+    forbidden = [key for key in _FORBIDDEN_TASK_ROUTE_FIELDS if task.get(key) is not None]
+    if forbidden:
+        raise ValueError(
+            f"Per-task {', '.join(forbidden)} override is not allowed; "
+            "select a matching configured route; no worker was started."
+        )
+
+
+def _requested_model(task: Mapping[str, Any]) -> Optional[str]:
+    choices = [v for key in ("worker_model", "model") if (v := task.get(key)) is not None]
+    if any(not isinstance(v, str) or not v.strip() for v in choices):
+        raise ValueError("Worker model must be a non-empty model name or ID.")
+    if len({_model_words(v) for v in choices}) > 1:
+        raise ValueError("worker_model and model conflict; no worker was started.")
+    return choices[0].strip() if choices else None
+
+
+def _resolve_catalog_model(name: str, provider: str, current: str) -> str:
+    from hermes_cli.models import cached_provider_model_ids, static_catalog
+    from providers import get_provider_profile
+
+    profile = get_provider_profile(provider)
+    aliases = profile.model_aliases if profile is not None else {}
+    raw = name.casefold()
+    if raw == current.casefold():
+        return current
+    candidates = cached_provider_model_ids(provider, non_blocking=True)
+    fallback = list(profile.fallback_models or ()) if profile is not None else []
+    catalog = sorted((set(candidates or static_catalog(provider) or fallback) | {current}) - {""})
+    exact = [model for model in catalog if model.casefold() == raw]
+    alias = next((target for label, target in aliases.items() if label.casefold() == raw), None)
+    if alias and not exact:
+        return alias  # This is the selected provider's own alias, not a global endpoint alias.
+    words = _model_words(name)
+    matches = exact or [model for model in catalog if _model_words(model) == words]
+    if not matches and not any(mark in words for mark in ("/", ":", "[", "]")):
+        # Missing vendor prefix is fine; missing version/variant suffixes are not auto-filled.
+        matches = [model for model in catalog if _model_words(model).endswith((f"-{words}", f"/{words}"))]
+        if not matches:
+            matches = [
+                model for model in catalog
+                if (base := _base_model_words(model)) == words or base.endswith((f"-{words}", f"/{words}"))
+            ]
+        if not matches and "-" not in words:
+            matches = [model for model in catalog if words in re.split(r"[-/]", _base_model_words(model))]
+    if len(matches) == 1:
+        return matches[0]
+    why = f"is ambiguous: {', '.join(matches)}" if matches else "was not found in the available catalog"
+    raise ValueError(f"Worker model {name!r} {why} on {provider}; no other model was used.")
+
+
+def apply_task_model(route: Any, task: Mapping[str, Any], parent_agent: Any) -> Any:
+    """Bind an explicit native model without replacing the backend's provider/account."""
+    _reject_unapproved_route_fields(task)
+    name = _requested_model(task)
+    requested_provider = task.get("provider")
+    if name is None and requested_provider is None:
+        return route
+    from hermes_cli.models import normalize_provider
+    provider, model, _ = _route_identity(route, parent_agent)
+    if not provider or (requested_provider is not None and (
+            not isinstance(requested_provider, str)
+            or normalize_provider(requested_provider) != normalize_provider(provider))):
+        raise ValueError(f"The selected worker route uses {provider!r}, not {requested_provider!r}. "
+                         "Select a matching configured route; no worker was started.")
+    if name is not None:
+        from tools.delegate_tool_routes import delegated_profile_scope
+        with delegated_profile_scope(route.profile_home):
+            resolved = _resolve_catalog_model(name, provider, model or "")
+        if (route.backend != "default" or route.profile_home is not None) and resolved != model:
+            raise ValueError(f"This worker route pins {model!r}. Choose a configured route for {resolved!r}.")
+        model = resolved
+    return replace(route, creds={**route.creds, "model": model},
+                   routing_cfg={**route.routing_cfg, "fallback_providers": []})
 
 
 def external_task_route(index: int, task: Mapping[str, Any], config: Mapping[str, Any]) -> Any:
-    """The route of a task that names ``worker_runtime`` (or a stray ``worker_model``): an Antigravity
+    """The route of a task that names ``worker_runtime``: an Antigravity
     route, or a refusal naming the cause. Never a provider, model or fallback route."""
     from agent.delegation_provider import DelegationRouteError
     from tools.delegate_tool_routes import TaskRoute
     from tools.external_worker_runtime import antigravity_settings, probe_antigravity
     runtime = task.get("worker_runtime")
-    if runtime is None:
-        raise DelegationRouteError(f"Task {index}: worker_model is valid only together with worker_runtime.")
     if runtime != "antigravity":
         raise DelegationRouteError(f"Task {index}: worker_runtime must be 'antigravity' (got {runtime!r}).")
+    if task.get("provider") not in (None, "antigravity-acp"):
+        raise DelegationRouteError(f"Task {index}: a direct Antigravity worker cannot use another provider.")
+    try:
+        _reject_unapproved_route_fields(task)
+    except ValueError as exc:
+        raise DelegationRouteError(f"Task {index}: {exc}") from exc
     settings = antigravity_settings(config)
     availability = probe_antigravity(settings)
     if not availability.ok:
         raise DelegationRouteError(f"Task {index}: the Antigravity worker runtime is unavailable. {availability.error}")
-    model = _requested(task.get("worker_model"), settings.default_model)
+    model = _requested(_requested_model(task), settings.default_model)
     effort = _requested(task.get("reasoning_effort"), settings.default_effort)
     creds = {"model": None, "provider": "antigravity-acp", "base_url": None, "api_key": "no-key-required",
              "api_mode": "antigravity_acp", "request_overrides": {}}
@@ -102,7 +194,8 @@ def apply_task_effort(route: Any, index: int, task: Mapping[str, Any], parent_ag
         config, provenance = resolve_task_effort(requested, provider=provider, model=model, api_mode=api_mode)
     except TaskEffortError as exc:
         return replace(route, error=f"Task {index}: {exc}")
-    return replace(route, reasoning_effort=ResolvedReasoning(config), effort_provenance=provenance)
+    return replace(route, reasoning_effort=ResolvedReasoning(config), effort_provenance=provenance,
+                   routing_cfg={**route.routing_cfg, "fallback_providers": []})
 
 
 def _route_identity(route: Any, parent_agent: Any) -> tuple[Optional[str], Optional[str], Optional[str]]:

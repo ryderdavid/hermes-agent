@@ -10,6 +10,7 @@ reasoning behaviour, so the state is ``sent``, never "applied".
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Optional
 
 
@@ -65,7 +66,9 @@ def resolve_task_effort(requested: Any, *, provider: Optional[str], model: Optio
     """``(reasoning_config, provenance)`` for an explicit task effort, or :class:`TaskEffortError`."""
     from hermes_constants import VALID_REASONING_EFFORTS, parse_reasoning_effort
     text = str(requested).strip()
-    parsed = parse_reasoning_effort(text) if isinstance(requested, str) else None
+    words = re.sub(r"[\s_-]+", " ", text.casefold())
+    level_name = {"extra high": "xhigh", "very high": "xhigh", "maximum": "max"}.get(words, text)
+    parsed = parse_reasoning_effort(level_name) if isinstance(requested, str) else None
     if parsed is None:
         raise TaskEffortError(
             f"unknown reasoning_effort {requested!r}. Use none or one of: {', '.join(VALID_REASONING_EFFORTS)}.")
