@@ -11614,6 +11614,21 @@
             "default": null,
             "title": "Edit Approval Policy"
           },
+          "capabilities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Capabilities"
+          },
           "launch_request": {
             "anyOf": [
               {

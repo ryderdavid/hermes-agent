@@ -5478,6 +5478,7 @@ export interface CanonicalSnapshotInfo {
   profile_name?: string | null
   cwd?: string | null
   edit_approval_policy?: 'ask' | 'workspace_session' | 'session' | null
+  capabilities?: string[] | null
   launch_request?: Record<string, unknown> | null
   client?: CanonicalClientLabel | null
   reasoning_effort?: string | null
