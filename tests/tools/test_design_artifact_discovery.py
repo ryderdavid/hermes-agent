@@ -195,3 +195,23 @@ def test_server_that_never_comes_up_leaves_the_unavailable_section(build, monkey
     agent = build(ENTITLED)
     assert readiness.await_open_design_for_first_prompt(agent, timeout=0.01) is False
     assert DESIGN_ARTIFACT_UNAVAILABLE in build_system_prompt(agent)
+
+
+# --- a session resumed while Open Design still starts (gateway restart) -------------------------------
+
+def test_resumed_session_whose_prompt_promises_documents_waits_for_open_design(build, cold_discovery):
+    assert readiness._DOCUMENTS_PROMISED in DESIGN_ARTIFACT_GUIDANCE
+    assert readiness._DOCUMENTS_PROMISED not in DESIGN_ARTIFACT_UNAVAILABLE
+    agent = build(ENTITLED)
+    stored = "...\n" + DESIGN_ARTIFACT_GUIDANCE + "\n" + DESIGN_ARTIFACT_BRIDGE_NOTE
+    assert readiness.await_open_design_for_resumed_prompt(agent, stored) is True
+    assert len(cold_discovery) == 1
+
+
+def test_resumed_session_that_was_never_promised_documents_does_not_wait(build, cold_discovery):
+    agent = build(ENTITLED)
+    assert readiness.await_open_design_for_resumed_prompt(agent, "...\n" + DESIGN_ARTIFACT_UNAVAILABLE) is False
+    assert cold_discovery == []
+    restricted = build(RESTRICTED, session_id="chat-r")
+    assert readiness.await_open_design_for_resumed_prompt(restricted, DESIGN_ARTIFACT_GUIDANCE) is False
+    assert not set(OD_TOOLS) & set(restricted.valid_tool_names)

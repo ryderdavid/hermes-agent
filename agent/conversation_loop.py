@@ -879,6 +879,9 @@ def _restore_or_build_system_prompt(agent, system_message, conversation_history)
         # avoid), and what it carries FORWARD is named in the note instead, so a tool that can
         # only answer ``tool_error("desktop only")`` here does not read as a live capability.
         built_for_this_surface = _restore_pinned_tools(agent, session_row)
+        # The restored prompt may promise Open Design to a session resumed while its server still starts.
+        from agent.design_artifact_readiness import await_open_design_for_resumed_prompt
+        await_open_design_for_resumed_prompt(agent, stored_prompt)
         if announced_switch:
             note_inert_pinned_tools(agent, built_for_this_surface)
         # Prompt-section callbacks are new-session-only; recover their frozen bytes

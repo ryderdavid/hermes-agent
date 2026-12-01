@@ -84,8 +84,7 @@ def _join_discovery(deadline: float) -> None:
         entry.join_mcp_discovery(timeout=max(0.0, deadline - time.monotonic()))
 
 
-def await_open_design_for_first_prompt(agent: Any, *, timeout: float | None = None) -> bool:
-    """See the module docstring. Returns whether Open Design is reachable afterwards. Never raises."""
+def _await(agent: Any, timeout: float | None, *, preserve_prefix: bool, why: str) -> bool:
     try:
         if "design_artifact_export" not in set(getattr(agent, "valid_tool_names", None) or ()):
             return False
@@ -98,11 +97,31 @@ def await_open_design_for_first_prompt(agent: Any, *, timeout: float | None = No
         started = time.monotonic()
         _join_discovery(started + bound)
         from tools.mcp_tool_agent import refresh_agent_mcp_tools
-        added = refresh_agent_mcp_tools(agent, quiet_mode=True)
+        added = refresh_agent_mcp_tools(agent, quiet_mode=True, preserve_prefix=preserve_prefix)
         ok = open_design_reachable(agent)
-        logger.info("design readiness: waited %.1fs for Open Design discovery (bound %.0fs); reachable=%s, "
-                    "tools added=%d", time.monotonic() - started, bound, ok, len(added or ()))
+        logger.info("design readiness (%s): waited %.1fs for Open Design discovery (bound %.0fs); reachable=%s, "
+                    "tools added=%d", why, time.monotonic() - started, bound, ok, len(added or ()))
         return ok
     except Exception:  # best-effort boundary (traceback logged): the prompt then says documents are unavailable
         logger.warning("design readiness: Open Design discovery wait failed", exc_info=True)
         return False
+
+
+def await_open_design_for_first_prompt(agent: Any, *, timeout: float | None = None) -> bool:
+    """See the module docstring. Returns whether Open Design is reachable afterwards. Never raises."""
+    return _await(agent, timeout, preserve_prefix=False, why="first prompt")
+
+
+# The first line of ``ui_surfaces.guidance.DESIGN_ARTIFACT_GUIDANCE``: a stored prompt that carries it told
+# the model to use Open Design.
+_DOCUMENTS_PROMISED = "Documents are made in Open Design on this Mac"
+
+
+def await_open_design_for_resumed_prompt(agent: Any, stored_prompt: str, *, timeout: float | None = None) -> bool:
+    """A continuing session (e.g. resumed after a gateway restart) whose restored, frozen prompt promises Open
+    Design gets the same bounded wait before its turn, so its first document call does not meet a server that
+    is still starting. The tool array is rebuilt with ``preserve_prefix`` (existing slots and bytes kept, new
+    tools appended), and only when Open Design is actually missing. Never raises."""
+    if _DOCUMENTS_PROMISED not in (stored_prompt or ""):
+        return False
+    return _await(agent, timeout, preserve_prefix=True, why="resumed prompt")
