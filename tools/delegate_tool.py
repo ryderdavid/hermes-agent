@@ -504,6 +504,11 @@ def _build_children(
                 _close_child(built, "Failed to close child after a refused sibling")
             return [], str(exc)
         pin_child_service_tier(child, route.creds)
+        if route.external is not None:
+            from tools.delegate_tool_workers import attach_external_worker
+            attach_external_worker(child, route, t, parent_agent)
+        if route.effort_provenance is not None:
+            child._delegate_effort = route.effort_provenance
         if _task_schema is not None:
             with _quiet("Could not attach output schema to child %d", i):
                 child._delegate_output_schema = _task_schema
@@ -787,7 +792,11 @@ def _build_dynamic_schema_overrides() -> dict:
     # The active delegation provider's per-task parameters and guidance (delegation.backend; none for the
     # built-in default). Built from config with the rest of the definition, never per turn.
     from tools.delegate_tool_routes import schema_extension
+    from tools.delegate_tool_workers import worker_schema_extension
     extra_params, addendum = schema_extension(_load_config())
+    worker_params, worker_guidance = worker_schema_extension(_load_config())
+    extra_params = {**worker_params, **extra_params}  # reserved names never collide: providers cannot declare them
+    addendum = "\n".join(part for part in (worker_guidance, addendum) if part)
     if extra_params:
         tasks = overrides_params["properties"]["tasks"]
         tasks["items"] = {**tasks["items"], "properties": {**tasks["items"]["properties"], **extra_params}}

@@ -49,16 +49,20 @@ async def subagent_control(connection, ref, params, *, steer):
     with live.event_stream.lock:
         _require_current_route(connection.authority, ref)
         child = next((r['agent'] for r in _owner_objects(connection.authority, ref)[1] if r.get('subagent_id') == sub), None)
+    from tools.delegate_tool_worker_rows import deliver_steer, steer_refusal_reason, stop_idle_worker
     if not steer:
         from agent.interrupt_compat import request_hard_interrupt
-        return {'found': child is not None and bool(request_hard_interrupt(child, f'Interrupted via Desktop ({sub})')),
-                'subagent_id': sub}
+        found = child is not None and (stop_idle_worker(child)
+                                       or bool(request_hard_interrupt(child, f'Interrupted via Desktop ({sub})')))
+        return {'found': found, 'subagent_id': sub}
     from tools import delegate_tool_registry as registry
     with registry._active_subagents_lock:  # linearized with the child's final steer drain
         record = registry._active_subagents.get(sub)
         queued = bool(child is not None and record and record.get('agent') is child and record.get('accepting_steer')
-                      and child.steer(params['text']))
-    return {'status': 'queued' if queued else 'rejected', 'subagent_id': sub, 'text': params['text']}
+                      and deliver_steer(child, params['text']))
+    reason = None if queued or child is None else steer_refusal_reason(child)
+    return {'status': 'queued' if queued else 'rejected', 'subagent_id': sub, 'text': params['text'],
+            **({'reason': reason} if reason else {})}
 
 
 async def show_tools(connection, ref, params):
@@ -617,8 +621,9 @@ def _compression_lineage(db, session_id):
 def subagent_row(record):
     """One ``subagent.list`` row; ``child_session_id`` is the child's own stored session, the one
     ``session.transcript`` reads for its ``subagent_id``."""
+    from tools.delegate_tool_worker_rows import worker_row_fields
     child = getattr(record.get('agent'), 'session_id', None)
-    return {**{key: record.get(key) for key in _SUBAGENT_FIELDS},
+    return {**{key: record.get(key) for key in _SUBAGENT_FIELDS}, **worker_row_fields(record),
             'child_session_id': child if isinstance(child, str) and child else None}
 
 
