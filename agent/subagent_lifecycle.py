@@ -59,6 +59,9 @@ class SubagentLaunchRequest:
     correlation_id: Optional[str] = None
     metadata: Mapping[str, Any] = dataclasses.field(default_factory=dict)
     timeout_seconds: Optional[float] = None
+    # Trusted job data from the launching host/plugin (never from model tool arguments):
+    # ``{"root", "revision", "required": [...], "optional": [...]}``. See ``_handoff_spec``.
+    handoff_verification: Optional[Mapping[str, Any]] = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -124,6 +127,8 @@ class SubagentResult:
     error_message: Optional[str] = None
     usage_metadata: Mapping[str, Any] = dataclasses.field(default_factory=dict)
     tool_execution_summary: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+    # Set only when the launch named ``handoff_verification``: ``status`` is VERIFIED or UNVERIFIED.
+    handoff: Optional[Mapping[str, Any]] = None
     result_hash: Optional[str] = None
 
 
@@ -144,6 +149,7 @@ class _Record:
     started_at: Optional[float] = None
     completed_at: Optional[float] = None
     result: Optional[SubagentResult] = None
+    handoff_spec: Optional[tuple[str, Any, float]] = None
 
 
 @dataclasses.dataclass
@@ -233,6 +239,69 @@ _REQUEST_REJECTIONS: tuple[tuple[Callable[[Any], bool], str], ...] = (
 )
 
 
+_HANDOFF_KEYS = frozenset({"root", "revision", "required", "optional", "check_timeout_seconds"})
+_HANDOFF_CHECK_TIMEOUT = 300.0  # per required check; a wedged check fails the gate instead of stalling delivery
+
+
+def _check_names(value: Any, field: str, *, required: bool) -> tuple[str, ...]:
+    if value is None and not required:
+        return ()
+    if isinstance(value, str) or not isinstance(value, (list, tuple)) or not all(isinstance(c, str) and c.strip() for c in value):
+        raise SubagentLifecycleError(f"handoff_verification.{field} must be a list of non-empty command strings.")
+    if required and not value:
+        raise SubagentLifecycleError("handoff_verification.required must name at least one check.")
+    return tuple(value)
+
+
+def _handoff_spec(value: Any) -> Optional[tuple[str, Any, float]]:
+    """``(root, HandoffContract, check_timeout)`` for a launch's trusted verification contract, or ``None`` when absent.
+
+    The contract is job data supplied by the host or plugin that launches the worker; the model-facing
+    ``delegate_task`` schema has no such field, so a model or chat user cannot inject check commands here.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise SubagentLifecycleError("handoff_verification must be a mapping.")
+    unknown = set(value) - _HANDOFF_KEYS
+    if unknown:
+        raise SubagentLifecycleError(f"Unknown handoff_verification fields: {', '.join(sorted(map(str, unknown)))}.")
+    root, revision = value.get("root"), value.get("revision")
+    import os
+    if not isinstance(root, str) or not os.path.isdir(root):
+        raise SubagentLifecycleError("handoff_verification.root must be an existing directory.")
+    if not isinstance(revision, str) or not revision.strip():
+        raise SubagentLifecycleError("handoff_verification.revision must name the exact source revision.")
+    timeout = value.get("check_timeout_seconds", _HANDOFF_CHECK_TIMEOUT)
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= 600:
+        raise SubagentLifecycleError("handoff_verification.check_timeout_seconds must be in (0, 600].")
+    from agent.verify.handoff import HandoffContract
+    return root, HandoffContract(
+        revision=revision.strip(), required=_check_names(value.get("required"), "required", required=True),
+        optional=_check_names(value.get("optional"), "optional", required=False),
+    ), float(timeout)
+
+
+def _gate_worker_handoff(spec: tuple[str, Any, float], worker_status: str, session_id: Optional[str]) -> dict[str, Any]:
+    """VERIFIED only when the worker completed and every required check passed at the exact revision.
+
+    Optional checks are reported pending and never run or awaited; a gate error reports UNVERIFIED rather
+    than raising, so the worker's own result is always delivered.
+    """
+    root, contract, check_timeout = spec
+    payload: dict[str, Any] = {"revision": contract.revision, "required": list(contract.required),
+                               "pending_optional": list(contract.optional)}
+    if worker_status != "completed":
+        return {**payload, "status": "UNVERIFIED", "reason": f"worker did not complete (status: {worker_status})"}
+    try:
+        from agent.verify.handoff import gate_handoff
+        decision = gate_handoff(root, contract, session_id=session_id, phase_timeout=check_timeout)
+    except Exception as exc:  # the gate must never hide the worker result
+        return {**payload, "status": "UNVERIFIED", "reason": f"handoff gate error: {type(exc).__name__}: {exc}"}
+    return {**payload, "status": "VERIFIED" if decision.allowed else "UNVERIFIED", "reason": _clip(decision.reason),
+            "verified_revision": decision.revision if decision.allowed else None}
+
+
 def _handle_is_well_formed(handle: Any) -> bool:
     return isinstance(handle, SubagentHandle) and all(check(getattr(handle, field)) for field, check in _HANDLE_FIELD_CHECKS)
 
@@ -280,6 +349,7 @@ class SubagentLifecycleService:
             raise SubagentLifecycleError("No active Hermes parent session is available.")
         request = _coerce_request(request)
         self._validate_request(request, parent)
+        handoff_spec = _handoff_spec(request.handoff_verification)
         parent_session_id = _session_id_of(parent)
         if request.parent_session_id and request.parent_session_id != parent_session_id:
             raise SubagentLifecycleError("parent_session_id does not match the active session.")
@@ -314,7 +384,7 @@ class SubagentLifecycleService:
             getattr(child, "provider", None), getattr(child, "model", None), getattr(child, "_delegate_role", request.role),
             int(getattr(child, "_delegate_depth", 1) or 1), self._capability(subagent_id, parent_session_id, created),
         )
-        record = _Record(handle, SubagentState.PENDING, created, agent=child)
+        record = _Record(handle, SubagentState.PENDING, created, agent=child, handoff_spec=handoff_spec)
         with _REGISTRY.lock:
             _REGISTRY.records[subagent_id] = record
             if request.correlation_id:
@@ -436,6 +506,12 @@ class SubagentLifecycleService:
         except Exception as exc:
             state = SubagentState.FAILED
             fields = dict(error_classification=type(exc).__name__, error_message=_clip(exc))
+        if record.handoff_spec is not None:
+            # The worker's terminal state and summary stand; the handoff verdict rides beside them.
+            fields["handoff"] = _gate_worker_handoff(
+                record.handoff_spec, "completed" if state == SubagentState.SUCCEEDED else state.value.lower(),
+                record.handle.parent_session_id,
+            )
         result = SubagentResult(record.handle, state, True, started_at=record.started_at, completed_at=time.time(), **fields)
         payload = dataclasses.asdict(result)
         payload.pop("result_hash", None)
