@@ -326,7 +326,7 @@ def resolve_task_routes(task_list: list[dict[str, Any]], config: Mapping[str, An
     declared = _declared_parameters(provider, config)
     cache: dict[str, TaskRoute] = {}
     routes: list[TaskRoute] = []
-    from tools.delegate_tool_workers import apply_task_effort, external_task_route, wants_external_runtime
+    from tools.delegate_tool_workers import apply_task_effort, apply_task_model, external_task_route, wants_external_runtime
     for i, task in enumerate(task_list):
         try:
             if wants_external_runtime(task):
@@ -334,8 +334,8 @@ def resolve_task_routes(task_list: list[dict[str, Any]], config: Mapping[str, An
                 continue
             route = _route_one(provider, declared, i, task, config)
             _check_backend_effort(i, route, config)
-            routes.append(apply_task_effort(
-                _route_to_task_route(route, parent_agent, cache, config, provider.name), i, task, parent_agent))
+            native = _route_to_task_route(route, parent_agent, cache, config, provider.name)
+            routes.append(apply_task_effort(apply_task_model(native, task, parent_agent), i, task, parent_agent))
         except ValueError as exc:  # DelegationRouteError, the credential resolver's and the tier check's refusals
             routes.append(TaskRoute({}, {}, backend=provider.name, error=str(exc)))
     return routes, None
