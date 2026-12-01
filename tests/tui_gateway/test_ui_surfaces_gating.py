@@ -12,7 +12,19 @@ from tui_gateway import server
 from ui_surfaces.guidance import prompt_section
 
 gw = canvas_tests.gw  # the fixture of the canvas tests
-SURFACE_TOOLS = {"ui_render", "ui_ask", "canvas_edit"}
+SURFACE_TOOLS = {"ui_render", "ui_ask", "canvas_edit", "design_artifact_export"}
+
+
+@pytest.fixture(autouse=True)
+def _design_artifacts_opted_in(monkeypatch):
+    """A profile that opted in (design_artifacts.enabled): the export tool then follows the same viewer
+    negotiation as the card tools, so every assertion below covers it too."""
+    from tools import design_artifact_od
+    from tools.registry import invalidate_check_fn_cache
+    monkeypatch.setattr(design_artifact_od, "design_config", lambda: {"enabled": True})
+    invalidate_check_fn_cache()
+    yield
+    invalidate_check_fn_cache()
 
 
 def _names(enabled, disabled=None) -> set:
@@ -57,7 +69,7 @@ def test_an_unrestricted_session_whose_viewer_draws_gets_them_and_keeps_every_ot
 def test_a_viewer_that_draws_cards_but_no_canvas_gets_no_canvas_tool(gw, selection):
     gw.advertise(surfaces=canvas_tests.A2UI_ONLY)
     enabled, disabled = server._surface_session_toolsets("ui-1", selection, None)
-    assert _names(enabled, disabled) == _names(selection) | {"ui_render", "ui_ask"}
+    assert _names(enabled, disabled) == _names(selection) | {"ui_render", "ui_ask", "design_artifact_export"}
 
 
 @pytest.mark.parametrize("selection", [None, ["file", "terminal"]])
@@ -146,3 +158,15 @@ def test_a_refresh_of_an_unrestricted_agent_keeps_what_it_was_built_with(gw):
     gw.advertise(surfaces=None)  # the viewer withdraws
     enabled, disabled = server._carry_surface_toolset(agent, None, None)
     assert _names(enabled, disabled) == _names(None) | SURFACE_TOOLS
+
+
+def test_a_drawing_viewer_without_the_opt_in_gets_no_export_tool(gw, monkeypatch):
+    from tools import design_artifact_od
+    from tools.registry import invalidate_check_fn_cache
+    monkeypatch.setattr(design_artifact_od, "design_config", dict)
+    invalidate_check_fn_cache()
+    gw.advertise(surfaces=canvas_tests.A2UI_ONLY)
+    enabled, disabled = server._surface_session_toolsets("ui-1", ["file", "terminal"], None)
+    names = _names(enabled, disabled)
+    assert {"ui_render", "ui_ask"} <= names and "design_artifact_export" not in names
+    assert "Durable documents" not in prompt_section(names)
