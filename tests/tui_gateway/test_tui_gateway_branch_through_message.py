@@ -507,9 +507,9 @@ def test_records_are_bounded_and_expire(gateway, monkeypatch):
     assert set(server._exact_branches) == {"k1", "k2"}
 
     # Past the window a key is forgotten: the documented bound, not a restart-durable promise.
-    monkeypatch.setattr(server, "_EXACT_BRANCH_TTL_S", 0.0)
+    # A negative TTL puts every settled record past the window without waiting on the clock.
+    monkeypatch.setattr(server, "_EXACT_BRANCH_TTL_S", -1.0)
     first = server._exact_branches["k2"]["outcome"]["stored_session_id"]
-    time.sleep(0.01)
     again = _branch({"session_id": "parent", "through_message_id": ids["a3"], "idempotency_key": "k2"})
     assert again["result"]["stored_session_id"] != first
 
