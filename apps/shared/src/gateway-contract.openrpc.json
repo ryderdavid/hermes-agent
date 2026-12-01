@@ -45654,6 +45654,17 @@
             ],
             "default": null
           },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SubagentStopReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "summary": {
             "anyOf": [
               {
@@ -46272,6 +46283,17 @@
               }
             ],
             "default": null
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SubagentStopReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -46353,6 +46375,15 @@
         ],
         "title": "SubagentSteerResult",
         "type": "object"
+      },
+      "SubagentStopReason": {
+        "description": "Why a lifecycle-launched child was asked to stop (``agent/subagent_lifecycle.py``). On a live row it\nmeans stopping (``status`` stays ``running`` until the run returns); on ``subagent.complete`` it rides\nonly an ``interrupted`` status that stop actually caused.",
+        "enum": [
+          "deadline_expired",
+          "cancel_requested"
+        ],
+        "title": "SubagentStopReason",
+        "type": "string"
       },
       "SubagentTailResult": {
         "additionalProperties": false,

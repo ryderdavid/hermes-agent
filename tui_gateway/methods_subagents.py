@@ -12,6 +12,7 @@ method = _registry.method
 _SUBAGENT_SNAPSHOT_FIELDS = (
     "subagent_id", "parent_id", "depth", "goal", "delegation_id", "model",
     "started_at", "status", "tool_count", "last_tool", "accepting_steer", "pending_question",
+    "stop_reason",
 )
 _SUBAGENT_TAIL_BYTES = 16384
 

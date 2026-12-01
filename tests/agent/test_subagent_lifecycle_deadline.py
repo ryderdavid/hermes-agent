@@ -105,3 +105,99 @@ def test_no_deadline_launch_has_no_deadline_payload(harness):
 def test_invalid_deadline_rejected(harness, bad):
     with pytest.raises(SubagentLifecycleError, match="deadline_seconds"):
         harness.service.launch(SubagentLaunchRequest(goal="x", deadline_seconds=bad))
+
+
+# ── Threads projection (attached worker roster + subagent.complete) ─────────────────────────────
+
+
+@pytest.fixture
+def roster(monkeypatch, harness):
+    """Register each child's live roster row the way ``_run_single_child`` does, so ``subagent.list``'s
+    projection (``_SUBAGENT_SNAPSHOT_FIELDS``) is read from the real registry."""
+    from tools import delegate_tool, delegate_tool_registry as reg
+    from tools.delegate_tool_child_run import _lifecycle_stop_reason
+
+    inner = delegate_tool._run_single_child
+    seen = {}
+
+    def run(index, goal, child, parent):
+        reg._register_subagent({"subagent_id": child._subagent_id, "goal": goal, "status": "running",
+                                "agent": child, "stop_reason": _lifecycle_stop_reason(child)})
+        try:
+            return inner(index, goal, child, parent)
+        finally:
+            seen[child._subagent_id] = snapshot(child._subagent_id)
+            reg._unregister_subagent(child._subagent_id, agent=child)
+
+    def snapshot(sid):
+        from tui_gateway.contracts.profiles_vault_complete_foreign_subagents import SubagentSnapshot
+        from tui_gateway.methods_subagents import _SUBAGENT_SNAPSHOT_FIELDS
+        with reg._active_subagents_lock:
+            row = dict(reg._active_subagents[sid])
+        projected = {k: row.get(k) for k in _SUBAGENT_SNAPSHOT_FIELDS}
+        SubagentSnapshot.model_validate({k: v for k, v in projected.items() if v is not None})
+        return projected
+
+    monkeypatch.setattr("tools.delegate_tool._run_single_child", run)
+    return SimpleNamespace(snapshot=snapshot, final=seen)
+
+
+def test_expiry_shows_stopping_then_deadline_outcome_in_threads(harness, roster):
+    handle = harness.service.launch(SubagentLaunchRequest(goal="x", deadline_seconds=0.15))
+    assert harness.children[0].interrupted.wait(2)
+    row = roster.snapshot(harness.children[0]._subagent_id)
+    # Stopping, not terminal: the row stays running and names the deadline.
+    assert row["status"] == "running" and row["stop_reason"] == "deadline_expired"
+    harness.release.set()
+    assert harness.service.wait(handle, timeout_seconds=2).state is SubagentState.EXPIRED
+    assert harness.service.result(handle).deadline["expired"] is True
+
+
+def test_cancel_shows_cancel_requested_and_expiry_outranks_it(harness, roster):
+    handle = harness.service.launch(SubagentLaunchRequest(goal="x", deadline_seconds=0.3))
+    while not harness.steps:
+        threading.Event().wait(0.01)
+    harness.service.cancel(handle, reason="user stop")
+    child = harness.children[0]
+    assert roster.snapshot(child._subagent_id)["stop_reason"] == "cancel_requested"
+    threading.Event().wait(0.4)  # deadline fires while the cancel is still pending
+    assert roster.snapshot(child._subagent_id)["stop_reason"] == "deadline_expired"
+    harness.release.set()
+    assert harness.service.wait(handle, timeout_seconds=2).state is SubagentState.EXPIRED
+
+
+def test_complete_event_stop_reason_only_rides_an_interrupted_status():
+    from tools.delegate_tool_child_run import _lifecycle_stop_reason
+    from tui_gateway.contracts.events import SubagentEventPayload
+
+    child = SimpleNamespace(_lifecycle_stop_reason="deadline_expired")
+    assert _lifecycle_stop_reason(child, "interrupted") == "deadline_expired"
+    assert _lifecycle_stop_reason(child, "completed") is None  # finished anyway: no false expiry
+    assert _lifecycle_stop_reason(SimpleNamespace(), "interrupted") is None
+    assert _lifecycle_stop_reason(SimpleNamespace(_lifecycle_stop_reason=object()), None) is None
+    SubagentEventPayload.model_validate({"goal": "x", "task_count": 1, "task_index": 0,
+                                         "status": "interrupted", "stop_reason": "deadline_expired"})
+
+
+def test_queued_launch_expiring_before_a_slot_never_starts_work(harness, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    gate = threading.Event()
+    pool.submit(gate.wait, 5)  # the only slot is busy: the launch below stays queued
+    monkeypatch.setattr("agent.subagent_lifecycle._EXECUTOR", pool)
+    try:
+        handle = harness.service.launch(SubagentLaunchRequest(goal="x", deadline_seconds=0.05))
+        threading.Event().wait(0.2)  # deadline fires while queued
+        assert harness.service.status(handle).state is SubagentState.CANCEL_REQUESTED
+        gate.set()
+        terminal = harness.service.wait(handle, timeout_seconds=2)
+        assert terminal.state is SubagentState.EXPIRED and terminal.completed
+        assert harness.steps == []  # no work step ever ran
+        result = harness.service.result(handle)
+        assert result.error_classification == "DEADLINE_EXPIRED"
+        assert result.error_message == "Deadline expired before the worker started."
+        assert result.deadline["expired"] is True
+    finally:
+        gate.set()
+        pool.shutdown(wait=True)

@@ -60,6 +60,14 @@ def _num(value: Any, default: int = 0) -> int:
 def _str_or_none(value: Any) -> Optional[str]:
     return value if isinstance(value, str) else None
 
+def _lifecycle_stop_reason(child: Any, status: Any = None) -> Optional[str]:
+    """The lifecycle stop (``deadline_expired`` / ``cancel_requested``) pending on ``child``; with ``status``,
+    only when that terminal status is ``interrupted`` (the run the stop actually ended)."""
+    reason = getattr(child, "_lifecycle_stop_reason", None) if child is not None else None
+    if reason not in ("deadline_expired", "cancel_requested"):
+        return None
+    return reason if status is None or status == "interrupted" else None
+
 def _tier_in_effect(child: Any) -> Any:
     """The child's speed tier: its own (a route's tier), else the one its request settings carry (an inherited
     ``service_tier: priority`` or ``speed: fast``, top level or in ``extra_body``)."""
@@ -432,6 +440,7 @@ def _register_child(
         "delegation_id": _str_or_none(getattr(child, "_delegation_id", None)),
         "model": _str_or_none(getattr(child, "model", None)),
         "started_at": time.time(), "status": "running", "tool_count": 0, "agent": child,
+        "stop_reason": _lifecycle_stop_reason(child),
         # Owning conversation's durable session id (same lineage completion delivery routes by), sourced from the
         # child's stamp so it survives a parent_agent rebuild between dispatch and run; used for list/steer/stop
         # ownership when the weakref chain breaks.
@@ -853,10 +862,12 @@ class _ChildRun:
     ) -> dict[str, Any]:
         """Shared tail of every failure path: emit ``subagent.complete`` (``status`` defaults to the entry's), note
         the steer text that won the race with the failure, report the worktree."""
+        final_status = status or entry["status"]
+        stop_kwargs = {"stop_reason": r} if (r := _lifecycle_stop_reason(self.child, final_status)) else {}
         _safe_progress(
-            self.child_progress_cb, "subagent.complete", preview=redact_child_text(preview, force=False), status=status or entry["status"],
+            self.child_progress_cb, "subagent.complete", preview=redact_child_text(preview, force=False), status=final_status,
             duration_seconds=entry["duration_seconds"],
-            summary=redact_child_text(summary, force=False) if summary is not None else None,
+            summary=redact_child_text(summary, force=False) if summary is not None else None, **stop_kwargs,
         )
         _append_missed_steer(entry, late_steer)
         return self.attach_worktree(entry)
@@ -1124,6 +1135,9 @@ class _ChildRun:
             "files_written": sorted({p for tid, paths in _files_written_map.items() if tid == self.child_task_id for p in paths})[:40],
             "output_tail": _extract_output_tail(result, max_entries=8, max_chars=600),
         }
+        if stop_reason := _lifecycle_stop_reason(child, entry["status"]):
+            # A lifecycle deadline / cancel ended this run: Threads shows why it was interrupted.
+            complete_kwargs["stop_reason"] = stop_reason
         if entry.get("failure_reason"):
             # Classified verdict rides the event so every surface glosses the failure the same way.
             complete_kwargs["failure_reason"] = entry["failure_reason"]

@@ -2544,6 +2544,7 @@ export interface SubagentSnapshot {
   accepting_steer?: boolean | null
   child_session_id?: string | null
   pending_question?: PendingThreadQuestion | null
+  stop_reason?: SubagentStopReason | null
 }
 /** Lifecycle of one delegated child (``tools/delegate_tool_child_run.py``); ``failed`` / ``error`` / ``timeout`` / ``interrupted`` / ``completed`` are terminal. */
 export type SubagentStatus = 'queued' | 'running' | 'completed' | 'failed' | 'error' | 'timeout' | 'interrupted'
@@ -2555,6 +2556,8 @@ export interface PendingThreadQuestion {
   asked_at: number
   expires_at: number
 }
+/** Why a lifecycle-launched child was asked to stop (``agent/subagent_lifecycle.py``). On a live row it means stopping (``status`` stays ``running`` until the run returns); on ``subagent.complete`` it rides only an ``interrupted`` status that stop actually caused. */
+export type SubagentStopReason = 'deadline_expired' | 'cancel_requested'
 /** ``async_delegation.failed_delegations_for_session`` row: one failed task of an async delegation. */
 export interface FailedDelegation {
   delegation_id: string
@@ -6433,6 +6436,7 @@ export interface SubagentEventPayload {
   tool_name?: string | null
   text?: string | null
   status?: SubagentStatus | null
+  stop_reason?: SubagentStopReason | null
   summary?: string | null
   duration_seconds?: number | null
   tool_preview?: string | null

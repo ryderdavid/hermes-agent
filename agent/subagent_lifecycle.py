@@ -275,6 +275,19 @@ _HANDOFF_KEYS = frozenset({"root", "revision", "required", "optional", "check_ti
 _HANDOFF_CHECK_TIMEOUT = 300.0  # per required check; a wedged check fails the gate instead of stalling delivery
 
 
+def _project_stop_reason(agent: Any, reason: str) -> None:
+    """Attached Threads projection of a pending stop: stamp the child (its later roster row and
+    ``subagent.complete`` read it) and its live roster row, if registered. ``status`` is untouched: the
+    row stays ``running`` until the child's run actually returns."""
+    if agent is None:
+        return
+    with contextlib.suppress(Exception):
+        agent._lifecycle_stop_reason = reason
+    with contextlib.suppress(Exception):
+        from tools.delegate_tool_registry import _mark_subagent_stop_reason
+        _mark_subagent_stop_reason(agent, reason)
+
+
 def _check_names(value: Any, field: str, *, required: bool) -> tuple[str, ...]:
     if value is None and not required:
         return ()
@@ -464,6 +477,9 @@ class SubagentLifecycleService:
             agent = record.agent
             record.state = SubagentState.CANCEL_REQUESTED
             record.updated_at = time.time()
+            expired = record.deadline_expired_at is not None
+        if not expired:
+            _project_stop_reason(agent, "cancel_requested")
         accepted = False
         if agent is not None:
             with contextlib.suppress(Exception):
@@ -536,6 +552,8 @@ class SubagentLifecycleService:
             record.deadline_expired_at = record.updated_at = time.time()
             record.state = SubagentState.CANCEL_REQUESTED
             agent = record.agent
+        # Expiry outranks a prior cancel request, exactly as ``_run`` classifies the terminal state.
+        _project_stop_reason(agent, "deadline_expired")
         if agent is not None:
             with contextlib.suppress(Exception):
                 request_hard_interrupt(agent, "Lifecycle deadline expired; stop at the next safe boundary.",

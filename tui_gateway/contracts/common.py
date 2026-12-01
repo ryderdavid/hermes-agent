@@ -204,6 +204,15 @@ class SubagentStatus(WireEnum):
     interrupted = "interrupted"
 
 
+class SubagentStopReason(WireEnum):
+    """Why a lifecycle-launched child was asked to stop (``agent/subagent_lifecycle.py``). On a live row it
+    means stopping (``status`` stays ``running`` until the run returns); on ``subagent.complete`` it rides
+    only an ``interrupted`` status that stop actually caused."""
+
+    deadline_expired = "deadline_expired"
+    cancel_requested = "cancel_requested"
+
+
 TERMINAL_SUBAGENT_STATUSES = frozenset({
     SubagentStatus.completed, SubagentStatus.failed, SubagentStatus.error,
     SubagentStatus.timeout, SubagentStatus.interrupted,

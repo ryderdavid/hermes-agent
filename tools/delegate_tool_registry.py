@@ -55,6 +55,13 @@ def _register_subagent(record: dict[str, Any]) -> None:
     with _active_subagents_lock:
         _active_subagents[sid] = record
 
+def _mark_subagent_stop_reason(agent: Any, reason: str) -> None:
+    """Set ``stop_reason`` on the live roster row(s) owned by exactly this child agent."""
+    with _active_subagents_lock:
+        for record in _active_subagents.values():
+            if record.get("agent") is agent:
+                record["stop_reason"] = reason
+
 def _unregister_subagent(subagent_id: str, *, agent: Any = None) -> None:
     """Drop the live record (exact agent identity when given) and keep a bounded attribution stub."""
     with _active_subagents_lock:

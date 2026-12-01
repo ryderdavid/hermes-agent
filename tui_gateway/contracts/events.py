@@ -18,7 +18,7 @@ from __future__ import annotations
 from pydantic import Field
 
 from .base import JsonValue, Payload, WireEnum
-from .common import MessageReaction, PlanGauge, SessionLiveInfo, SubagentStatus, ToolLabel, ToolLabelKind, Usage
+from .common import MessageReaction, PlanGauge, SessionLiveInfo, SubagentStatus, SubagentStopReason, ToolLabel, ToolLabelKind, Usage
 from .config_free_tier_control import FreeTierChallengePayload, SessionControlSnapshot
 from .registry import event
 
@@ -668,6 +668,8 @@ class SubagentEventPayload(Payload):
     tool_name: str | None = None
     text: str | None = None
     status: SubagentStatus | None = None
+    #: ``subagent.complete`` only: the lifecycle deadline / cancel that caused an ``interrupted`` status.
+    stop_reason: SubagentStopReason | None = None
     summary: str | None = None
     duration_seconds: float | None = None
     tool_preview: str | None = None

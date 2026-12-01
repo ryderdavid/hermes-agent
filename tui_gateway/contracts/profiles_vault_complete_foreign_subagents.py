@@ -14,7 +14,7 @@ from typing import Literal
 from pydantic import Field
 
 from .base import JsonValue, Params, Result, WireEnum
-from .common import OpenModel, ProfileParams, SessionParams, SubagentStatus
+from .common import OpenModel, ProfileParams, SessionParams, SubagentStatus, SubagentStopReason
 from .config_free_tier_control import ModelOptionProvider
 from .registry import method
 
@@ -686,6 +686,9 @@ class SubagentSnapshot(Result):
     child_session_id: str | None = None
     #: Set while the child waits for an answer: the thread "needs you".
     pending_question: PendingThreadQuestion | None = None
+    #: Set once a lifecycle deadline expired or a cancel was requested: the thread is stopping
+    #: (``status`` stays ``running`` until the child's run actually returns).
+    stop_reason: SubagentStopReason | None = None
 
 
 class FailedDelegation(Result):
