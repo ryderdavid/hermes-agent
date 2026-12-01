@@ -6,9 +6,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from agent import subagent_lifecycle
 from agent.subagent_lifecycle import (
     SubagentLaunchRequest, SubagentLifecycleError, SubagentLifecycleService, SubagentState,
 )
+from tests.waiting import wait_until
 
 
 class _Child:
@@ -55,9 +57,24 @@ def harness(monkeypatch):
                            release=release, steps=steps, state=harness_state)
 
 
-def test_deadline_expiry_stops_new_steps_and_reports_stopping_until_confirmed(harness):
+@pytest.fixture
+def deadline_alarm(monkeypatch):
+    """Fire the service's registered callback after the test observes the worker state."""
+    timers = []
+
+    def capture_timer(_interval, callback, args):
+        timers.append(lambda: callback(*args))
+        return SimpleNamespace(start=lambda: None, cancel=lambda: None, daemon=True)
+
+    monkeypatch.setattr(subagent_lifecycle, "threading", SimpleNamespace(Timer=capture_timer))
+    return lambda: timers[0]()
+
+
+def test_deadline_expiry_stops_new_steps_and_reports_stopping_until_confirmed(harness, deadline_alarm):
     svc = harness.service
     handle = svc.launch(SubagentLaunchRequest(goal="x", deadline_seconds=0.15))
+    wait_until(lambda: harness.steps, what="the attached worker to start")
+    deadline_alarm()
     # Deadline fires; the child has not acknowledged yet, so termination is NOT claimed.
     assert harness.children[0].interrupted.wait(2)
     status = svc.status(handle)
@@ -68,7 +85,7 @@ def test_deadline_expiry_stops_new_steps_and_reports_stopping_until_confirmed(ha
     assert svc.result(handle).ready is False
     steps_at_expiry = len(harness.steps)
     harness.release.set()  # child reaches its safe boundary and returns
-    terminal = svc.wait(handle, timeout_seconds=2)
+    terminal = svc.wait(handle, timeout_seconds=10)
     assert terminal.state is SubagentState.EXPIRED and terminal.completed
     assert len(harness.steps) == steps_at_expiry  # no new step after expiry
     result = svc.result(handle)
@@ -83,11 +100,11 @@ def test_deadline_expiry_stops_new_steps_and_reports_stopping_until_confirmed(ha
     assert harness.children[0].interrupt_reasons and "deadline" in harness.children[0].interrupt_reasons[0]
 
 
-def test_worker_finishing_before_deadline_is_unaffected(harness):
+def test_worker_finishing_before_deadline_is_unaffected(harness, deadline_alarm):
     harness.state["slow"] = False
     svc = harness.service
     handle = svc.launch(SubagentLaunchRequest(goal="x", deadline_seconds=5))
-    assert svc.wait(handle, timeout_seconds=2).state is SubagentState.SUCCEEDED
+    assert svc.wait(handle, timeout_seconds=10).state is SubagentState.SUCCEEDED
     result = svc.result(handle)
     assert result.summary == "done" and result.error_classification is None
     assert result.deadline["expired"] is False and result.deadline["stopped_at"] is None
@@ -142,28 +159,29 @@ def roster(monkeypatch, harness):
     return SimpleNamespace(snapshot=snapshot, final=seen)
 
 
-def test_expiry_shows_stopping_then_deadline_outcome_in_threads(harness, roster):
+def test_expiry_shows_stopping_then_deadline_outcome_in_threads(harness, roster, deadline_alarm):
     handle = harness.service.launch(SubagentLaunchRequest(goal="x", deadline_seconds=0.15))
+    wait_until(lambda: harness.steps, what="the attached worker's roster row to be registered")
+    deadline_alarm()
     assert harness.children[0].interrupted.wait(2)
     row = roster.snapshot(harness.children[0]._subagent_id)
     # Stopping, not terminal: the row stays running and names the deadline.
     assert row["status"] == "running" and row["stop_reason"] == "deadline_expired"
     harness.release.set()
-    assert harness.service.wait(handle, timeout_seconds=2).state is SubagentState.EXPIRED
+    assert harness.service.wait(handle, timeout_seconds=10).state is SubagentState.EXPIRED
     assert harness.service.result(handle).deadline["expired"] is True
 
 
-def test_cancel_shows_cancel_requested_and_expiry_outranks_it(harness, roster):
+def test_cancel_shows_cancel_requested_and_expiry_outranks_it(harness, roster, deadline_alarm):
     handle = harness.service.launch(SubagentLaunchRequest(goal="x", deadline_seconds=0.3))
-    while not harness.steps:
-        threading.Event().wait(0.01)
+    wait_until(lambda: harness.steps, what="the attached worker to start")
     harness.service.cancel(handle, reason="user stop")
     child = harness.children[0]
     assert roster.snapshot(child._subagent_id)["stop_reason"] == "cancel_requested"
-    threading.Event().wait(0.4)  # deadline fires while the cancel is still pending
+    deadline_alarm()  # Fire the registered deadline while the cancel is still pending.
     assert roster.snapshot(child._subagent_id)["stop_reason"] == "deadline_expired"
     harness.release.set()
-    assert harness.service.wait(handle, timeout_seconds=2).state is SubagentState.EXPIRED
+    assert harness.service.wait(handle, timeout_seconds=10).state is SubagentState.EXPIRED
 
 
 def test_complete_event_stop_reason_only_rides_an_interrupted_status():
@@ -184,14 +202,15 @@ def test_queued_launch_expiring_before_a_slot_never_starts_work(harness, monkeyp
 
     pool = ThreadPoolExecutor(max_workers=1)
     gate = threading.Event()
-    pool.submit(gate.wait, 5)  # the only slot is busy: the launch below stays queued
+    pool.submit(gate.wait)  # the only slot is busy until the test releases it
     monkeypatch.setattr("agent.subagent_lifecycle._EXECUTOR", pool)
     try:
         handle = harness.service.launch(SubagentLaunchRequest(goal="x", deadline_seconds=0.05))
-        threading.Event().wait(0.2)  # deadline fires while queued
+        wait_until(lambda: harness.service.status(handle).state is SubagentState.CANCEL_REQUESTED,
+                   what="the queued worker's deadline to expire")
         assert harness.service.status(handle).state is SubagentState.CANCEL_REQUESTED
         gate.set()
-        terminal = harness.service.wait(handle, timeout_seconds=2)
+        terminal = harness.service.wait(handle, timeout_seconds=10)
         assert terminal.state is SubagentState.EXPIRED and terminal.completed
         assert harness.steps == []  # no work step ever ran
         result = harness.service.result(handle)

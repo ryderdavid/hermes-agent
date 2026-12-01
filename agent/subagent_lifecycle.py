@@ -9,6 +9,7 @@ import enum
 import hashlib
 import hmac
 import json
+import logging
 import math
 import secrets
 import threading
@@ -20,6 +21,8 @@ from concurrent.futures import Future, TimeoutError
 from typing import Any, Callable, Mapping, Optional
 
 from agent.interrupt_compat import request_hard_interrupt
+
+logger = logging.getLogger(__name__)
 
 PUBLIC_CONTRACT_VERSION = 1
 _MAX_GOAL_CHARS = 16_000
@@ -342,6 +345,7 @@ def _gate_worker_handoff(spec: tuple[str, Any, float], worker_status: str, sessi
         from agent.verify.handoff import gate_handoff
         decision = gate_handoff(root, contract, session_id=session_id, phase_timeout=check_timeout)
     except Exception as exc:  # the gate must never hide the worker result
+        logger.debug("Attached worker handoff gate failed", exc_info=True)
         return {**payload, "status": "UNVERIFIED", "reason": f"handoff gate error: {type(exc).__name__}: {exc}"}
     return {**payload, "status": "VERIFIED" if decision.allowed else "UNVERIFIED", "reason": _clip(decision.reason),
             "verified_revision": decision.revision if decision.allowed else None}
