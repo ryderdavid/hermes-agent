@@ -913,6 +913,11 @@ def _restore_or_build_system_prompt(agent, system_message, conversation_history)
     # surface's own build (the -q footprint, its tool_search catalog) would otherwise be
     # persisted over the pin below. Pinned first, so the prompt describes the tools sent.
     built_for_this_surface = _restore_pinned_tools(agent, session_row)
+    if not conversation_history:
+        # A new session's prompt is frozen from here on: a cold Open Design server gets a bounded chance to
+        # connect first, or the session is told documents are unavailable for its whole life.
+        from agent.design_artifact_readiness import await_open_design_for_first_prompt
+        await_open_design_for_first_prompt(agent)
     # Read before the build: a refresh request landing mid-build still fires next turn.
     refresh_epoch = requested_epoch(agent)
     agent._cached_system_prompt = agent._build_system_prompt(system_message)

@@ -78,9 +78,13 @@ def export_revision(args: dict[str, Any], *, client=None, owner: Optional[str] =
     owner = owner if owner is not None else _owner()
     client = client or _client()
     client.check_scope(project_id)
-    requested_rev = args.get("revision_id")
-    if requested_rev not in (None, ""):
-        requested_rev = validate_id("revision_id", requested_rev)
+    # The exact Open Design version the agent wrote is required: exporting "whatever is current" would
+    # publish an unrelated concurrent edit (the Open Design UI, another chat) as this chat's revision.
+    if args.get("revision_id") in (None, ""):
+        raise ExportRejected("revision_required", "pass revision_id: the Open Design version id your last "
+                             "write_file/create_artifact of the entry file returned (version.id)",
+                             field="revision_id")
+    requested_rev = validate_id("revision_id", args.get("revision_id"))
     base_n = _opt_int(args.get("base_n"), "base_n")
     parent_n = _opt_int(args.get("parent_n"), "parent_n")
 
@@ -143,7 +147,7 @@ def export_revision(args: dict[str, Any], *, client=None, owner: Optional[str] =
         current = next((v for v in versions if v.current), None)
         if current is None:
             raise ExportRejected("open_design_error", f"Open Design has no current version of {entry}")
-        if requested_rev and requested_rev != current.id:
+        if requested_rev != current.id:
             raise ExportRejected("revision_not_current", "the Open Design file changed after that write; "
                                  "export its current version or write again", current_revision_id=current.id)
         if revisions and current.id == revisions[-1]["revision_id"]:
@@ -351,8 +355,8 @@ DESIGN_ARTIFACT_EXPORT_SCHEMA = {
             "entry": {"type": "string", "description": "Entry HTML file in the project; first export only "
                                                        "(default index.html)."},
             "revision_id": {"type": "string", "description": (
-                "Open Design version id returned by your last write of the entry file; the export is refused "
-                "if the file changed since.")},
+                "Open Design version id (version.id) returned by your last write of the entry file; required "
+                "for export, which is refused if the file changed since.")},
             "slug": {"type": "string", "description": "File-name slug, first export only ([a-z0-9-], max 48)."},
             "title": {"type": "string", "description": "Plain-text title, at most 120 characters."},
             "base_n": {"type": "integer", "description": (
