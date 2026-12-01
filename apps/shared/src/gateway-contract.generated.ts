@@ -2548,6 +2548,7 @@ export interface SubagentSnapshot {
   pending_question?: PendingThreadQuestion | null
   worker_state?: WorkerState | null
   runtime?: WorkerRuntime | null
+  plan?: SubagentPlanStep[] | null
 }
 /** Lifecycle of one delegated child (``tools/delegate_tool_child_run.py``); ``failed`` / ``error`` / ``timeout`` / ``interrupted`` / ``completed`` are terminal. */
 export type SubagentStatus = 'queued' | 'running' | 'completed' | 'failed' | 'error' | 'timeout' | 'interrupted'
@@ -2588,6 +2589,12 @@ export interface WorkerEffortProvenance {
   value?: string | null
   source?: string | null
   state?: string | null
+  [key: string]: unknown
+}
+/** One step of an external worker's own plan, as it reported it: ACP ``plan`` entries (``content``) or agy ``update_steps`` steps (``title``) become ``text``; ``status`` is the reported value (``pending`` when absent). */
+export interface SubagentPlanStep {
+  status: string
+  text: string
   [key: string]: unknown
 }
 /** ``async_delegation.failed_delegations_for_session`` row: one failed task of an async delegation. */
@@ -6504,6 +6511,8 @@ export interface SubagentEventPayload {
   summary?: string | null
   duration_seconds?: number | null
   tool_preview?: string | null
+  runtime?: WorkerRuntime | null
+  plan?: SubagentPlanStep[] | null
 }
 /** ``tools/delegate_tool_results.py::_extract_output_tail`` row. */
 export interface SubagentOutputTailEntry {

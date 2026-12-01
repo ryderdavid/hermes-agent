@@ -37,6 +37,8 @@ class AntigravityWorker:
     child: Any = field(default=None, repr=False)  # the delegated child this worker serves (registry identity)
     prompted: bool = False
     state: str = "starting"
+    # The latest plan the ACP session reported (``[{"status", "text"}]``, as reported); None until it reports one.
+    plan: Optional[list[dict[str, str]]] = None
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def next_prompt(self, user_message: Any) -> str:

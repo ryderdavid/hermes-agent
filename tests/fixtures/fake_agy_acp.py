@@ -13,7 +13,9 @@ lines (``{"event": ...}``) so tests can assert on what the client really sent.
 
 Modes:
   ok                 recorded handshake; a prompt streams a thought, two message chunks and a plan,
-                     and a prompt containing ``use-tool`` adds a tool_call + tool_call_update; ends end_turn
+                     and a prompt containing ``use-tool`` adds a tool_call + tool_call_update; one containing
+                     ``use-steps`` adds agy 1.5.21's ``update_steps`` plan call (rawInput.steps, repeated on its
+                     terminal update) instead of the ``plan`` update; ends end_turn
   auth_required      session/new answers -32000 "Authentication required"
   bad_protocol       initialize answers protocolVersion 99
   hang_startup       initialize is never answered
@@ -142,8 +144,16 @@ class Fake:
                          "kind": "execute", "status": "pending", "rawInput": {"command": "ls"}})
             self.update({"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "completed",
                          "content": [{"type": "content", "content": {"type": "text", "text": "a.txt"}}]})
-        self.update({"sessionUpdate": "plan", "entries": [
-            {"content": "Answer", "priority": "medium", "status": "completed"}]})
+        if "use-steps" in text:
+            steps = {"steps": [{"title": "Inspect repo", "status": "done"},
+                               {"title": "Harden checks", "status": "in_progress"}]}
+            self.update({"sessionUpdate": "tool_call", "toolCallId": "steps-1", "title": "update_steps",
+                         "kind": "other", "status": "pending", "rawInput": steps})
+            self.update({"sessionUpdate": "tool_call_update", "toolCallId": "steps-1", "status": "completed",
+                         "rawInput": steps})
+        else:
+            self.update({"sessionUpdate": "plan", "entries": [
+                {"content": "Answer", "priority": "medium", "status": "completed"}]})
         self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "o"}})
         self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "k"}})
         return "end_turn"

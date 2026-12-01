@@ -49,8 +49,11 @@ def worker_row_fields(record: dict[str, Any]) -> dict[str, Any]:
     state = worker.worker_state
     if record.get("status") in ("error", "failed", "timeout", "interrupted"):
         state = "terminal"
-    return {"worker_state": state, "runtime": runtime, "model": (runtime.get("model") or {}).get("value"),
-            "accepting_steer": worker.accepting_steer}
+    row = {"worker_state": state, "runtime": runtime, "model": (runtime.get("model") or {}).get("value"),
+           "accepting_steer": worker.accepting_steer}
+    if worker.plan:  # absent until the worker reports a plan; a reconnecting client reads the latest here
+        row["plan"] = [dict(step) for step in worker.plan]
+    return row
 
 
 def publish_runtime_identity(agent: Any, worker: Any) -> None:
@@ -71,6 +74,7 @@ def publish_runtime_identity(agent: Any, worker: Any) -> None:
     ref = getattr(agent, "_progress_identity_ref", None)
     if isinstance(ref, dict):
         ref["model"] = agent.model
+        ref["runtime"] = runtime  # every later relayed subagent.* event carries the roster row's runtime
     if worker.subagent_id:
         from tools.delegate_tool_registry import _active_subagents, _active_subagents_lock
         with _active_subagents_lock:
@@ -125,6 +129,12 @@ def stop_idle_worker(agent: Any) -> bool:
     from agent.antigravity_worker import close_worker
     close_worker(worker, "interrupted")
     return True
+
+
+def result_plan(result: dict[str, Any]) -> Optional[list[dict[str, str]]]:
+    """The worker's latest reported plan for a result entry (``[{"status", "text"}]``), else None."""
+    plan = result.get("external_plan")
+    return [dict(step) for step in plan if isinstance(step, dict)] if isinstance(plan, list) and plan else None
 
 
 def result_runtime(child: Any, result: dict[str, Any]) -> Optional[dict[str, Any]]:

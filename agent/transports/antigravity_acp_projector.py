@@ -32,11 +32,21 @@ def _args_of(raw_input: Any) -> dict:
     return raw_input if isinstance(raw_input, dict) else ({"input": raw_input} if raw_input is not None else {})
 
 
-def plan_note(entries: Any, text_key: str) -> str:
-    """``plan: [status] text; ...`` from ACP plan entries (``content``) or agy steps (``title``)."""
-    rows = [e for e in entries or [] if isinstance(e, dict)] if isinstance(entries, list) else []
-    note = "; ".join(f"[{e.get('status') or 'pending'}] {e.get(text_key) or ''}" for e in rows)
+def plan_steps(entries: Any, text_key: str) -> list[dict[str, str]]:
+    """The worker's own plan as ``[{"status", "text"}]`` from ACP plan entries (``content``) or agy steps
+    (``title``): status and text exactly as reported (a missing status reads ``pending``), nothing added."""
+    rows = [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+    return [{"status": str(e.get("status") or "pending"), "text": str(e.get(text_key) or "")} for e in rows]
+
+
+def steps_note(steps: list[dict[str, str]]) -> str:
+    """``plan: [status] text; ...``: the one-line progress note for a plan (``plan_steps``)."""
+    note = "; ".join(f"[{s['status']}] {s['text']}" for s in steps)
     return f"plan: {note}" if note else ""
+
+
+def plan_note(entries: Any, text_key: str) -> str:
+    return steps_note(plan_steps(entries, text_key))
 
 
 def _text_of(content: Any) -> str:
@@ -69,7 +79,8 @@ class ProjectorCallbacks:
     on_thought_delta: Optional[Callable[[str], None]] = None
     on_tool_started: Optional[Callable[[str, str, dict, str], None]] = None  # (call_id, name, args, title)
     on_tool_completed: Optional[Callable[[str, str, dict, str, bool, float], None]] = None
-    on_plan: Optional[Callable[[str], None]] = None
+    on_plan: Optional[Callable[[str], None]] = None  # the one-line note
+    on_plan_steps: Optional[Callable[[list[dict[str, str]]], None]] = None  # the same plan, structured
     on_activity: Optional[Callable[[str], None]] = None
 
 
@@ -82,6 +93,7 @@ class AntigravityACPProjector:
     _thoughts: list[str] = field(default_factory=list)
     _tools: dict[str, _Tool] = field(default_factory=dict)
     _final_text: Optional[str] = None
+    _last_plan: Optional[list[dict[str, str]]] = None
 
     def _fire(self, name: str, *args: Any) -> None:
         cb = getattr(self.callbacks, name)
@@ -149,14 +161,20 @@ class AntigravityACPProjector:
         self.tool_iterations += 1
 
     def _on_plan(self, update: dict) -> None:
-        if note := plan_note(update.get("entries"), "content"):
-            self._fire("on_plan", note)
+        self._publish_plan(plan_steps(update.get("entries"), "content"))
 
     def _steps_note(self, args: dict) -> None:
-        if note := plan_note(args.get("steps"), "title"):
-            self._fire("on_plan", note)
+        self._publish_plan(plan_steps(args.get("steps"), "title"))
 
-    _HANDLERS: ClassVar[dict[str, Callable[["AntigravityACPProjector", dict], None]]] = {
+    def _publish_plan(self, steps: list[dict[str, str]]) -> None:
+        # A call's input repeated on its terminal update is the same plan, not a new one.
+        if not steps or steps == self._last_plan:
+            return
+        self._last_plan = steps
+        self._fire("on_plan", steps_note(steps))
+        self._fire("on_plan_steps", [dict(s) for s in steps])
+
+    _HANDLERS: ClassVar[dict[str, Callable[[AntigravityACPProjector, dict], None]]] = {
         "agent_message_chunk": _on_message,
         "agent_thought_chunk": _on_thought,
         "tool_call": _on_tool_call,

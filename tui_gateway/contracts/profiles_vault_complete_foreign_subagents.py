@@ -14,7 +14,7 @@ from typing import Literal
 from pydantic import Field
 
 from .base import JsonValue, Params, Result, WireEnum
-from .common import OpenModel, ProfileParams, SessionParams, SubagentStatus
+from .common import OpenModel, ProfileParams, SessionParams, SubagentPlanStep, SubagentStatus, WorkerRuntime
 from .config_free_tier_control import ModelOptionProvider
 from .registry import method
 
@@ -680,41 +680,6 @@ class WorkerState(WireEnum):
     terminal = "terminal"
 
 
-class WorkerModelProvenance(OpenModel):
-    """Requested and reported model: ``source`` is explicit | route_default | antigravity_default (external) or
-    route (native); ``confirmed`` only when the server reported the requested value as current."""
-
-    requested: str | None = None
-    value: str | None = None
-    source: str | None = None
-    confirmed: bool | None = None
-
-
-class WorkerEffortProvenance(OpenModel):
-    """Requested and selected effort. ``state``: acknowledged (set and echoed by the server, never "applied") |
-    antigravity_default | unavailable (external); sent | default (native, where a sent value is not proof)."""
-
-    requested: str | None = None
-    value: str | None = None
-    source: str | None = None
-    state: str | None = None
-
-
-class WorkerRuntime(OpenModel):
-    """The runtime actually doing a thread's work: ``kind`` external (with ``agent`` antigravity and its ACP
-    identity) or hermes (a native child, with its effort provenance)."""
-
-    kind: str
-    agent: str | None = None
-    agent_version: str | None = None
-    protocol_version: int | None = None
-    acp_session_id: str | None = None
-    model: WorkerModelProvenance | None = None
-    effort: WorkerEffortProvenance | None = None
-    terminal_reason: str | None = None
-    forced_termination: bool | None = None
-
-
 class SubagentSnapshot(Result):
     """``methods_subagents._SUBAGENT_SNAPSHOT_FIELDS`` projection of one live child record."""
 
@@ -737,6 +702,8 @@ class SubagentSnapshot(Result):
     worker_state: WorkerState | None = None
     #: Runtime identity and model/effort provenance (external workers and native children).
     runtime: WorkerRuntime | None = None
+    #: External-runtime workers only: the latest plan the worker reported; absent until it reports one.
+    plan: list[SubagentPlanStep] | None = None
 
 
 class FailedDelegation(Result):

@@ -190,6 +190,8 @@ class LiveTranscriptWriter:
         "_thinking": lambda s, n, p, a, kw: s.thinking(str(n or p or "")),
         # cb("reasoning.available", "_thinking", <text>, None)
         "reasoning.available": lambda s, n, p, a, kw: s.thinking(str(p or "")),
+        # cb("_plan", None, <note>, None, plan=[...]): an external worker's reported plan.
+        "_plan": lambda s, n, p, a, kw: s.event("plan", _one_line(p, _RESULT_MAX)),
         "subagent.text": lambda s, n, p, a, kw: s.add_stream_delta(str(p or "")),
         "subagent.start": lambda s, n, p, a, kw: s.event("start", _one_line(p, _KICKOFF_MAX)),
         "subagent.complete": _on_complete}

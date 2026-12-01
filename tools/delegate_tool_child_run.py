@@ -115,6 +115,25 @@ def _record_worker_identity(entry: dict[str, Any], subagent_id: Optional[str], c
         entry["child_session_id"] = child_session_id
 
 
+def _outcome_identity(entry: dict[str, Any]) -> dict[str, Any]:
+    """The ``runtime`` (the ``subagent.list`` row's object) and reported ``plan`` a result entry carries, for the
+    authoritative ``subagent.complete``; ``{}`` when the entry has neither."""
+    return {k: entry[k] for k in ("runtime", "plan") if entry.get(k)}
+
+
+def _external_outcome_identity(child: Any, entry: dict[str, Any]) -> None:
+    """A failure entry built without the turn's result (timeout, raise) still names an external worker's ACP
+    identity and latest reported plan, read from the live worker; native children are left as they were."""
+    from tools.delegate_tool_worker_rows import external_worker_of, result_runtime
+    worker = external_worker_of(child)
+    if worker is None:
+        return
+    if "runtime" not in entry and (runtime := result_runtime(child, {"external_runtime": worker.provenance()})):
+        entry["runtime"] = runtime
+    if "plan" not in entry and worker.plan:
+        entry["plan"] = [dict(step) for step in worker.plan]
+
+
 def _append_missed_steer(entry: dict[str, Any], late_steer: Optional[str]) -> None:
     """Record steer text that won the race with the child's failure/timeout."""
     if late_steer:
@@ -697,11 +716,13 @@ def _build_result_entry(
     _route = _route_report(child)
     if _route is not None:
         entry["route"] = _route
-    from tools.delegate_tool_worker_rows import result_runtime
+    from tools.delegate_tool_worker_rows import result_plan, result_runtime
     if (_runtime := result_runtime(child, result)) is not None:
         entry["runtime"] = _runtime
         if _runtime.get("kind") == "external" and _runtime.get("agent") == "antigravity":
             entry["model"] = (_runtime.get("model") or {}).get("value")
+    if (_plan := result_plan(result)) is not None:
+        entry["plan"] = _plan
     if status == "failed":
         entry["error"] = result.get("error", "Subagent did not produce a response.")
         # Classified reason from the child loop (e.g. "rate_limit", "billing")
@@ -869,10 +890,12 @@ class _ChildRun:
     ) -> dict[str, Any]:
         """Shared tail of every failure path: emit ``subagent.complete`` (``status`` defaults to the entry's), note
         the steer text that won the race with the failure, report the worktree."""
+        _external_outcome_identity(self.child, entry)
         _safe_progress(
             self.child_progress_cb, "subagent.complete", preview=redact_child_text(preview, force=False), status=status or entry["status"],
             duration_seconds=entry["duration_seconds"],
             summary=redact_child_text(summary, force=False) if summary is not None else None,
+            **_outcome_identity(entry),
         )
         _append_missed_steer(entry, late_steer)
         _record_worker_identity(entry, self.subagent_id, self.child)
@@ -1144,6 +1167,7 @@ class _ChildRun:
         if entry.get("failure_reason"):
             # Classified verdict rides the event so every surface glosses the failure the same way.
             complete_kwargs["failure_reason"] = entry["failure_reason"]
+        complete_kwargs.update(_outcome_identity(entry))
         _cost_usd = getattr(child, "session_estimated_cost_usd", None)
         if _cost_usd is not None:
             with _quiet(None):
