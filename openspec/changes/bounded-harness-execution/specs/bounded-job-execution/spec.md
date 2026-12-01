@@ -22,6 +22,20 @@ The Harness SHALL use deterministic job and project rules first and a dedicated 
 - **WHEN** a standalone preview, narrow typography patch, and migration use their respective delivery paths
 - **THEN** the preview needs render evidence only, the patch needs its focused checks plus applicable artifact gates, and the migration cannot hand off without required migration checks.
 
+### Requirement: Parallel coding lanes
+For coding fan-out, the Harness SHALL launch independent attached lanes concurrently up to configured capacity. Native and direct Antigravity workers SHALL execute in distinct worktrees pinned to one committed base per repository. The Harness SHALL report capacity or isolation blockers without falling back to a shared checkout.
+
+#### Scenario: Two independent coding lanes in one repository
+- **WHEN** a user starts two independent attached coding lanes from one revision
+- **THEN** both run at the same time in different worktrees and neither writes into the parent checkout.
+
+### Requirement: Isolated reconciliation
+The Harness SHALL retain each lane's branch, base, checkpoint and evidence for coordinator-led reconciliation in a separate integration worktree. The coordinator SHALL verify the combined revision before handoff; unresolved conflicts SHALL leave lane checkpoints intact.
+
+#### Scenario: Reconcile parallel checkpoints
+- **WHEN** two independent lanes return reviewed commits
+- **THEN** the coordinator reconciles and verifies them without modifying either worker's branch.
+
 ### Requirement: Responsive coordination and measured delivery
 The Harness SHALL allow the originating chat to answer a side question from available state without waiting for or stopping the attached worker. It SHALL surface the first useful result, blockers and changes of approach, and separately record answer latency, first usable result, and verified delivery. Repeatable build mechanics SHALL run through a named recipe without per-step model decisions.
 
