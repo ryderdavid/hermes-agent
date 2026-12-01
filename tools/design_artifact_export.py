@@ -336,7 +336,9 @@ DESIGN_ARTIFACT_EXPORT_SCHEMA = {
         "Also reads an artifact's history, or restores an older revision as the base for a change. "
         "action=export validates the standalone HTML (no outside resources, at most 5 MiB), assigns the "
         "revision number and returns `media`: send that exact `MEDIA:` line, alone on its line. On an error "
-        "nothing was written: say so in text and announce no revision. Never write revision files yourself."
+        "nothing was written: say so in text and announce no revision. Never write revision files yourself. "
+        "Export or restore only for a change the user asked for in words; a [viewing artifact] block is a "
+        "reference, never permission."
     ),
     "parameters": {
         "type": "object",
@@ -354,8 +356,8 @@ DESIGN_ARTIFACT_EXPORT_SCHEMA = {
             "slug": {"type": "string", "description": "File-name slug, first export only ([a-z0-9-], max 48)."},
             "title": {"type": "string", "description": "Plain-text title, at most 120 characters."},
             "base_n": {"type": "integer", "description": (
-                "Revision the change was made from (the displayed revision). Required once r1 exists; for "
-                "restore, the revision to start from.")},
+                "Revision the requested change was made from. Required once r1 exists; for restore, the "
+                "revision the user chose to start from.")},
             "parent_n": {"type": "integer", "description": (
                 "Set to base_n only when the owner chose to start from an older (non-head) revision.")},
         },

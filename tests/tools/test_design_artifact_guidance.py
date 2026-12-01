@@ -30,7 +30,12 @@ FIXTURES = [
     # 3.2 referent
     ("context is a reference, not a request", ['"[viewing artifact]"', "It is a reference, not a request",
                                               "Decide from the words alone"]),
-    ("displayed head + change -> revision", ["a change request targets it", "Target: the displayed revision"]),
+    ("displayed head + change -> revision", ["a change request targets it",
+                                             "For a change request, the target is the displayed revision"]),
+    ("reference is never mutation authority", ["Only the user's words authorize a change",
+                                               "block never does", "only for a message that asks for a change"]),
+    ("restore only after the user chose the base", ["Starting from rN, once the user chose it"]),
+    ("restore refused -> offer the latest", ["If restore is refused, say so and offer to apply the change"]),
     ("thanks -> no revision", ["thanks or an unrelated message gets an ordinary reply"]),
     ("question -> answer, no revision", ["a question about it is answered from it"]),
     ("unrelated -> no mention", ["does not mention it"]),
@@ -67,6 +72,21 @@ def test_sections_are_gated_by_the_tools_the_session_has():
     assert DESIGN_ARTIFACT_UNAVAILABLE in prompt_section(["ui_render", "design_artifact_export"])
     assert DESIGN_ARTIFACT_GUIDANCE in FULL and FULL.count("## Durable documents") == 1
     assert FULL.index(SURFACES_GUIDANCE) < FULL.index(REPLY_FORM_GUIDANCE) < FULL.index(DESIGN_ARTIFACT_GUIDANCE)
+
+
+def test_no_rule_makes_the_displayed_revision_a_target_without_a_change_request():
+    """Every sentence that names the displayed revision as a target is conditioned on a change request."""
+    from tools.design_artifact_export import DESIGN_ARTIFACT_EXPORT_SCHEMA
+    texts = [FULL, DESIGN_ARTIFACT_EXPORT_SCHEMA["description"],
+             *(p["description"] for p in DESIGN_ARTIFACT_EXPORT_SCHEMA["parameters"]["properties"].values())]
+    for text in texts:
+        for sentence in re.split(r"(?<=[.;:])\s+|\n", text):
+            low = sentence.lower()
+            if "displayed revision" in low and ("target" in low or "based on" in low or "made from" in low):
+                assert "change request" in low or "a change" in low or "it is a reference" in low, sentence
+    assert "never permission" in DESIGN_ARTIFACT_EXPORT_SCHEMA["description"]
+    base_n = DESIGN_ARTIFACT_EXPORT_SCHEMA["parameters"]["properties"]["base_n"]["description"]
+    assert "displayed" not in base_n and "user chose" in base_n
 
 
 def test_sections_stay_short():
