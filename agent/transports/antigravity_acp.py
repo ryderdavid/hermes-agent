@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import queue
 import signal
 import subprocess
@@ -18,7 +17,10 @@ import threading
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from agent.deadline import kill_process_tree
+from agent.memory_provider import spawn_context_thread
 from agent.transports.process_tree import reap_snapshotted, snapshot_descendants
+from hermes_cli.process_identity import release_process_group_once_empty, spawn_owned
 
 TRANSPORT_LOST_CODE = -32099
 
@@ -68,13 +70,14 @@ class PendingRequest:
 
 
 class AntigravityACPClient:
-    """Synchronous JSON-RPC client for one ``agy acp`` process (started in its own process group)."""
+    """Synchronous JSON-RPC client for one ``agy acp`` process (an owned process group: it dies
+    with Hermes however Hermes dies)."""
 
     def __init__(self, argv: list[str], *, env: dict[str, str], cwd: str) -> None:
         self.argv = list(argv)
-        self._proc = subprocess.Popen(
-            self.argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            bufsize=0, env=env, cwd=cwd, start_new_session=True,
+        self._proc = spawn_owned(
+            self.argv, purpose="antigravity-acp", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, bufsize=0, env=env, cwd=cwd,
         )
         self._next_id = 1
         self._id_lock = threading.Lock()
@@ -86,8 +89,8 @@ class AntigravityACPClient:
         self._stderr_lines: list[str] = []
         self._stderr_lock = threading.Lock()
         self._closed = False
-        self._reader = threading.Thread(target=self._read_stdout, daemon=True, name="agy-acp-stdout")
-        self._stderr_reader = threading.Thread(target=self._read_stderr, daemon=True, name="agy-acp-stderr")
+        self._reader = spawn_context_thread(self._read_stdout, name="agy-acp-stdout")
+        self._stderr_reader = spawn_context_thread(self._read_stderr, name="agy-acp-stderr")
         self._reader.start()
         self._stderr_reader.start()
 
@@ -172,13 +175,13 @@ class AntigravityACPClient:
                 self._proc.wait(timeout=grace)
             except subprocess.TimeoutExpired:
                 forced = True
-                with contextlib.suppress(Exception):
-                    os.killpg(self._proc.pid, signal.SIGKILL)
+                kill_process_tree(self._proc.pid)  # SIGKILLs the owned group (taskkill /T on Windows)
                 with contextlib.suppress(Exception):
                     self._proc.kill()
                 with contextlib.suppress(Exception):
                     self._proc.wait(timeout=2.0)
         reap_snapshotted(descendants)
+        release_process_group_once_empty(self._proc.pid, proc=self._proc)
         return forced
 
     # -- internals ----------------------------------------------------------------------------
@@ -222,7 +225,7 @@ class AntigravityACPClient:
                     continue
                 if isinstance(msg, dict):
                     self._dispatch(msg)
-        except Exception as exc:
+        except (OSError, ValueError) as exc:  # pipe torn down under the reader
             self._append_stderr(f"<stdout reader error> {exc}")
         finally:
             self._fail_pending("ACP transport lost: agy closed its output")

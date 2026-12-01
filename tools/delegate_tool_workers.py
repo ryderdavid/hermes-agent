@@ -14,8 +14,11 @@ Three core task fields (all in ``RESERVED_TASK_PARAMETERS``):
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 from typing import Any, Mapping, Optional
+
+logger = logging.getLogger(__name__)
 
 WORKER_RUNTIME_GUIDANCE = (
     "Use worker_runtime=\"antigravity\" only when the user explicitly asks for an Antigravity, agy or "
@@ -117,7 +120,8 @@ def _route_identity(route: Any, parent_agent: Any) -> tuple[Optional[str], Optio
                 from providers import get_provider_profile
                 profile = get_provider_profile(provider or "")
                 api_mode = (profile.api_mode_for_model(model or "") or profile.api_mode) if profile else None
-            except Exception:
+            except Exception:  # unknown/broken profile: leave api_mode unresolved
+                logger.debug("delegate: no api_mode for provider %r", provider, exc_info=True)
                 api_mode = None
     return provider, model, api_mode
 

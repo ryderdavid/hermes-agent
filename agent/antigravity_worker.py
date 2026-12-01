@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from agent.memory_provider import spawn_context_thread
 from agent.transports.antigravity_acp import AntigravityWorkerError
 from agent.transports.antigravity_acp_options import Requested
 
@@ -261,5 +262,5 @@ def _ensure_reaper() -> None:
                 soonest = min(e.expires_at for e in _idle.values())
             threading.Event().wait(max(0.05, min(5.0, soonest - time.monotonic())))
             expire_idle()
-    _reaper = threading.Thread(target=loop, daemon=True, name="antigravity-idle-reaper")
+    _reaper = spawn_context_thread(loop, name="antigravity-idle-reaper")
     _reaper.start()

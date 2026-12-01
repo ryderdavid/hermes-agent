@@ -33,6 +33,7 @@ from agent.session_activity import ActivityProvenance
 from agent.model_metadata import (
     MINIMUM_CONTEXT_LENGTH, fetch_model_metadata, is_local_endpoint
 )
+from agent.agent_init_headers import _lazy_headers
 from agent.agent_init_ollama import _clamp_compressor_to_ollama_num_ctx, _configure_ollama_num_ctx
 from agent.agent_init_compression_notice import _emit_compression_summary
 from agent.primary_runtime_snapshot import _snapshot_primary_runtime
@@ -943,18 +944,6 @@ def _build_client(agent, api_key, base_url, fallback_model):
         _init_bedrock_client(agent, base_url)
     else:
         _init_openai_client(agent, api_key, base_url, fallback_model, _provider_timeout)
-
-
-def _lazy_headers(module: str, name: str, pass_key: bool = False, pass_base: bool = False):
-    """Header factory ``(api_key, base_url) -> dict`` importing ``module.name`` at call time.
-    ``pass_key`` forwards ``(key, base_url=base)``; ``pass_base`` forwards ``(base)``."""
-    def factory(key, base):
-        import importlib
-        fn = getattr(importlib.import_module(module), name)
-        if pass_key:
-            return fn(key, base_url=base)
-        return fn(base) if pass_base else fn()
-    return factory
 
 
 # Host → default_headers factory for explicit base_url client construction. Ordered: first

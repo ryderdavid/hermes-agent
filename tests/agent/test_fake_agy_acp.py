@@ -24,12 +24,12 @@ def _run(tmp_path, mode, frames, timeout=10):
     log = tmp_path / "log.jsonl"
     proc = subprocess.run(
         [sys.executable, "-I", str(FAKE), "--fake-mode", mode, "--fake-log", str(log), "acp"],
-        input="".join(json.dumps(f) + "\n" for f in frames), capture_output=True, text=True, timeout=timeout)
+        input="".join(json.dumps(f) + "\n" for f in frames), capture_output=True, text=True, timeout=timeout, check=False)
     return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()], proc, log
 
 
 def test_version_flag():
-    out = subprocess.run([sys.executable, "-I", str(FAKE), "--version"], capture_output=True, text=True, timeout=10)
+    out = subprocess.run([sys.executable, "-I", str(FAKE), "--version"], capture_output=True, text=True, timeout=10, check=False)
     assert out.stdout.strip() == "1.5.21"
 
 

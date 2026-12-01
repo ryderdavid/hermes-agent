@@ -9,8 +9,11 @@ reasoning behaviour, so the state is ``sent``, never "applied".
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
 
+
+logger = logging.getLogger(__name__)
 
 class TaskEffortError(ValueError):
     """The task's explicit effort cannot be honoured on its route."""
@@ -33,13 +36,15 @@ def _declared(provider: Optional[str], model: Optional[str]) -> Optional[tuple[s
     try:
         from providers import get_provider_profile
         profile = get_provider_profile(provider or "")
-    except Exception:
+    except Exception:  # an unloadable profile plugin falls back to the adapter mapping
+        logger.debug("task effort: provider profile %r unavailable", provider, exc_info=True)
         return None
     if profile is None:
         return None
     try:
         return profile.supported_reasoning_efforts(model)
-    except Exception:
+    except Exception:  # a broken profile hook falls back to the adapter mapping
+        logger.debug("task effort: %r declared no efforts for %r", provider, model, exc_info=True)
         return None
 
 

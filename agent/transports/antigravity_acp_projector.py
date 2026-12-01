@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, ClassVar, Optional
+
+logger = logging.getLogger(__name__)
 
 _TERMINAL_TOOL_STATUSES = frozenset({"completed", "failed"})
 
@@ -76,7 +79,7 @@ class AntigravityACPProjector:
             try:
                 cb(*args)
             except Exception:  # a display hook must never break the turn
-                pass
+                logger.debug("antigravity: display callback %s failed", name, exc_info=True)
 
     def feed(self, update: dict) -> None:
         kind = update.get("sessionUpdate")
@@ -138,7 +141,7 @@ class AntigravityACPProjector:
         if note:
             self._fire("on_plan", f"plan: {note}")
 
-    _HANDLERS: ClassVar[dict[str, Callable[["AntigravityACPProjector", dict], None]]] = {
+    _HANDLERS: ClassVar[dict[str, Callable[[AntigravityACPProjector, dict], None]]] = {
         "agent_message_chunk": _on_message,
         "agent_thought_chunk": _on_thought,
         "tool_call": _on_tool_call,
