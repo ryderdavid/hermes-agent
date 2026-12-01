@@ -42,6 +42,8 @@ class SubagentState(str, enum.Enum):
     INTERRUPTED = "INTERRUPTED"
     CANCEL_REQUESTED = "CANCEL_REQUESTED"
     CANCELLED = "CANCELLED"
+    # Terminal: the launch deadline expired and the child has actually stopped (its run returned).
+    EXPIRED = "EXPIRED"
     UNKNOWN = "UNKNOWN"
 
 
@@ -62,6 +64,9 @@ class SubagentLaunchRequest:
     # Trusted job data from the launching host/plugin (never from model tool arguments):
     # ``{"root", "revision", "required": [...], "optional": [...]}``. See ``_handoff_spec``.
     handoff_verification: Optional[Mapping[str, Any]] = None
+    # Trusted job data: execution budget in seconds from launch. At expiry no new step starts; the
+    # running child is stopped cooperatively at its next safe boundary. Unset means no deadline.
+    deadline_seconds: Optional[float] = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -129,6 +134,8 @@ class SubagentResult:
     tool_execution_summary: Mapping[str, Any] = dataclasses.field(default_factory=dict)
     # Set only when the launch named ``handoff_verification``: ``status`` is VERIFIED or UNVERIFIED.
     handoff: Optional[Mapping[str, Any]] = None
+    # Set only when the launch named ``deadline_seconds``; see ``_deadline_payload``.
+    deadline: Optional[Mapping[str, Any]] = None
     result_hash: Optional[str] = None
 
 
@@ -150,6 +157,10 @@ class _Record:
     completed_at: Optional[float] = None
     result: Optional[SubagentResult] = None
     handoff_spec: Optional[tuple[str, Any, float]] = None
+    deadline_seconds: Optional[float] = None
+    deadline_at: Optional[float] = None
+    deadline_expired_at: Optional[float] = None
+    deadline_timer: Optional[threading.Timer] = None
 
 
 @dataclasses.dataclass
@@ -237,6 +248,27 @@ _REQUEST_REJECTIONS: tuple[tuple[Callable[[Any], bool], str], ...] = (
     (lambda r: bool(r.blocked_tools),
      "Per-tool blocking is not supported; use allowed_toolsets. Hermes always blocks unsafe child tools."),
 )
+
+
+_MAX_DEADLINE_SECONDS = 86_400.0
+_DEADLINE_STOPPING = "DEADLINE_EXPIRED: stop requested; termination not yet confirmed"
+
+
+def _deadline_seconds(value: Any) -> Optional[float]:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= _MAX_DEADLINE_SECONDS:
+        raise SubagentLifecycleError("deadline_seconds must be in (0, 86400].")
+    return float(value)
+
+
+def _deadline_payload(record: _Record, stopped_at: float) -> Optional[dict[str, Any]]:
+    """Truthful deadline outcome: ``expired`` only once the deadline fired; ``stopped_at`` is when the run returned."""
+    if record.deadline_seconds is None:
+        return None
+    return {"deadline_seconds": record.deadline_seconds, "deadline_at": record.deadline_at,
+            "expired": record.deadline_expired_at is not None, "expired_at": record.deadline_expired_at,
+            "stopped_at": stopped_at if record.deadline_expired_at is not None else None}
 
 
 _HANDOFF_KEYS = frozenset({"root", "revision", "required", "optional", "check_timeout_seconds"})
@@ -350,6 +382,7 @@ class SubagentLifecycleService:
         request = _coerce_request(request)
         self._validate_request(request, parent)
         handoff_spec = _handoff_spec(request.handoff_verification)
+        deadline_seconds = _deadline_seconds(request.deadline_seconds)
         parent_session_id = _session_id_of(parent)
         if request.parent_session_id and request.parent_session_id != parent_session_id:
             raise SubagentLifecycleError("parent_session_id does not match the active session.")
@@ -389,6 +422,13 @@ class SubagentLifecycleService:
             _REGISTRY.records[subagent_id] = record
             if request.correlation_id:
                 _REGISTRY.correlations[correlation_key] = subagent_id
+        if deadline_seconds is not None:
+            # The budget covers queueing too: a launch still waiting for a pool slot at expiry never starts.
+            record.deadline_seconds, record.deadline_at = deadline_seconds, created + deadline_seconds
+            timer = threading.Timer(deadline_seconds, self._expire, args=(record,))
+            timer.daemon = True
+            record.deadline_timer = timer
+            timer.start()
         record.future = _EXECUTOR.submit(self._run, record, request.goal, parent)
         return handle
 
@@ -397,7 +437,8 @@ class SubagentLifecycleService:
         if record is None:
             return SubagentStatus(handle, SubagentState.UNKNOWN, time.time(), "UNKNOWN_HANDLE")
         with _REGISTRY.lock:
-            return SubagentStatus(record.handle, record.state, record.updated_at)
+            stopping = record.deadline_expired_at is not None and record.result is None
+            return SubagentStatus(record.handle, record.state, record.updated_at, _DEADLINE_STOPPING if stopping else None)
 
     def wait(self, handle: SubagentHandle | Mapping[str, Any], *, timeout_seconds: Optional[float] = None) -> SubagentTerminalState:
         record = self._record(handle)
@@ -482,37 +523,77 @@ class SubagentLifecycleService:
             if handle.correlation_id:
                 _REGISTRY.correlations.pop((handle.parent_session_id, handle.correlation_id), None)
 
+    @staticmethod
+    def _expire(record: _Record) -> None:
+        """Deadline fired: block new steps and request a cooperative stop through the existing cancellation path.
+
+        The state becomes CANCEL_REQUESTED (stopping), never a terminal state: termination is confirmed only when
+        the child's run actually returns. No process is killed here and no global limit is touched.
+        """
+        with _REGISTRY.lock:
+            if record.result is not None or record.deadline_expired_at is not None:
+                return
+            record.deadline_expired_at = record.updated_at = time.time()
+            record.state = SubagentState.CANCEL_REQUESTED
+            agent = record.agent
+        if agent is not None:
+            with contextlib.suppress(Exception):
+                request_hard_interrupt(agent, "Lifecycle deadline expired; stop at the next safe boundary.",
+                                       tool_reason="subagent deadline expired")
+
     def _run(self, record: _Record, goal: str, parent: Any) -> None:
         with _REGISTRY.lock:
+            expired_before_start = record.deadline_expired_at is not None
             if record.state is not SubagentState.CANCEL_REQUESTED:
                 record.state = SubagentState.RUNNING
             record.started_at = record.updated_at = time.time()
+        if expired_before_start:
+            self._finish(record, SubagentState.EXPIRED, dict(
+                error_classification="DEADLINE_EXPIRED", error_message="Deadline expired before the worker started."))
+            return
         try:
             from tools.delegate_tool import _run_child_lifecycle
             raw = _run_child_lifecycle(0, goal, record.agent, parent)
             is_dict = isinstance(raw, dict)
             raw = raw if is_dict else {}
             status = str(raw.get("status", "error"))
-            if status == "interrupted":
+            with _REGISTRY.lock:
+                expired = record.deadline_expired_at is not None
+            if status == "interrupted" and expired:
+                state = SubagentState.EXPIRED
+            elif status == "interrupted":
                 state = SubagentState.CANCELLED if record.state == SubagentState.CANCEL_REQUESTED else SubagentState.INTERRUPTED
             else:
                 state = SubagentState.SUCCEEDED if status == "completed" else SubagentState.FAILED
             fields: dict[str, Any] = dict(
+                # Partial work is preserved: the child's last summary rides through expiry unchanged.
                 summary=_clip(raw.get("summary")), error_message=_clip(raw.get("error") or None),
-                error_classification=None if state == SubagentState.SUCCEEDED else status.upper(),
+                error_classification=None if state == SubagentState.SUCCEEDED
+                else "DEADLINE_EXPIRED" if state == SubagentState.EXPIRED else status.upper(),
                 usage_metadata={"api_calls": raw.get("api_calls", 0)} if is_dict else {},
                 tool_execution_summary={"duration_seconds": raw.get("duration_seconds", 0)} if is_dict else {},
             )
         except Exception as exc:
             state = SubagentState.FAILED
             fields = dict(error_classification=type(exc).__name__, error_message=_clip(exc))
+        self._finish(record, state, fields)
+
+    @staticmethod
+    def _finish(record: _Record, state: SubagentState, fields: dict[str, Any]) -> None:
+        if record.deadline_timer is not None:
+            record.deadline_timer.cancel()
+        completed_at = time.time()
+        with _REGISTRY.lock:
+            deadline = _deadline_payload(record, completed_at)
+        if deadline is not None:
+            fields["deadline"] = deadline
         if record.handoff_spec is not None:
             # The worker's terminal state and summary stand; the handoff verdict rides beside them.
             fields["handoff"] = _gate_worker_handoff(
                 record.handoff_spec, "completed" if state == SubagentState.SUCCEEDED else state.value.lower(),
                 record.handle.parent_session_id,
             )
-        result = SubagentResult(record.handle, state, True, started_at=record.started_at, completed_at=time.time(), **fields)
+        result = SubagentResult(record.handle, state, True, started_at=record.started_at, completed_at=completed_at, **fields)
         payload = dataclasses.asdict(result)
         payload.pop("result_hash", None)
         result = dataclasses.replace(result, result_hash=hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest())
