@@ -34,7 +34,8 @@ def _visible_subagent_records(session_id, transport, owner):
     Spawn freezes ``owner_session_id`` to the UI session id of that moment; a Desktop reconnect /
     resume remints the id and rebuilds the session record, and compression rotates the durable key,
     so the exact match alone hid every still-running child from the panel for good (#114909).
-    Control RPCs (steer / interrupt / tail) keep the exact generation authority."""
+    Control RPCs (steer / interrupt) keep the exact generation authority; the read-only tail follows
+    ``_tail_subagent_record``."""
     from tools.delegate_tool_registry import (
         _active_subagents, _active_subagents_lock, _owns_subagent_record, _subagent_transport_matches,
     )
@@ -48,6 +49,52 @@ def _visible_subagent_records(session_id, transport, owner):
                 and _subagent_transport_matches(r, transport)
                 and r.get("owner_session_record") is owner)
             or _owns_subagent_record(r, agent)]
+
+
+def _store_path(agent):
+    path = getattr(getattr(agent, "_session_db", None), "db_path", None)
+    return str(path) if path else None
+
+
+def _tail_subagent_record(session_id, transport, owner, subagent_id):
+    """The one child ``subagent.tail`` may read, or None. Read-only, so it follows the conversation as
+    ``subagent.list`` does: the exact-owner record, a spawn-identity descendant of this session's agent,
+    or a durable-lineage child — the last only when the child writes the same session database file as
+    this session's agent (same profile store) and its still-live spawn parent, if any, names this
+    conversation. A phone socket replaced between turn admission and ``delegate_task`` leaves the child
+    with no captured transport/record (``_capture_gateway_steer_authority``), so the exact rule alone
+    showed it listed with no progress (hmy-sjz.5). Anything unprovable fails closed; Steer / Stop keep
+    ``_owned_subagent_records``."""
+    from tools.delegate_tool_registry import (
+        _active_subagents, _active_subagents_lock, _is_descendant_of, _owns_subagent_record,
+        _resolve_session_lineage, _subagent_transport_matches,
+    )
+
+    with _active_subagents_lock:
+        found = _active_subagents.get(subagent_id)
+        record = dict(found) if found else None
+    if record is None:
+        return None
+    if (record.get("owner_session_id") == session_id and _subagent_transport_matches(record, transport)
+            and record.get("owner_session_record") is owner):
+        return record
+    agent, child = owner.get("agent"), record.get("agent")
+    if agent is None or child is None:
+        return None
+    if _is_descendant_of(child, agent):
+        return record
+    store = _store_path(agent)
+    if store is None or _store_path(child) != store or not _owns_subagent_record(record, agent):
+        return None
+    parent_ref = getattr(child, "_delegate_parent_ref", None)
+    parent = parent_ref() if callable(parent_ref) else None
+    if parent is None:
+        return record
+    # A live spawn parent from another conversation contradicts the stored owner id: fail closed.
+    parent_sid = str(getattr(parent, "session_id", "") or "")
+    own_sid = str(getattr(agent, "session_id", "") or "")
+    tips = {own_sid, _resolve_session_lineage(own_sid, agent)}
+    return record if parent_sid and _resolve_session_lineage(parent_sid, agent) in tips else None
 
 
 @method("subagent.list")
@@ -203,8 +250,7 @@ def _(rid, params):
     if transport is None or owner is None:
         return _err(rid, 4001, "session not found or not owned by this transport")
     result = {"subagent_id": subagent_id, "available": False, "text": "", "truncated": False}
-    record = next((r for r in _owned_subagent_records(session_id, transport, owner)
-                   if r.get("subagent_id") == subagent_id), None)
+    record = _tail_subagent_record(session_id, transport, owner, subagent_id)
     path = getattr(record.get("agent"), "_live_transcript_path", None) if record else None
     if not path:
         return _ok(rid, result)

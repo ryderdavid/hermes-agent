@@ -263,12 +263,36 @@ def _project(authority, ref, params, kind):
         # route moved on to another conversation.
         return {'control': control_snapshot(authority, ref)}
     _require_current_route(authority, ref)
-    agent, records = _owner_objects(authority, ref, include_fallback_evicted=kind == 'subagents')
+    agent, records = _owner_objects(authority, ref, include_fallback_evicted=kind in ('subagents', 'tail'))
     if kind == 'subagents':
         return {'subagents': [subagent_row(record) for record in records], 'delegations': []}
     if kind == 'tail':
-        return subagent_tail(records, params['subagent_id'])
+        return subagent_tail(tail_records(authority, ref, agent, records), params['subagent_id'])
     return {'processes': process_snapshot(authority, ref, agent, records)}
+
+
+def tail_records(authority, ref, agent, records):
+    """The roster ``subagent.tail`` may read: the ``subagent.list`` rows (the read-only rule
+    ``session.transcript`` with ``subagent_id`` already serves stored rows under), minus any child whose
+    live spawn parent names another conversation. A reconnect, viewer close or cached-agent rebuild
+    replaces the resident parent while its children keep running; pinning the tail to that object
+    left the row listed with no progress (hmy-sjz.5). Read only: Steer / Stop keep the resident rule."""
+    lineage = _compression_lineage(getattr(authority, 'db', None), physical_target(authority, ref))
+    roster_ids = {r.get('subagent_id') for r in records}
+    return [r for r in records if _spawned_here(r, agent, lineage, roster_ids)]
+
+
+def _spawned_here(record, agent, lineage, roster_ids):
+    """False only on a contradiction: the child's spawn parent is still alive and is neither this
+    session's agent, a parent of this conversation (its stored id in the lineage), nor a child this roster
+    owns (a nested worker). A gone parent (the rebuild case) leaves the durable lineage match standing."""
+    parent_ref = getattr(record.get('agent'), '_delegate_parent_ref', None)
+    parent = parent_ref() if callable(parent_ref) else None
+    if parent is None or parent is agent:
+        return True
+    if getattr(parent, '_subagent_id', None) in roster_ids - {None, record.get('subagent_id')}:
+        return True
+    return getattr(parent, 'session_id', None) in lineage
 
 
 def _owned_targets(connection, ref, params, *, select):
@@ -563,7 +587,8 @@ def _owned_by_lineage(record, target_sids, expected_db):
     child whose durable owner id is in this session's compression lineage, written to the same
     session database file. Without it every cached-agent rebuild (``/reasoning``, ``/model``, a
     policy refresh, idle eviction) hid still-running children from the dock while the status bar
-    kept counting them. Control and tail stay pinned to the resident parent."""
+    kept counting them. ``subagent.tail`` reads this roster too (``tail_records``); Steer / Stop stay
+    pinned to the resident parent."""
     if not target_sids or record.get('owner_agent_session_id') not in target_sids:
         return False
     expected_path = getattr(expected_db, 'db_path', None)
