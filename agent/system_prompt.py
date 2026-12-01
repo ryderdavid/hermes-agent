@@ -562,6 +562,20 @@ def _identity_parts(agent: Any, ctx_len: Optional[int]) -> tuple[list[str], bool
     return ([_soul_content], True) if _soul_content else ([DEFAULT_AGENT_IDENTITY], False)
 
 
+def _design_deferred_names(agent: Any) -> frozenset:
+    """Tools the Open Design gate may count although they are not direct: only for a session that has
+    ``design_artifact_export`` and the ``tool_call`` bridge, and only names inside the session's own toolset
+    scope (the same set the bridge's dispatch and the executor unwrap enforce)."""
+    direct = set(agent.valid_tool_names or ())
+    if "design_artifact_export" not in direct:
+        return frozenset()
+    from tools.tool_search_catalog import TOOL_CALL_NAME
+    if TOOL_CALL_NAME not in direct:
+        return frozenset()
+    from agent.tool_executor import _tool_search_scoped_names
+    return _tool_search_scoped_names(agent)
+
+
 def _guidance_parts(agent: Any) -> list[str]:
     """Universal + tool-aware + model-gated guidance blocks, each gated by its config.yaml key."""
     parts: list[str] = []
@@ -576,7 +590,7 @@ def _guidance_parts(agent: Any) -> list[str]:
     if {"ui_render", "canvas_edit"} & set(agent.valid_tool_names or ()):
         # Tools only a session with a surface-drawing client has (toolsets.VIEWER_NEGOTIATED_TOOLSETS).
         from ui_surfaces.guidance import prompt_section
-        parts.append(prompt_section(agent.valid_tool_names))
+        parts.append(prompt_section(agent.valid_tool_names, _design_deferred_names(agent)))
     if not agent.valid_tool_names:
         return parts
     # Steering only lands inside tool results, so only reachable with tools; a one-shot has nobody to steer it.

@@ -428,6 +428,8 @@ class SubagentSteerResult(Result):
     status: SteerStatus
     subagent_id: str
     text: str
+    #: Why a ``rejected`` steer was refused when the runtime cannot take it (e.g. an unverified external worker).
+    reason: str | None = None
 
 
 method("subagent.steer", params=SubagentSteerParams, result=SubagentSteerResult,

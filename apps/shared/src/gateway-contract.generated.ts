@@ -345,6 +345,7 @@ export interface SubagentSteerResult {
   status: SteerStatus
   subagent_id: string
   text: string
+  reason?: string | null
 }
 export type SteerStatus = 'queued' | 'rejected'
 export interface HandoffRequestParams {
@@ -2544,6 +2545,8 @@ export interface SubagentSnapshot {
   accepting_steer?: boolean | null
   child_session_id?: string | null
   pending_question?: PendingThreadQuestion | null
+  worker_state?: WorkerState | null
+  runtime?: WorkerRuntime | null
 }
 /** Lifecycle of one delegated child (``tools/delegate_tool_child_run.py``); ``failed`` / ``error`` / ``timeout`` / ``interrupted`` / ``completed`` are terminal. */
 export type SubagentStatus = 'queued' | 'running' | 'completed' | 'failed' | 'error' | 'timeout' | 'interrupted'
@@ -2554,6 +2557,37 @@ export interface PendingThreadQuestion {
   options?: string[] | null
   asked_at: number
   expires_at: number
+}
+/** An external-runtime worker's observed state (``agent/antigravity_worker.py``), alongside the unchanged ``status``: an idle worker is ``status: completed`` + ``worker_state: idle`` until its session closes. */
+export type WorkerState = 'unavailable' | 'starting' | 'active' | 'waiting' | 'idle' | 'terminal'
+/** The runtime actually doing a thread's work: ``kind`` external (with ``agent`` antigravity and its ACP identity) or hermes (a native child, with its effort provenance). */
+export interface WorkerRuntime {
+  kind: string
+  agent?: string | null
+  agent_version?: string | null
+  protocol_version?: number | null
+  acp_session_id?: string | null
+  model?: WorkerModelProvenance | null
+  effort?: WorkerEffortProvenance | null
+  terminal_reason?: string | null
+  forced_termination?: boolean | null
+  [key: string]: unknown
+}
+/** Requested and reported model: ``source`` is explicit | route_default | antigravity_default (external) or route (native); ``confirmed`` only when the server reported the requested value as current. */
+export interface WorkerModelProvenance {
+  requested?: string | null
+  value?: string | null
+  source?: string | null
+  confirmed?: boolean | null
+  [key: string]: unknown
+}
+/** Requested and selected effort. ``state``: acknowledged (set and echoed by the server, never "applied") | antigravity_default | unavailable (external); sent | default (native, where a sent value is not proof). */
+export interface WorkerEffortProvenance {
+  requested?: string | null
+  value?: string | null
+  source?: string | null
+  state?: string | null
+  [key: string]: unknown
 }
 /** ``async_delegation.failed_delegations_for_session`` row: one failed task of an async delegation. */
 export interface FailedDelegation {
@@ -3658,6 +3692,7 @@ export interface SessionBranchParams {
   profile?: string | null
   name?: string | null
   count?: number | null
+  through_message_id?: number | null
   idempotency_key?: string | null
 }
 export interface SessionBranchResult {
@@ -3668,6 +3703,7 @@ export interface SessionBranchResult {
   message_count: number
   messages: TranscriptMessage[]
   info: SessionLiveInfo
+  through_message_id?: number | null
 }
 export interface SessionBranchWholeParams {
   session_id: string
@@ -5424,6 +5460,7 @@ export interface CanonicalSnapshotInfo {
   profile_name?: string | null
   cwd?: string | null
   edit_approval_policy?: 'ask' | 'workspace_session' | 'session' | null
+  capabilities?: string[] | null
   launch_request?: Record<string, unknown> | null
   client?: CanonicalClientLabel | null
   reasoning_effort?: string | null
@@ -5768,6 +5805,64 @@ export interface StoredTranscriptRow {
   compacted_messages?: number | null
   truncated?: boolean | null
   [key: string]: unknown
+}
+export interface KanbanThreadsParams {
+  profile?: string | null
+  session_id: string
+  cursor?: string | null
+  limit?: number
+}
+export interface KanbanThreadsResult {
+  session_id: string
+  threads: KanbanThread[]
+  next_cursor: string | null
+}
+export interface KanbanThread {
+  task_id: string
+  board: string
+  title: string
+  status: 'running' | 'queued' | 'blocked' | 'review' | 'done'
+  board_status: string
+  block_kind: string | null
+  update: string | null
+  update_kind: 'block' | 'progress' | 'result' | null
+  created_at: number
+  updated_at: number
+  current_run_id: number | null
+  runs: KanbanThreadRun[]
+  runs_total: number
+}
+export interface KanbanThreadRun {
+  run_id: number
+  status: string
+  outcome: string | null
+  started_at: number
+  ended_at: number | null
+  summary: string | null
+  transcript: boolean
+}
+export interface KanbanThreadTranscriptParams {
+  profile?: string | null
+  session_id: string
+  board: string
+  task_id: string
+  run_id?: number | null
+  limit?: number
+}
+export interface KanbanThreadTranscriptResult {
+  session_id: string
+  board: string
+  task_id: string
+  run_id: number | null
+  available: boolean
+  running: boolean
+  rows: KanbanTranscriptRow[]
+  truncated: boolean
+}
+export interface KanbanTranscriptRow {
+  role: 'assistant'
+  text: string
+  timestamp: number | null
 }
 /** Open: the plugin's handler owns every other key. ``session_id`` names the session the call acts in and passes that session's authorization first. */
 export interface PluginRpcParams {
@@ -7430,6 +7525,10 @@ export interface CanonicalRpcMethods {
   'image.attach_bytes': { params: ImageAttachBytesParams; result: CanonicalAttachedImageResult }
   /** Native-owner only: admit the dispatcher's current claim on a kanban task. */
   'kanban.run': { params: KanbanRunParams; result: KanbanRunResult }
+  /** A linked card's worker transcript for one run (default: its newest run this owner admitted), read only: the worker's newest `limit` (1-200) replies. Any card or run this chat cannot read is `available: false`. Refusals: invalid_params, not_found, permission_denied, profile_mismatch. */
+  'kanban.thread.transcript': { params: KanbanThreadTranscriptParams; result: KanbanThreadTranscriptResult }
+  /** The Kanban cards this chat's own agent launched with `kanban_create`, newest first, read only: title, status (`running`, `queued`, `blocked`, `review`, `done`), the latest update or block reason and the newest runs. A card is linked only by the durable origin written when it was created; titles, projects and task ids are never matched. `limit` 1-100 rows; pass `next_cursor` for older ones. Refusals: invalid_params, not_found, permission_denied, profile_mismatch. */
+  'kanban.threads': { params: KanbanThreadsParams; result: KanbanThreadsResult }
   'profiles.list': { params: CanonicalProfilesParams; result: CanonicalProfilesResult }
   /** Retire a queued admission; a started one is interrupted in the same call. */
   'prompt.cancel': { params: PromptCancelParams; result: AdmissionStatus }
@@ -7505,6 +7604,8 @@ export const CANONICAL_RPC_METHODS = [
   'groups.retry',
   'image.attach_bytes',
   'kanban.run',
+  'kanban.thread.transcript',
+  'kanban.threads',
   'profiles.list',
   'prompt.cancel',
   'prompt.receipt',

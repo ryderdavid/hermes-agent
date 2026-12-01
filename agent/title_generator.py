@@ -15,6 +15,7 @@ import weakref
 from contextlib import suppress
 from typing import Any, Callable, Optional
 
+from agent.referent_context import strip_referent_context
 from agent.auxiliary_client import call_llm
 from agent.context_compressor import LEGACY_SUMMARY_PREFIX
 from agent.delegation_context import is_dispatcher_owned_worker_context
@@ -299,7 +300,7 @@ def _attachment_only_opener(message: str) -> bool:
     """True when nothing but context references (and their expansion footer)
     remain — a manual-attach opener with no typed request and no paste
     preview has no topic of its own to title (#92068)."""
-    residual = _CONTEXT_REFERENCE_TOKEN_RE.sub("", _CONTEXT_FOOTER_RE.sub("", message))
+    residual = _CONTEXT_REFERENCE_TOKEN_RE.sub("", _CONTEXT_FOOTER_RE.sub("", strip_referent_context(message)))
     return not residual.strip()
 
 
@@ -307,6 +308,8 @@ def _summarize_user_message(user_message: str) -> str:
     """Text worth titling: describe a ``/skill`` invocation (it embeds the whole skill body), then strip wrappers."""
     if not user_message:
         return ""
+    # The app's trailing "[viewing artifact]" block is model context, not the owner's words.
+    user_message = strip_referent_context(user_message)
     described = None
     try:
         from agent.skill_commands import describe_skill_invocation
