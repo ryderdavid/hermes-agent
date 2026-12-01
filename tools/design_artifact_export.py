@@ -227,8 +227,8 @@ def check_design_artifacts_enabled() -> bool:
 DESIGN_ARTIFACT_EXPORT_SCHEMA = {
     "name": "design_artifact_export",
     "description": (
-        "Publish the current Open Design entry file as an immutable, numbered revision file for the chat, "
-        "or read an artifact's history, or restore an older revision as the base for a change. "
+        "Publish an Open Design document as a numbered revision for the chat. "
+        "Also reads an artifact's history, or restores an older revision as the base for a change. "
         "action=export validates the standalone HTML (no outside resources, at most 5 MiB), assigns the "
         "revision number and returns `media`: send that exact `MEDIA:` line, alone on its line. On an error "
         "nothing was written: say so in text and announce no revision. Never write revision files yourself."

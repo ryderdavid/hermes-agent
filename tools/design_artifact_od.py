@@ -99,7 +99,8 @@ class OpenDesignClient:
     def _call(self, method: str, path: str, body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         payload = json.dumps([method, self.daemon_url + path, body])
         try:
-            proc = subprocess.run([*self.command, "node", "-e", _FETCH_JS, payload], capture_output=True,
+            proc = subprocess.run([*self.command, "node", "-e", _FETCH_JS, payload], stdin=subprocess.DEVNULL,
+                                  capture_output=True,
                                   timeout=_TIMEOUT_S, check=False)
         except FileNotFoundError as exc:
             raise ExportRejected("open_design_unreachable", f"Open Design exec command not found: {exc}") from exc
