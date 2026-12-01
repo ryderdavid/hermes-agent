@@ -10,5 +10,6 @@
 - [ ] 2.2 Add bounded auxiliary classification and project-policy fallback; exercise uncertainty and required-minimum cases.
 - [ ] 2.3 Package one signed ARM64 artifact with a named recipe on a pinned source revision.
 - [ ] 2.4 Time the preview, typography, and migration replays; verify unanswered questions and missing required evidence fail the acceptance conditions.
+- [ ] 2.5 Prove two concurrent attached coding lanes on separate pinned worktrees, including direct Antigravity cwd and refusal on failed isolation. Reconcile two reviewed commits in a separate worktree and verify the combined result.
 
 Beads owns dispatch, dependencies and status. Split follow-on items into individual observable outcomes as their seams settle. No worker receives the full checklist as its assignment.

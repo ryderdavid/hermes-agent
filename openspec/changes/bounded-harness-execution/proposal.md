@@ -5,6 +5,7 @@ Interactive changes take too long when the coordinator gives a worker the whole 
 ## What Changes
 
 - Give each attached worker one scoped outcome, a checkpoint, and an enforceable execution budget. Preserve progress and work on expiry.
+- Run independent coding lanes concurrently in pinned sibling worktrees and reconcile reviewed results in a separate integration checkout.
 - Keep model and effort separate from verification depth; honor explicit supported choices on the visible worker.
 - Resolve verification with deterministic project rules and a fast auxiliary decision model only for ambiguity. Record required versus optional evidence and gate the requested delivery target accordingly.
 - Answer questions during active work and report meaningful findings rather than tool-call receipts.
