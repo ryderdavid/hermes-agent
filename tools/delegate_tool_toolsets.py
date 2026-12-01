@@ -19,6 +19,7 @@ DELEGATE_BLOCKED_TOOLS = frozenset(
         "send_message",  # no cross-platform side effects
         "cronjob_manage",  # no scheduling more work in the parent's name
         "ui_render", "ui_ask", "canvas_edit",  # the user's chat is the parent's: a child has no viewer
+        "design_artifact_export",  # publishes into the parent's chat and binds artifacts to it
     ]
 )
 DEFAULT_TOOLSETS = ["terminal", "file", "web"]

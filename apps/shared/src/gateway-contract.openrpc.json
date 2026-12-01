@@ -22967,6 +22967,409 @@
         "title": "KanbanRunResult",
         "type": "object"
       },
+      "KanbanThread": {
+        "additionalProperties": false,
+        "properties": {
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "board": {
+            "title": "Board",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "queued",
+              "blocked",
+              "review",
+              "done"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "board_status": {
+            "title": "Board Status",
+            "type": "string"
+          },
+          "block_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Kind"
+          },
+          "update": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Update"
+          },
+          "update_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "block",
+                  "progress",
+                  "result"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Update Kind"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "integer"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "integer"
+          },
+          "current_run_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Run Id"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/KanbanThreadRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "runs_total": {
+            "title": "Runs Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id",
+          "board",
+          "title",
+          "status",
+          "board_status",
+          "block_kind",
+          "update",
+          "update_kind",
+          "created_at",
+          "updated_at",
+          "current_run_id",
+          "runs",
+          "runs_total"
+        ],
+        "title": "KanbanThread",
+        "type": "object"
+      },
+      "KanbanThreadRun": {
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "integer"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "transcript": {
+            "title": "Transcript",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "outcome",
+          "started_at",
+          "ended_at",
+          "summary",
+          "transcript"
+        ],
+        "title": "KanbanThreadRun",
+        "type": "object"
+      },
+      "KanbanThreadTranscriptParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "board": {
+            "title": "Board",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Run Id"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_id",
+          "board",
+          "task_id"
+        ],
+        "title": "KanbanThreadTranscriptParams",
+        "type": "object"
+      },
+      "KanbanThreadTranscriptResult": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "board": {
+            "title": "Board",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/KanbanTranscriptRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id",
+          "board",
+          "task_id",
+          "run_id",
+          "available",
+          "running",
+          "rows",
+          "truncated"
+        ],
+        "title": "KanbanThreadTranscriptResult",
+        "type": "object"
+      },
+      "KanbanThreadsParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "title": "KanbanThreadsParams",
+        "type": "object"
+      },
+      "KanbanThreadsResult": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "threads": {
+            "items": {
+              "$ref": "#/components/schemas/KanbanThread"
+            },
+            "title": "Threads",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "session_id",
+          "threads",
+          "next_cursor"
+        ],
+        "title": "KanbanThreadsResult",
+        "type": "object"
+      },
+      "KanbanTranscriptRow": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "const": "assistant",
+            "title": "Role",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "timestamp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timestamp"
+          }
+        },
+        "required": [
+          "role",
+          "text",
+          "timestamp"
+        ],
+        "title": "KanbanTranscriptRow",
+        "type": "object"
+      },
       "LanguageOption": {
         "additionalProperties": false,
         "description": "``agent.i18n_languages.language_options`` row. ``source`` is ``bundled``, ``overlay`` or\n``plugin:<name>`` \u2014 the highest layer that supplies the language. ``surfaces`` are the surfaces some\nlayer has strings for; a renderer leaves out a language it does not bundle and that lacks its surface,\nsince picking it would only show English.",
@@ -37643,6 +38046,18 @@
             "default": null,
             "title": "Count"
           },
+          "through_message_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Through Message Id"
+          },
           "idempotency_key": {
             "anyOf": [
               {
@@ -37694,6 +38109,18 @@
           },
           "info": {
             "$ref": "#/components/schemas/SessionLiveInfo"
+          },
+          "through_message_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Through Message Id"
           }
         },
         "required": [
@@ -52134,6 +52561,42 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/KanbanRunResult"
+        }
+      }
+    },
+    {
+      "name": "kanban.thread.transcript",
+      "summary": "A linked card's worker transcript for one run (default: its newest run this owner admitted), read only: the worker's newest `limit` (1-200) replies. Any card or run this chat cannot read is `available: false`. Refusals: invalid_params, not_found, permission_denied, profile_mismatch.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/KanbanThreadTranscriptParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/KanbanThreadTranscriptResult"
+        }
+      }
+    },
+    {
+      "name": "kanban.threads",
+      "summary": "The Kanban cards this chat's own agent launched with `kanban_create`, newest first, read only: title, status (`running`, `queued`, `blocked`, `review`, `done`), the latest update or block reason and the newest runs. A card is linked only by the durable origin written when it was created; titles, projects and task ids are never matched. `limit` 1-100 rows; pass `next_cursor` for older ones. Refusals: invalid_params, not_found, permission_denied, profile_mismatch.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/KanbanThreadsParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/KanbanThreadsResult"
         }
       }
     },

@@ -168,7 +168,8 @@ def _lazy_info_route(session: dict, override: dict) -> dict:
     model, provider = (override.get("model"), override.get("provider")) if override else _session_default_route(session)
     return {"model": model, **({"provider": provider} if provider else {}),
             # Coordinator threads: a client gates on these before the agent (and the full info) exists.
-            "coordinator_mode": _coordinator_mode(session), "capabilities": [*THREAD_CAPABILITIES, *SURFACE_CAPABILITIES]}
+            "coordinator_mode": _coordinator_mode(session),
+            "capabilities": [*THREAD_CAPABILITIES, *SURFACE_CAPABILITIES, *BRANCH_CAPABILITIES]}
 
 
 def _restart_completed_failed_agent_build(sid: str, session: dict, failed_ready: threading.Event | None) -> bool:
