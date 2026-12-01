@@ -256,6 +256,12 @@ class Revision:
     od_version: int | None = None
     od_version_source: str = ""
     authoring: str = AUTHORING_HERMES
+    od_content_digest: str = ""
+    # Fingerprint of every other project file when this revision was exported. Open Design's export
+    # inlines the entry's local CSS/JS/images from their CURRENT state, so restoring only an older entry
+    # version is faithful only while these files are unchanged.
+    assets_sha256: str = ""
+    assets: Optional[dict[str, list]] = None
 
     def as_json(self) -> dict[str, Any]:
         return dict(self.__dict__)
@@ -273,13 +279,15 @@ class ArtifactStore:
 
     @contextlib.contextmanager
     def locked(self) -> Iterator[None]:
+        """Exclusive lock over the whole Open Design project namespace: every artifact bound to the same
+        project shares one daemon file tree, so binding, restore and export are serialized together."""
         import fcntl  # POSIX only; the Mac gateway is the deployment target
 
         self.dir.mkdir(parents=True, exist_ok=True)
         resolved = self.dir.resolve()
         if not str(resolved).startswith(str(self.root.resolve()) + os.sep):
             raise ExportRejected("bad_path", "artifact directory escapes the design root")
-        with open(self.dir / ".lock", "a+", encoding="utf-8") as handle:
+        with open(self.dir.parent / ".lock", "a+", encoding="utf-8") as handle:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
             try:
                 yield
@@ -297,6 +305,26 @@ class ArtifactStore:
                 "artifact_id") != self.artifact_id:
             raise ExportRejected("manifest_unreadable", "manifest does not describe this artifact")
         return data
+
+    def entry_bound_elsewhere(self, entry: str) -> Optional[str]:
+        """The other artifact id in this project already bound to *entry*, if any. Caller holds the lock."""
+        with contextlib.suppress(FileNotFoundError):
+            for sibling in os.scandir(self.dir.parent):
+                if not sibling.is_dir() or sibling.name == self.artifact_id:
+                    continue
+                try:
+                    data = json.loads((Path(sibling.path) / "manifest.json").read_text(encoding="utf-8-sig"))
+                except FileNotFoundError:
+                    continue
+                except (OSError, ValueError):
+                    return sibling.name  # unreadable: cannot prove it is not bound; refuse
+                if isinstance(data, dict) and (data.get("open_design") or {}).get("entry") == entry:
+                    return sibling.name
+        return None
+
+    def update_manifest(self, manifest: dict[str, Any]) -> None:
+        """Replace the manifest atomically. Caller holds :meth:`locked`."""
+        self._replace_manifest(manifest)
 
     def revisions(self, manifest: Optional[dict[str, Any]]) -> list[dict[str, Any]]:
         return sorted((manifest or {}).get("revisions") or [], key=lambda r: int(r.get("n", 0)))
@@ -339,6 +367,7 @@ class ArtifactStore:
                 os.unlink(tmp)
         try:
             manifest = dict(manifest_base)
+            manifest.pop("pending_restore", None)  # the restored base is now consumed by this revision
             manifest["revisions"] = [*manifest_base.get("revisions", []), revision.as_json()]
             manifest["updated_at"] = revision.created_at
             self._replace_manifest(manifest)
@@ -362,6 +391,23 @@ class ArtifactStore:
         finally:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(tmp)
+
+
+ASSET_MAP_MAX = 2000
+
+
+def assets_fingerprint(files: Any, entry: str) -> tuple[str, Optional[dict[str, list]]]:
+    """``(sha256, map)`` over every project file except *entry*: name -> [size, mtime ms]. The map is
+    kept for diagnostics only when small; the digest is what is compared."""
+    table = {f.name: [int(f.size), round(float(f.mtime), 3)] for f in files if f.name != entry}
+    digest = hashlib.sha256(json.dumps(table, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return digest, (table if len(table) <= ASSET_MAP_MAX else None)
+
+
+def changed_assets(old: Optional[dict[str, list]], new: Optional[dict[str, list]]) -> list[str]:
+    if old is None or new is None:
+        return []
+    return sorted(name for name in set(old) | set(new) if old.get(name) != new.get(name))[:20]
 
 
 def utc_now() -> str:

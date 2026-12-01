@@ -13,7 +13,7 @@ import threading
 import pytest
 
 from tools import design_artifact_export as tool
-from tools.design_artifact_od import OdExport, OdVersion, OpenDesignClient
+from tools.design_artifact_od import OdExport, OdFile, OdVersion, OpenDesignClient
 from tools.design_artifact_store import (
     MAX_BYTES, ArtifactStore, ExportRejected, check_standalone, inject_meta, validate_title,
 )
@@ -37,13 +37,21 @@ class FakeOD:
         self.exports = 0
         self.mutate_during_export = False
         self.allowed = allowed
+        self.assets: dict[str, tuple[int, float]] = {}  # other project files: name -> (size, mtime)
+        self.clock = 1000.0
+        self.log: list[str] = []
         self.write(html or page())
+
+    def touch_asset(self, name, size=10):
+        self.clock += 1
+        self.assets[name] = (size, self.clock)
 
     def write(self, html, source="manual"):
         self.html = html
         for v in self.vers:
             v.current = False
-        version = OdVersion(f"v-{len(self.vers) + 1:04d}", len(self.vers) + 1, True, source, "")
+        digest = __import__("hashlib").sha256(html.encode()).hexdigest()
+        version = OdVersion(f"v-{len(self.vers) + 1:04d}", len(self.vers) + 1, True, source, digest)
         self.vers.append(version)
         self.content[version.id] = html
         return version.id
@@ -56,19 +64,25 @@ class FakeOD:
     def check_scope(self, project_id):
         OpenDesignClient(allowed_projects=self.allowed).check_scope(project_id)
 
+    def files(self, project_id):
+        return [OdFile("index.html", len(self.html), self.clock)] + [
+            OdFile(name, size, mtime) for name, (size, mtime) in self.assets.items()]
+
     def versions(self, project_id, entry):
-        return [OdVersion(v.id, v.version, v.current, v.source, "") for v in self.vers]
+        return [OdVersion(v.id, v.version, v.current, v.source, v.content_digest) for v in self.vers]
 
     def export_html(self, project_id, entry, title):
         self.exports += 1
+        self.log.append("export")
         if self.mutate_during_export:
             self.write(self.html + "<!-- concurrent edit -->")
             return OdExport(self.content[self.vers[-2].id], 0)
         return OdExport(self.html, 0)
 
     def restore(self, project_id, entry, version_id):
+        self.log.append("restore")
         new_id = self.write(self.content[version_id], source="restore")
-        return OdVersion(new_id, len(self.vers), True, "restore", "")
+        return OdVersion(new_id, len(self.vers), True, "restore", self.vers[-1].content_digest)
 
 
 @pytest.fixture
@@ -383,3 +397,193 @@ def test_storage_is_under_home_and_outside_pruned_dirs(monkeypatch, tmp_path):
     root = design_root(tmp_path)
     assert root == tmp_path / "artifacts" / "design"
     assert not any(part in {"cache", "scratch", "audio_cache", "images", "screenshots"} for part in root.parts[-2:])
+
+
+# --- non-head restore vs shared project files, restore/export races, entry ownership -------------------
+
+def _r1_r2(run, od):
+    first(run, od)
+    od.write(page("Second take"))
+    run(base_n=1)
+
+
+def _manifest(root):
+    return json.loads((root / "hermes-gen60-demo/slip-brief/manifest.json").read_text())
+
+
+def test_multi_file_restore_is_refused_before_any_mutation_when_a_shared_asset_changed(env):
+    od, root, run = env
+    od.touch_asset("styles.css", 40)
+    od.touch_asset("logo.png", 900)
+    first(run, od)                              # r1 inlines styles.css v1
+    od.touch_asset("styles.css", 55)            # r2 restyles the shared stylesheet ...
+    od.write(page("Second take"))
+    run(base_n=1)
+    before = (list(od.vers), od.html, _manifest(root))
+    with pytest.raises(ExportRejected) as exc:  # ... so r1's HTML + today's CSS would not be r1
+        run("restore", base_n=1)
+    assert exc.value.code == "shared_assets_changed" and exc.value.details["changed"] == ["styles.css"]
+    assert "Nothing was changed" in exc.value.message and exc.value.details["head_n"] == 2
+    assert "restore" not in od.log and (list(od.vers), od.html, _manifest(root)) == before
+    assert "pending_restore" not in _manifest(root)
+    od.write(page("Viewer edits r1"))
+    with pytest.raises(ExportRejected) as exc:  # nor can the agent skip restore and claim parent_n=1
+        run(base_n=1, parent_n=1)
+    assert exc.value.code == "restore_required"
+
+
+def test_multi_file_restore_with_unchanged_assets_is_faithful_and_r3_records_its_base(env):
+    od, root, run = env
+    od.touch_asset("styles.css", 40)
+    first(run, od)
+    od.write(page("Second take"))               # entry-only change: shared files untouched
+    run(base_n=1)
+    out = run("restore", base_n=1)
+    assert out["restored_from_n"] == 1 and od.html == page()
+    assert _manifest(root)["pending_restore"]["base_n"] == 1
+    od.write(page("Softer, from r1"))
+    r3 = run(base_n=1, parent_n=1)
+    assert r3["n"] == 3 and r3["parent_n"] == 1
+    assert "pending_restore" not in _manifest(root)
+    assert run("history")["pending_restore_n"] is None
+
+
+def test_asset_changed_between_restore_and_export_is_refused(env):
+    od, _root, run = env
+    od.touch_asset("styles.css", 40)
+    _r1_r2(run, od)
+    run("restore", base_n=1)
+    od.touch_asset("styles.css", 70)
+    od.write(page("Softer, from r1"))
+    with pytest.raises(ExportRejected) as exc:
+        run(base_n=1, parent_n=1)
+    assert exc.value.code == "shared_assets_changed" and exc.value.details["changed"] == ["styles.css"]
+
+
+def test_asset_changed_during_export_is_refused(env, monkeypatch):
+    od, root, run = env
+    od.touch_asset("styles.css", 40)
+    real = od.export_html
+
+    def export_while_css_changes(*a):
+        od.touch_asset("styles.css", 41)
+        return real(*a)
+
+    monkeypatch.setattr(od, "export_html", export_while_css_changes)
+    with pytest.raises(ExportRejected) as exc:
+        first(run, od)
+    assert exc.value.code == "open_design_changed" and files(root) == []
+
+
+def test_restored_base_cannot_be_published_as_an_ordinary_head_revision(env):
+    od, _root, run = env
+    _r1_r2(run, od)
+    run("restore", base_n=1)
+    od.write(page("Edited"))
+    with pytest.raises(ExportRejected) as exc:  # would silently drop r2's changes under "based on r2"
+        run(base_n=2)
+    assert exc.value.code == "restore_pending" and exc.value.details["restored_n"] == 1
+    # abandoning the older base is explicit: restore the head, then an ordinary revision
+    run("restore", base_n=2)
+    od.write(page("Edited on r2"))
+    out = run(base_n=2)
+    assert out["n"] == 3 and out["parent_n"] is None
+
+
+def test_unedited_restore_is_not_a_revision(env):
+    od, _root, run = env
+    _r1_r2(run, od)
+    run("restore", base_n=1)
+    with pytest.raises(ExportRejected) as exc:
+        run(base_n=1, parent_n=1)
+    assert exc.value.code == "no_change"
+
+
+def test_restore_made_outside_the_flow_is_not_published_as_a_head_change(env):
+    od, _root, run = env
+    _r1_r2(run, od)
+    od.restore("hermes-gen60-demo", "index.html", od.vers[0].id)  # e.g. Open Design's own history UI
+    od.write(page("edited after an unrecorded restore"))
+    with pytest.raises(ExportRejected) as exc:
+        run(base_n=2)
+    assert exc.value.code == "unrecorded_restore"
+
+
+def test_second_restore_after_the_recorded_one_is_refused(env):
+    od, _root, run = env
+    _r1_r2(run, od)
+    run("restore", base_n=1)
+    od.restore("hermes-gen60-demo", "index.html", od.vers[1].id)  # someone restores r2's version on top
+    od.write(page("mixed"))
+    with pytest.raises(ExportRejected) as exc:
+        run(base_n=1, parent_n=1)
+    assert exc.value.code == "open_design_changed"
+
+
+def test_restore_waits_for_an_export_in_flight(env):
+    od, _root, run = env
+    first(run, od)
+    od.write(page("Second take"))
+    od.log.clear()
+    in_export, release = threading.Event(), threading.Event()
+    real = od.export_html
+
+    def slow_export(*a):
+        in_export.set()
+        assert release.wait(5)
+        return real(*a)
+
+    od.export_html = slow_export
+    results = {}
+    exporter = threading.Thread(target=lambda: results.setdefault("export", run(base_n=1)))
+    exporter.start()
+    assert in_export.wait(5)
+    restorer = threading.Thread(target=lambda: results.setdefault("restore", run("restore", base_n=1)))
+    restorer.start()
+    restorer.join(0.3)
+    assert restorer.is_alive() and od.log == []  # blocked on the project lock, OD untouched
+    release.set()
+    exporter.join(5)
+    restorer.join(5)
+    assert od.log == ["export", "restore"] and results["export"]["n"] == 2
+    assert results["restore"]["restored_from_n"] == 1 and od.html == page()
+
+
+def test_legacy_revision_without_an_asset_record_cannot_be_restored(env):
+    od, root, run = env
+    _r1_r2(run, od)
+    manifest_path = root / "hermes-gen60-demo/slip-brief/manifest.json"
+    data = json.loads(manifest_path.read_text())
+    for r in data["revisions"]:
+        r.pop("assets_sha256", None)
+    manifest_path.write_text(json.dumps(data))
+    with pytest.raises(ExportRejected) as exc:
+        run("restore", base_n=1)
+    assert exc.value.code == "restore_unverifiable" and "restore" not in od.log
+
+
+def test_one_open_design_entry_backs_at_most_one_artifact(env):
+    od, _root, run = env
+    first(run, od)
+    for owner in ("chat-a", "chat-b"):  # same chat or another: the second artifact would mix histories
+        with pytest.raises(ExportRejected) as exc:
+            run(owner=owner, artifact_id="other-doc", slug="other", title="Other", revision_id=od.current)
+        assert exc.value.code == "entry_in_use" and exc.value.details["bound_artifact"] == "slip-brief"
+    ok = run(artifact_id="other-doc", slug="other", title="Other", entry="other.html", revision_id=od.current)
+    assert ok["n"] == 1
+
+
+def test_client_file_inventory_parses_the_daemon_listing(monkeypatch):
+    client = OpenDesignClient()
+    body = {"files": [{"name": "index.html", "type": "file", "size": 9, "mtime": 1.5},
+                      {"name": "css/site.css", "size": 3, "mtime": 2},
+                      {"name": "assets", "type": "dir"}, {"size": 1}]}
+    calls = []
+    monkeypatch.setattr(client, "_call", lambda m, p, b=None: calls.append((m, p)) or
+                        {"status": 200, "body": json.dumps(body)})
+    assert client.files("hermes-x") == [OdFile("index.html", 9, 1.5), OdFile("css/site.css", 3, 2.0)]
+    assert calls == [("GET", "/api/projects/hermes-x/files")]
+    monkeypatch.setattr(client, "_call", lambda m, p, b=None: {"status": 404, "body": "{}"})
+    with pytest.raises(ExportRejected) as exc:
+        client.files("hermes-x")
+    assert exc.value.code == "open_design_error"

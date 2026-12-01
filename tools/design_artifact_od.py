@@ -6,8 +6,9 @@ therefore runs a tiny ``node`` fetch script through the configured exec prefix (
 ``docker --context colima-open-design exec -i open-design``), exactly the access path the stdio MCP
 server uses. No credential is read, passed or stored.
 
-Only three daemon routes are used, all of them the ones the Open Design web UI itself calls:
+Only four daemon routes are used, all of them the ones the Open Design web UI itself calls:
 
+- ``GET  /api/projects/<p>/files``                                project file inventory (name, size, mtime)
 - ``GET  /api/projects/<p>/files/<entry>/versions``              entry-file version history
 - ``POST /api/projects/<p>/export/html``                          standalone HTML of the CURRENT entry
 - ``POST /api/projects/<p>/files/<entry>/versions/<v>/restore``   copy an older version to a new head
@@ -58,6 +59,13 @@ class OdVersion:
     current: bool
     source: str
     content_digest: str
+
+
+@dataclass
+class OdFile:
+    name: str
+    size: int
+    mtime: float
 
 
 @dataclass
@@ -132,6 +140,19 @@ class OpenDesignClient:
         return "/".join(urllib.parse.quote(seg, safe="") for seg in value.split("/"))
 
     # -- routes --------------------------------------------------------------------------------------
+
+    def files(self, project_id: str) -> list[OdFile]:
+        """Every project file the daemon lists (it skips dotfiles, sidecars and dependency trees)."""
+        env = self._call("GET", f"/api/projects/{self._q(project_id)}/files")
+        if env["status"] != 200:
+            code, msg = self._api_error(env)
+            raise ExportRejected("open_design_error", f"Open Design file list failed: {code} {msg}",
+                                 od_status=env["status"], od_code=code)
+        out = []
+        for f in json.loads(env["body"]).get("files") or []:
+            if isinstance(f, dict) and isinstance(f.get("name"), str) and f.get("type", "file") == "file":
+                out.append(OdFile(f["name"], int(f.get("size") or 0), float(f.get("mtime") or 0)))
+        return out
 
     def versions(self, project_id: str, entry: str) -> list[OdVersion]:
         env = self._call("GET", f"/api/projects/{self._q(project_id)}/files/{self._q(entry)}/versions")

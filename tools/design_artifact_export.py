@@ -20,8 +20,8 @@ from typing import Any, Callable, Optional
 
 from tools.design_artifact_store import (
     AUTHORING_HERMES, AUTHORING_OD_AGENT, MAX_BYTES, ArtifactStore, ExportRejected, Revision,
-    artifact_meta_content, check_standalone, design_root, inject_meta, sha256_hex, utc_now, validate_entry,
-    validate_id, validate_slug, validate_title,
+    artifact_meta_content, assets_fingerprint, changed_assets, check_standalone, design_root, inject_meta,
+    sha256_hex, utc_now, validate_entry, validate_id, validate_slug, validate_title,
 )
 from tools.registry import registry, tool_error
 
@@ -60,6 +60,17 @@ def _public_revision(store: ArtifactStore, rev: dict[str, Any], head_n: int) -> 
             "authoring": rev.get("authoring")}
 
 
+def _find_version(versions, version_id: str):
+    return next((v for v in versions if v.id == version_id), None)
+
+
+def _restores_after(versions, version: Optional[int], *, skip_id: str = "") -> list[str]:
+    """Open Design ``restore`` versions newer than *version* (other than *skip_id*)."""
+    if version is None:
+        return []
+    return [v.id for v in versions if v.version > int(version) and v.source == "restore" and v.id != skip_id]
+
+
 def export_revision(args: dict[str, Any], *, client=None, owner: Optional[str] = None, root=None) -> dict:
     project_id = validate_id("project_id", args.get("project_id"))
     artifact_id = validate_id("artifact_id", args.get("artifact_id"))
@@ -76,12 +87,17 @@ def export_revision(args: dict[str, Any], *, client=None, owner: Optional[str] =
     with store.locked():
         manifest = store.read_manifest()
         revisions = store.revisions(manifest)
+        pending = None
         if manifest is None:
             if base_n is not None or parent_n is not None:
                 raise ExportRejected("no_such_revision", "this artifact has no revisions yet; omit base_n/parent_n")
             entry = validate_entry(args.get("entry"))
             slug = validate_slug(args.get("slug"))
             title = validate_title(args.get("title"))
+            if (other := store.entry_bound_elsewhere(entry)) is not None:
+                # Two artifacts over one Open Design file would publish each other's edits as their own.
+                raise ExportRejected("entry_in_use", f"{entry} in project {project_id} already belongs to artifact "
+                                     f"{other}; use a different entry file for a new document", bound_artifact=other)
             manifest = {"version": 1, "project_id": project_id, "artifact_id": artifact_id, "slug": slug,
                         "owner": owner, "open_design": {"project": project_id, "entry": entry},
                         "created_at": utc_now(), "revisions": []}
@@ -113,6 +129,15 @@ def export_revision(args: dict[str, Any], *, client=None, owner: Optional[str] =
                 parent_n = None  # building on the head is an ordinary revision
             if parent_n is not None and parent_n not in known:
                 raise ExportRejected("no_such_revision", f"r{parent_n} does not exist", head_n=head_n)
+            pending = manifest.get("pending_restore") or None
+            if pending is not None and int(pending.get("base_n", 0)) != base_n:
+                raise ExportRejected("restore_pending", f"r{pending.get('base_n')} was restored as the base for "
+                                     f"this change; export with base_n={pending.get('base_n')} or restore the "
+                                     "base you mean", restored_n=pending.get("base_n"), head_n=head_n)
+            if parent_n is not None and pending is None:
+                raise ExportRejected("restore_required", f"starting from r{parent_n} needs action=restore "
+                                     f"base_n={parent_n} first, so the change is made on r{parent_n}'s content",
+                                     head_n=head_n)
 
         versions = client.versions(project_id, entry)
         current = next((v for v in versions if v.current), None)
@@ -124,10 +149,38 @@ def export_revision(args: dict[str, Any], *, client=None, owner: Optional[str] =
         if revisions and current.id == revisions[-1]["revision_id"]:
             raise ExportRejected("no_change", f"Open Design still holds the content of r{revisions[-1]['n']}; "
                                  "edit the file before exporting a new revision")
+        if pending is not None:
+            restored = _find_version(versions, str(pending.get("od_version_id") or ""))
+            if restored is None or current.version < restored.version:
+                raise ExportRejected("restore_lost", "the restored base is no longer in the Open Design file's "
+                                     "history; restore again before exporting")
+            if current.id == restored.id:
+                raise ExportRejected("no_change", f"Open Design holds r{pending['base_n']}'s restored content "
+                                     "unchanged; make the requested edit before exporting")
+            if later := _restores_after(versions, restored.version, skip_id=restored.id):
+                raise ExportRejected("open_design_changed", "the Open Design file was restored again after the "
+                                     "base was chosen; restore the intended base again", versions=later[:5])
+        elif revisions:
+            # A restore made outside this flow (Open Design UI, another chat, a lost pending record) would
+            # publish an older revision's content as if it were a change to the head.
+            if later := _restores_after(versions, revisions[-1].get("od_version")):
+                raise ExportRejected("unrecorded_restore", "the Open Design file was restored to an older "
+                                     "version outside this export flow; use action=restore so the base is "
+                                     "recorded, then edit and export", versions=later[:5])
+
+        assets_before, asset_map = assets_fingerprint(client.files(project_id), entry)
+        if pending is not None and pending.get("assets_sha256") and assets_before != pending["assets_sha256"]:
+            base_rev = next((r for r in revisions if int(r["n"]) == int(pending["base_n"])), {})
+            raise ExportRejected("shared_assets_changed", f"other project files changed after r{pending['base_n']} "
+                                 f"was restored; a revision 'based on r{pending['base_n']}' would mix its HTML with "
+                                 "newer assets", changed=changed_assets(base_rev.get("assets"), asset_map))
         exported = client.export_html(project_id, entry, title)
         after = next((v for v in client.versions(project_id, entry) if v.current), None)
         if after is None or after.id != current.id:
             raise ExportRejected("open_design_changed", "the Open Design file changed during export; retry")
+        assets_after, _ = assets_fingerprint(client.files(project_id), entry)
+        if assets_after != assets_before:
+            raise ExportRejected("open_design_changed", "other project files changed during export; retry")
 
         report = check_standalone(exported.html)
         if not report.ok:
@@ -145,7 +198,8 @@ def export_revision(args: dict[str, Any], *, client=None, owner: Optional[str] =
             n=n, revision_id=current.id, parent_n=parent_n, sha256=sha256_hex(data), bytes=len(data),
             created_at=utc_now(), file=store.path_for(slug, n).name, title=title, od_version=current.version,
             od_version_source=current.source,
-            authoring=AUTHORING_OD_AGENT if current.source in _OD_AGENT_SOURCES else AUTHORING_HERMES)
+            authoring=AUTHORING_OD_AGENT if current.source in _OD_AGENT_SOURCES else AUTHORING_HERMES,
+            od_content_digest=current.content_digest, assets_sha256=assets_before, assets=asset_map)
         path = store.write_revision(manifest, revision, data)
 
     result = {"path": str(path), "media": f"MEDIA:{path}", "n": n, "head": True, "parent_n": parent_n,
@@ -156,36 +210,87 @@ def export_revision(args: dict[str, Any], *, client=None, owner: Optional[str] =
     return result
 
 
-def history(args: dict[str, Any], *, owner: Optional[str] = None, root=None) -> dict:
-    store = ArtifactStore(root or design_root(), str(args.get("project_id") or ""),
-                          str(args.get("artifact_id") or ""))
+def _owned_manifest(store: ArtifactStore, owner: Optional[str]) -> dict[str, Any]:
     manifest = store.read_manifest()
     if manifest is None:
         raise ExportRejected("no_such_artifact", "no revisions of this artifact exist")
     if manifest.get("owner") != (owner if owner is not None else _owner()):
         raise ExportRejected("foreign_session", "this artifact belongs to another chat")
+    return manifest
+
+
+def history(args: dict[str, Any], *, owner: Optional[str] = None, root=None) -> dict:
+    store = ArtifactStore(root or design_root(), str(args.get("project_id") or ""),
+                          str(args.get("artifact_id") or ""))
+    manifest = _owned_manifest(store, owner)
     revisions = store.revisions(manifest)
     head_n = int(revisions[-1]["n"]) if revisions else 0
+    pending = manifest.get("pending_restore") or None
     return {"project_id": store.project_id, "artifact_id": store.artifact_id, "slug": manifest["slug"],
             "open_design": manifest["open_design"], "head_n": head_n,
+            "pending_restore_n": pending.get("base_n") if pending else None,
             "revisions": [_public_revision(store, r, head_n) for r in revisions]}
 
 
 def restore_base(args: dict[str, Any], *, client=None, owner: Optional[str] = None, root=None) -> dict:
-    """D10 'start from rN': copy rN's Open Design version back to a new current version of the entry."""
-    info = history(args, owner=owner, root=root)
+    """D10 'start from rN': make rN's Open Design entry version current again, only when that reproduces rN.
+
+    Open Design's export inlines the entry's other project files (CSS, scripts, images) from their CURRENT
+    state, so copying back only the old entry would silently pair rN's HTML with newer assets. Every check
+    runs before the one mutation (``restore``); a refusal leaves Open Design and the manifest untouched.
+    """
+    store = ArtifactStore(root or design_root(), str(args.get("project_id") or ""),
+                          str(args.get("artifact_id") or ""))
     n = _opt_int(args.get("base_n"), "base_n")
-    rev = next((r for r in info["revisions"] if r["n"] == n), None)
-    if rev is None:
-        raise ExportRejected("no_such_revision", f"r{n} does not exist", head_n=info["head_n"])
+    if n is None:
+        raise ExportRejected("bad_argument", "base_n is required for restore", field="base_n")
     client = client or _client()
-    client.check_scope(info["project_id"])
-    restored = client.restore(info["open_design"]["project"], info["open_design"]["entry"], rev["revision_id"])
-    return {"restored_from_n": n, "revision_id": restored.id, "od_version": restored.version,
-            "head_n": info["head_n"],
-            "next": f"Edit the entry file, then export with base_n={n} and parent_n={n}.",
-            "dependency_note": "Only the entry file is restored; other project files (CSS, images) stay as they "
-                               "are now."}
+    client.check_scope(store.project_id)
+    with store.locked():
+        manifest = _owned_manifest(store, owner)
+        revisions = store.revisions(manifest)
+        head_n = int(revisions[-1]["n"]) if revisions else 0
+        rev = next((r for r in revisions if int(r["n"]) == n), None)
+        if rev is None:
+            raise ExportRejected("no_such_revision", f"r{n} does not exist", head_n=head_n)
+        project, entry = manifest["open_design"]["project"], manifest["open_design"]["entry"]
+        base_assets = rev.get("assets_sha256") or ""
+        if n != head_n and not base_assets:
+            raise ExportRejected("restore_unverifiable", f"r{n} was published without a record of the other project "
+                                 f"files it used, so restoring its entry cannot be shown to reproduce it. Nothing "
+                                 f"was changed; offer to apply the change to r{head_n} instead.", head_n=head_n)
+        versions = client.versions(project, entry)
+        source = _find_version(versions, rev["revision_id"])
+        if source is None:
+            raise ExportRejected("no_such_revision", f"Open Design no longer has r{n}'s version of {entry}",
+                                 head_n=head_n)
+        if n != head_n:
+            now_digest, now_map = assets_fingerprint(client.files(project), entry)
+            if now_digest != base_assets:
+                raise ExportRejected(
+                    "shared_assets_changed",
+                    f"other project files changed since r{n}; restoring only its entry would mix r{n}'s HTML with "
+                    f"newer assets. Nothing was changed. Say so, and offer to apply the change to r{head_n}.",
+                    head_n=head_n, changed=changed_assets(rev.get("assets"), now_map))
+        restored = client.restore(project, entry, rev["revision_id"])
+        problems = []
+        if source.content_digest and restored.content_digest and restored.content_digest != source.content_digest:
+            problems.append("restored content differs from the base version")
+        if n != head_n and assets_fingerprint(client.files(project), entry)[0] != base_assets:
+            problems.append("other project files changed during the restore")
+        if problems:
+            # Open Design now holds a new version, but nothing is recorded: an export based on it is refused.
+            raise ExportRejected("open_design_changed", "; ".join(problems) + "; restore again before editing",
+                                 revision_id=restored.id)
+        manifest = dict(manifest)
+        manifest["pending_restore"] = {"base_n": n, "od_version_id": restored.id, "od_version": restored.version,
+                                       "assets_sha256": base_assets if n != head_n else "", "restored_at": utc_now()}
+        store.update_manifest(manifest)
+    return {"restored_from_n": n, "revision_id": restored.id, "od_version": restored.version, "head_n": head_n,
+            "next": (f"Edit the entry file, then export with base_n={n}" + (f" and parent_n={n}." if n != head_n
+                                                                             else ".")),
+            "dependency_note": (f"Other project files are unchanged since r{n}, so this base reproduces it."
+                                if n != head_n else f"r{n} is the latest; this abandons any unpublished edits.")}
 
 
 def _opt_int(value: Any, name: str) -> Optional[int]:
