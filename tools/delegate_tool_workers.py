@@ -151,4 +151,7 @@ def attach_external_worker(child: Any, route: Any, task: Mapping[str, Any], pare
     if isinstance(getattr(child, "_session_init_model_config", None), dict):
         from tools.delegate_tool_sessions import EXTERNAL_RUNTIME_KEY
         child._session_init_model_config[EXTERNAL_RUNTIME_KEY] = "antigravity"
-    child.model = None  # no guessed model while starting: the server reports it after selection
+        child._session_init_model_config["reasoning_config"] = None
+    # No guessed model or inherited effort while starting: the server reports both after selection
+    # (tools/delegate_tool_worker_rows.publish_runtime_identity).
+    child.model = child.reasoning_config = None

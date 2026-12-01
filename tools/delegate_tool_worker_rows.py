@@ -53,6 +53,51 @@ def worker_row_fields(record: dict[str, Any]) -> dict[str, Any]:
             "accepting_steer": worker.accepting_steer}
 
 
+def publish_runtime_identity(agent: Any, worker: Any) -> None:
+    """Publish the worker's server-reported model and thinking level once the ACP session holds them: the
+    child's ``model`` / ``reasoning_config`` (result entry and route report), the ``model`` stamped on every
+    relayed ``subagent.*`` event, the registry row, the live manifest and the child's stored session row
+    (thread replay). Values come only from ``session/new`` / ``session/set_config_option`` replies; nothing
+    requested or inherited is written, and an absent value clears the inherited one."""
+    runtime = worker.provenance()
+    model = (runtime.get("model") or {}).get("value")
+    effort = (runtime.get("effort") or {}).get("value")
+    reasoning = {"enabled": True, "effort": effort} if isinstance(effort, str) and effort else None
+    agent.model = model if isinstance(model, str) and model else None
+    agent.reasoning_config = reasoning
+    init_config = getattr(agent, "_session_init_model_config", None)
+    if isinstance(init_config, dict):
+        init_config["reasoning_config"] = reasoning
+    ref = getattr(agent, "_progress_identity_ref", None)
+    if isinstance(ref, dict):
+        ref["model"] = agent.model
+    if worker.subagent_id:
+        from tools.delegate_tool_registry import _active_subagents, _active_subagents_lock
+        with _active_subagents_lock:
+            record = _active_subagents.get(worker.subagent_id)
+            if record is not None and record.get("agent") is agent:
+                record["model"] = agent.model
+    log_path = getattr(agent, "_live_transcript_path", None)
+    if isinstance(log_path, str) and log_path:
+        from tools.delegation_live_log import record_task_runtime
+        record_task_runtime(log_path, agent.model, {k: runtime[k] for k in ("model", "effort") if k in runtime})
+    _store_session_identity(agent, reasoning)
+
+
+def _store_session_identity(agent: Any, reasoning: Optional[dict[str, Any]]) -> None:
+    db, session_id = getattr(agent, "_session_db", None), getattr(agent, "session_id", None)
+    if db is None or not isinstance(session_id, str) or not session_id or not hasattr(db, "update_session_model"):
+        return  # no stored row (or a managed runtime store, whose row the owner writes)
+    import logging
+    try:
+        if agent.model:
+            db.update_session_model(session_id, agent.model)
+        db.patch_session_model_config(session_id, {"reasoning_config": reasoning})
+    except Exception:  # the live identity above is already published; replay keeps the older row
+        logging.getLogger(__name__).warning("Could not store Antigravity identity on session %s", session_id,
+                                            exc_info=True)
+
+
 def deliver_steer(agent: Any, text: str) -> bool:
     """Steer a live child: an external worker only through its verified ACP steer, a native child as before."""
     worker = external_worker_of(agent)

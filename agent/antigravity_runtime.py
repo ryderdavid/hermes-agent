@@ -65,9 +65,6 @@ def _ensure_session(agent: Any, worker: AntigravityWorker, projector_ref: dict) 
     except AntigravityWorkerError:
         close_worker(worker, "startup_failed")
         raise
-    reported = (worker.session.model or {}).get("value")
-    if reported:
-        agent.model = reported  # the roster shows the server-reported model, never a placeholder
 
 
 def _interrupted(agent: Any) -> bool:
@@ -91,6 +88,9 @@ def run_antigravity_acp_turn(agent: Any, *, user_message: Any, original_user_mes
     projector_ref = {"p": AntigravityACPProjector(_callbacks(agent))}
     try:
         _ensure_session(agent, worker, projector_ref)
+        # Every turn (a follow-up runs on a fresh child): the server-reported identity, never a placeholder.
+        from tools.delegate_tool_worker_rows import publish_runtime_identity
+        publish_runtime_identity(agent, worker)
         outcome = worker.session.prompt(worker.next_prompt(user_message), interrupted=lambda: _interrupted(agent),
                                         timeout=worker.settings.turn_timeout_seconds)
     except AntigravityWorkerError as exc:
