@@ -277,7 +277,8 @@ def _build_child_agent(
     child_progress_cb = _build_child_progress_callback(
         task_index, goal, parent_agent, task_count, subagent_id=subagent_id, parent_id=parent_subagent_id,
         depth=max(0, child_depth - 1),  # 0 = first-level child for the UI
-        model=model or getattr(parent_agent, "model", None), toolsets=child_toolsets, session_ref=child_session_ref,
+        model=model or (None if override_api_mode == "antigravity_acp" else getattr(parent_agent, "model", None)),
+        toolsets=child_toolsets, session_ref=child_session_ref,
     )
     with delegated_profile_scope(profile_home):
         rt = _resolve_child_runtime(

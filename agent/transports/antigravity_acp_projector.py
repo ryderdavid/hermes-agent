@@ -3,7 +3,9 @@
 ``agent_message_chunk`` / ``agent_thought_chunk`` are deltas (text accumulates, thoughts are stashed
 onto the next assistant entry); ``tool_call`` + its terminal ``tool_call_update`` become one assistant
 tool_call plus one tool result with a deterministic id from the ACP ``toolCallId``; ``plan`` becomes a
-progress note only. Each item yields at most one assistant and one tool entry, so roles alternate.
+progress note only. agy 1.5.21 reports its plan as an ``update_steps`` tool call instead (``rawInput.steps``):
+it stays a tool call and its steps also become the same progress note. Each item yields at most one assistant
+and one tool entry, so roles alternate.
 """
 
 from __future__ import annotations
@@ -24,6 +26,17 @@ def tool_call_id(acp_tool_call_id: Any, title: str = "") -> str:
 
 def tool_name(kind: Any) -> str:
     return f"antigravity.{kind or 'tool'}"
+
+
+def _args_of(raw_input: Any) -> dict:
+    return raw_input if isinstance(raw_input, dict) else ({"input": raw_input} if raw_input is not None else {})
+
+
+def plan_note(entries: Any, text_key: str) -> str:
+    """``plan: [status] text; ...`` from ACP plan entries (``content``) or agy steps (``title``)."""
+    rows = [e for e in entries or [] if isinstance(e, dict)] if isinstance(entries, list) else []
+    note = "; ".join(f"[{e.get('status') or 'pending'}] {e.get(text_key) or ''}" for e in rows)
+    return f"plan: {note}" if note else ""
 
 
 def _text_of(content: Any) -> str:
@@ -99,11 +112,11 @@ class AntigravityACPProjector:
 
     def _on_tool_call(self, update: dict) -> None:
         call_id = tool_call_id(update.get("toolCallId"), str(update.get("title") or ""))
-        raw_input = update.get("rawInput")
-        args = raw_input if isinstance(raw_input, dict) else ({"input": raw_input} if raw_input is not None else {})
+        args = _args_of(update.get("rawInput"))
         tool = _Tool(str(update.get("title") or ""), str(update.get("kind") or "tool"), args, time.monotonic())
         self._tools[call_id] = tool
         self._fire("on_tool_started", call_id, tool_name(tool.kind), tool.args, tool.title)
+        self._steps_note(args)
         if update.get("status") in _TERMINAL_TOOL_STATUSES:
             self._on_tool_update(update)
 
@@ -113,6 +126,9 @@ class AntigravityACPProjector:
         if tool is None:  # an update for a call we never saw start: project it on its own
             tool = _Tool(str(update.get("title") or ""), str(update.get("kind") or "tool"), {}, time.monotonic())
             self._tools[call_id] = tool
+        if update.get("rawInput") is not None and update.get("sessionUpdate") == "tool_call_update":
+            tool.args = _args_of(update.get("rawInput"))  # input that arrives after the call started
+            self._steps_note(tool.args)
         content = _text_of(update.get("content"))
         if content:
             tool.content = content
@@ -133,10 +149,12 @@ class AntigravityACPProjector:
         self.tool_iterations += 1
 
     def _on_plan(self, update: dict) -> None:
-        entries = [e for e in update.get("entries") or [] if isinstance(e, dict)]
-        note = "; ".join(f"[{e.get('status') or 'pending'}] {e.get('content') or ''}" for e in entries)
-        if note:
-            self._fire("on_plan", f"plan: {note}")
+        if note := plan_note(update.get("entries"), "content"):
+            self._fire("on_plan", note)
+
+    def _steps_note(self, args: dict) -> None:
+        if note := plan_note(args.get("steps"), "title"):
+            self._fire("on_plan", note)
 
     _HANDLERS: ClassVar[dict[str, Callable[["AntigravityACPProjector", dict], None]]] = {
         "agent_message_chunk": _on_message,

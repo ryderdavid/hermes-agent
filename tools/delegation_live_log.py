@@ -284,6 +284,25 @@ def _write_manifest(delegation_id: str, task_list: list[dict[str, Any]],
                 "status": "running"} for i, t in enumerate(task_list)]})
 
 
+# Sibling tasks of one batch rewrite the same manifest from their own threads.
+_manifest_lock = threading.Lock()
+
+
+def record_task_runtime(log_path: str, model: Optional[str], runtime: dict[str, Any]) -> None:
+    """Record a running task's runtime-confirmed identity on the manifest entry whose ``log`` is ``log_path``
+    (an external worker learns its model and thinking level only after the dispatch-time manifest exists)."""
+    with _best_effort("manifest runtime"), _manifest_lock:
+        mp = Path(log_path).parent / "manifest.json"
+        manifest = json.loads(mp.read_text(encoding="utf-8-sig"))
+        task = next((t for t in manifest.get("tasks", []) if t.get("log") == log_path), None)
+        if task is None:
+            return
+        task["model"], task["runtime"] = model, runtime
+        if not manifest.get("model"):
+            manifest["model"] = model
+        _dump_json(mp, manifest)
+
+
 def update_manifest_statuses(delegation_id: Optional[str],
                              results: list[dict[str, Any]],
                              home: Optional[Path] = None, *, completed: bool = True) -> None:
@@ -291,7 +310,7 @@ def update_manifest_statuses(delegation_id: Optional[str],
     before the batch ran, e.g. ones their backend refused, while the rest still run)."""
     if not delegation_id:
         return
-    with _best_effort("manifest update"):
+    with _best_effort("manifest update"), _manifest_lock:
         mp = _manifest_path(delegation_id, home)
         manifest = json.loads(mp.read_text(encoding="utf-8-sig"))
         by_index = {r.get("task_index"): r for r in results if isinstance(r, dict)}

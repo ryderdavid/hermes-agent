@@ -317,7 +317,11 @@ class _ChildProgressRelay:
 
     def _identity_kwargs(self) -> dict[str, Any]:
         kw: dict[str, Any] = {"task_index": self.task_index, "task_count": self.task_count, "goal": self.goal_label}
-        kw.update({k: getattr(self, k) for k in ("subagent_id", "parent_id", "depth", "model") if getattr(self, k) is not None})
+        kw.update({k: getattr(self, k) for k in ("subagent_id", "parent_id", "depth") if getattr(self, k) is not None})
+        # A runtime that learns its model mid-run (an external worker's server-reported one) publishes it here.
+        model = self.session_ref.get("model") if "model" in self.session_ref else self.model
+        if model is not None:
+            kw["model"] = model
         if self.toolsets is not None:
             kw["toolsets"] = list(self.toolsets)
         # child_session_id / delegation_id are filled into the shared ref once
