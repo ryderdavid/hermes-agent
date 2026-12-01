@@ -55,8 +55,24 @@ def wants_external_runtime(task: Mapping[str, Any]) -> bool:
     return task.get("worker_runtime") is not None
 
 
+_FORBIDDEN_TASK_ROUTE_FIELDS = ("base_url", "api_key", "api_mode")
+
+
 def _model_words(value: str) -> str:
     return re.sub(r"[.\s_-]+", "-", value.strip().casefold())
+
+
+def _base_model_words(value: str) -> str:
+    return re.sub(r"\[[^\]]+\]$", "", _model_words(value))
+
+
+def _reject_unapproved_route_fields(task: Mapping[str, Any]) -> None:
+    forbidden = [key for key in _FORBIDDEN_TASK_ROUTE_FIELDS if task.get(key) is not None]
+    if forbidden:
+        raise ValueError(
+            f"Per-task {', '.join(forbidden)} override is not allowed; "
+            "select a matching configured route; no worker was started."
+        )
 
 
 def _requested_model(task: Mapping[str, Any]) -> Optional[str]:
@@ -78,7 +94,8 @@ def _resolve_catalog_model(name: str, provider: str, current: str) -> str:
     if raw == current.casefold():
         return current
     candidates = cached_provider_model_ids(provider, non_blocking=True)
-    catalog = sorted((set(candidates or static_catalog(provider)) | {current}) - {""})
+    fallback = list(profile.fallback_models or ()) if profile is not None else []
+    catalog = sorted((set(candidates or static_catalog(provider) or fallback) | {current}) - {""})
     exact = [model for model in catalog if model.casefold() == raw]
     alias = next((target for label, target in aliases.items() if label.casefold() == raw), None)
     if alias and not exact:
@@ -88,8 +105,13 @@ def _resolve_catalog_model(name: str, provider: str, current: str) -> str:
     if not matches and not any(mark in words for mark in ("/", ":", "[", "]")):
         # Missing vendor prefix is fine; missing version/variant suffixes are not auto-filled.
         matches = [model for model in catalog if _model_words(model).endswith((f"-{words}", f"/{words}"))]
+        if not matches:
+            matches = [
+                model for model in catalog
+                if (base := _base_model_words(model)) == words or base.endswith((f"-{words}", f"/{words}"))
+            ]
         if not matches and "-" not in words:
-            matches = [model for model in catalog if words in re.split(r"[-/]", _model_words(model))]
+            matches = [model for model in catalog if words in re.split(r"[-/]", _base_model_words(model))]
     if len(matches) == 1:
         return matches[0]
     why = f"is ambiguous: {', '.join(matches)}" if matches else "was not found in the available catalog"
@@ -98,6 +120,7 @@ def _resolve_catalog_model(name: str, provider: str, current: str) -> str:
 
 def apply_task_model(route: Any, task: Mapping[str, Any], parent_agent: Any) -> Any:
     """Bind an explicit native model without replacing the backend's provider/account."""
+    _reject_unapproved_route_fields(task)
     name = _requested_model(task)
     requested_provider = task.get("provider")
     if name is None and requested_provider is None:
@@ -131,6 +154,10 @@ def external_task_route(index: int, task: Mapping[str, Any], config: Mapping[str
         raise DelegationRouteError(f"Task {index}: worker_runtime must be 'antigravity' (got {runtime!r}).")
     if task.get("provider") not in (None, "antigravity-acp"):
         raise DelegationRouteError(f"Task {index}: a direct Antigravity worker cannot use another provider.")
+    try:
+        _reject_unapproved_route_fields(task)
+    except ValueError as exc:
+        raise DelegationRouteError(f"Task {index}: {exc}") from exc
     settings = antigravity_settings(config)
     availability = probe_antigravity(settings)
     if not availability.ok:

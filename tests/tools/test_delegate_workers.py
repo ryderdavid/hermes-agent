@@ -185,6 +185,63 @@ def test_native_model_request_cannot_override_named_route():
     assert built == [] and "route pins 'claude-opus-5-5'" in result["error"]
 
 
+def test_native_provider_profile_alias_and_1m_catalog_model():
+    from providers.base import ProviderProfile
+    profile = ProviderProfile(
+        name="claude-directsdk",
+        display_name="Claude Direct SDK",
+        auth_type="external_process",
+        api_mode="anthropic_messages",
+        supports_model_listing=False,
+        fallback_models=("claude-opus-5-5[1m]", "claude-sonnet-5-5[1m]", "claude-sonnet-4-6[1m]"),
+        model_aliases={"opus": "claude-opus-5-5[1m]", "sonnet": "claude-sonnet-5-5[1m]"},
+    )
+    parent = _parent(provider="claude-directsdk", model="claude-opus-5-5[1m]", api_mode="anthropic_messages")
+    cfg = {"fallback_providers": [{"provider": "openrouter", "model": "x"}]}
+    with (
+        patch("hermes_cli.models.cached_provider_model_ids", return_value=[]),
+        patch("providers.get_provider_profile", return_value=profile),
+    ):
+        result, built, _ = _spawn(
+            [
+                {"goal": "sonnet alias high", "worker_model": "Sonnet", "reasoning_effort": "High"},
+                {"goal": "sonnet 4.6 high", "worker_model": "Sonnet 4.6", "reasoning_effort": "High"},
+                {"goal": "keep default opus"},
+            ],
+            cfg=cfg,
+            parent=parent,
+        )
+    assert result == {"status": "built"}
+    alias_child, versioned_child, sibling = built
+    assert alias_child["provider"] == "claude-directsdk"
+    assert alias_child["model"] == "claude-sonnet-5-5[1m]"
+    assert alias_child["reasoning_config"] == {"enabled": True, "effort": "high"}
+    assert alias_child["fallback_model"] in (None, [])
+    assert versioned_child["provider"] == "claude-directsdk"
+    assert versioned_child["model"] == "claude-sonnet-4-6[1m]"
+    assert versioned_child["reasoning_config"] == {"enabled": True, "effort": "high"}
+    assert versioned_child["fallback_model"] in (None, [])
+    assert sibling["model"] == "claude-opus-5-5[1m]"
+
+
+@pytest.mark.parametrize("override", [
+    {"provider": "anthropic"},
+    {"base_url": "https://other.example/v1"},
+    {"api_key": "sk-other"},
+    {"api_mode": "chat_completions"},
+])
+def test_native_unapproved_route_override_builds_no_child(override):
+    parent = _parent(provider="claude-directsdk", model="claude-opus-5-5[1m]", api_mode="anthropic_messages")
+    models = ["claude-opus-5-5[1m]", "claude-sonnet-5-5[1m]"]
+    with patch("hermes_cli.models.cached_provider_model_ids", return_value=models):
+        result, built, _ = _spawn(
+            [{"goal": "unauthorized route change", "worker_model": "claude-sonnet-5-5[1m]", **override}],
+            cfg={},
+            parent=parent,
+        )
+    assert built == [] and "error" in result
+
+
 def test_native_opus_medium_binds_only_that_child(tmp_path):
     parent = _parent()
     config_file = tmp_path / "config.yaml"
