@@ -9,11 +9,12 @@ chats, foreign profiles and contradicting spawn parents stay unavailable, and St
 
 import threading
 import weakref
-from types import SimpleNamespace
 
 import pytest
 
-from tests.tui_gateway.test_subagent_snapshot import runtime  # noqa: F401  (fixture)
+from tests.tui_gateway import test_subagent_snapshot
+
+runtime = test_subagent_snapshot.runtime
 
 _LOG = "00:00:01 tool     | -> terminal({})\n00:00:02 result   | terminal ok 0.1s: x\n"
 
@@ -112,7 +113,7 @@ def test_tail_denies_foreign_chat_foreign_profile_and_unprovable_children(runtim
     from tools.delegate_tool_child_run import _register_child
     from tools.delegate_tool_registry import _unregister_subagent
 
-    server, owner, transport, call = runtime
+    _, owner, _, call = runtime
     log = tmp_path / "task-0.log"
     log.write_text(_LOG)
     other_home = tmp_path / "other-profile"
