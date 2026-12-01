@@ -135,13 +135,15 @@ def test_helper_output_parses_in_the_app(tmp_path):
     od = FakeOD()
     root = tmp_path / "artifacts" / "design"
     common = {"project_id": "hermes-gen60-demo", "artifact_id": "slip-brief"}
-    r1 = tool.export_revision({**common, "slug": "q3-brief", "title": "Q3 & \"risk\"; summary"},
+    r1 = tool.export_revision({**common, "slug": "q3-brief", "title": "Q3 & \"risk\"; summary",
+                               "revision_id": od.current},
                               client=od, owner="c", root=root)
     od.write(page("two"))
-    tool.export_revision({**common, "base_n": 1}, client=od, owner="c", root=root)
+    tool.export_revision({**common, "base_n": 1, "revision_id": od.current}, client=od, owner="c", root=root)
     tool.restore_base({**common, "base_n": 1}, client=od, owner="c", root=root)
     od.write(page("three"))
-    r3 = tool.export_revision({**common, "base_n": 1, "parent_n": 1}, client=od, owner="c", root=root)
+    r3 = tool.export_revision({**common, "base_n": 1, "parent_n": 1, "revision_id": od.current}, client=od, owner="c",
+                              root=root)
     for out, n in ((r1, 1), (r3, 3)):
         assert app_ref_from_path(out["path"]) == ("hermes-gen60-demo", "slip-brief", n)
         fields = app_meta(open(out["path"], "rb").read())

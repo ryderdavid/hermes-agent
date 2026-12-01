@@ -92,6 +92,9 @@ def env(tmp_path):
 
     def run(action="export", owner="chat-a", **args):
         args = {"project_id": "hermes-gen60-demo", "artifact_id": "slip-brief", **args}
+        if action == "export" and "revision_id" not in args:
+            # What a correct agent passes: the version its own last write produced (the newest).
+            args["revision_id"] = od.current
         fn = {"export": tool.export_revision, "restore": tool.restore_base, "history": tool.history}[action]
         if action == "history":
             return fn(args, owner=owner, root=root)
@@ -379,7 +382,7 @@ def test_tool_reports_rejections_as_text_and_announces_nothing(monkeypatch, tmp_
     monkeypatch.setattr(tool, "_owner", lambda: "chat-a")
     monkeypatch.setattr(tool, "design_root", lambda: tmp_path / "artifacts" / "design")
     out = json.loads(tool.design_artifact_export_tool({"project_id": "p", "artifact_id": "a", "slug": "s",
-                                                       "title": "T"}))
+                                                       "title": "T", "revision_id": od.current}))
     assert out["reason"] == "not_standalone" and "do not announce a revision" in out["error"]
     assert "MEDIA:" not in json.dumps(out) and not (tmp_path / "artifacts" / "design" / "p" / "a" / "s.r1.html").exists()
 
@@ -587,3 +590,28 @@ def test_client_file_inventory_parses_the_daemon_listing(monkeypatch):
     with pytest.raises(ExportRejected) as exc:
         client.files("hermes-x")
     assert exc.value.code == "open_design_error"
+
+
+# --- the written version is required -------------------------------------------------------------------
+
+@pytest.mark.parametrize("missing", [{}, {"revision_id": ""}, {"revision_id": None}])
+def test_export_without_the_written_version_is_refused_before_open_design_is_read(env, missing):
+    od, root, _ = env
+    calls = []
+    od.versions = lambda *a: calls.append("versions") or []
+    args = {"project_id": "hermes-gen60-demo", "artifact_id": "slip-brief", "slug": "q3-briefing",
+            "title": "Q3 briefing", **missing}
+    with pytest.raises(ExportRejected) as exc:
+        tool.export_revision(args, client=od, owner="chat-a", root=root)
+    assert exc.value.code == "revision_required" and exc.value.details.get("field") == "revision_id"
+    assert calls == [] and od.exports == 0 and files(root) == []
+
+
+def test_an_unrelated_edit_after_the_agents_write_is_never_published_as_its_revision(env):
+    od, root, run = env
+    mine = od.current  # the agent's own create_artifact
+    od.write(page("someone else's edit in the Open Design UI"))
+    with pytest.raises(ExportRejected) as exc:
+        run(slug="q3-briefing", title="Q3 briefing", revision_id=mine)
+    assert exc.value.code == "revision_not_current" and exc.value.details["current_revision_id"] == od.current
+    assert od.exports == 0 and files(root) == []
