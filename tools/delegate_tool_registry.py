@@ -52,6 +52,9 @@ def _register_subagent(record: dict[str, Any]) -> None:
     if not sid:
         return
     record.setdefault("accepting_steer", True)
+    from tools.delegate_tool_worker_rows import external_worker_of
+    if external_worker_of(record.get("agent")) is not None:
+        record["accepting_steer"] = False  # follows the worker's verified-steer gate (worker_row_fields)
     with _active_subagents_lock:
         _active_subagents[sid] = record
 
@@ -68,6 +71,10 @@ def _unregister_subagent(subagent_id: str, *, agent: Any = None) -> None:
         record = _active_subagents.get(subagent_id)
         if record is None or not (agent is None or record.get("agent") is agent):
             return
+        if _parked_idle(record):
+            # An idle external worker stays listed (status completed, worker_state idle) until its session closes.
+            record.update(status="completed", accepting_steer=False)
+            return
         _active_subagents.pop(subagent_id, None)
         sid = record.get("subagent_id")
         if not sid:
@@ -75,6 +82,22 @@ def _unregister_subagent(subagent_id: str, *, agent: Any = None) -> None:
         _recent_subagents[sid] = {k: record.get(k) for k in ("goal", "delegation_id", "owner_agent_session_id")}
         while len(_recent_subagents) > _RECENT_SUBAGENTS_CAP:
             _recent_subagents.pop(next(iter(_recent_subagents)), None)
+
+def _parked_idle(record: dict[str, Any]) -> bool:
+    from agent.antigravity_worker import idle_worker
+    from tools.delegate_tool_worker_rows import external_worker_of
+    worker = external_worker_of(record.get("agent"))
+    return worker is not None and idle_worker(str(record.get("subagent_id") or "")) is worker
+
+
+def drop_idle_record(subagent_id: str, agent: Any) -> None:
+    """Remove an idle external worker's row once its session closed (agent/antigravity_worker.close_worker)."""
+    with _active_subagents_lock:
+        record = _active_subagents.get(subagent_id)
+        if record is not None and record.get("agent") is agent and record.get("status") == "completed":
+            _active_subagents.pop(subagent_id, None)
+            _recent_subagents[subagent_id] = {k: record.get(k) for k in ("goal", "delegation_id", "owner_agent_session_id")}
+
 
 def _close_subagent_steering(subagent_id: str, agent: Any) -> Optional[str]:
     """Atomically close steer acceptance and drain its final durable artifact. ``steer_subagent`` holds the same
@@ -105,6 +128,9 @@ def interrupt_subagent(subagent_id: str) -> bool:
     agent = record.get("agent") if record else None
     if agent is None:
         return False
+    from tools.delegate_tool_worker_rows import stop_idle_worker
+    if stop_idle_worker(agent):
+        return True
     try:
         return bool(request_hard_interrupt(agent, f"Interrupted via TUI ({subagent_id})"))
     except Exception as exc:
@@ -158,7 +184,8 @@ def steer_subagent(
         if agent is None:
             return False
         try:
-            return bool(agent.steer(text))
+            from tools.delegate_tool_worker_rows import deliver_steer
+            return deliver_steer(agent, text)
         except Exception as exc:
             logger.debug("steer_subagent(%s) failed: %s", subagent_id, exc)
             return False
@@ -180,8 +207,11 @@ _PRIVATE_RECORD_KEYS = frozenset({"agent", "owner_session_id", "owner_transport"
 def list_active_subagents() -> list[dict[str, Any]]:
     """Copy of the running subagent tree ({subagent_id, parent_id, depth, goal, model,
     started_at, tool_count, status, ...}); safe from any thread."""
+    from tools.delegate_tool_worker_rows import worker_row_fields
     with _active_subagents_lock:
-        return [{k: v for k, v in r.items() if k not in _PRIVATE_RECORD_KEYS} for r in _active_subagents.values()]
+        records = list(_active_subagents.values())
+    return [{**{k: v for k, v in r.items() if k not in _PRIVATE_RECORD_KEYS},
+             **{k: v for k, v in worker_row_fields(r).items() if k != "accepting_steer"}} for r in records]
 
 def _is_descendant_of(child_agent: Any, parent_agent: Any, max_hops: int = 8) -> bool:
     """True when *child_agent* sits below *parent_agent* in the spawn tree (walks the ``_delegate_parent_ref`` weakref

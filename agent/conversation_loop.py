@@ -13,7 +13,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field, fields
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from agent.agent_runtime_helpers_placeholders import hidden_interrupt_placeholder_row
 from agent.codex_responses_adapter import _summarize_user_message_for_log
@@ -1625,12 +1625,23 @@ def _finalize_from_state(agent: Any, s: _LoopState) -> dict[str, Any]:
 def _turn_without_loop(agent: Any, s: _LoopState, block_message: str) -> Optional[dict[str, Any]]:
     """The turn's result when it never enters the generic loop, else None. A ``pre_llm_call``
     veto finalizes with no inference request (the block message closes the transcript pair);
-    the opt-in codex app-server runtime runs the whole turn in its subprocess
-    (agent/transports/codex_app_server_session.py)."""
+    an external agent runtime (``_EXTERNAL_RUNTIME_TURNS``) runs the whole turn in its own subprocess."""
     if block_message:
         s.final_response, s._turn_exit_reason = block_message, PRE_LLM_BLOCK_EXIT_REASON
         return _finalize_from_state(agent, s)
-    return _codex_app_server_turn(agent, s) if agent.api_mode == "codex_app_server" else None
+    handler = _EXTERNAL_RUNTIME_TURNS.get(agent.api_mode)
+    return handler(agent, s) if handler is not None else None
+
+
+def _antigravity_acp_turn(agent: Any, s: Any) -> Optional[dict[str, Any]]:
+    """The Antigravity ACP worker's result for this turn (agent/antigravity_runtime.py). Never falls back:
+    a failure is the turn's terminal error."""
+    from agent.antigravity_runtime import run_antigravity_acp_turn
+    return run_antigravity_acp_turn(
+        agent, user_message=s.user_message, original_user_message=s.original_user_message,
+        messages=s.messages, effective_task_id=s.effective_task_id,
+        should_review_memory=s._should_review_memory, turn_id=s.turn_id,
+    )
 
 
 def _codex_app_server_turn(agent: Any, s: Any) -> Optional[dict[str, Any]]:
@@ -1649,6 +1660,13 @@ def _codex_app_server_turn(agent: Any, s: Any) -> Optional[dict[str, Any]]:
     s.api_call_count = int(codex_result.get("api_calls") or 0)
     s.active_system_prompt = _sync_failover_system_message(agent, None, s.active_system_prompt)
     return None
+
+
+#: api_mode -> handler for runtimes that own the whole turn (their own agent loop in a subprocess).
+_EXTERNAL_RUNTIME_TURNS: dict[str, Callable[[Any, Any], Optional[dict[str, Any]]]] = {
+    "codex_app_server": _codex_app_server_turn,
+    "antigravity_acp": _antigravity_acp_turn,
+}
 
 
 def _run_conversation_turn(

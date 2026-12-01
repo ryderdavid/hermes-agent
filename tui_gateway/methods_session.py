@@ -2211,7 +2211,7 @@ def _(rid, params: dict) -> dict:
 def _(rid, params: dict) -> dict:
     """Queue steering text into a live delegated child (the in-flight tool call is never cut). "queued"
     is not "delivered": a child past its final tool batch surfaces ``missed_steer`` on the parent entry."""
-    from tools.delegate_tool import steer_subagent
+    from tools.delegate_tool_worker_rows import steer_owned_subagent
     if not (subagent_id := _str_param(params, "subagent_id")):
         return _err(rid, 4000, "subagent_id required")
     if not (text := (params.get("text") or "").strip()):
@@ -2220,9 +2220,8 @@ def _(rid, params: dict) -> dict:
         return err
     owner_id = _str_param(params, "session_id")
     transport, owner = _current_session_steer_authority(owner_id)
-    queued = transport is not None and owner is not None and steer_subagent(
-        subagent_id, text, owner_session_id=owner_id, owner_transport=transport, owner_session_record=owner)
-    return _ok(rid, {"status": "queued" if queued else "rejected", "subagent_id": subagent_id, "text": text})
+    queued, refusal = steer_owned_subagent(subagent_id, text, owner_id, transport, owner)
+    return _ok(rid, {"status": "queued" if queued else "rejected", "subagent_id": subagent_id, "text": text, **refusal})
 
 
 @method("spawn_tree.save")

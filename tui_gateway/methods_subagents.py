@@ -100,6 +100,10 @@ def _tail_subagent_record(session_id, transport, owner, subagent_id):
 
 @method("subagent.list")
 def _(rid, params):
+    # Function-local: bind_module rebinds handlers onto server.py globals and
+    # skips plain module-level imports, so a top-level import is not visible.
+    from tools.delegate_tool_worker_rows import worker_row_fields
+
     session_id = _str_param(params, "session_id")
     transport, owner = _current_session_steer_authority(session_id)
     if transport is None or owner is None:
@@ -107,7 +111,7 @@ def _(rid, params):
     live = _visible_subagent_records(session_id, transport, owner)
     return _ok(rid, {
         "subagents": [{**{key: r.get(key) for key in _SUBAGENT_SNAPSHOT_FIELDS},
-                       "child_session_id": _child_session_id(r)} for r in live],
+                       **worker_row_fields(r), "child_session_id": _child_session_id(r)} for r in live],
         "delegations": _failed_delegations(session_id, owner),
         "queued": _queued_continuations(owner),
     })
@@ -220,6 +224,7 @@ def _failed_delegations(session_id, owner):
 @method("subagent.interrupt")
 def _(rid, params):
     from agent.interrupt_compat import request_hard_interrupt
+    from tools.delegate_tool_worker_rows import stop_idle_worker
 
     subagent_id = _str_param(params, "subagent_id")
     if not subagent_id:
@@ -233,7 +238,9 @@ def _(rid, params):
     agent = record.get("agent") if record else None
     # Interrupt the authorized object, never re-resolve a globally recyclable id.
     found = False
-    if agent is not None:
+    if agent is not None and stop_idle_worker(agent):
+        found = True
+    elif agent is not None:
         try:
             found = bool(request_hard_interrupt(agent, f"Interrupted via TUI ({subagent_id})"))
         except Exception:

@@ -177,6 +177,7 @@ def _branch_write(rid, params: dict, session: dict, through, *, compensate: bool
                             compensate=compensate, title_source="user" if params.get("name") else "derived",
                             user_id=_session_auth_user_id(session))
         except Exception as e:
+            logger.exception("branch write failed for %s", old_key)
             residue = True
             with contextlib.suppress(Exception):
                 residue = db.get_session(new_key) is not None
@@ -233,6 +234,7 @@ def _branch_live(rid, params: dict, session: dict, *, omit_messages: bool = Fals
         agent = _build_branch_agent(session, written["new_sid"], written["new_key"], written["history"],
                                     written["source"])
     except Exception as e:
+        logger.exception("agent init failed on branch %s", written["new_key"])
         return _err(rid, 5000, f"agent init failed on branch: {e}")
     _register_branch_child(written, scope)
     if idem_key is not None:

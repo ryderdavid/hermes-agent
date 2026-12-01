@@ -345,6 +345,7 @@ export interface SubagentSteerResult {
   status: SteerStatus
   subagent_id: string
   text: string
+  reason?: string | null
 }
 export type SteerStatus = 'queued' | 'rejected'
 export interface HandoffRequestParams {
@@ -2545,6 +2546,8 @@ export interface SubagentSnapshot {
   child_session_id?: string | null
   pending_question?: PendingThreadQuestion | null
   stop_reason?: SubagentStopReason | null
+  worker_state?: WorkerState | null
+  runtime?: WorkerRuntime | null
 }
 /** Lifecycle of one delegated child (``tools/delegate_tool_child_run.py``); ``failed`` / ``error`` / ``timeout`` / ``interrupted`` / ``completed`` are terminal. */
 export type SubagentStatus = 'queued' | 'running' | 'completed' | 'failed' | 'error' | 'timeout' | 'interrupted'
@@ -2558,6 +2561,37 @@ export interface PendingThreadQuestion {
 }
 /** Why a lifecycle-launched child was asked to stop (``agent/subagent_lifecycle.py``). On a live row it means stopping (``status`` stays ``running`` until the run returns); on ``subagent.complete`` it rides only an ``interrupted`` status that stop actually caused. */
 export type SubagentStopReason = 'deadline_expired' | 'cancel_requested'
+/** An external-runtime worker's observed state (``agent/antigravity_worker.py``), alongside the unchanged ``status``: an idle worker is ``status: completed`` + ``worker_state: idle`` until its session closes. */
+export type WorkerState = 'unavailable' | 'starting' | 'active' | 'waiting' | 'idle' | 'terminal'
+/** The runtime actually doing a thread's work: ``kind`` external (with ``agent`` antigravity and its ACP identity) or hermes (a native child, with its effort provenance). */
+export interface WorkerRuntime {
+  kind: string
+  agent?: string | null
+  agent_version?: string | null
+  protocol_version?: number | null
+  acp_session_id?: string | null
+  model?: WorkerModelProvenance | null
+  effort?: WorkerEffortProvenance | null
+  terminal_reason?: string | null
+  forced_termination?: boolean | null
+  [key: string]: unknown
+}
+/** Requested and reported model: ``source`` is explicit | route_default | antigravity_default (external) or route (native); ``confirmed`` only when the server reported the requested value as current. */
+export interface WorkerModelProvenance {
+  requested?: string | null
+  value?: string | null
+  source?: string | null
+  confirmed?: boolean | null
+  [key: string]: unknown
+}
+/** Requested and selected effort. ``state``: acknowledged (set and echoed by the server, never "applied") | antigravity_default | unavailable (external); sent | default (native, where a sent value is not proof). */
+export interface WorkerEffortProvenance {
+  requested?: string | null
+  value?: string | null
+  source?: string | null
+  state?: string | null
+  [key: string]: unknown
+}
 /** ``async_delegation.failed_delegations_for_session`` row: one failed task of an async delegation. */
 export interface FailedDelegation {
   delegation_id: string
@@ -5429,6 +5463,7 @@ export interface CanonicalSnapshotInfo {
   profile_name?: string | null
   cwd?: string | null
   edit_approval_policy?: 'ask' | 'workspace_session' | 'session' | null
+  capabilities?: string[] | null
   launch_request?: Record<string, unknown> | null
   client?: CanonicalClientLabel | null
   reasoning_effort?: string | null
