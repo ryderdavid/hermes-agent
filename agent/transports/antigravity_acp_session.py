@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import threading
 import time
@@ -18,10 +19,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, NoReturn, Optional
 
+from agent.memory_provider import spawn_context_thread
 from agent.transports.antigravity_acp import (
     AntigravityACPClient, AntigravityACPError, AntigravityACPTransportError, AntigravityWorkerError,
 )
 from agent.transports.antigravity_acp_options import Requested, select_options
+
+logger = logging.getLogger(__name__)
 
 SUPPORTED_PROTOCOL_VERSIONS = frozenset({1})
 AUTH_REQUIRED_CODE = -32000
@@ -77,7 +81,8 @@ def write_orphan_record(pid: int, argv: list[str], owner_home: Optional[str]) ->
     try:
         import psutil
         create_time = psutil.Process(pid).create_time()
-    except Exception:
+    except Exception:  # psutil missing or the pid already gone: no record to write
+        logger.debug("antigravity: no orphan record for pid %s", pid, exc_info=True)
         return None
     directory = _orphan_dir()
     directory.mkdir(parents=True, exist_ok=True)
@@ -102,12 +107,13 @@ def reap_orphan_records() -> list[int]:
     for record_path in directory.glob("antigravity-*.json"):
         proc = None
         try:
-            record = json.loads(record_path.read_text(encoding="utf-8"))
+            record = json.loads(record_path.read_text(encoding="utf-8-sig"))
             candidate = psutil.Process(int(record["pid"]))
             if (abs(candidate.create_time() - float(record["create_time"])) < 0.01
                     and candidate.cmdline() == list(record["argv"])):
                 proc = candidate
-        except Exception:
+        except Exception:  # unreadable record, dead/foreign pid: nothing of ours to reap
+            logger.debug("antigravity: orphan record %s not reapable", record_path, exc_info=True)
             proc = None
         if proc is not None:
             descendants = snapshot_descendants(proc.pid)
@@ -380,11 +386,12 @@ class AntigravitySession:
         def ask() -> None:
             try:
                 answer = self.on_permission(params) if self.on_permission else None
-            except Exception:
+            except Exception:  # a failed approval prompt fails closed (no answer = cancelled)
+                logger.warning("antigravity: permission callback failed", exc_info=True)
                 answer = None
             open_perm.answer.append(answer)
             open_perm.done.set()
-        threading.Thread(target=ask, daemon=True, name="agy-acp-permission").start()
+        spawn_context_thread(ask, name="agy-acp-permission").start()
 
     # -- cancel / close -----------------------------------------------------------------------
     def cancel(self) -> TurnOutcome:
@@ -435,7 +442,7 @@ class AntigravitySession:
         client = self.client
         if client is not None:
             if client.is_alive() and self.session_id and "close" in (
-                    (self.agent_capabilities.get("sessionCapabilities") or {})):
+                    self.agent_capabilities.get("sessionCapabilities") or {}):
                 with contextlib.suppress(Exception):
                     client.request("session/close", {"sessionId": self.session_id}, timeout=2.0)
             forced = client.terminate(grace=2.0)
@@ -461,5 +468,5 @@ def _hermes_version() -> str:
     try:
         from hermes_cli import __version__
         return str(__version__)
-    except Exception:
+    except ImportError:
         return "unknown"

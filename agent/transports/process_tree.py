@@ -9,7 +9,10 @@ are swept afterwards (parent-first rule, tools/AGENTS.md).
 from __future__ import annotations
 
 import contextlib
+import logging
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 def snapshot_descendants(pid: int) -> list[Any]:
@@ -35,7 +38,8 @@ def reap_snapshotted(descendants: list[Any], timeout: float = 1.0) -> None:
                 live.append(child)
     try:
         _, alive = psutil.wait_procs(live, timeout=timeout)
-    except Exception:
+    except psutil.Error:
+        logger.debug("process tree: wait_procs failed; force-killing the snapshot", exc_info=True)
         alive = live
     for child in alive:
         with contextlib.suppress(Exception):

@@ -72,6 +72,25 @@ def steer_refusal_reason(agent: Any) -> Optional[str]:
             "(subagent.continue) after this turn ends.")
 
 
+def steer_owned_subagent(subagent_id: str, text: str, owner_id: Optional[str], transport: Any,
+                         owner: Any) -> tuple[bool, dict[str, str]]:
+    """``(queued, extra)`` for ``subagent.steer``: queue via ``steer_subagent`` under the owner's
+    authority; a refusal by a worker the caller owns adds ``{"reason": ...}`` to the reply."""
+    if transport is None or owner is None:
+        return False, {}
+    from tools.delegate_tool import steer_subagent
+    if steer_subagent(subagent_id, text, owner_session_id=owner_id, owner_transport=transport,
+                      owner_session_record=owner):
+        return True, {}
+    from tools.delegate_tool_registry import _active_subagents, _active_subagents_lock
+    with _active_subagents_lock:
+        record = _active_subagents.get(subagent_id)
+    if record is None or record.get("owner_session_record") is not owner:
+        return False, {}
+    reason = steer_refusal_reason(record.get("agent"))
+    return False, ({"reason": reason} if reason else {})
+
+
 def stop_idle_worker(agent: Any) -> bool:
     """Close an idle external worker's session (Stop on an idle thread). False when not idle."""
     worker = external_worker_of(agent)

@@ -124,7 +124,7 @@ def test_follow_up_reaches_the_same_acp_session(tmp_path):
 def test_follow_up_after_idle_expiry_rejected(tmp_path):
     from agent.antigravity_worker import expire_idle
     from tools.delegate_tool_continue import continue_subagent
-    _, log, rows = _run(tmp_path, [{"goal": "Reply with exactly: ok", "worker_runtime": "antigravity"}])
+    _, _log, rows = _run(tmp_path, [{"goal": "Reply with exactly: ok", "worker_runtime": "antigravity"}])
     sid = next(r["subagent_id"] for r in rows if r.get("worker_state"))
     assert sid in expire_idle(now=float("inf"))
     out = continue_subagent(_parent(tmp_path), sid, "more", ui_session_id="", owner_transport=None,

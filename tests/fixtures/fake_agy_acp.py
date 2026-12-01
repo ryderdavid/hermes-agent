@@ -170,12 +170,12 @@ class Fake:
     def _turn_slow_cancel(self, text: str) -> str:
         self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "1\n"}})
         self.cancelled.wait(60)
-        time.sleep(0.2)
+        time.sleep(0.2)  # health: allow HX013 -- a slow cancel IS the scripted behaviour (turn ends late after session/cancel)
         return "cancelled"
 
     def _turn_ignore_cancel(self, text: str) -> str | None:
         self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "1\n"}})
-        threading.Event().wait(600)
+        threading.Event().wait(600)  # health: allow HX013 -- stand-in that ignores cancel; the client must kill this process
         return None
 
     def _turn_crash_mid_turn(self, text: str) -> str:
