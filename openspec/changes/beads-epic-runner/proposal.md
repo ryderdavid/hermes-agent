@@ -54,5 +54,5 @@ None. This change reuses the issue-to-card link format and stable-key idea from 
 - Backend: a run record and run step in Kanban, dispatcher accounting fixes, the worker client's interruption handling, a per-run work budget, worker permission policy for run cards, a decomposer exclusion, chat commands for runs, and the handoff gate.
 - No Android change is required. Threads and the Board stay read-only places to watch.
 - Hermes deploying itself is out of scope. It needs the external restart helper to own drain, activation, smoke test and recovery, and gets its own change.
-- Worker providers: a confined run-worker environment, a qualification suite, an external-agent adapter, and the Antigravity ACP and Claude replay fixes.
+- Worker providers: a confined run-worker environment, a qualification suite, an Antigravity-only ACP adapter, and the Antigravity ACP and Claude replay fixes.
 - Depends on the handoff gate in the live build (ported, not yet deployed), the practice staging target (`~/Code/hermes-epic-staging`, done), and the first proof provider (Codex on the subscription recommended).
