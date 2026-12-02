@@ -107,11 +107,14 @@ def _(rid, params):
     if transport is None or owner is None:
         return _err(rid, 4001, "session not found or not owned by this transport")
     live = _visible_subagent_records(session_id, transport, owner)
+    live_ids = {r.get("subagent_id") for r in live}
     return _ok(rid, {
         "subagents": [{**{key: r.get(key) for key in _SUBAGENT_SNAPSHOT_FIELDS},
                        **worker_row_fields(r), "child_session_id": _child_session_id(r)} for r in live],
         "delegations": _failed_delegations(session_id, owner),
         "queued": _queued_continuations(owner),
+        # Ended workers from the durable rows; a continued worker that runs again is only in ``subagents``.
+        "finished": [row for row in _finished_workers(session_id, owner) if row["subagent_id"] not in live_ids],
     })
 
 
@@ -216,6 +219,21 @@ def _failed_delegations(session_id, owner):
             return failed_delegations_for_session(session_id, agent_session_id)
     except Exception:
         logger.debug("subagent.list: failed-delegation read failed for %s", session_id, exc_info=True)
+        return []
+
+
+def _finished_workers(session_id, owner):
+    """This session's ended workers from the durable delegation store, newest first (hmy-7djd): the live roster
+    forgets a child once it ends, so a chat reopened after its worker finished had no row to open. Read under the
+    session's profile home like ``_failed_delegations``; a store error degrades to no rows."""
+    from tools.async_delegation import finished_workers_for_session
+
+    agent_session_id = str(getattr(owner.get("agent"), "session_id", "") or "")
+    try:
+        with _session_home_scope(owner):
+            return finished_workers_for_session(session_id, agent_session_id)
+    except Exception:
+        logger.debug("subagent.list: finished-worker read failed for %s", session_id, exc_info=True)
         return []
 
 

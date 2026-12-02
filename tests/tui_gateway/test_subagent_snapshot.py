@@ -323,3 +323,33 @@ def test_list_surfaces_failed_delegations_that_outlived_the_live_roster(runtime)
     assert snapshot["subagents"] == []
     assert [(d["delegation_id"], d["goal"], d["status"]) for d in snapshot["delegations"]] == [
         ("d-mine", "d-mine goal", "error")]
+
+
+def test_list_surfaces_finished_workers_that_outlived_the_live_roster(runtime):
+    """hmy-7djd: a worker that ended while the chat was closed is still listed, with its transcript locator,
+    for its own session only; a worker that runs again (continued) is listed once, as live."""
+    import time
+
+    from tools import async_delegation as bg
+    from tools.delegate_tool_child_run import _register_child
+    from tools.delegate_tool_registry import _unregister_subagent
+
+    _server, owner, transport, call = runtime
+    for did, ui, sid in (("d-mine", "ui-owner", "sa-done"), ("d-again", "ui-owner", "sa-again"),
+                         ("d-foreign", "other", "sa-foreign")):
+        bg._persist_dispatch({"delegation_id": did, "session_key": "", "origin_ui_session_id": ui,
+                              "parent_session_id": None, "dispatched_at": time.time() - 60, "goal": f"{did} goal",
+                              "goals": [f"{did} goal"], "is_batch": True})
+        bg._persist_completion({"delegation_id": did, "status": "completed", "completed_at": time.time()},
+                               {"results": [{"task_index": 0, "status": "completed", "subagent_id": sid,
+                                             "child_session_id": f"child-{sid}", "duration_seconds": 42.0}]})
+    again = SimpleNamespace(_subagent_id="sa-again", _delegate_depth=1, model="test")
+    _register_child(again, None, "d-again goal", owner_session_id="ui-owner",
+                    owner_transport=transport, owner_session_record=owner)
+    try:
+        snapshot = call("subagent.list")["result"]
+        assert [s["subagent_id"] for s in snapshot["subagents"]] == ["sa-again"]
+        assert [(f["subagent_id"], f["child_session_id"], f["status"], f["duration_seconds"])
+                for f in snapshot["finished"]] == [("sa-done", "child-sa-done", "completed", 42.0)]
+    finally:
+        _unregister_subagent("sa-again")

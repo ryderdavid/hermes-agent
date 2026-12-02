@@ -886,6 +886,8 @@ def _async_delegation_display_metadata(evt: dict) -> dict:
                      else evt.get("goal")) or ""),
         "status": str(r.get("status") or ""), "tool_count": len(r.get("tool_trace") or []),
         "duration_seconds": r.get("duration_seconds"),
+        # The worker's stored transcript, so the report opens its history after the live roster forgot it.
+        **({"child_session_id": r["child_session_id"]} if r.get("child_session_id") else {}),
     } for r in results if r.get("subagent_id")]
     return {"display_text": async_delegation_display_text(evt),
             "delegation_id": str(evt.get("delegation_id") or ""), "task_count": task_count,

@@ -2524,11 +2524,12 @@ export interface SessionForeignImportResult {
   session_id: string
   already_imported?: boolean
 }
-/** ``delegations``: recently failed async delegation tasks for the session (durable store), newest first. ``queued``: this session's ``subagent.continue`` follow-ups still waiting for a slot, oldest first. */
+/** ``delegations``: recently failed async delegation tasks for the session (durable store), newest first. ``queued``: this session's ``subagent.continue`` follow-ups still waiting for a slot, oldest first. ``finished``: this session's ended workers (durable store, newest first), excluding any listed live. */
 export interface SubagentListResult {
   subagents?: SubagentSnapshot[]
   delegations?: FailedDelegation[]
   queued?: QueuedContinuation[]
+  finished?: FinishedWorker[]
 }
 /** ``methods_subagents._SUBAGENT_SNAPSHOT_FIELDS`` projection of one live child record. */
 export interface SubagentSnapshot {
@@ -2598,12 +2599,28 @@ export interface FailedDelegation {
   error?: string | null
   dispatched_at?: number | null
   completed_at?: number | null
+  subagent_id?: string | null
+  child_session_id?: string | null
 }
 /** A ``subagent.continue`` follow-up waiting for a free background slot. */
 export interface QueuedContinuation {
   subagent_id: string
   goal?: string
   queued_at: number
+}
+/** ``async_delegation.finished_workers_for_session`` row: one ended worker of this session, newest run only (hmy-7djd). ``started_at`` is the run's dispatch; ``child_session_id`` is its stored transcript (None for a result written before the locator was recorded). */
+export interface FinishedWorker {
+  subagent_id: string
+  delegation_id: string
+  task_index?: number
+  goal?: string
+  status: string
+  tool_count?: number
+  duration_seconds?: number | null
+  model?: string | null
+  started_at?: number | null
+  completed_at?: number | null
+  child_session_id?: string | null
 }
 export interface SubagentRosterResult {
   sessions?: SubagentRosterEntry[]
