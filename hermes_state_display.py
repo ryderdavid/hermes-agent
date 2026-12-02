@@ -61,6 +61,26 @@ class SessionDisplayAnnotationMixin:
             return True
         return self._execute_write(_do)
 
+    def merge_message_display_metadata(self, session_id: str, message_row_id: int,
+                                       display_metadata: dict[str, Any]) -> bool:
+        """Merge *display_metadata* into one visible row of *session_id*'s lineage, leaving its
+        ``display_kind`` (a surface anchor, say) as it is. Unchanged rows are not rewritten. False when
+        the row is not part of that conversation."""
+        if not session_id or message_row_id is None or not display_metadata:
+            return False
+        lineage = self._resume_lineage_ids(session_id)
+        scope = f"id = ? AND session_id IN ({_placeholders(lineage)}) AND {_VISIBLE}"
+        row, patch = (int(message_row_id), *lineage), self._encode_display_metadata(display_metadata)
+
+        def _do(conn):
+            if conn.execute(f"SELECT 1 FROM messages WHERE {scope}", row).fetchone() is None:
+                return False
+            conn.execute(
+                f"UPDATE messages SET display_metadata = {_MERGE_DISPLAY_META} WHERE {scope} "
+                f"AND display_metadata IS NOT {_MERGE_DISPLAY_META}", (patch, *row, patch))
+            return True
+        return self._execute_write(_do)
+
     def append_display_row(self, session_id: str, *, role: str, content: str, display_kind: str,
                            display_metadata: Optional[dict[str, Any]] = None) -> int:
         """Append a row that display reads show and no model read loads; returns its id. It is stored the

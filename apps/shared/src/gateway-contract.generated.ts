@@ -6323,9 +6323,13 @@ export interface SessionTitlePayload {
 export interface ReactionPayload {
   kind: string
 }
-/** ``server`` background_review_callback. */
+/** ``server`` background_review_callback. ``text`` is the legacy receipt every client renders; ``agent.review_lesson`` adds the stable ``review_id`` and, when the applied change supports one, a ``headline`` + ``explanation``. The same record is stored as a ``review_summary`` display row. */
 export interface ReviewSummaryPayload {
   text: string
+  review_id?: string | null
+  headline?: string | null
+  explanation?: string | null
+  receipt?: string[] | null
 }
 /** A session-authority local-viewer turn: one line the agent printed through ``_print_fn`` (subagent completion, compaction, errors, budget notices), which main's classic CLI rendered through ``_agent_status_print``. */
 export interface AgentPrintPayload {
@@ -6340,6 +6344,8 @@ export interface ToolStartPayload {
   args_text?: string | null
   preview?: string | null
   labels?: ToolLabel[] | null
+  purpose?: string | null
+  action_category?: string | null
 }
 /** ``tool_progress._on_tool_complete``; ``todos``/``revision`` merged in for the todo tools. */
 export interface ToolCompletePayload {
@@ -6355,6 +6361,15 @@ export interface ToolCompletePayload {
   revision?: number | null
   labels?: ToolLabel[] | null
   image_path?: string | null
+  purpose?: string | null
+  action_category?: string | null
+}
+/** ``agent.tool_activity.ToolActivityTracker``: a fast-route refinement of a running or finished call's label, sent once, after its ``tool.start``. Clients update the row with that ``tool_id`` in place; the same value is stored on the tool row and replayed by history. */
+export interface ToolPurposePayload {
+  tool_id: string
+  name: string
+  purpose: string
+  action_category: string
 }
 /** ``agent_callbacks`` tool_gen_callback. */
 export interface ToolGeneratingPayload {
@@ -7847,6 +7862,8 @@ export interface BackendGatewayEventMap {
   'tool.output_risk': ToolOutputRiskPayload
   /** Live progress of a running tool call (MCP notifications/progress). */
   'tool.progress': ToolProgressPayload
+  /** A refined purpose label for an existing tool row (same tool_id). */
+  'tool.purpose': ToolPurposePayload
   /** A tool call began (stable id + full args). */
   'tool.start': ToolStartPayload
   /** Changed facts of a watched canvas's live cards, by element id. Partial; never part of the document. */
@@ -7948,6 +7965,7 @@ export const GATEWAY_EVENT_TYPES = [
   'tool.generating',
   'tool.output_risk',
   'tool.progress',
+  'tool.purpose',
   'tool.start',
   'ui.canvas.facts',
   'ui.canvas.hint',

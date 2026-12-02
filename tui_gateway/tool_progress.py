@@ -238,6 +238,31 @@ def _tool_labels(name: str, args: dict) -> list[dict] | None:
     return [label.as_payload() for label in tool_labels_for_call(name, args)] or None
 
 
+def _tool_activity_tracker(sid: str):
+    from agent.tool_activity import tracker_for
+
+    agent = (_sessions.get(sid) or {}).get("agent")
+    # A refined label is tool chrome: it follows display.tool_progress like the row it updates.
+    # The tracker publishes nothing but ``tool.purpose``.
+    return tracker_for(agent, publish=lambda _event, payload, _sid=sid: (
+        _tool_progress_enabled(_sid) and _emit("tool.purpose", _sid, payload)))
+
+
+def _tool_activity_start(sid: str, tool_call_id: str, name: str, args: dict) -> dict:
+    """Flat ``purpose``/``action_category``; schedules a fast refinement for an ambiguous call."""
+    from agent.tool_activity import activity_fields
+
+    tracker = _tool_activity_tracker(sid)
+    return tracker.start(tool_call_id, name, args) if tracker else activity_fields(name, args)
+
+
+def _tool_activity_complete(sid: str, tool_call_id: str, name: str, args: dict) -> dict:
+    from agent.tool_activity import activity_fields
+
+    tracker = _tool_activity_tracker(sid)
+    return tracker.complete(tool_call_id, name, args) if tracker else activity_fields(name, args)
+
+
 def _connector_tool_lifecycle(name: str, args: dict) -> bool:
     from tools.connectors import is_connector_name
 
@@ -294,11 +319,14 @@ def _on_tool_start(sid: str, tool_call_id: str, name: str, args: dict):
         # A preview prepared for an earlier call whose completion never fired (failed
         # flush) must not attach to a provider that reuses the same call id.
         session.setdefault("tool_result_metadata", {}).pop(tool_call_id, None)
+    # Scheduled even when the row is not drawn live: the stored row still gets the refined label.
+    activity = _tool_activity_start(sid, tool_call_id, name, args)
     if (_tool_progress_enabled(sid) or _tool_lifecycle_required_for_ui(name)
             or _connector_tool_lifecycle(name, args)):
         payload: dict[str, object] = {"tool_id": tool_call_id, "name": name, "context": _tool_ctx(name, args)}
         if (labels := _tool_labels(name, args)) is not None:
             payload["labels"] = labels
+        payload.update(activity)
         # Full args (not just the 80-char `context` preview) so the desktop's expanded tool row is complete
         # while the tool runs. args.todos may be a partial merge — tool.complete is the truth.
         if args:
@@ -337,6 +365,7 @@ def _on_tool_complete(sid: str, tool_call_id: str, name: str, args: dict, result
     payload = {"tool_id": tool_call_id, "name": name, "args": args}
     if (labels := _tool_labels(name, args)) is not None:
         payload["labels"] = labels
+    payload.update(_tool_activity_complete(sid, tool_call_id, name, args))
     if metadata is None:
         # Native runtimes may emit lifecycle callbacks without the tool executor.
         metadata = _prepare_tool_result_metadata(sid, tool_call_id, name, args, result).get("tool_result_metadata", {})

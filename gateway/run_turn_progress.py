@@ -53,6 +53,8 @@ def _tool_lifecycle_payload(call_id, tool_name, args) -> dict:
                "tool_call_id": str(call_id or ""), "tool_name": name, "args": bounded_args(args)}
     if labels := [label.as_payload() for label in tool_labels_for_call(name, args)]:
         payload["labels"] = labels
+    from agent.tool_activity import activity_fields
+    payload.update(activity_fields(name, args))
     return payload
 
 
@@ -847,12 +849,21 @@ class GatewayTurnProgressMixin:
             "type": "tool.completed", "tool_call_id": str(call_id or ""), "tool_name": name, "is_error": bool(is_error),
         })
 
+    def _tool_activity_tracker(self):
+        """The conversation's purpose-label tracker; a late enrichment rides this execution's stream."""
+        from agent.tool_activity import tracker_for
+        holder = getattr(self._ctx, "agent_holder", None)  # a bare test turn context has no agent slot
+        return tracker_for(holder[0] if holder else None, publish=self._publish_execution)
+
     def combined_tool_start_callback(self, call_id, tool_name, args):
         """Compose the voice ack + native task-card start consumers."""
         if local_viewer_turn(self):
             from gateway import local_viewer_events
             local_viewer_events.note_tool_start(self, call_id, tool_name, args)
-        self._publish_execution("tool.start", _tool_lifecycle_payload(call_id, tool_name, args))
+        payload = _tool_lifecycle_payload(call_id, tool_name, args)
+        if tracker := self._tool_activity_tracker():
+            payload.update(tracker.start(str(call_id or ""), str(tool_name or "tool"), args))
+        self._publish_execution("tool.start", payload)
         self._publish_api_tool("tool.start", call_id, tool_name, args)
         if self._ctx._voice_ack_guild[0] is not None:
             self.voice_ack_callback(call_id, tool_name, args)
@@ -867,6 +878,8 @@ class GatewayTurnProgressMixin:
         # A session's /verbose (gateway/session_busy_controls.py) ships the Result block text.
         verbose = live is not None and (getattr(live, "tool_progress_mode", None) or self._ctx.progress_mode) == "verbose"
         payload = _tool_complete_payload(call_id, tool_name, args, result, is_error=is_error, verbose=verbose)
+        if tracker := self._tool_activity_tracker():
+            payload.update(tracker.complete(str(call_id or ""), str(tool_name or "tool"), args))
         if local_viewer_turn(self):
             from gateway import local_viewer_events
             payload.update(local_viewer_events.complete_fields(self, call_id, tool_name, args, result, is_error=is_error))
