@@ -2,7 +2,7 @@
 
 ### Requirement: A person starts each run with one bound confirmation
 
-A run SHALL start only after a person confirms Hermes's proposal in a chat. The proposal SHALL state the repository, fork branch, staging target, required issues, each criterion's probe with its expected result and where it runs, the deploy grant, the current width with its limit, and unresolved choices. The confirmation SHALL bind to that exact proposal.
+A run SHALL start only after a person confirms Hermes's proposal in a chat. The proposal SHALL state the repository, fork branch, staging target, required issues, the worker provider and model for each issue, each criterion's probe with its expected result and where it runs, the deploy grant, the current width with its limit, and unresolved choices. The confirmation SHALL bind to that exact proposal.
 
 #### Scenario: A one-sentence start
 - **WHEN** the owner writes "implement epic X and deploy it to staging" and confirms the proposal
@@ -82,7 +82,7 @@ A writer SHALL be admitted only after the run has claimed the issue in the autho
 
 ### Requirement: Workers work from a frozen snapshot behind a permission boundary
 
-At confirmation, the run SHALL freeze a snapshot of the OpenSpec change, referenced visuals, the required set with probes, and check commands from the base SHA, and SHALL record its digest. The worker's shell SHALL see only its checkout and a read-only snapshot copy. Board writes SHALL go through the trusted handoff interface.
+At confirmation, the run SHALL freeze a snapshot of the OpenSpec change, referenced visuals, the required set with probes, and check commands from the base SHA, and SHALL record its digest. Whatever its provider, a worker SHALL be able to write only its checkout, SHALL see the snapshot read-only, and SHALL write to the board only through the trusted handoff interface.
 
 #### Scenario: The spec is untracked
 - **WHEN** the OpenSpec change exists only as untracked files at run start

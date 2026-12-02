@@ -49,7 +49,7 @@ Relevant live behaviour (`local/overnight-2026-12-02` @ a877af773f):
 **Non-Goals**
 - An AI coordinator that runs the loop.
 - An always-on picker that chooses epics by itself.
-- More than one repository, one staging target or one worker provider per run, in this change.
+- More than one repository or one staging target per run, in this change.
 - Merging to a fork's `main`. Delivery ends at a PR, plus a staging deploy when granted.
 - Hermes deploying itself (a separate change).
 - Two writers on one issue, AI-proposed splitting, and growing the required set automatically.
@@ -117,7 +117,13 @@ At confirmation, the run step copies these into a snapshot under the board's roo
 - the required set with probes;
 - the check commands, read from the base SHA.
 
-The first build uses **one worker provider**. Its shell sees only the assigned checkout and a read-only copy of the snapshot. Board writes go through the trusted handoff interface, not through file access to the board. The recommended provider is the Claude provider; the Codex sandbox currently makes the board's folder writable. The provider is chosen before implementation.
+Every worker, whatever its provider, works behind the same boundary:
+- it can write only its assigned checkout;
+- it can read the snapshot but not change it;
+- it writes to the board only through the trusted handoff interface;
+- it holds no credentials except its own provider sign-in, and no API keys.
+
+How each provider meets that boundary is Decision 15.
 
 ### 6. Provisional handoffs the runner alone controls
 
@@ -257,6 +263,58 @@ Run membership is checked at decomposer intake and when a decomposition is appli
 - one blocker message when an incomplete condition changes;
 - one final receipt on delivery: the PR, the deployed revision, the observed results, follow-ups, peak overlap, and elapsed time.
 
+### 15. Worker providers
+
+Hermes is multi-model, and a run is too. The provider is chosen at kickoff, not fixed in code.
+
+**Two lanes.** Providers differ in who runs the tools, and that decides how the boundary is enforced.
+
+- **Host-tools lane.** Hermes runs the agent loop and every tool. The vendor only returns model output. One confined run-worker environment covers every provider in this lane. Today that is:
+  - Codex on the ChatGPT subscription (`openai-codex`, `codex_responses`), the owner's default;
+  - Claude on the Pro/Max subscription through the `claude-subscription-directsdk-experimental` plugin, which drives the official `claude` CLI as a model client while Hermes owns tools;
+  - Antigravity on its subscription through the `antigravity-subscription-directsdk` plugin, which drives `agy` and aborts its native tool steps;
+  - local LM Studio and Ollama through the OpenAI chat format;
+  - metered routes, such as OpenRouter and the Meta Model API (`api.meta.ai`), which work the same way but are off by default (below).
+
+  Hermes's terminal backend is `local` today, which confines nothing. Run workers therefore use a confined environment: writes limited to the checkout, the snapshot mounted read-only, Hermes file tools limited to the same paths, and the board folder unreachable. The existing Docker backend is the likely base, and a macOS Seatbelt profile is the alternative. Task 2.5 makes that choice.
+
+- **External-agent lane.** The vendor's own agent runs the loop and tools in its own sandbox, so each provider here is proven on its own:
+  - Antigravity through `agy acp` (Agent Client Protocol);
+  - Muse Code through `muse exec --json`;
+  - the Codex app server, offered only once its sandbox no longer makes the board's folder writable.
+
+  The adapter for this lane starts the agent in the checkout with a prompt file, reads its JSON events, and kills the whole process tree on cancel. It gives the agent the run handoff as one Hermes MCP tool and nothing else, and runs it with a private configuration home so the owner's global settings and other MCP servers do not leak in. When the agent's sandbox keeps `.git` read-only, as Muse's does, the runner makes the candidate commit from the checkout after the turn.
+
+**Only qualified providers are offered.** A provider is offered at kickoff only after it passes the qualification suite for its lane (task 6.2). The record names the provider, lane, adapter version, vendor CLI version and the models tested. Vendor CLIs are version-sensitive. Before admitting work on a provider, the run compares the installed CLI version with the record. A mismatch removes that provider from the run's choices until it is requalified, and status says why.
+
+**Kickoff.** The proposal names a default provider and model, and the owner can assign others per issue from the qualified list. Each attempt records its provider and model, and status shows them per worker. A retry stays on the same provider unless the owner changes it. Changing a provider after confirmation is a material term.
+
+**Subscription only by default.** Providers are classed as subscription, local or metered. Metered routes are not offered unless the owner enables them in config. Worker environments drop vendor API keys, as the Claude plugin already does.
+
+**No silent fallback.** Hermes's `fallback_providers` does not apply to run workers. A quota, sign-in or vendor outage is a provider outage:
+- it is recorded with one outage ID and not charged;
+- cards on that provider wait;
+- the chat gets one message offering to move the waiting issues to another qualified provider, which goes through confirmation.
+
+**Muse.** Meta's documentation says a Muse Code subscription works only through the `muse` CLI, and `api.meta.ai` bills per token. So Muse on the subscription runs in the external-agent lane through `muse exec --json --prompt-file <file> --session-id <id>`. It runs with the sandbox on, approvals off without disabling the sandbox, and network set to proxy-only.
+- Subscriptions default to Contributor mode, which lets Meta train on the content. The adapter always passes `--contributor-mode off`, and qualification checks that it took effect.
+- Muse Code's MCP servers run outside its sandbox, so only the run-handoff tool is configured.
+- Its documentation does not say how to turn off its built-in tools. That is why it is in the external-agent lane.
+- The model ID for Muse Wonder Full is not documented. Qualification reads it from the CLI.
+- Where the CLI stores its sign-in, and whether a private configuration home can still reach it, is unknown. Qualification finds out.
+
+**Antigravity fixes that ship with this change.** The ACP lane carries three open fixes, which land before Antigravity ACP is qualified:
+- canonical session resume (hermes-agent-jtg, checkpoint 6d21a9e2dc);
+- worker identity and progress in Threads (hermes-agent-2lh, checkpoint 548eb13f5b);
+- restart without replay (hermes-agent-oeo, cause not yet found).
+
+The bounded read-only `agy` lane (hermes-agent-7w5) is a separate feature and is not required.
+
+**Order.** The recommended first full proof is Codex on the subscription in the host-tools lane. It is the daily default, and its confined environment covers the rest of that lane. Then each of these passes qualification and the happy path before it is offered:
+1. Claude and Antigravity in the host-tools lane, after the Claude replay fix (hermes-agent-ejg);
+2. Antigravity ACP and Muse Code in the external-agent lane;
+3. local models, when a loaded model supports tool calls.
+
 ## Durability decisions
 
 ### 1. Every terminal write is bound to its attempt
@@ -294,7 +352,7 @@ Workers edit, test and commit in their assigned checkout. They do not push, depl
 
 When approval is needed and nobody is attached, the runtime records a `capability` block naming the command in chat. These hard denies always apply: pushing anywhere, force operations, reading credential stores, and the goal's never list.
 
-Everything in this decision is tested through the real worker provider, including its terminal and delegated tools and the recovery and finalizer prompts, with an ordinary card as a control.
+Everything in this decision is tested through each qualified provider, including its terminal and delegated tools and the recovery and finalizer prompts, with an ordinary card as a control. This is part of the qualification suite.
 
 ### 6. One writer per worktree
 
@@ -310,7 +368,9 @@ If Beads or the board is unreadable, or a write's result is unknown, the admissi
 - **Five tables and an executor.** Each table holds one kind of fact with its own identity. The executor runs fixed operations without an agent session.
 - **Probes can be weak.** Ryder sees each probe at confirmation, and bug-fix probes are checked against the base when practical.
 - **Scope as an estimate can let collisions through.** Serialised integration, the combined checks and keyed repair cards contain them.
-- **One worker provider limits choice.** It makes the permission boundary provable.
+- **Several providers widen what must be proven.** The host-tools lane shares one confined environment, so adding a model there is cheap. Each external agent is qualified on its own, and a vendor CLI update removes it until it is requalified.
+- **Vendor CLIs change without notice.** Version checks and requalification contain this. A provider outage waits and asks instead of falling back.
+- **Muse's Contributor mode defaults on.** The adapter forces it off, and qualification checks it.
 
 ## Migration Plan
 
@@ -329,7 +389,8 @@ To stop, say `pause`.
 
 - Merging to a fork's `main`. Draft PRs for incomplete runs.
 - Hermes deploying itself, with the restart helper owning the whole cycle. The test is a candidate gateway that never starts.
-- Several repositories, staging targets or worker providers per run.
+- Several repositories or staging targets per run.
+- Metered providers by default. The bounded read-only `agy` lane (hermes-agent-7w5).
 - Two attempts on one issue. AI-proposed splitting.
 - Automatic growth of the required set. Scope as an enforced boundary.
 - Per-stage width forecasts, waiting-time breakdowns and `/workers/active` presentation.

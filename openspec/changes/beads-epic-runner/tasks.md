@@ -7,7 +7,7 @@
 - [x] 0.2 Name one staging target that is not Hermes itself, with a way to read its deployed revision, a health check and a smoke command. Verify: a manual deploy of a known revision is read back correctly and passes smoke.
   - Done 2026-12-02 for practice runs: `~/Code/hermes-epic-staging` on 127.0.0.1:18765, with `bin/deploy <sha> --op <id>` (idempotent by operation ID), `revision`, `health`, `smoke` and `stop` (hermes-agent-elj).
 - [x] 0.3 Mark `beads-kanban-handoff` as superseded by this change. Verify: its proposal opens with the precedence note.
-- [ ] 0.4 Choose the single worker provider for the first build. The recommendation is the Claude provider, because the Codex sandbox makes the board's folder writable. Verify: the choice is recorded in design Decision 5.
+- [ ] 0.4 Choose the first proof provider. The recommendation is Codex on the ChatGPT subscription (`codex_responses`) in the host-tools lane. Hermes runs its tools, so the Codex app server's writable-board problem does not apply. Verify: the choice is recorded in design Decision 15.
 
 ## 1. Durability
 
@@ -49,7 +49,7 @@
 - [ ] 2.4 Chat start: the proposal with probes, the bound confirmation, the required set, the base SHA, and one unfinished run per epic. Verify:
   - changing a material term forces a new confirmation;
   - a request while a run is incomplete points to it.
-- [ ] 2.5 Snapshot with digest, the read-only worker copy, and the single-provider permission boundary, with board writes through the handoff interface. Verify with the real provider and marker files: the worker cannot write the board folder or the snapshot, and an untracked spec is readable.
+- [ ] 2.5 Snapshot with digest, the read-only worker copy, and the confined run-worker environment for the host-tools lane (Docker backend or a Seatbelt profile), with Hermes file tools limited to the checkout and board writes through the handoff interface. Verify with the first proof provider and marker files: the worker cannot write the board folder or the snapshot, and an untracked spec is readable.
 - [ ] 2.6 Beads claims through the executor, admission only after the claim is confirmed, recovery by issue ID, and fresh checkouts from the expected base, verified before the first write. Verify:
   - an issue claimed by another actor waits, with the owner named;
   - a dependent issue's checkout contains its integrated prerequisite.
@@ -96,10 +96,35 @@
   - a restart between message delivery and acknowledgement shows the message once, because the receiving chat deduplicates by message ID;
   - pause refuses every claim path.
 
-## 6. Acceptance
+## 6. Worker providers
 
-- [ ] 6.1 Happy path on a disposable repository: two dependent issues, deployed to the practice staging target. Record the run events and the receipt.
-- [ ] 6.2 Failure cases, one at a time:
+- [ ] 6.1 Provider registry: lane, billing class (subscription, local, metered), adapter and qualified versions. Covers the kickoff default with per-issue assignment, per-attempt provider and model, status per worker, and a provider change as a material term. Verify:
+  - two issues on two providers run on their own providers;
+  - an unqualified or metered provider is not offered;
+  - a changed provider forces a new confirmation.
+- [ ] 6.2 Qualification suite, run per provider and recorded with the CLI version. It covers:
+  - the boundary marker files (2.5);
+  - the fixed denies (1.6);
+  - the handoff through the interface;
+  - no API keys in the environment;
+  - the process tree killed on cancel;
+  - restart without replay;
+  - quota and sign-in errors classified as provider outages.
+
+  Verify: a provider with a mismatched CLI version is withdrawn and status names the reason.
+- [ ] 6.3 Provider outages: run workers do not use `fallback_providers`. Each outage gets one outage ID, is not charged, holds that provider's cards, and sends one offer to move them. Verify with a forced quota error.
+- [ ] 6.4 Claude on the subscription: fix replayed tool-call IDs rejected with HTTP 400 (hermes-agent-ejg), then qualify `claude-subscription-directsdk-experimental` in the host-tools lane.
+- [ ] 6.5 Antigravity in the host-tools lane: install and qualify `antigravity-subscription-directsdk`. Verify that native `agy` tool steps never run on the host.
+- [ ] 6.6 External-agent adapter: start in the checkout with a prompt file, read JSON events, cancel the whole tree, provide the run handoff as one Hermes MCP tool, use a private configuration home, and have the runner commit when `.git` is read-only. Bring in the Antigravity ACP fixes: hermes-agent-jtg (6d21a9e2dc), hermes-agent-2lh (548eb13f5b), and hermes-agent-oeo (find and fix the cause without weakening no-replay). Then qualify Antigravity through `agy acp`.
+- [ ] 6.7 Muse Code adapter through `muse exec --json`: sandbox on, approvals off without disabling the sandbox, proxy-only network, and Contributor mode forced off and checked. Find where the CLI keeps its sign-in and how a private configuration home reaches it. Read the available model IDs, including Muse Wonder Full, from the CLI. Then qualify.
+- [ ] 6.8 Local LM Studio and Ollama in the host-tools lane: qualify with a loaded model that supports tool calls, and record the model.
+- [ ] 6.9 Optional: offer the Codex app server once its sandbox no longer makes the board's folder writable, and qualify it in the external-agent lane.
+
+## 7. Acceptance
+
+- [ ] 7.1 Happy path on a disposable repository: two dependent issues, deployed to the practice staging target, on the first proof provider. Record the run events and the receipt.
+- [ ] 7.1a Repeat the happy path on every other qualified provider: Claude, Antigravity (both lanes), Muse Code, and a local model. Then run one mixed run with the two issues on two different providers. Record the provider, model and CLI version with each receipt.
+- [ ] 7.2 Failure cases, one at a time:
   - an interruption after a write but before its acknowledgement;
   - a lost deploy acknowledgement with the old revision still visible;
   - a crash after the integration ref moved;
@@ -110,9 +135,10 @@
   - a cancellation during a restart;
   - a late finalizer from a previous attempt;
   - a broken Beads setup;
-  - two confirmed restarts.
+  - two confirmed restarts;
+  - a provider quota error mid-attempt.
 
   Verify each: one writer per issue, no duplicate cards, issues, merges or deploys, and restarts not charged.
-- [ ] 6.3 Real overlap: two independent issues whose workers, in distinct checkouts, must both reach a barrier before either finishes. Then, separately and with the barrier disabled, time the same workload at widths one and two. Verify: both reach the barrier, the issues integrate cleanly, and the elapsed times are recorded.
-- [ ] 6.4 One small real epic from the owner's phone. Disconnect, let two questions arrive, reconnect, and answer the older one; exactly its issue resumes. Use `status` and `pause`, and observe the delivered behaviour on staging. A candidate is the size of hmy-l12p. Record the run ID, PR, deployed revision and result.
-- [ ] 6.5 Review 6.1–6.4 and set the default budgets from their data before allowing unattended overnight runs.
+- [ ] 7.3 Real overlap: two independent issues whose workers, in distinct checkouts, must both reach a barrier before either finishes. Then, separately and with the barrier disabled, time the same workload at widths one and two. Verify: both reach the barrier, the issues integrate cleanly, and the elapsed times are recorded.
+- [ ] 7.4 One small real epic from the owner's phone. Disconnect, let two questions arrive, reconnect, and answer the older one; exactly its issue resumes. Use `status` and `pause`, and observe the delivered behaviour on staging. A candidate is the size of hmy-l12p. Record the run ID, PR, deployed revision and result.
+- [ ] 7.5 Review 7.1–7.4 and set the default budgets from their data before allowing unattended overnight runs.
