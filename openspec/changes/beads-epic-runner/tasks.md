@@ -7,7 +7,7 @@
 - [x] 0.2 Name one staging target that is not Hermes itself, with a way to read its deployed revision, a health check and a smoke command. Verify: a manual deploy of a known revision is read back correctly and passes smoke.
   - Done 2026-12-02 for practice runs: `~/Code/hermes-epic-staging` on 127.0.0.1:18765, with `bin/deploy <sha> --op <id>` (idempotent by operation ID), `revision`, `health`, `smoke` and `stop` (hermes-agent-elj).
 - [x] 0.3 Mark `beads-kanban-handoff` as superseded by this change. Verify: its proposal opens with the precedence note.
-- [ ] 0.4 Choose the first proof provider. The recommendation is Codex on the ChatGPT subscription (`codex_responses`) in the host-tools lane. Hermes runs its tools, so the Codex app server's writable-board problem does not apply. Verify: the choice is recorded in design Decision 15.
+- [x] 0.4 Choose the first proof provider. Chosen 2026-12-02: Codex on the ChatGPT subscription (`codex_responses`) in the host-tools lane. Hermes runs its tools, so the Codex app server's writable-board problem does not apply. Verify: the choice is recorded in design Decision 15.
 
 ## 1. Durability
 

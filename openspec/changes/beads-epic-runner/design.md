@@ -302,7 +302,7 @@ Hermes is multi-model, and a run is too. The provider is chosen at kickoff, not 
 
 The bounded read-only `agy` lane (hermes-agent-7w5) is a separate feature and is not required.
 
-**Order.** The recommended first full proof is Codex on the subscription in the host-tools lane. It is the daily default, and its confined environment covers the rest of that lane. Then each of these passes qualification and the happy path before it is offered:
+**Order.** The first full proof is Codex on the subscription (chosen by the owner on 2026-12-02) in the host-tools lane. It is the daily default, and its confined environment covers the rest of that lane. Then each of these passes qualification and the happy path before it is offered:
 1. Claude and Antigravity in the host-tools lane, after the Claude replay fix (hermes-agent-ejg);
 2. Antigravity ACP in the external-agent lane;
 3. local models, when a loaded model supports tool calls.
