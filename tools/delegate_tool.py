@@ -859,8 +859,9 @@ DELEGATE_TASK_SCHEMA = {
                             "object", "For requested visual deliverables, let this first-level worker publish directly "
                             "in this chat. Give it the same identifiers in its brief. Omit on ordinary code tasks.",
                             properties={
-                                "card": _p("string", "Assigned A2UI card name; also delivers visual file references."),
-                                "canvas": _p("string", "Assigned canvas name."),
+                                "card": _p("string", "Assigned A2UI card name (lowercase snake_case, e.g. release_plan); "
+                                           "also delivers visual file references."),
+                                "canvas": _p("string", "Assigned canvas name (lowercase snake_case, different from card)."),
                                 "project_id": _p("string", "Assigned Open Design project id."),
                                 "artifact_id": _p("string", "Assigned Open Design document id; requires project_id."),
                                 "restore_n": _p("integer", "Optional older revision the user chose as the base."),
