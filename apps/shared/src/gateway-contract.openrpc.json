@@ -34881,6 +34881,18 @@
             ],
             "default": null,
             "title": "Rebind Survivor Row Ids"
+          },
+          "client_send_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Client Send Id"
           }
         },
         "required": [
