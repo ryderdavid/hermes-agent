@@ -244,3 +244,36 @@ def test_idempotent_create_from_a_session_keeps_profile_active_pointer(gui_sessi
     assert tab["cwd"] == str(folders["existing"])
     with pdb.connect_closing() as conn:
         assert pdb.get_active_id(conn) == foreground
+
+
+def test_project_switch_emits_session_scoped_project_info(gui_sessions, tmp_path, monkeypatch):
+    """hmy-s90m: an open Android chat refreshes its Project header from the ``session.info`` the switch
+    emits. The frame names the new project (or ``None`` once unassigned) and reaches only that session."""
+    from tui_gateway import server
+
+    folders = {name: tmp_path / name for name in ("loose", "android")}
+    for folder in folders.values():
+        folder.mkdir()
+    with pdb.connect_closing() as conn:
+        android = pdb.create_project(conn, name="Hermes Android", folders=[str(folders["android"])])
+    gui_sessions("phone-chat", str(folders["loose"]))
+    gui_sessions("other-chat", str(folders["loose"]))
+    emitted: list[tuple[str, str, dict]] = []
+    monkeypatch.setattr(server, "_emit", lambda event, sid, payload=None: emitted.append((event, sid, payload)))
+
+    assert _tool("switch", "phone-chat", name="Hermes Android")["id"] == android
+
+    infos = [(sid, payload) for event, sid, payload in emitted if event == "session.info"]
+    assert [sid for sid, _ in infos] == ["sid-phone-chat"]
+    assert infos[0][1]["project"]["id"] == android
+    assert infos[0][1]["project"]["name"] == "Hermes Android"
+    assert infos[0][1]["cwd"] == str(folders["android"])
+
+    # Moving the chat out of every project (the sidebar's unassign) reports project=None on the same frame.
+    emitted.clear()
+    response = server._methods["session.workspace.move"]("move", {
+        "session_key": "phone-chat", "cwd": str(folders["loose"])})
+    infos = [(sid, payload) for event, sid, payload in emitted if event == "session.info"]
+    assert "error" not in response, response
+    assert [sid for sid, _ in infos] == ["sid-phone-chat"]
+    assert infos[0][1]["project"] is None
