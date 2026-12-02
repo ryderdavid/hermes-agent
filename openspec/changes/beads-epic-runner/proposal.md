@@ -16,10 +16,11 @@ This version replaces the foreman with a small, fixed program that runs on Kanba
 - **Beads must be healthy before work is admitted.** The run checks that the repository's board resolves, that no contributor routing applies, that any sync remote is the fork, and that a write succeeds. If any check fails, it admits nothing and offers a safe one-step fix. It never moves data.
 - **A board-local run step** on the dispatcher tick. Every external read and every slow action runs in a small deterministic executor outside the lock. Results count only if they still match the run. Ambiguous outcomes stay pending until observed.
 - **Work starts from the right code and owner.** The issue is claimed in Beads before a writer starts, and each attempt gets a fresh checkout from the current integration head.
-- **Workers from any qualified provider, behind one permission boundary.** The provider and model are chosen at kickoff, with per-issue choices. A worker sees only its checkout and a read-only snapshot. Checks run in a separate context with no board access and no credentials.
+- **Workers on any qualified route, behind one permission boundary.** A route is a provider plus model. The default route is chosen at kickoff, with per-issue overrides. A worker sees only its checkout and a read-only snapshot. Checks run in a separate context with no board access and no credentials.
   - Host-tools lane, where Hermes runs the tools: Codex and Claude on their subscriptions, Antigravity through its subscription plugin, and local models.
   - External-agent lane, where the vendor's agent runs its own tools: Antigravity through ACP.
-  - Subscription only by default, and no silent fallback between providers.
+  - Workers run in a fresh Docker container with only allowlisted tools, and the runner makes every commit.
+  - Approved subscription routes and local models only, and no silent fallback between providers.
   - The open Antigravity ACP fixes and the Claude replay fix ship with this change.
 - **Runner-controlled handoffs.** Run cards wait in Review, untouched by ordinary review dispatch, and become Done only once their work is integrated.
 - **Integration never moves the branch early.** The combined commit is built and checked privately, then the ref advances by compare-and-swap.

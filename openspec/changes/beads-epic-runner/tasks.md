@@ -21,7 +21,7 @@
   - with `failure_limit` 4 and no override, a second crash, timeout or exhaustion retries;
   - `max_retries` 1 blocks on the first crash.
 - [ ] 1.5 Explicit limits through `build_kanban_policy` (`gateway/session_kanban.py`), the elapsed-time cap, and the progress test. Verify: commits without a newly passing check or reproduced failure count as no progress, and confirmed restarts do not count.
-- [ ] 1.6 Worker policy with fixed denies, runtime-recorded `capability` blocks (including goal mode), preserved failed checkouts and fresh retry checkouts. Verify through the real provider, including terminal and delegated tools, with an ordinary card as a control.
+- [ ] 1.6 Worker policy with fixed denies, runtime-recorded `capability` blocks (including goal mode), preserved failed checkouts and fresh retry checkouts. Verify through Codex, including terminal and file tools and the refusal of tools outside the allowlist, with an ordinary card as a control.
 - [ ] 1.7 One writer per worktree. Verify: SIGSTOP a worker and its child past the claim TTL. No new attempt starts until both are gone, and status shows the heartbeat age and last checkpoint.
 - [ ] 1.8 Store outage handling, and board outage detection from gateway health. Verify: with Beads unreadable, no run card is admitted, running cards continue, and restoring Beads resumes the run without duplicates.
 
@@ -49,7 +49,11 @@
 - [ ] 2.4 Chat start: the proposal with probes, the bound confirmation, the required set, the base SHA, and one unfinished run per epic. Verify:
   - changing a material term forces a new confirmation;
   - a request while a run is incomplete points to it.
-- [ ] 2.5 Snapshot with digest, the read-only worker copy, and the confined run-worker environment for the host-tools lane (Docker backend or a Seatbelt profile), with Hermes file tools limited to the checkout and board writes through the handoff interface. Verify with the first proof provider and marker files: the worker cannot write the board folder or the snapshot, and an untracked spec is readable.
+- [ ] 2.5 Snapshot with digest, the read-only worker copy, and the Docker run-worker environment: a fresh container per attempt, the checkout writable, the snapshot and Git metadata read-only, no credential mounts and no board mount. Add the tool allowlist (terminal, file tools, run handoff) with hosted tools off, and the runner commit after the worker exits. Verify with Codex and marker files:
+  - the worker cannot write the board folder or the snapshot;
+  - an untracked spec is readable;
+  - `git status` works in the container;
+  - the handoff names the runner's commit.
 - [ ] 2.6 Beads claims through the executor, admission only after the claim is confirmed, recovery by issue ID, and fresh checkouts from the expected base, verified before the first write. Verify:
   - an issue claimed by another actor waits, with the owner named;
   - a dependent issue's checkout contains its integrated prerequisite.
@@ -98,31 +102,30 @@
 
 ## 6. Worker providers
 
-- [ ] 6.1 Provider registry: lane, billing class (subscription, local, metered), adapter and qualified versions. Covers the kickoff default with per-issue assignment, per-attempt provider and model, status per worker, and a provider change as a material term. Verify:
+- [ ] 6.1 Route registry: lane, adapter and qualified versions. Covers the kickoff default route with per-issue overrides, the allowlist of approved routes with endpoint, credential-source and plan checks, the per-attempt route, status per worker, and a route change as a material term. Verify:
   - two issues on two providers run on their own providers;
-  - an unqualified or metered provider is not offered;
+  - an unqualified or unapproved route is not offered;
   - a changed provider forces a new confirmation.
-- [ ] 6.2 Qualification suite, run per provider and recorded with the CLI version. It covers:
+- [ ] 6.2 Qualification suite, run per route and recorded with the Hermes adapter version and any vendor CLI version. It covers:
   - the boundary marker files (2.5);
-  - the fixed denies (1.6);
+  - the fixed denies (1.6) and the tool allowlist;
   - the handoff through the interface;
   - no API keys in the environment;
   - the process tree killed on cancel;
   - restart without replay;
   - quota and sign-in errors classified as provider outages.
 
-  Verify: a provider with a mismatched CLI version is withdrawn and status names the reason.
-- [ ] 6.3 Provider outages: run workers do not use `fallback_providers`. Each outage gets one outage ID, is not charged, holds that provider's cards, and sends one offer to move them. Verify with a forced quota error.
+  Verify: a route with a mismatched version is withdrawn and status names the reason.
+- [ ] 6.3 Provider outages: run workers do not use `fallback_providers`. Map recognisable quota, sign-in and vendor errors per route. A confirmed outage gets one outage ID, is not charged, holds that route's cards, and sends one offer to move them. An unrecognised error holds only that attempt. Verify with a forced quota error and a forced generic error.
 - [ ] 6.4 Claude on the subscription: fix replayed tool-call IDs rejected with HTTP 400 (hermes-agent-ejg), then qualify `claude-subscription-directsdk-experimental` in the host-tools lane.
-- [ ] 6.5 Antigravity in the host-tools lane: install and qualify `antigravity-subscription-directsdk`. Verify that native `agy` tool steps never run on the host.
-- [ ] 6.6 Antigravity-only ACP adapter, built on the existing Antigravity ACP client (a general-purpose ACP adapter is deferred): start in the checkout with a prompt file, read JSON events, cancel the whole tree, provide the run handoff as one Hermes MCP tool, use a private configuration home, and have the runner commit when `.git` is read-only. Bring in the Antigravity ACP fixes: hermes-agent-jtg (6d21a9e2dc), hermes-agent-2lh (548eb13f5b), and hermes-agent-oeo (find and fix the cause without weakening no-replay). Then qualify Antigravity through `agy acp`.
+- [ ] 6.5 Antigravity in the host-tools lane: install `antigravity-subscription-directsdk`, run `agy` under OS confinement limited to the checkout (unless a denial before execution is shown), and qualify. Verify that a forced native `agy` tool step cannot write outside the checkout.
+- [ ] 6.6 Antigravity-only ACP adapter, built on the existing Antigravity ACP client (a general-purpose ACP adapter is deferred): start in the checkout with a prompt file, read JSON events, cancel the whole tree, provide the run handoff as one Hermes MCP tool, use a signed-in private configuration home with credential stores out of reach of the agent's tools, and have the runner commit. Bring in the Antigravity ACP fixes: hermes-agent-jtg (6d21a9e2dc), hermes-agent-2lh (548eb13f5b), and hermes-agent-oeo (find and fix the cause without weakening no-replay). Then qualify Antigravity through `agy acp`.
 - [ ] 6.7 Local LM Studio and Ollama in the host-tools lane: qualify with a loaded model that supports tool calls, and record the model.
-- [ ] 6.8 Optional: offer the Codex app server once its sandbox no longer makes the board's folder writable, and qualify it in the external-agent lane.
 
 ## 7. Acceptance
 
 - [ ] 7.1 Happy path on a disposable repository: two dependent issues, deployed to the practice staging target, on the first proof provider. Record the run events and the receipt.
-- [ ] 7.1a Repeat the happy path on every other qualified provider: Claude, Antigravity (both lanes), and a local model. Then run one mixed run with the two issues on two different providers. Record the provider, model and CLI version with each receipt.
+- [ ] 7.1a Run each other route's boundary and handoff tests (Claude, Antigravity in both lanes, a local model). Then run one mixed-provider delivery with the two issues on two different routes. Record each route and version with the receipt.
 - [ ] 7.2 Failure cases, one at a time:
   - an interruption after a write but before its acknowledgement;
   - a lost deploy acknowledgement with the old revision still visible;

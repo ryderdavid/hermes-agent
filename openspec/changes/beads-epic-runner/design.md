@@ -121,7 +121,8 @@ Every worker, whatever its provider, works behind the same boundary:
 - it can write only its assigned checkout;
 - it can read the snapshot but not change it;
 - it writes to the board only through the trusted handoff interface;
-- it holds no credentials except its own provider sign-in, and no API keys.
+- it reaches only an allowlist of tools: terminal, file tools and the run handoff;
+- it holds no credentials and no API keys. Provider sign-in stays outside the worker's tools.
 
 How each provider meets that boundary is Decision 15.
 
@@ -129,9 +130,9 @@ How each provider meets that boundary is Decision 15.
 
 Run cards do not call `kanban_complete`. The worker prompt, the recovery prompt and the goal finalizer all direct run cards to the run handoff instead.
 
-**The run handoff.** A worker ends an attempt with a run handoff that moves the card to `review` and stamps it as a pending run handoff, with:
+**The run handoff.** A worker ends an attempt by requesting a run handoff. Workers do not commit. After the worker's process exits, the runner commits the checkout's changes and then moves the card to `review`, stamped as a pending run handoff, with:
 - a handoff ID;
-- the candidate commit;
+- the candidate commit the runner made;
 - the changed paths;
 - per-criterion evidence;
 - any discoveries, each with an item ID.
@@ -269,31 +270,36 @@ Hermes is multi-model, and a run is too. The provider is chosen at kickoff, not 
 
 **Two lanes.** Providers differ in who runs the tools, and that decides how the boundary is enforced.
 
-- **Host-tools lane.** Hermes runs the agent loop and every tool. The vendor only returns model output. One confined run-worker environment covers every provider in this lane. Today that is:
+- **Host-tools lane.** Hermes runs the agent loop and every tool. The vendor only returns model output. One confined run-worker environment covers this lane:
   - Codex on the ChatGPT subscription (`openai-codex`, `codex_responses`), the owner's default;
-  - Claude on the Pro/Max subscription through the `claude-subscription-directsdk-experimental` plugin, which drives the official `claude` CLI as a model client while Hermes owns tools;
-  - Antigravity on its subscription through the `antigravity-subscription-directsdk` plugin, which drives `agy` and aborts its native tool steps;
-  - local LM Studio and Ollama through the OpenAI chat format;
-  - metered routes, such as OpenRouter, which work the same way but are off by default (below).
+  - Claude on the Pro/Max subscription through the `claude-subscription-directsdk-experimental` plugin, which launches the `claude` CLI with no native tools (`--tools ''`) and an MCP helper that rejects every call;
+  - Antigravity on its subscription through the `antigravity-subscription-directsdk` plugin, which drives `agy`;
+  - local LM Studio and Ollama through the OpenAI chat format.
 
-  Hermes's terminal backend is `local` today, which confines nothing. Run workers therefore use a confined environment: writes limited to the checkout, the snapshot mounted read-only, Hermes file tools limited to the same paths, and the board folder unreachable. The existing Docker backend is the likely base, and a macOS Seatbelt profile is the alternative. Task 2.5 makes that choice.
+- **External-agent lane.** The vendor's own agent runs the loop and tools in its own sandbox. In this change that is Antigravity through `agy acp` (Agent Client Protocol), with an Antigravity-only adapter built on the existing Antigravity ACP client. A general-purpose ACP adapter is deferred (hermes-agent-iq5).
 
-- **External-agent lane.** The vendor's own agent runs the loop and tools in its own sandbox, so each provider here is proven on its own:
-  - Antigravity through `agy acp` (Agent Client Protocol);
-  - the Codex app server, offered only once its sandbox no longer makes the board's folder writable.
+**The confined environment is Docker.** Hermes's terminal backend is `local` today, which confines nothing. Hermes file tools already run through the terminal's environment, so a Docker environment confines both. Each attempt gets a fresh container with:
+- the checkout mounted writable;
+- the snapshot mounted read-only, and the repository's Git metadata read-only so `git status` and `git diff` work;
+- no automatic credential mounts, and the board folder not mounted at all.
 
-  This change builds an Antigravity-only adapter on the existing Antigravity ACP client. It starts the agent in the checkout with a prompt file, reads its JSON events, and kills the whole process tree on cancel. It gives the agent the run handoff as one Hermes MCP tool and nothing else, and runs it with a private configuration home so the owner's global settings and other MCP servers do not leak in. When the agent's sandbox keeps `.git` read-only, the runner makes the candidate commit from the checkout after the turn.
+The provider client runs in the Hermes process on the host, so provider sign-in never enters the container. Kanban checkouts are linked worktrees whose Git metadata lives outside the checkout, which is one more reason the runner, not the worker, makes the commit (Decision 6).
 
-**Only qualified providers are offered.** A provider is offered at kickoff only after it passes the qualification suite for its lane (task 6.2). The record names the provider, lane, adapter version, vendor CLI version and the models tested. Vendor CLIs are version-sensitive. Before admitting work on a provider, the run compares the installed CLI version with the record. A mismatch removes that provider from the run's choices until it is requalified, and status says why.
+**Only allowlisted tools.** Run workers get the terminal, the file tools and the run handoff. Delegation, `execute_code`, the browser, other MCP servers and provider-hosted tools stay off until each enforces the same limits. That includes the Codex Responses hosted `web_search`, which Hermes can otherwise switch on.
 
-**Kickoff.** The proposal names a default provider and model, and the owner can assign others per issue from the qualified list. Each attempt records its provider and model, and status shows them per worker. A retry stays on the same provider unless the owner changes it. Changing a provider after confirmation is a material term.
+**Antigravity in the host-tools lane needs more than the plugin's guard.** The plugin stops `agy` when it sees a native tool event, but nothing shows the stop happens before the tool runs. So `agy` itself runs under OS confinement that limits it to the checkout, unless qualification shows a denial that happens before execution.
 
-**Subscription only by default.** Providers are classed as subscription, local or metered. Metered routes are not offered unless the owner enables them in config. Worker environments drop vendor API keys, as the Claude plugin already does.
+**Antigravity through ACP.** The adapter starts `agy acp` in the checkout with a prompt file, reads its events, and kills the whole process tree on cancel. It runs `agy` with a private configuration home that is already signed in, gives it the run handoff as its only MCP tool, and keeps credential stores out of reach of the agent's tools. An empty private home would hide the cached sign-in, and the catalog plugin's macOS workaround links the owner's Keychains folder. Qualification checks both. The runner makes the commit here too.
 
-**No silent fallback.** Hermes's `fallback_providers` does not apply to run workers. A quota, sign-in or vendor outage is a provider outage:
-- it is recorded with one outage ID and not charged;
-- cards on that provider wait;
-- the chat gets one message offering to move the waiting issues to another qualified provider, which goes through confirmation.
+**Only qualified routes are offered.** A route is a provider plus model. It is offered at kickoff only after it passes its lane's qualification suite (task 6.2). The record names the route, lane, Hermes adapter version, and the `claude` or `agy` version where one is invoked. Codex through `codex_responses` invokes no vendor CLI, so its record pins the Hermes adapter version. Before admitting work, the run compares installed versions with the record. A mismatch withdraws that route until it is requalified, and status says why.
+
+**Approved routes only.** The run offers only an allowlist of approved subscription routes and local models. Before admitting work, it checks the resolved endpoint, the credential source and that the model is included in the plan. Some Claude models can draw paid extra usage even when signed in with a subscription, so those stay off the allowlist. Worker environments drop vendor API keys.
+
+**Kickoff.** The proposal names a default route, and the owner can override it for any issue. Each attempt records its route, and status shows it per worker. A retry stays on the same route unless the owner changes it. Changing a route after confirmation is a material term.
+
+**Provider outages need evidence.** Hermes's `fallback_providers` does not apply to run workers.
+- A **confirmed provider outage** is a recognisable quota, sign-in or vendor error from the route. Codex and Claude expose these errors. ACP reports a missing sign-in at startup. A confirmed outage is free, gets one outage ID, holds that route's cards, and sends one message offering to move them, which goes through confirmation.
+- An **ambiguous failure**, such as an ACP turn error that arrives as a generic failure, holds only that attempt for reconciliation, with no automatic retry, no charge and no fallback.
 
 **Antigravity fixes that ship with this change.** The ACP lane carries three open fixes, which land before Antigravity ACP is qualified:
 - canonical session resume (hermes-agent-jtg, checkpoint 6d21a9e2dc);
@@ -302,9 +308,9 @@ Hermes is multi-model, and a run is too. The provider is chosen at kickoff, not 
 
 The bounded read-only `agy` lane (hermes-agent-7w5) is a separate feature and is not required.
 
-**Order.** The first full proof is Codex on the subscription (chosen by the owner on 2026-12-02) in the host-tools lane. It is the daily default, and its confined environment covers the rest of that lane. Then each of these passes qualification and the happy path before it is offered:
+**Order.** The first full proof is Codex on the subscription (chosen by the owner on 2026-12-02). After that, each route passes its boundary and handoff tests before it is offered:
 1. Claude and Antigravity in the host-tools lane, after the Claude replay fix (hermes-agent-ejg);
-2. Antigravity ACP in the external-agent lane;
+2. Antigravity through ACP;
 3. local models, when a loaded model supports tool calls.
 
 ## Durability decisions
@@ -320,11 +326,15 @@ A late write from an earlier attempt does nothing.
 
 The record of an attempt's end holds its cause, identity, retry eligibility and accounting effect.
 
-**Confirmed infrastructure interruption.** This needs the attempt's own owner admission, plus a captured restart cause recorded where the owner knows it. A bare `interrupted` row, a dead PID or a nearby restart is not enough. Only this cause is free, and its metadata is also recorded on the crash and timeout paths. One outage carries one outage ID, which counts once against the run's free-interruption ceiling (default 5).
+**Confirmed infrastructure interruption.** This needs the attempt's own owner admission, plus a captured restart cause recorded where the owner knows it. A bare `interrupted` row, a dead PID or a nearby restart is not enough. Its metadata is also recorded on the crash and timeout paths.
+
+**Confirmed provider outage.** A recognisable quota, sign-in or vendor error from the attempt's route (Decision 15). It holds that route's cards.
+
+Only these two causes are free. One outage carries one outage ID, which counts once against the run's free-interruption ceiling (default 5).
 
 **Other outcomes.**
 - **Transport loss:** the client reconnects to a surviving attempt.
-- **Ambiguous outcome:** held for reconciliation.
+- **Ambiguous outcome:** held for reconciliation, with no automatic retry, charge or fallback.
 
 ### 2. Cancellation stays cancelled
 
@@ -340,11 +350,11 @@ The goal records explicit per-card limits on turns and runtime, and a per-issue 
 
 ### 5. What workers may do
 
-Workers edit, test and commit in their assigned checkout. They do not push, deploy, delete branches, `reset --hard` or `clean -f`. A failed attempt's checkout is preserved, and a retry gets a fresh checkout.
+Workers edit and test in their assigned checkout. The runner makes the commit (Decision 6). Workers do not push, deploy, delete branches, `reset --hard` or `clean -f`. A failed attempt's checkout is preserved, and a retry gets a fresh checkout.
 
 When approval is needed and nobody is attached, the runtime records a `capability` block naming the command in chat. These hard denies always apply: pushing anywhere, force operations, reading credential stores, and the goal's never list.
 
-Everything in this decision is tested through each qualified provider, including its terminal and delegated tools and the recovery and finalizer prompts, with an ordinary card as a control. This is part of the qualification suite.
+Everything in this decision is tested through each qualified provider, including its terminal and file tools, the refusal of tools outside the allowlist, and the recovery and finalizer prompts, with an ordinary card as a control. This is part of the qualification suite.
 
 ### 6. One writer per worktree
 
@@ -381,7 +391,8 @@ To stop, say `pause`.
 - Merging to a fork's `main`. Draft PRs for incomplete runs.
 - Hermes deploying itself, with the restart helper owning the whole cycle. The test is a candidate gateway that never starts.
 - Several repositories or staging targets per run.
-- Metered providers by default. The bounded read-only `agy` lane (hermes-agent-7w5).
+- Metered routes such as OpenRouter. The bounded read-only `agy` lane (hermes-agent-7w5).
+- The Codex app server as a worker route. Its sandbox currently makes the board's folder writable.
 - A general-purpose ACP adapter. It would split the generic wire layer out of the Antigravity client, offer Hermes's file and terminal methods to the agent, and deny the agent's own write tools through its permission requests. Other ACP agents, such as Gemini CLI, would then need only qualification.
 - Muse Code. Its subscription works only through the `muse` CLI, and too much about running it under Hermes is unknown. It would join the external-agent lane later.
 - Two attempts on one issue. AI-proposed splitting.

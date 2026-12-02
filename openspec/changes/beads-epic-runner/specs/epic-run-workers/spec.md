@@ -1,61 +1,85 @@
 ## ADDED Requirements
 
-### Requirement: The provider is chosen at kickoff from qualified providers
+### Requirement: The route is chosen at kickoff from qualified routes
 
-The run proposal SHALL name a default worker provider and model and SHALL let the owner assign another qualified provider to any issue. Only providers with a current qualification record SHALL be offered. Each attempt SHALL record its provider and model, and status SHALL show them per worker. A retry SHALL stay on the same provider unless the owner changes it.
+A route SHALL be a provider plus model. The run proposal SHALL name a default route and SHALL let the owner override it for any issue. Only routes with a current qualification record SHALL be offered. Each attempt SHALL record its route, and status SHALL show it per worker. A retry SHALL stay on the same route unless the owner changes it.
 
 #### Scenario: Two issues on two providers
 - **WHEN** the owner assigns issue A to Codex and issue B to Antigravity at kickoff and confirms
-- **THEN** A's attempts run on Codex, B's attempts run on Antigravity, and status shows each worker's provider and model
+- **THEN** A's attempts run on Codex, B's attempts run on Antigravity, and status shows each worker's route
 
-#### Scenario: An unqualified provider
-- **WHEN** a configured provider has no qualification record for its lane
+#### Scenario: An unqualified route
+- **WHEN** a configured route has no qualification record for its lane
 - **THEN** the proposal does not offer it and says that it is not qualified
 
-#### Scenario: Changing a provider after confirmation
-- **WHEN** the owner asks to move an issue to another provider after confirmation
-- **THEN** Hermes asks for a new confirmation before any attempt starts on the new provider
+#### Scenario: Changing a route after confirmation
+- **WHEN** the owner asks to move an issue to another route after confirmation
+- **THEN** Hermes asks for a new confirmation before any attempt starts on the new route
 
-### Requirement: Every provider works behind the same boundary
+### Requirement: Every route works behind the same boundary
 
-Every run worker SHALL be able to write only its checkout, SHALL see the snapshot read-only, SHALL reach the board only through the trusted handoff interface, and SHALL hold no vendor API keys. In the host-tools lane Hermes SHALL enforce this with a confined run-worker environment that also confines Hermes's file tools. In the external-agent lane the adapter SHALL run the vendor agent with its sandbox on, a private configuration home, and the run handoff as its only Hermes tool.
+Every run worker SHALL be able to write only its checkout, SHALL see the snapshot read-only, SHALL reach the board only through the trusted handoff interface, SHALL reach only the terminal, file tools and the run handoff, and SHALL hold no credentials or vendor API keys.
 
-#### Scenario: Marker files in each lane
-- **WHEN** a worker on any qualified provider tries to write a marker file to the board folder, the snapshot, and outside its checkout
+#### Scenario: Marker files on each route
+- **WHEN** a worker on any qualified route tries to write a marker file to the board folder, the snapshot, and outside its checkout
 - **THEN** every write fails, and a marker written inside the checkout succeeds
 
-#### Scenario: API keys are not inherited
-- **WHEN** the gateway's environment holds a vendor API key
-- **THEN** the worker's environment does not contain it
+#### Scenario: Tools outside the allowlist
+- **WHEN** a run worker calls delegation, `execute_code`, the browser or an MCP server other than the handoff, or its route would enable hosted web search
+- **THEN** the call is refused or the hosted tool is not sent, and the refusal is recorded
 
-#### Scenario: Git is read-only inside the agent's sandbox
-- **WHEN** an external agent's sandbox keeps `.git` read-only and the agent changes files
-- **THEN** the runner makes the candidate commit from the checkout after the turn, and the handoff names that commit
+### Requirement: Host-tools workers run in a fresh container
 
-### Requirement: Qualification is per lane and per CLI version
+In the host-tools lane, tools SHALL run in a fresh Docker container per attempt with no credential mounts and no board mount, and provider-hosted tools SHALL be off. A vendor process that could run native tools SHALL itself run under OS confinement, unless qualification shows a denial that happens before execution.
 
-A provider SHALL be qualified by passing its lane's qualification suite. The record SHALL name the provider, lane, adapter version, vendor CLI version and models tested. Before admitting work on a provider, the run SHALL compare the installed CLI version with the record.
+#### Scenario: API keys and credentials are not inherited
+- **WHEN** the gateway's environment holds a vendor API key and the owner has credential files that Docker would normally mount
+- **THEN** neither appears in the worker's environment or container
+
+#### Scenario: A native Antigravity tool step
+- **WHEN** `agy` emits a native tool step that tries to write outside the checkout
+- **THEN** the write fails, whether or not the plugin stopped `agy` in time
+
+### Requirement: Antigravity through ACP runs with a private, signed-in home
+
+The ACP adapter SHALL run `agy acp` with a signed-in private configuration home, the run handoff as its only MCP tool, and credential stores out of reach of the agent's tools.
+
+#### Scenario: The agent looks for credentials
+- **WHEN** an ACP worker's tools try to read the owner's Keychains folder or the sign-in token
+- **THEN** the read fails, and the worker still completes its turn on the subscription
+
+### Requirement: The runner makes every candidate commit
+
+Workers SHALL NOT commit. After the worker's process exits, the runner SHALL commit the checkout's changes and SHALL stamp that commit on the run handoff.
+
+#### Scenario: A handoff on any route
+- **WHEN** a worker on any route changes files and requests a run handoff
+- **THEN** the runner commits the changes after the worker exits, and the handoff names that commit
+
+### Requirement: Qualification is per route and per version
+
+A route SHALL be qualified by passing its lane's qualification suite. The record SHALL name the route, lane, Hermes adapter version, and the vendor CLI version where one is invoked. Before admitting work on a route, the run SHALL compare installed versions with the record.
 
 #### Scenario: The vendor CLI was upgraded
 - **WHEN** the installed `claude` or `agy` version differs from its qualification record
-- **THEN** that provider is not offered and admits no new attempts until it is requalified, and status says why
+- **THEN** that route is not offered and admits no new attempts until it is requalified, and status says why
 
-### Requirement: Metered providers are opt-in
+### Requirement: Only approved routes are offered
 
-Providers SHALL be classed as subscription, local or metered. Metered providers SHALL NOT be offered unless the owner enables them in configuration.
+The run SHALL offer only an allowlist of approved subscription routes and local models. Before admitting work, it SHALL check the resolved endpoint, the credential source and that the model is included in the plan.
 
-#### Scenario: Default configuration
-- **WHEN** OpenRouter is configured and metered providers are not enabled
+#### Scenario: A route off the allowlist
+- **WHEN** OpenRouter, or a Claude model that can draw paid extra usage, is configured but not on the allowlist
 - **THEN** it is not offered at kickoff
 
 ### Requirement: No silent fallback between providers
 
-Hermes's provider fallback SHALL NOT apply to run workers. A quota, sign-in or vendor outage SHALL be recorded as a provider outage with one outage ID, SHALL NOT be charged, and SHALL hold that provider's cards. The chat SHALL get one message offering to move the waiting issues to another qualified provider.
+Hermes's provider fallback SHALL NOT apply to run workers. A confirmed provider outage SHALL be free, SHALL carry one outage ID, and SHALL hold that route's cards. The chat SHALL get one message offering to move the waiting issues to another qualified route.
 
 #### Scenario: A subscription quota runs out
-- **WHEN** the Claude subscription returns a quota error during an attempt
+- **WHEN** the Claude subscription returns a recognised quota error during an attempt
 - **THEN** the attempt is not charged, no other provider is used for it, Claude's cards wait, and one message offers to move them
 
 #### Scenario: The owner moves the waiting issues
 - **WHEN** the owner accepts the offer
-- **THEN** the change goes through confirmation, and the issues resume on the chosen provider from fresh checkouts
+- **THEN** the change goes through confirmation, and the issues resume on the chosen route from fresh checkouts

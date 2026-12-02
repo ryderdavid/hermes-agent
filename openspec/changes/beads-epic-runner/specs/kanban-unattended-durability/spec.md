@@ -14,7 +14,7 @@ Every write that ends, charges, stops or releases a run-card attempt SHALL carry
 
 ### Requirement: Only confirmed infrastructure interruptions are free
 
-An attempt's end SHALL be recorded with its cause, identity, retry eligibility and accounting effect. A confirmed infrastructure interruption SHALL require the attempt's own owner admission and a captured restart cause. A bare interrupted row, a dead PID or a nearby restart SHALL NOT suffice. Only this cause SHALL be free. One outage SHALL carry one outage ID and count once against the run's ceiling.
+An attempt's end SHALL be recorded with its cause, identity, retry eligibility and accounting effect. A confirmed infrastructure interruption SHALL require the attempt's own owner admission and a captured restart cause. A bare interrupted row, a dead PID or a nearby restart SHALL NOT suffice. This cause and a confirmed provider outage SHALL be the only free causes. One outage SHALL carry one outage ID and count once against the run's ceiling.
 
 #### Scenario: A restart with prior failures
 - **WHEN** a card with one prior failure is interrupted by a captured restart of its own admission
@@ -27,6 +27,18 @@ An attempt's end SHALL be recorded with its cause, identity, retry eligibility a
 #### Scenario: One outage, several lanes
 - **WHEN** one restart interrupts three running cards
 - **THEN** the run's free-interruption count rises by one
+
+### Requirement: A provider outage is free only with evidence
+
+A confirmed provider outage SHALL require a recognisable quota, sign-in or vendor error from the attempt's route. An unrecognised failure SHALL hold only that attempt for reconciliation, with no automatic retry, charge or fallback.
+
+#### Scenario: A confirmed provider outage
+- **WHEN** an attempt ends with a recognised subscription quota error
+- **THEN** it is not charged, and it carries the outage ID shared by every card held on that route
+
+#### Scenario: An unrecognised provider error
+- **WHEN** an attempt ends with a generic error that matches no known quota, sign-in or vendor error
+- **THEN** only that attempt is held for reconciliation, and it is neither retried, charged nor moved to another provider
 
 ### Requirement: Ambiguous outcomes are held
 
@@ -74,7 +86,7 @@ Run cards SHALL use explicit per-card turn and runtime limits and a per-issue el
 
 ### Requirement: Workers cannot run destructive or publishing commands
 
-Run-card workers SHALL be limited to editing, testing and committing in their assigned checkout. Pushing, deploying, branch deletion, `reset --hard`, `clean -f`, force operations, reading credential stores, and the goal's never list SHALL be denied. When approval is needed with nobody attached, the runtime SHALL record a `capability` block naming the command in chat. A failed checkout SHALL be preserved, and a retry SHALL use a fresh checkout.
+Run-card workers SHALL be limited to editing and testing in their assigned checkout; the runner makes the commit. Pushing, deploying, branch deletion, `reset --hard`, `clean -f`, force operations, reading credential stores, and the goal's never list SHALL be denied. When approval is needed with nobody attached, the runtime SHALL record a `capability` block naming the command in chat. A failed checkout SHALL be preserved, and a retry SHALL use a fresh checkout.
 
 #### Scenario: Through a delegated tool
 - **WHEN** a run-card worker runs `git clean -f` through its terminal or a delegated tool

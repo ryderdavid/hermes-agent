@@ -2,7 +2,7 @@
 
 ### Requirement: A person starts each run with one bound confirmation
 
-A run SHALL start only after a person confirms Hermes's proposal in a chat. The proposal SHALL state the repository, fork branch, staging target, required issues, the worker provider and model for each issue, each criterion's probe with its expected result and where it runs, the deploy grant, the current width with its limit, and unresolved choices. The confirmation SHALL bind to that exact proposal.
+A run SHALL start only after a person confirms Hermes's proposal in a chat. The proposal SHALL state the repository, fork branch, staging target, required issues, the worker route (provider and model) for each issue, each criterion's probe with its expected result and where it runs, the deploy grant, the current width with its limit, and unresolved choices. The confirmation SHALL bind to that exact proposal.
 
 #### Scenario: A one-sentence start
 - **WHEN** the owner writes "implement epic X and deploy it to staging" and confirms the proposal
