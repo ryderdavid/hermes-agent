@@ -3015,6 +3015,7 @@ export interface PromptSubmitParams {
   confirm_empty_truncate?: boolean | null
   confirm_deep_truncate?: boolean | null
   rebind_survivor_row_ids?: number[] | null
+  client_send_id?: string | null
 }
 /** What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b). */
 export interface SurfaceContext {

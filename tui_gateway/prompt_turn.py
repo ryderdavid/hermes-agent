@@ -1133,7 +1133,8 @@ def _run_prompt_submit(
     display_metadata: dict | None = None, image_paths: list[str] | None = None,
     queued_prompt_generation: int | None = None,
     terminal_callback: Callable[[dict[str, Any]], None] | None = None,
-    turn_author: dict | None = None, report_ownership_refusal: bool = True) -> bool:
+    turn_author: dict | None = None, report_ownership_refusal: bool = True,
+    client_send_id: str | None = None) -> bool:
     # Every dispatch binds the session's own row (session_key, real source) before the turn writes:
     # the synthesized turns that enter here directly (crash auto-continue, queued-prompt drain,
     # wake-ups) bypass prompt.submit's persist, and a row-less turn is otherwise materialized by
@@ -1166,9 +1167,11 @@ def _run_prompt_submit(
         # all ("0 platform=desktop" — see #86647), so a muted window was structurally indistinguishable from
         # a request that never arrived.
         "tui prompt accepted: ui_session=%s session_key=%s agent_session_id=%s "
-        "kind=%s chars=%s images=%d",
+        "kind=%s chars=%s images=%d%s",
         sid, session.get("session_key") or "", getattr(agent, "session_id", "") or "",
-        display_kind or "user", len(text) if isinstance(text, str) else "-", len(images))
+        display_kind or "user", len(text) if isinstance(text, str) else "-", len(images),
+        # hmy-mf90: the client's diagnostic id for this send (prompt.submit ``client_send_id``).
+        f" send_id={client_send_id}" if client_send_id else "")
     # The turn's wire identity: _emit stamps its message.* frames from it (stream_segments.py), so the
     # frames are the same here and in a compute-host child; dropped in run_body's finally.
     from tui_gateway.stream_segments import SESSION_KEY, TurnSegments  # bound functions run in server's globals
@@ -1243,10 +1246,10 @@ def _run_prompt_submit(
                     status = "error" if st.error_retained else "complete"
                 logger.info(
                     "tui turn finished: ui_session=%s session_key=%s agent_session_id=%s status=%s "
-                    "error_retained=%s duration=%.1fs%s",
+                    "error_retained=%s duration=%.1fs%s%s",
                     sid, session.get("session_key") or "", getattr(st.agent, "session_id", "") or "",
                     status, st.error_retained, time.monotonic() - _turn_started_monotonic,
-                    st.error_detail)
+                    st.error_detail, f" send_id={client_send_id}" if client_send_id else "")
                 # Backstop for turns that never reached a terminal frame.
                 if st.receipt_committed:
                     _retire_turn_marker(session, st.marker_key)
