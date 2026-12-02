@@ -35,12 +35,19 @@ class HandoffDecision:
     pending_optional: tuple[str, ...] = field(default_factory=tuple)
 
 
+def _git_proc(root: Path, *args: str) -> subprocess.CompletedProcess[str] | None:
+    try:
+        return subprocess.run(
+            ["git", *args], cwd=str(root), capture_output=True, text=True,
+            stdin=subprocess.DEVNULL, timeout=30, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
 def _git(root: Path, *args: str) -> str | None:
-    proc = subprocess.run(
-        ["git", *args], cwd=str(root), capture_output=True, text=True,
-        stdin=subprocess.DEVNULL, timeout=30, check=False,
-    )
-    return proc.stdout.strip() if proc.returncode == 0 else None
+    proc = _git_proc(root, *args)
+    return proc.stdout.strip() if proc is not None and proc.returncode == 0 else None
 
 
 def _revision_problem(root: Path, revision: str) -> tuple[str | None, str | None]:
@@ -51,7 +58,13 @@ def _revision_problem(root: Path, revision: str) -> tuple[str | None, str | None
     wanted = _git(root, "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}")
     if wanted != head:
         return head, f"HEAD {head[:12]} is not the handoff revision {revision[:12]}"
-    if _git(root, "status", "--porcelain", "--untracked-files=no"):
+    # An unreadable status is not a clean tree: fail closed rather than read it as empty.
+    status = _git_proc(root, "status", "--porcelain", "--untracked-files=no")
+    if status is None or status.returncode != 0:
+        detail = (status.stderr.strip().splitlines() or [""])[-1] if status is not None else ""
+        return head, (f"git status could not be read at {head[:12]}"
+                      f"{f' ({detail})' if detail else ''}; cannot confirm a clean tree at the revision")
+    if status.stdout.strip():
         return head, f"tracked changes on top of {head[:12]}; checks would not cover the exact revision"
     return head, None
 

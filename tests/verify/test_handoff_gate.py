@@ -101,3 +101,21 @@ def test_check_that_rewrites_tracked_files_invalidates_its_evidence(project):
 
     assert not decision.allowed and "tracked changes" in decision.reason
     assert build_verify_on_stop_nudge(session_id="s1", changed_paths=[changed]) is not None
+
+
+def test_unreadable_git_status_fails_the_gate_without_running(project):
+    changed = _edited(project)
+    head = _git(project, "rev-parse", "HEAD")
+    # A corrupt index leaves HEAD readable but makes `git status` exit non-zero.
+    (project / ".git" / "index").write_bytes(b"garbage")
+    marker = project / "ran"
+    decision = gate_handoff(project, HandoffContract(
+        revision=head, required=(f"touch {marker}",),
+    ), session_id="s1", phase_timeout=30)
+
+    assert not decision.allowed
+    assert "git status could not be read" in decision.reason
+    assert decision.revision == head
+    assert decision.required is None and not marker.exists()
+    nudge = build_verify_on_stop_nudge(session_id="s1", changed_paths=[changed])
+    assert nudge is not None and "git status could not be read" in nudge
