@@ -123,3 +123,24 @@ launchctl kickstart -k gui/$(id -u)/ai.hermes.dashboard
 rewrites nothing that was pushed. Session data in `~/.hermes` is not
 touched by either procedure. A release that changes the state database
 schema must say so in its notes, with its own downgrade step.
+
+### Agent-requested restarts (restart helper)
+
+The gateway refuses lifecycle commands from inside itself (no `force`
+override), so an agent cannot run the `launchctl kickstart` lines above.
+The optional restart helper in
+[`helper/restart-helper/`](../helper/restart-helper/README.md) is a
+separate LaunchAgent (`ai.hermes.restart-helper`). The agent writes a
+request with
+`python3 helper/restart-helper/request-restart --target gateway|dashboard|both --wait`,
+and the helper validates it, rate-limits it, checks that the checkout is
+clean (and at the pinned SHA or ref, if one was given), drains and
+restarts the gateway with `hermes gateway restart`, then the dashboard,
+checks each one came back with a new PID and a passing health probe,
+and writes the result to `<HERMES_HOME>/restart-helper/results/<id>.json`.
+
+Install it once from a real terminal with
+`helper/restart-helper/install.sh` followed by the `launchctl bootstrap`
+line it prints. Remove it with `launchctl bootout
+gui/$(id -u)/ai.hermes.restart-helper` and `install.sh uninstall`. The
+manual procedure above keeps working either way.
