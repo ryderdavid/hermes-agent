@@ -104,3 +104,21 @@ def test_model_read_never_loads_review_row(session_db):
     record = _seed(session_db, "sem-4")
     assert record["text"] not in [m.get("content") for m in session_db.get_messages_as_conversation("sem-4")]
     assert record["text"] not in [m.get("content") for m in session_db.get_messages("sem-4")]
+
+
+def test_default_route_serves_a_worker_published_surface_row(adapter, session_db, tmp_path, monkeypatch):
+    """A worker-published card (``anchor_worker_surface``) or a user-created canvas is a display-only
+    ``ui_surface`` row: the default page must restore it on reopen (hermes-agent-y36 / hmy-sryp), once."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    session_db.create_session("vis-1", "api_server")
+    session_db.append_message("vis-1", "user", "make a card")
+    session_db.append_message("vis-1", "assistant", "One worker was dispatched.")
+    meta = {"surface_id": "s_1", "name": "worker_preview_test", "revision": 1, "worker_id": "sa-0-x"}
+    session_db.append_display_row("vis-1", role="assistant", content="hello from the worker",
+                                  display_kind="ui_surface", display_metadata=meta)
+    session_db.append_message("vis-1", "assistant", "Published.")
+    data = _get(adapter, "/api/sessions/vis-1/messages")["data"]
+    surfaces = [m for m in data if m.get("display_kind") == "ui_surface"]
+    assert len(surfaces) == 1 and surfaces[0]["display_metadata"] == meta
+    contents = [m.get("content") for m in data]
+    assert contents.index("One worker was dispatched.") < contents.index("hello from the worker") < contents.index("Published.")

@@ -57,8 +57,9 @@ _BUMP_GENERATION_SQL = """
 _TURN_LEASE_ROW_SQL = "SELECT holder, expires_at FROM session_turn_leases WHERE conversation_id = ?"
 _DELETE_COMPRESSION_LOCK_SQL = "DELETE FROM compression_locks WHERE session_id = ? AND holder = ?"
 _DISPLAY_ACTIVE_CLAUSE = " AND (active = 1 OR compacted = 1)"
-# Display-only kinds a live (non-compacted) client read still shows: rows nobody said, never model turns.
-_LIVE_DISPLAY_ONLY_KINDS = ("review_summary",)
+# Display-only kinds a live (non-compacted) client read still shows: rows nobody said, never model turns
+# (review cards; worker-published or user-created surfaces anchored by append_display_row).
+_LIVE_DISPLAY_ONLY_KINDS = ("review_summary", "ui_surface")
 # Model-only rows (see MODEL_ONLY_DISPLAY_METADATA_KEY) never enter a display projection. Unqualified on
 # purpose: inside a correlated subquery it binds to the innermost ``messages`` alias.
 DISPLAY_VISIBLE_SQL = (
