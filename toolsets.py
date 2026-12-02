@@ -67,7 +67,9 @@ _CODING_TOOLS = _core_without("image_generate", "text_to_speech", "cronjob_manag
 CLIENT_SURFACE_TOOLSETS = frozenset({"project", "desktop_ui", "catalog"})
 # Toolsets a session gets only when an attached viewer advertised the capability
 # (tui_gateway/methods_surfaces.py); never by source, so not part of the set above.
-VIEWER_NEGOTIATED_TOOLSETS = frozenset({"ui_surfaces", "ui_canvas"})
+VIEWER_NEGOTIATED_TOOLSETS = frozenset({
+    "ui_surfaces", "ui_canvas", "ui_ask_only", "ui_render_only", "design_artifact_export_only",
+})
 
 # Core toolset definitions: individual tools or references to other toolsets.
 TOOLSETS = {
@@ -157,6 +159,10 @@ TOOLSETS = {
     # The canvas half of the same negotiation: only where a viewer advertised renderer ``canvas``.
     "ui_canvas": _ts("Edit a shared canvas in the chat (clients that advertise the canvas renderer only)",
                      ["canvas_edit"]),
+    # Single-tool sets let delegation subtract individual tools inside the mixed bundle.
+    "ui_ask_only": _ts("Await a response to a chat form", ["ui_ask"]),
+    "ui_render_only": _ts("Draw a chat card", ["ui_render"]),
+    "design_artifact_export_only": _ts("Publish a numbered design revision", ["design_artifact_export"]),
     "clarify": _ts("Ask the user clarifying questions (multiple-choice or open-ended)", ["clarify"]),
     "code_execution": _ts("Run Python scripts that call tools programmatically (reduces LLM round trips)", ["execute_code"]),
     "delegation": _ts("Spawn subagents with isolated context for complex subtasks", ["delegate_task"]),

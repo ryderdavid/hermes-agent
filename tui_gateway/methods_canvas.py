@@ -287,7 +287,8 @@ def _canvas_placed_images(surface) -> list:
     return [e.get("image_id") for e in canvas_service.document_of(surface)["elements"] if e.get("kind") == "image"]
 
 
-def _canvas_attach_paths(session: dict, store, conversation: str, surface_id: str, ops, stored_now: list):
+def _canvas_attach_paths(session: dict, store, conversation: str, surface_id: str, ops, stored_now: list,
+                         *, worker_id: str | None = None):
     """The agent's image helper: a ``create`` that carries ``image_path`` (a local file inside the allowed
     roots) has that file stored and its ``image_id`` filled in. Ids stored here are added to *stored_now*
     so a refused batch can take them back."""
@@ -297,6 +298,9 @@ def _canvas_attach_paths(session: dict, store, conversation: str, surface_id: st
     if not isinstance(ops, list) or not any(isinstance(op, dict) and "image_path" in op for op in ops):
         return ops
     images, cwd = _canvas_image_store(session, conversation, surface_id), str(session.get("cwd") or "") or None
+    if worker_id is not None:
+        from tools.terminal_tool import get_session_cwd
+        cwd = get_session_cwd(worker_id)
     placed, out = _canvas_placed_images(store.get(conversation, surface_id)), []
     for index, op in enumerate(ops):
         if not isinstance(op, dict) or "image_path" not in op:
@@ -326,13 +330,15 @@ def _canvas_attach_paths(session: dict, store, conversation: str, surface_id: st
 
 # ── the one edit path, and what it publishes ──────────────────────────────────────────────────
 
-def _canvas_apply(sid: str, session: dict, ops, *, agent: bool = False, **edit):
+def _canvas_apply(sid: str, session: dict, ops, *, agent: bool = False, worker_target=None, **edit):
     """Apply one batch for the agent or the app, then tell every client of the session (the originator
     too): a new canvas as ``ui.surface.snapshot``, an edit as ``ui.surface.patch`` with ``ops`` (and the
     ``updated_at``, and the title and fallback text when the edit changed them), hints as ``ui.canvas.hint``. Returns ``(edit, envelope of the canvas now)``; ``None`` when storage is unavailable."""
     from ui_surfaces import canvas_service
     stored_now, target = [], {}
     with _surface_store(session) as (db, store, conversation, transcript):
+        if worker_target is not None and (_sessions.get(sid) is not session or conversation != worker_target[3]):
+            raise canvas_service.EditRefused("worker_scope", "The worker's originating conversation changed.")
         if db is None:
             return None
 
@@ -344,13 +350,18 @@ def _canvas_apply(sid: str, session: dict, ops, *, agent: bool = False, **edit):
                 db, transcript, ops, session_id=sid, **edit,
                 image_exists=lambda surface_id, image_id: images(surface_id).exists(image_id),
                 prepare=(lambda surface_id, batch: _canvas_attach_paths(
-                    session, store, conversation, target.setdefault("id", surface_id), batch, stored_now))
+                    session, store, conversation, target.setdefault("id", surface_id), batch, stored_now,
+                    worker_id=worker_target[2] if worker_target is not None else None))
                 if agent else None)
         except Exception:
             for image_id in stored_now:  # a refused batch leaves no image behind
                 with contextlib.suppress(Exception):
                     images(target["id"]).delete(image_id)
             raise
+        if worker_target is not None and applied.created:
+            from dataclasses import replace
+            from ui_surfaces.service import anchor_worker_surface
+            applied = replace(applied, surface=anchor_worker_surface(db, transcript, applied.surface, worker_target[2]))
         # Facts are read where someone will look at them: a new canvas (its snapshot), and a read by the
         # agent. An edit, a move or a hint reads nothing: a watched canvas gets its facts from the timer.
         wants_facts = applied.created or (agent and not applied.ops)
@@ -372,13 +383,14 @@ def _canvas_apply(sid: str, session: dict, ops, *, agent: bool = False, **edit):
     return applied, envelope
 
 
-def _canvas_tool_edit(args: dict, tool_call_id: str | None):
+def _canvas_tool_edit(args: dict, tool_call_id: str | None, *, worker_target=None):
     """``canvas_edit`` for the session whose turn is calling. Returns ``(edit, envelope, viewer can draw)``."""
     from ui_surfaces import canvas, canvas_service, capabilities
-    sid, session = _surface_tool_session()
+    sid, session = worker_target[:2] if worker_target is not None else _surface_tool_session()
     if session is None:
         raise canvas_service.EditRefused("no_session", "This chat cannot show a canvas. Answer in text.")
     done = _canvas_apply(sid, session, args.get("ops"), agent=True, name=args.get("surface"),
+                         worker_target=worker_target,
                          base_revision=args.get("base_revision"), title=args.get("title"),
                          fallback_text=args.get("fallback_text"), tool_call_id=tool_call_id)
     if done is None:

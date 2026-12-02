@@ -87,9 +87,9 @@ def test_a_session_with_no_viewer_gets_neither_whatever_its_selection_names(gw):
         assert "ui_surfaces" not in (enabled or []) and "ui_canvas" not in (enabled or [])
 
 
-def test_a_delegated_child_never_inherits_them(gw):
-    from tools.delegate_tool_toolsets import DELEGATE_BLOCKED_TOOLS, _resolve_child_toolsets
-    assert SURFACE_TOOLS <= DELEGATE_BLOCKED_TOOLS
+def test_a_delegated_child_needs_an_explicit_visual_target(gw):
+    from tools.delegate_tool_toolsets import _resolve_child_toolsets
+    from tools.worker_visuals import VisualTargets
     parent = SimpleNamespace(enabled_toolsets=["file", "terminal", "ui_surfaces", "ui_canvas"], disabled_toolsets=None,
                              valid_tool_names={"read_file", "terminal", *SURFACE_TOOLS})
     for asked in (None, ["file", "ui_surfaces", "ui_canvas"]):
@@ -97,6 +97,11 @@ def test_a_delegated_child_never_inherits_them(gw):
         assert "ui_surfaces" not in enabled and "ui_canvas" not in enabled
         assert {"ui_surfaces", "ui_canvas"} <= set(disabled)  # and subtracted after any composite expands
         assert not (SURFACE_TOOLS & _names(enabled, disabled))
+    grant = VisualTargets(card="proof", canvas="plan", project_id="project", artifact_id="preview")
+    enabled, disabled = _resolve_child_toolsets(parent, None, "leaf", visual_targets=grant)
+    assert _names(enabled, disabled) == _names(["file", "terminal"]) | (SURFACE_TOOLS - {"ui_ask"})
+    enabled, disabled = _resolve_child_toolsets(parent, None, "leaf", visual_targets=VisualTargets(card="proof"))
+    assert SURFACE_TOOLS & _names(enabled, disabled) == {"ui_render"}
 
 
 def test_a_child_of_an_unrestricted_session_with_a_viewer_never_inherits_them(gw):
@@ -106,7 +111,7 @@ def test_a_child_of_an_unrestricted_session_with_a_viewer_never_inherits_them(gw
     parent = SimpleNamespace(enabled_toolsets=built, disabled_toolsets=None, valid_tool_names=_names(built))
     enabled, disabled = _resolve_child_toolsets(parent, None, "leaf")
     assert "terminal" in _names(enabled, disabled)
-    assert not (DELEGATE_BLOCKED_TOOLS & _names(enabled, disabled))  # the surface tools among them
+    assert not ((DELEGATE_BLOCKED_TOOLS | SURFACE_TOOLS) & _names(enabled, disabled))
 
 
 def test_a_background_side_agent_never_copies_them_from_its_parent(gw, monkeypatch):

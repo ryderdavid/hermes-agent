@@ -13,7 +13,7 @@ from .capabilities import ViewerSupport
 from .envelope import DISPLAY_KIND, Surface
 from .limits import MAX_ACTION_CONTEXT_BYTES, MAX_FALLBACK_CHARS, MAX_PAYLOAD_BYTES, MAX_SURFACES_PER_CONVERSATION, MAX_TITLE_CHARS, NAME_RE
 from .locks import conversation_lock
-from .store import SurfaceLimitError, SurfaceStore, conversation_id
+from .store import SurfaceLimitError, SurfaceRevisionConflict, SurfaceStore, conversation_id
 
 # What an answered form's payload holds beside its messages: the context, and the keys and time around it.
 ANSWER_RESERVE_BYTES = MAX_ACTION_CONTEXT_BYTES + 512
@@ -71,7 +71,8 @@ def _checked_arguments(args: dict) -> tuple[str, str, str, dict | None]:
 
 
 def render(db, session_key: str, args: dict, support: ViewerSupport, *, tool_call_id: str | None = None,
-           session_id: str | None = None, status: str = "ready") -> Rendered:
+           session_id: str | None = None, status: str = "ready", worker: bool = False,
+           worker_file: str | None = None) -> Rendered:
     """Create or update the surface ``args["name"]`` of *session_key*'s conversation. Nothing is stored
     when the call is refused. With *status* ``waiting`` (``ui_ask``) the surface must define an action:
     a form nobody can submit would hold its turn until the timeout."""
@@ -85,6 +86,12 @@ def render(db, session_key: str, args: dict, support: ViewerSupport, *, tool_cal
         store, conversation = SurfaceStore(db), conversation_id(db, session_key)
         with conversation_lock("render", conversation):
             existing = store.find_by_name(conversation, name)
+            if worker:
+                base = args.get("base_revision")
+                current = existing.revision if existing is not None else None
+                if base != current or (base is not None and type(base) is not int):
+                    raise RenderRefused("stale_revision", [f"Current card revision: {current}. "
+                                        "Nothing was applied; verify the intended base before retrying."])
             if existing is not None and existing.renderer != a2ui.RENDERER:
                 raise RenderRefused("name_in_use", [
                     f"{name} is a {existing.renderer} surface in this chat. Use another name."])
@@ -98,6 +105,8 @@ def render(db, session_key: str, args: dict, support: ViewerSupport, *, tool_cal
                     - (ANSWER_RESERVE_BYTES if status == "waiting" else 0))
             except a2ui.A2uiError as exc:
                 raise RenderRefused(exc.code, exc.messages) from None
+            if worker:
+                _check_worker_file_refs(compiled.payload, worker_file)
             if status == "waiting" and not compiled.actions:
                 raise RenderRefused("no_actions", [
                     "A form needs a way to answer: give a Button, a DecisionCard choice or an OptionCompare "
@@ -107,7 +116,10 @@ def render(db, session_key: str, args: dict, support: ViewerSupport, *, tool_cal
                 surface = store.save(
                     conversation, surface_id, name=name, renderer=a2ui.RENDERER, renderer_version=a2ui.VERSION,
                     catalog_id=compiled.catalog_id, title=title, fallback_text=fallback, actions=compiled.actions,
-                    payload=compiled.payload, status=status, tool_call_id=tool_call_id)
+                    payload=compiled.payload, status=status, tool_call_id=tool_call_id,
+                    expected_revision=existing.revision if worker and existing is not None else None)
+            except SurfaceRevisionConflict:
+                raise RenderRefused("stale_revision", ["The card changed while you were publishing it."]) from None
             except SurfaceLimitError:
                 raise RenderRefused("too_many_surfaces", [
                     f"This conversation already has {MAX_SURFACES_PER_CONVERSATION} surfaces. Update one by "
@@ -122,6 +134,31 @@ def render(db, session_key: str, args: dict, support: ViewerSupport, *, tool_cal
                     renderer=surface.renderer, revision=surface.revision,
                     reason="drawn" if support.can_draw else "no_capable_viewer")
     return Rendered(surface, support.can_draw, existing is None)
+
+
+def _check_worker_file_refs(payload: dict, published_path: str | None) -> None:
+    for message in payload.get("messages", []):
+        for key in ("createSurface", "updateComponents"):
+            for component in message.get(key, {}).get("components", []):
+                if component.get("component") == "FileRef" and (
+                    published_path is None or component.get("path") != published_path
+                ):
+                    raise RenderRefused("visual_path", ["Publish the visual with visual_file instead of a raw FileRef."])
+
+
+def anchor_worker_surface(db, session_key: str, surface: Surface, worker_id: str, *, media: str | None = None) -> Surface:
+    """A child tool result lives in another transcript; anchor its visual in the owner chat."""
+    with conversation_lock("worker_anchor", surface.conversation_id):
+        store = SurfaceStore(db)
+        surface = store.get(surface.conversation_id, surface.surface_id) or surface
+        if surface.message_id is not None or surface.anchor_tool_call_id:
+            return annotate_row(db, session_key, surface)
+        content = f"{surface.fallback_text}\n\n{media}" if media else surface.fallback_text
+        row = db.append_display_row(session_key, role="assistant", content=content,
+                                    display_kind=DISPLAY_KIND,
+                                    display_metadata={**surface.row_metadata(), "worker_id": worker_id})
+        store.set_anchor(surface.conversation_id, surface.surface_id, row)
+        return store.get(surface.conversation_id, surface.surface_id) or surface
 
 
 def annotate_row(db, session_key: str, surface: Surface) -> Surface:

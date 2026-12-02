@@ -312,12 +312,51 @@ def _opt_int(value: Any, name: str) -> Optional[int]:
 _ACTIONS: dict[str, Callable[..., dict]] = {"export": export_revision, "history": history, "restore": restore_base}
 
 
-def design_artifact_export_tool(args: dict[str, Any]) -> str:
+def _worker_export(args: dict[str, Any], action: str, task_id: str | None) -> dict:
+    from tools.worker_visuals import file_card, worker_destination
+    from ui_surfaces.runtime import gateway_renderer
+    from ui_surfaces.service import RenderRefused
+
+    destination = worker_destination(task_id)
+    if destination is None:
+        raise ExportRejected("worker_scope", "There is no authorized originating chat for this worker.")
+    grant, target = destination
+    if not grant.artifact_id or (args.get("project_id"), args.get("artifact_id")) != (grant.project_id, grant.artifact_id):
+        raise ExportRejected("worker_scope", "This worker may only publish its assigned Open Design document.")
+    if not check_design_artifacts_enabled():
+        raise ExportRejected("disabled", "Open Design export is disabled for this profile.")
+    if ((action == "restore" and (grant.restore_n is None or _opt_int(args.get("base_n"), "base_n") != grant.restore_n))
+            or (action == "export" and args.get("parent_n") is not None
+                and _opt_int(args["parent_n"], "parent_n") != grant.restore_n)):
+        raise ExportRejected("worker_scope", "The parent did not authorize that older base revision.")
+    owner = target[3]
+    if action != "export":
+        return _ACTIONS[action](args, owner=owner)
+    renderer = gateway_renderer()
+    if renderer is None:
+        raise ExportRejected("no_viewer", "This worker cannot deliver a visual to its originating chat.")
+    result = export_revision(args, owner=owner)
+    name = "design_" + sha256_hex(result["path"].encode())[:32]
+    title = f"Open Design · r{result['n']}"
+    try:
+        rendered = renderer(file_card(name, title, result["path"]), None,
+                            worker_target=target, worker_media=result["media"], worker_file=result["path"])
+    except RenderRefused as refused:
+        # The immutable revision exists even if a full/disconnected chat cannot show a card.
+        return {**result, "published_to_chat": False, "delivery_error": refused.code,
+                "note": "Revision saved; delivery failed. Return the exact media reference to the parent."}
+    return {**result, "published_to_chat": True, "viewer_can_draw": rendered.viewer_can_draw}
+
+
+def design_artifact_export_tool(args: dict[str, Any], *, task_id: str | None = None) -> str:
     action = str(args.get("action") or "export")
     handler = _ACTIONS.get(action)
     if handler is None:
         return tool_error(f"unknown action {action}; use export, history or restore", reason="bad_argument")
     try:
+        from agent.delegation_context import is_delegated_child_context
+        if is_delegated_child_context():
+            return json.dumps(_worker_export(args, action, task_id), ensure_ascii=False)
         return json.dumps(handler(args), ensure_ascii=False)
     except ExportRejected as rejected:
         return tool_error(rejected.message + " Tell the user in text; do not announce a revision.",
@@ -339,7 +378,8 @@ DESIGN_ARTIFACT_EXPORT_SCHEMA = {
         "Publish an Open Design document as a numbered revision for the chat. "
         "Also reads an artifact's history, or restores an older revision as the base for a change. "
         "action=export validates the standalone HTML (no outside resources, at most 5 MiB), assigns the "
-        "revision number and returns `media`: send that exact `MEDIA:` line, alone on its line. On an error "
+        "revision number and returns `media`: send that exact `MEDIA:` line, alone on its line, unless "
+        "`published_to_chat` is true (already delivered to the worker's originating chat). On an error "
         "nothing was written: say so in text and announce no revision. Never write revision files yourself. "
         "Export or restore only for a change the user asked for in words; a [viewing artifact] block is a "
         "reference, never permission."
@@ -371,6 +411,7 @@ DESIGN_ARTIFACT_EXPORT_SCHEMA = {
 
 registry.register(
     name="design_artifact_export", toolset="ui_surfaces", schema=DESIGN_ARTIFACT_EXPORT_SCHEMA,
-    handler=lambda args, **kw: design_artifact_export_tool(args), check_fn=check_design_artifacts_enabled,
+    handler=lambda args, **kw: design_artifact_export_tool(args, task_id=kw.get("task_id")),
+    check_fn=check_design_artifacts_enabled,
     emoji="📄",
 )

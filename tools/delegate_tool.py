@@ -232,6 +232,7 @@ def _build_child_agent(
     override_service_tier: Optional[str] = None,  # a route's checked speed tier (tools/delegate_tool_tuning.py)
     # A continued thread keeps its id (tools/delegate_tool_continue.py); None mints a fresh one.
     subagent_id: Optional[str] = None,
+    visual_targets=None,
 ):
     """Build (don't run) a child AIAgent on the main thread. override_* (from delegation config) replace parent
     inheritance so children can run on a different provider:model pair. ``profile_home`` builds (and later runs,
@@ -255,7 +256,9 @@ def _build_child_agent(
     # global. Only fallback policy follows the owner of a per-call route such
     # as auxiliary.review.
     delegation_cfg = _load_config()
-    child_toolsets, child_disabled_toolsets = _resolve_child_toolsets(parent_agent, toolsets, effective_role)
+    visual_targets = visual_targets if child_depth == 1 else None
+    child_toolsets, child_disabled_toolsets = _resolve_child_toolsets(
+        parent_agent, toolsets, effective_role, visual_targets=visual_targets)
     # Only a first-level child reports to a chat: it may send interim updates and questions (message_parent).
     child_toolsets = [t for t in child_toolsets if t != "thread_messaging"] + (
         ["thread_messaging"] if child_depth == 1 else [])
@@ -362,6 +365,7 @@ def _build_child_agent(
         child._session_init_model_config["_delegate_from"] = parent_sid
         child._session_init_model_config[SUBAGENT_ID_KEY] = subagent_id
     child._delegate_profile_home = profile_home  # _ChildRun.await_child runs the conversation in this scope
+    setattr(child, "_visual_targets", visual_targets)
     if child_pool is not None:
         child._credential_pool = child_pool
 
@@ -480,6 +484,7 @@ def _build_children(
     ``(children, None)`` or ``([], error)`` on an explicit-pin preflight failure."""
     from tools.delegation_live_log import wrap_progress_callback
     from tools.delegation_output_schema import append_output_contract
+    from tools.worker_visuals import VisualTargets
     children = []
     for i, t in enumerate(task_list):
         route = routes[i]
@@ -490,12 +495,14 @@ def _build_children(
         if _task_schema is not None:
             _child_context = append_output_contract(_child_context, _task_schema)
         try:
+            visual_targets = VisualTargets.parse(t.get("visual_targets"))
             child = _build_child_preserving_parent_tools(
                 task_index=i, goal=t["goal"], context=_child_context,
                 toolsets=None,  # always inherit the parent's toolsets
                 model=route.creds["model"], max_iterations=max_iterations, task_count=len(task_list),
                 parent_agent=parent_agent, role=_normalize_role(t.get("role") or top_role), **_route_overrides(route),
                 subagent_id=subagent_ids[i] if subagent_ids and i < len(subagent_ids) else None,
+                **({"visual_targets": visual_targets} if visual_targets is not None else {}),
             )
         except ValueError as exc:
             # An owner refusal can land mid-batch: the siblings built so far hold reservations.
@@ -847,6 +854,17 @@ DELEGATE_TASK_SCHEMA = {
                             "child up front; parent validates with one bounded correction retry; result gains "
                             "schema_valid, plus schema_errors on failure — the child's raw text is still returned "
                             "as summary, never discarded). Keep it forgiving — require only fields you will read.",
+                        ),
+                        "visual_targets": _p(
+                            "object", "For requested visual deliverables, let this first-level worker publish directly "
+                            "in this chat. Give it the same identifiers in its brief. Omit on ordinary code tasks.",
+                            properties={
+                                "card": _p("string", "Assigned A2UI card name; also delivers visual file references."),
+                                "canvas": _p("string", "Assigned canvas name."),
+                                "project_id": _p("string", "Assigned Open Design project id."),
+                                "artifact_id": _p("string", "Assigned Open Design document id; requires project_id."),
+                                "restore_n": _p("integer", "Optional older revision the user chose as the base."),
+                            }, additionalProperties=False,
                         ),
                         "images": _p(
                             "array",
