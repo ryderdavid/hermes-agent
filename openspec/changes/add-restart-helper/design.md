@@ -34,7 +34,8 @@ Risks); a Hermes tool or skill; changing the guard.
    Unix socket (needs a protocol and liveness of the helper at submit time), HTTP on loopback
    (reachable by any local process; rejected).
 3. **Atomic submit.** The client writes `.<id>.tmp` with `O_CREAT|O_EXCL`, mode 0600, fsyncs, then
-   renames to `<id>.json`. The daemon only considers non-dot `*.json` names, so it never sees a
+   hard-links it to `<id>.json` (a link, unlike a rename, never clobbers an existing request) and
+   removes the temp name. The daemon only considers non-dot `*.json` names, so it never sees a
    partial file. After handling, the daemon unlinks the request; the result file is the record.
 4. **Module split.**
    - `restart_helper_protocol.py`: paths, schema validation, atomic JSON write, terminal states.
@@ -45,6 +46,8 @@ Risks); a Hermes tool or skill; changing the guard.
    - `restart_helper_services.py`: the only module that builds commands (`LaunchdServices`):
      restart argv, PID probes (`gateway.pid`; `launchctl print` for the dashboard), HTTP health
      probes, git probes, dashboard URL discovery.
+   - `restart_helper_config.py`: the daemon-owned config file and its validation.
+   - `restart_helper_install.py` behind `install.sh`: plist/config rendering, status, uninstall.
    - `request-restart`: client CLI (submit, `--wait`, `--status <id>`).
    The daemon takes a `services` object (restart/pid/health/checkout) so tests inject a fake.
 5. **Configuration is the daemon's, not the request's.** `install.sh` writes
@@ -56,7 +59,8 @@ Risks); a Hermes tool or skill; changing the guard.
    HEAD` and `git tag --points-at HEAD`. The request string is never an argv element.
 7. **Verification.** Record the old PID before the restart, run the command with a timeout, then
    poll (1 s) until `new_pid not in (None, old_pid)` and the health probe passes, or the per-target
-   deadline (gateway 240 s, dashboard 60 s by default) expires → `timed_out`. Non-zero exit →
+   deadline (gateway 900 s, long enough for `hermes gateway restart`'s drain budget; dashboard
+   90 s by default) expires → `timed_out`. Non-zero exit →
    `failed` (with output tail). Dashboard URL: `config.dashboard_url`, else `--host/--port` from the
    dashboard's LaunchAgent plist, else the last `Dashboard binding to <host>` in `logs/gui.log`,
    else `127.0.0.1:9119`. Dashboard "reachable" means any HTTP status below 500 (the auth gate may
