@@ -46272,6 +46272,28 @@
               }
             ],
             "default": null
+          },
+          "worker_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "runtime": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerRuntime"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -46320,6 +46342,18 @@
           "text": {
             "title": "Text",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
           }
         },
         "required": [
@@ -51851,6 +51885,62 @@
         "title": "WakeStopResult",
         "type": "object"
       },
+      "WorkerEffortProvenance": {
+        "additionalProperties": true,
+        "description": "Requested and selected effort. ``state``: acknowledged (set and echoed by the server, never \"applied\") |\nantigravity_default | unavailable (external); sent | default (native, where a sent value is not proof).",
+        "properties": {
+          "requested": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Requested"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Value"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "State"
+          }
+        },
+        "title": "WorkerEffortProvenance",
+        "type": "object"
+      },
       "WorkerExecution": {
         "additionalProperties": true,
         "description": "A ``worker_executions`` row without its adoption digest.",
@@ -51894,6 +51984,62 @@
           "last_sequence"
         ],
         "title": "WorkerExecution",
+        "type": "object"
+      },
+      "WorkerModelProvenance": {
+        "additionalProperties": true,
+        "description": "Requested and reported model: ``source`` is explicit | route_default | antigravity_default (external) or\nroute (native); ``confirmed`` only when the server reported the requested value as current.",
+        "properties": {
+          "requested": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Requested"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Value"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source"
+          },
+          "confirmed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Confirmed"
+          }
+        },
+        "title": "WorkerModelProvenance",
         "type": "object"
       },
       "WorkerPersistParams": {
@@ -52017,6 +52163,115 @@
         "title": "WorkerRegisterParams",
         "type": "object"
       },
+      "WorkerRuntime": {
+        "additionalProperties": true,
+        "description": "The runtime actually doing a thread's work: ``kind`` external (with ``agent`` antigravity and its ACP\nidentity) or hermes (a native child, with its effort provenance).",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Agent"
+          },
+          "agent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Agent Version"
+          },
+          "protocol_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Protocol Version"
+          },
+          "acp_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Acp Session Id"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerModelProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "effort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerEffortProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "terminal_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Terminal Reason"
+          },
+          "forced_termination": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Forced Termination"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "WorkerRuntime",
+        "type": "object"
+      },
       "WorkerScopeParams": {
         "additionalProperties": false,
         "description": "The producer claim every worker verb proves (``gateway/session_worker.py::_SCOPE``).",
@@ -52061,6 +52316,19 @@
         ],
         "title": "WorkerScopeParams",
         "type": "object"
+      },
+      "WorkerState": {
+        "description": "An external-runtime worker's observed state (``agent/antigravity_worker.py``), alongside the unchanged\n``status``: an idle worker is ``status: completed`` + ``worker_state: idle`` until its session closes.",
+        "enum": [
+          "unavailable",
+          "starting",
+          "active",
+          "waiting",
+          "idle",
+          "terminal"
+        ],
+        "title": "WorkerState",
+        "type": "string"
       },
       "_SessionScoped": {
         "additionalProperties": false,

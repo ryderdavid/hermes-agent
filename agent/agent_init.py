@@ -270,7 +270,7 @@ class CompressionSettings(SimpleNamespace):
 
 _EXPLICIT_API_MODES = {
     "chat_completions", "codex_responses", "anthropic_messages", "bedrock_converse",
-    "codex_app_server",
+    "codex_app_server", "antigravity_acp",
 }
 
 
@@ -934,6 +934,9 @@ def _build_client(agent, api_key, base_url, fallback_model):
     _provider_timeout = get_provider_request_timeout(agent.provider, agent.model)
     if agent.api_mode == "anthropic_messages":
         _init_anthropic_client(agent, api_key, base_url, _provider_timeout)
+    elif agent.api_mode == "antigravity_acp":
+        # The worker's own agent loop runs in agy acp: Hermes holds no inference client for it.
+        agent.client, agent._client_kwargs = None, {}
     elif agent.provider == "moa":
         _init_moa_client(agent, api_key)
     elif agent.api_mode == "bedrock_converse":

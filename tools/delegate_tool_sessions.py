@@ -13,6 +13,8 @@ import json
 from typing import Any, Iterable, Optional
 
 SUBAGENT_ID_KEY = "_subagent_id"
+# ``model_config`` key naming an external worker runtime (``"antigravity"``): such a thread is never replayed.
+EXTERNAL_RUNTIME_KEY = "_external_runtime"
 
 
 def stored_child_session(db: Any, subagent_id: str, conversation_ids: Iterable[str]) -> Optional[str]:

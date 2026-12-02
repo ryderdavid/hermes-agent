@@ -2222,7 +2222,16 @@ def _(rid, params: dict) -> dict:
     transport, owner = _current_session_steer_authority(owner_id)
     queued = transport is not None and owner is not None and steer_subagent(
         subagent_id, text, owner_session_id=owner_id, owner_transport=transport, owner_session_record=owner)
-    return _ok(rid, {"status": "queued" if queued else "rejected", "subagent_id": subagent_id, "text": text})
+    reason = None
+    if not queued and transport is not None and owner is not None:
+        from tools.delegate_tool_registry import _active_subagents, _active_subagents_lock
+        from tools.delegate_tool_worker_rows import steer_refusal_reason
+        with _active_subagents_lock:
+            record = _active_subagents.get(subagent_id)
+        if record is not None and record.get("owner_session_record") is owner:
+            reason = steer_refusal_reason(record.get("agent"))
+    return _ok(rid, {"status": "queued" if queued else "rejected", "subagent_id": subagent_id, "text": text,
+                     **({"reason": reason} if reason else {})})
 
 
 @method("spawn_tree.save")

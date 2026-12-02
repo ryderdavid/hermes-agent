@@ -686,6 +686,11 @@ def _build_result_entry(
     _route = _route_report(child)
     if _route is not None:
         entry["route"] = _route
+    from tools.delegate_tool_worker_rows import result_runtime
+    if (_runtime := result_runtime(child, result)) is not None:
+        entry["runtime"] = _runtime
+        if _runtime.get("kind") == "external" and _runtime.get("agent") == "antigravity":
+            entry["model"] = (_runtime.get("model") or {}).get("value")
     if status == "failed":
         entry["error"] = result.get("error", "Subagent did not produce a response.")
         # Classified reason from the child loop (e.g. "rate_limit", "billing")
