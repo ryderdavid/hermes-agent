@@ -274,16 +274,15 @@ Hermes is multi-model, and a run is too. The provider is chosen at kickoff, not 
   - Claude on the Pro/Max subscription through the `claude-subscription-directsdk-experimental` plugin, which drives the official `claude` CLI as a model client while Hermes owns tools;
   - Antigravity on its subscription through the `antigravity-subscription-directsdk` plugin, which drives `agy` and aborts its native tool steps;
   - local LM Studio and Ollama through the OpenAI chat format;
-  - metered routes, such as OpenRouter and the Meta Model API (`api.meta.ai`), which work the same way but are off by default (below).
+  - metered routes, such as OpenRouter, which work the same way but are off by default (below).
 
   Hermes's terminal backend is `local` today, which confines nothing. Run workers therefore use a confined environment: writes limited to the checkout, the snapshot mounted read-only, Hermes file tools limited to the same paths, and the board folder unreachable. The existing Docker backend is the likely base, and a macOS Seatbelt profile is the alternative. Task 2.5 makes that choice.
 
 - **External-agent lane.** The vendor's own agent runs the loop and tools in its own sandbox, so each provider here is proven on its own:
   - Antigravity through `agy acp` (Agent Client Protocol);
-  - Muse Code through `muse exec --json`;
   - the Codex app server, offered only once its sandbox no longer makes the board's folder writable.
 
-  The adapter for this lane starts the agent in the checkout with a prompt file, reads its JSON events, and kills the whole process tree on cancel. It gives the agent the run handoff as one Hermes MCP tool and nothing else, and runs it with a private configuration home so the owner's global settings and other MCP servers do not leak in. When the agent's sandbox keeps `.git` read-only, as Muse's does, the runner makes the candidate commit from the checkout after the turn.
+  The adapter for this lane starts the agent in the checkout with a prompt file, reads its JSON events, and kills the whole process tree on cancel. It gives the agent the run handoff as one Hermes MCP tool and nothing else, and runs it with a private configuration home so the owner's global settings and other MCP servers do not leak in. When the agent's sandbox keeps `.git` read-only, the runner makes the candidate commit from the checkout after the turn.
 
 **Only qualified providers are offered.** A provider is offered at kickoff only after it passes the qualification suite for its lane (task 6.2). The record names the provider, lane, adapter version, vendor CLI version and the models tested. Vendor CLIs are version-sensitive. Before admitting work on a provider, the run compares the installed CLI version with the record. A mismatch removes that provider from the run's choices until it is requalified, and status says why.
 
@@ -296,13 +295,6 @@ Hermes is multi-model, and a run is too. The provider is chosen at kickoff, not 
 - cards on that provider wait;
 - the chat gets one message offering to move the waiting issues to another qualified provider, which goes through confirmation.
 
-**Muse.** Meta's documentation says a Muse Code subscription works only through the `muse` CLI, and `api.meta.ai` bills per token. So Muse on the subscription runs in the external-agent lane through `muse exec --json --prompt-file <file> --session-id <id>`. It runs with the sandbox on, approvals off without disabling the sandbox, and network set to proxy-only.
-- Subscriptions default to Contributor mode, which lets Meta train on the content. The adapter always passes `--contributor-mode off`, and qualification checks that it took effect.
-- Muse Code's MCP servers run outside its sandbox, so only the run-handoff tool is configured.
-- Its documentation does not say how to turn off its built-in tools. That is why it is in the external-agent lane.
-- The model ID for Muse Wonder Full is not documented. Qualification reads it from the CLI.
-- Where the CLI stores its sign-in, and whether a private configuration home can still reach it, is unknown. Qualification finds out.
-
 **Antigravity fixes that ship with this change.** The ACP lane carries three open fixes, which land before Antigravity ACP is qualified:
 - canonical session resume (hermes-agent-jtg, checkpoint 6d21a9e2dc);
 - worker identity and progress in Threads (hermes-agent-2lh, checkpoint 548eb13f5b);
@@ -312,7 +304,7 @@ The bounded read-only `agy` lane (hermes-agent-7w5) is a separate feature and is
 
 **Order.** The recommended first full proof is Codex on the subscription in the host-tools lane. It is the daily default, and its confined environment covers the rest of that lane. Then each of these passes qualification and the happy path before it is offered:
 1. Claude and Antigravity in the host-tools lane, after the Claude replay fix (hermes-agent-ejg);
-2. Antigravity ACP and Muse Code in the external-agent lane;
+2. Antigravity ACP in the external-agent lane;
 3. local models, when a loaded model supports tool calls.
 
 ## Durability decisions
@@ -370,7 +362,6 @@ If Beads or the board is unreadable, or a write's result is unknown, the admissi
 - **Scope as an estimate can let collisions through.** Serialised integration, the combined checks and keyed repair cards contain them.
 - **Several providers widen what must be proven.** The host-tools lane shares one confined environment, so adding a model there is cheap. Each external agent is qualified on its own, and a vendor CLI update removes it until it is requalified.
 - **Vendor CLIs change without notice.** Version checks and requalification contain this. A provider outage waits and asks instead of falling back.
-- **Muse's Contributor mode defaults on.** The adapter forces it off, and qualification checks it.
 
 ## Migration Plan
 
@@ -391,6 +382,7 @@ To stop, say `pause`.
 - Hermes deploying itself, with the restart helper owning the whole cycle. The test is a candidate gateway that never starts.
 - Several repositories or staging targets per run.
 - Metered providers by default. The bounded read-only `agy` lane (hermes-agent-7w5).
+- Muse Code. Its subscription works only through the `muse` CLI, and too much about running it under Hermes is unknown. It would join the external-agent lane later.
 - Two attempts on one issue. AI-proposed splitting.
 - Automatic growth of the required set. Scope as an enforced boundary.
 - Per-stage width forecasts, waiting-time breakdowns and `/workers/active` presentation.

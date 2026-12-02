@@ -18,7 +18,7 @@ This version replaces the foreman with a small, fixed program that runs on Kanba
 - **Work starts from the right code and owner.** The issue is claimed in Beads before a writer starts, and each attempt gets a fresh checkout from the current integration head.
 - **Workers from any qualified provider, behind one permission boundary.** The provider and model are chosen at kickoff, with per-issue choices. A worker sees only its checkout and a read-only snapshot. Checks run in a separate context with no board access and no credentials.
   - Host-tools lane, where Hermes runs the tools: Codex and Claude on their subscriptions, Antigravity through its subscription plugin, and local models.
-  - External-agent lane, where the vendor's agent runs its own tools: Antigravity through ACP and Muse Code through its CLI.
+  - External-agent lane, where the vendor's agent runs its own tools: Antigravity through ACP.
   - Subscription only by default, and no silent fallback between providers.
   - The open Antigravity ACP fixes and the Claude replay fix ship with this change.
 - **Runner-controlled handoffs.** Run cards wait in Review, untouched by ordinary review dispatch, and become Done only once their work is integrated.
@@ -43,7 +43,7 @@ This version replaces the foreman with a small, fixed program that runs on Kanba
 
 - `beads-epic-runner`: A chat-started run that takes one Beads epic to a verified, integrated pull request and, when granted, a staging deployment, with parallel work across independent issues.
 - `kanban-unattended-durability`: The runtime guarantees a run needs to survive restarts, long work, approvals and retries without a person watching.
-- `epic-run-workers`: Choosing worker providers at kickoff, qualifying each provider for its lane, and enforcing one permission boundary across Codex, Claude, Antigravity, Muse Code and local models.
+- `epic-run-workers`: Choosing worker providers at kickoff, qualifying each provider for its lane, and enforcing one permission boundary across Codex, Claude, Antigravity and local models.
 
 ### Modified Capabilities
 
@@ -54,5 +54,5 @@ None. This change reuses the issue-to-card link format and stable-key idea from 
 - Backend: a run record and run step in Kanban, dispatcher accounting fixes, the worker client's interruption handling, a per-run work budget, worker permission policy for run cards, a decomposer exclusion, chat commands for runs, and the handoff gate.
 - No Android change is required. Threads and the Board stay read-only places to watch.
 - Hermes deploying itself is out of scope. It needs the external restart helper to own drain, activation, smoke test and recovery, and gets its own change.
-- Worker providers: a confined run-worker environment, a qualification suite, an external-agent adapter, a Muse Code adapter, and the Antigravity ACP and Claude replay fixes.
+- Worker providers: a confined run-worker environment, a qualification suite, an external-agent adapter, and the Antigravity ACP and Claude replay fixes.
 - Depends on the handoff gate in the live build (ported, not yet deployed), the practice staging target (`~/Code/hermes-epic-staging`, done), and the first proof provider (Codex on the subscription recommended).

@@ -37,7 +37,7 @@ Every run worker SHALL be able to write only its checkout, SHALL see the snapsho
 A provider SHALL be qualified by passing its lane's qualification suite. The record SHALL name the provider, lane, adapter version, vendor CLI version and models tested. Before admitting work on a provider, the run SHALL compare the installed CLI version with the record.
 
 #### Scenario: The vendor CLI was upgraded
-- **WHEN** the installed `claude`, `agy` or `muse` version differs from its qualification record
+- **WHEN** the installed `claude` or `agy` version differs from its qualification record
 - **THEN** that provider is not offered and admits no new attempts until it is requalified, and status says why
 
 ### Requirement: Metered providers are opt-in
@@ -45,8 +45,8 @@ A provider SHALL be qualified by passing its lane's qualification suite. The rec
 Providers SHALL be classed as subscription, local or metered. Metered providers SHALL NOT be offered unless the owner enables them in configuration.
 
 #### Scenario: Default configuration
-- **WHEN** OpenRouter or the Meta Model API is configured and metered providers are not enabled
-- **THEN** neither is offered at kickoff
+- **WHEN** OpenRouter is configured and metered providers are not enabled
+- **THEN** it is not offered at kickoff
 
 ### Requirement: No silent fallback between providers
 
@@ -59,11 +59,3 @@ Hermes's provider fallback SHALL NOT apply to run workers. A quota, sign-in or v
 #### Scenario: The owner moves the waiting issues
 - **WHEN** the owner accepts the offer
 - **THEN** the change goes through confirmation, and the issues resume on the chosen provider from fresh checkouts
-
-### Requirement: Muse Code runs on the subscription with Contributor mode off
-
-Muse Code SHALL run in the external-agent lane through the `muse` CLI. The adapter SHALL always turn Contributor mode off, keep the sandbox on, and configure no MCP server other than the run handoff.
-
-#### Scenario: Contributor mode
-- **WHEN** a Muse Code worker starts
-- **THEN** it runs with Contributor mode off, and qualification fails if the CLI reports it on

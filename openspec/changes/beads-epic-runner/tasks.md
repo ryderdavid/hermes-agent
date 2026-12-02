@@ -116,14 +116,13 @@
 - [ ] 6.4 Claude on the subscription: fix replayed tool-call IDs rejected with HTTP 400 (hermes-agent-ejg), then qualify `claude-subscription-directsdk-experimental` in the host-tools lane.
 - [ ] 6.5 Antigravity in the host-tools lane: install and qualify `antigravity-subscription-directsdk`. Verify that native `agy` tool steps never run on the host.
 - [ ] 6.6 External-agent adapter: start in the checkout with a prompt file, read JSON events, cancel the whole tree, provide the run handoff as one Hermes MCP tool, use a private configuration home, and have the runner commit when `.git` is read-only. Bring in the Antigravity ACP fixes: hermes-agent-jtg (6d21a9e2dc), hermes-agent-2lh (548eb13f5b), and hermes-agent-oeo (find and fix the cause without weakening no-replay). Then qualify Antigravity through `agy acp`.
-- [ ] 6.7 Muse Code adapter through `muse exec --json`: sandbox on, approvals off without disabling the sandbox, proxy-only network, and Contributor mode forced off and checked. Find where the CLI keeps its sign-in and how a private configuration home reaches it. Read the available model IDs, including Muse Wonder Full, from the CLI. Then qualify.
-- [ ] 6.8 Local LM Studio and Ollama in the host-tools lane: qualify with a loaded model that supports tool calls, and record the model.
-- [ ] 6.9 Optional: offer the Codex app server once its sandbox no longer makes the board's folder writable, and qualify it in the external-agent lane.
+- [ ] 6.7 Local LM Studio and Ollama in the host-tools lane: qualify with a loaded model that supports tool calls, and record the model.
+- [ ] 6.8 Optional: offer the Codex app server once its sandbox no longer makes the board's folder writable, and qualify it in the external-agent lane.
 
 ## 7. Acceptance
 
 - [ ] 7.1 Happy path on a disposable repository: two dependent issues, deployed to the practice staging target, on the first proof provider. Record the run events and the receipt.
-- [ ] 7.1a Repeat the happy path on every other qualified provider: Claude, Antigravity (both lanes), Muse Code, and a local model. Then run one mixed run with the two issues on two different providers. Record the provider, model and CLI version with each receipt.
+- [ ] 7.1a Repeat the happy path on every other qualified provider: Claude, Antigravity (both lanes), and a local model. Then run one mixed run with the two issues on two different providers. Record the provider, model and CLI version with each receipt.
 - [ ] 7.2 Failure cases, one at a time:
   - an interruption after a write but before its acknowledgement;
   - a lost deploy acknowledgement with the old revision still visible;
