@@ -2477,8 +2477,14 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         safe_keys = (
             "id", "session_id", "role", "content", "tool_call_id", "tool_calls", "tool_name",
             "timestamp", "token_count", "finish_reason", "reasoning", "reasoning_content",
-            "display_kind") + (("display_metadata",) if message.get("display_kind") == "ui_surface" else ())
-        return {key: message.get(key) for key in safe_keys if key in message}
+            "display_kind") + (("display_metadata",) if message.get("display_kind") in (
+                "ui_surface", "review_summary") else ())
+        out = {key: message.get(key) for key in safe_keys if key in message}
+        if message.get("role") == "tool":
+            # Only the vetted flat purpose/action_category, never the raw tool-row metadata.
+            from agent.tool_activity import stored_activity
+            out.update(stored_activity(message.get("display_metadata")))
+        return out
 
     async def _read_json_body(self, request: web.Request) -> tuple[dict[str, Any], Optional[web.Response]]:
         try:
@@ -2753,7 +2759,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         # Compression lineage: return root→tip messages, matching the REST router (#51058).
         messages = await asyncio.to_thread(
             db.get_messages, resolved_id, limit=limit, offset=offset, latest=latest_page,
-            include_compacted=include_compacted, include_ancestors=True)
+            include_compacted=include_compacted, include_ancestors=True, include_display_rows=True)
         return web.json_response({
             "object": "list", "session_id": resolved_id,
             "data": [self._message_response(m) for m in messages],
