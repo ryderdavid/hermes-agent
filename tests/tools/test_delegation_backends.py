@@ -510,3 +510,13 @@ def test_an_unavailable_replacement_default_falls_back_to_the_bundled_strategy(m
         if current is not None:
             _registry.restore_registration("default", current, previous)
 
+
+
+def test_visual_targets_ride_through_the_default_backend_route():
+    """``visual_targets`` is a core task field the delegate_task schema offers on every backend (hermes-agent-y36):
+    the route check must not refuse it as an undeclared backend parameter, which left worker visuals unusable."""
+    from tools.delegate_tool_routes import resolve_task_routes
+
+    (route,), error = resolve_task_routes(
+        [{"goal": "publish one card", "visual_targets": {"card": "worker-preview-test"}}], {}, _parent())
+    assert error is None and route.error is None
