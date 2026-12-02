@@ -207,13 +207,20 @@ def _(rid, params):
     return _ok(rid, {"sessions": [{"session_id": sid, **c} for sid, c in counts.items()]})
 
 
+def _durable_session_id(owner):
+    """The stored conversation a durable delegation read claims: the live agent's session id, else the session's
+    ``session_key``. A reopened chat mints a new UI session id and builds its agent only on the first prompt, so
+    without the fallback its ended workers stayed invisible until the user sent a message (hmy-7djd)."""
+    return str(getattr(owner.get("agent"), "session_id", "") or owner.get("session_key") or "")
+
+
 def _failed_delegations(session_id, owner):
     """Recently failed async delegation tasks for this session from the durable store (the live
     roster forgets ended children and dies with a renderer reload, #97202). Read under the session's
     profile home, where its delegations were persisted; a store error degrades to no rows."""
     from tools.async_delegation import failed_delegations_for_session
 
-    agent_session_id = str(getattr(owner.get("agent"), "session_id", "") or "")
+    agent_session_id = _durable_session_id(owner)
     try:
         with _session_home_scope(owner):
             return failed_delegations_for_session(session_id, agent_session_id)
@@ -228,7 +235,7 @@ def _finished_workers(session_id, owner):
     session's profile home like ``_failed_delegations``; a store error degrades to no rows."""
     from tools.async_delegation import finished_workers_for_session
 
-    agent_session_id = str(getattr(owner.get("agent"), "session_id", "") or "")
+    agent_session_id = _durable_session_id(owner)
     try:
         with _session_home_scope(owner):
             return finished_workers_for_session(session_id, agent_session_id)

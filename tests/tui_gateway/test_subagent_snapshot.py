@@ -353,3 +353,23 @@ def test_list_surfaces_finished_workers_that_outlived_the_live_roster(runtime):
                 for f in snapshot["finished"]] == [("sa-done", "child-sa-done", "completed", 42.0)]
     finally:
         _unregister_subagent("sa-again")
+
+
+def test_a_cold_reopen_lists_finished_workers_before_any_agent_exists(runtime):
+    """hmy-7djd on the device: a reopened chat mints a new UI session id and builds its agent only on the first
+    prompt, so the read must claim the stored conversation through the session's ``session_key``; otherwise
+    the finished worker is invisible until the user sends a message."""
+    import time
+
+    from tools import async_delegation as bg
+
+    _server, owner, _transport, call = runtime
+    assert owner.get("agent") is None and owner["session_key"] == "parent"
+    bg._persist_dispatch({"delegation_id": "d-cold", "session_key": "parent", "origin_ui_session_id": "old-ui-sid",
+                          "parent_session_id": "parent", "dispatched_at": time.time() - 60, "goal": "cold goal",
+                          "goals": ["cold goal"], "is_batch": True})
+    bg._persist_completion({"delegation_id": "d-cold", "status": "completed", "completed_at": time.time()},
+                           {"results": [{"task_index": 0, "status": "completed", "subagent_id": "sa-cold",
+                                         "child_session_id": "child-cold", "duration_seconds": 9.0}]})
+    snapshot = call("subagent.list")["result"]
+    assert [(f["subagent_id"], f["child_session_id"]) for f in snapshot["finished"]] == [("sa-cold", "child-cold")]
