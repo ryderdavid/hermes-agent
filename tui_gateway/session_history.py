@@ -299,6 +299,7 @@ def _history_to_messages(history: list[dict], *, profile_home=None, image_urls: 
     so a remote client's history read stays kilobytes instead of re-transmitting every stored attachment."""
     from agent.history_commentary import project_history_commentary
     from agent.message_metadata import withheld_prompt_text
+    from agent.tool_activity import projected_activity
 
     messages = []
     tool_call_args = {}
@@ -337,6 +338,8 @@ def _history_to_messages(history: list[dict], *, profile_home=None, image_urls: 
             # `context` is an 80-char preview; ship args so a full-call renderer isn't truncated.
             labels = _bridged_tool_labels(name, args)
             messages.append({"role": "tool", "name": name, "context": _tool_ctx(name, args),
+                             # Flat purpose/action_category, the same value the live tool.* frames carried.
+                             **projected_activity(name, args, m.get("display_metadata")),
                              # Edit cards need the original result; other tool outputs
                              # remain omitted from this compact display projection.
                              **({"content": m.get("content")} if name in {"write_file", "patch", "skill_manage"} else {}),

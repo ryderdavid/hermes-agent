@@ -385,9 +385,15 @@ event("reaction", ReactionPayload, doc="Affection reaction detected in the user'
 
 
 class ReviewSummaryPayload(Payload):
-    """``server`` background_review_callback."""
+    """``server`` background_review_callback. ``text`` is the legacy receipt every client renders;
+    ``agent.review_lesson`` adds the stable ``review_id`` and, when the applied change supports one,
+    a ``headline`` + ``explanation``. The same record is stored as a ``review_summary`` display row."""
 
     text: str
+    review_id: str | None = None
+    headline: str | None = None
+    explanation: str | None = None
+    receipt: list[str] | None = None
 
 
 event("review.summary", ReviewSummaryPayload, doc="Background review of the last turn finished.")
@@ -419,6 +425,8 @@ class ToolStartPayload(Payload):
     args_text: str | None = None
     preview: str | None = None
     labels: list[ToolLabel] | None = None
+    purpose: str | None = None  # agent.tool_activity: what the call is trying to do, display only
+    action_category: str | None = None  # agent.tool_activity.ACTION_CATEGORIES; absent/unknown = tool icon
 
 
 event("tool.start", ToolStartPayload, doc="A tool call began (stable id + full args).")
@@ -439,6 +447,8 @@ class ToolCompletePayload(Payload):
     revision: int | None = None
     labels: list[ToolLabel] | None = None
     image_path: str | None = None  # local image the call produced or looked at (agent.terminal_image.tool_image_path)
+    purpose: str | None = None
+    action_category: str | None = None
 
 
 event("tool.complete", ToolCompletePayload, doc="A tool call finished: parsed result, summary, optional diff / todo snapshot.")
@@ -448,6 +458,20 @@ class ToolGeneratingPayload(Payload):
     """``agent_callbacks`` tool_gen_callback."""
 
     name: str
+
+
+class ToolPurposePayload(Payload):
+    """``agent.tool_activity.ToolActivityTracker``: a fast-route refinement of a running or finished
+    call's label, sent once, after its ``tool.start``. Clients update the row with that ``tool_id`` in
+    place; the same value is stored on the tool row and replayed by history."""
+
+    tool_id: str
+    name: str
+    purpose: str
+    action_category: str
+
+
+event("tool.purpose", ToolPurposePayload, doc="A refined purpose label for an existing tool row (same tool_id).")
 
 
 event("tool.generating", ToolGeneratingPayload, doc="The model is emitting a tool call's arguments.")
@@ -949,7 +973,7 @@ __all__ = [
     "StreamDeltaPayload", "SubagentEventPayload", "SubagentOutputTailEntry", "TerminalClosePayload",
     "TerminalOutputPayload", "TipShowPayload", "TodoUpdatedPayload", "ToolCompletePayload",
     "ToolGeneratingPayload", "ToolLabel", "ToolLabelKind", "ToolOutputRiskPayload", "ToolProgressPayload",
-    "ToolStartPayload",
+    "ToolPurposePayload", "ToolStartPayload",
     "TurnStatus", "VoicePartialPayload", "VoiceStatusPayload",
     "VoiceTranscriptPayload", "WakeDetectedPayload",
 ]

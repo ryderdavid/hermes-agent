@@ -35769,11 +35769,62 @@
       },
       "ReviewSummaryPayload": {
         "additionalProperties": false,
-        "description": "``server`` background_review_callback.",
+        "description": "``server`` background_review_callback. ``text`` is the legacy receipt every client renders;\n``agent.review_lesson`` adds the stable ``review_id`` and, when the applied change supports one,\na ``headline`` + ``explanation``. The same record is stored as a ``review_summary`` display row.",
         "properties": {
           "text": {
             "title": "Text",
             "type": "string"
+          },
+          "review_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Review Id"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Headline"
+          },
+          "explanation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Explanation"
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Receipt"
           }
         },
         "required": [
@@ -46342,18 +46393,6 @@
           "text": {
             "title": "Text",
             "type": "string"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Reason"
           }
         },
         "required": [
@@ -46378,6 +46417,18 @@
           "text": {
             "title": "Text",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
           }
         },
         "required": [
@@ -48382,6 +48433,30 @@
             ],
             "default": null,
             "title": "Image Path"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Purpose"
+          },
+          "action_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Action Category"
           }
         },
         "required": [
@@ -48559,6 +48634,36 @@
         "title": "ToolProgressPayload",
         "type": "object"
       },
+      "ToolPurposePayload": {
+        "additionalProperties": false,
+        "description": "``agent.tool_activity.ToolActivityTracker``: a fast-route refinement of a running or finished\ncall's label, sent once, after its ``tool.start``. Clients update the row with that ``tool_id`` in\nplace; the same value is stored on the tool row and replayed by history.",
+        "properties": {
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "action_category": {
+            "title": "Action Category",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_id",
+          "name",
+          "purpose",
+          "action_category"
+        ],
+        "title": "ToolPurposePayload",
+        "type": "object"
+      },
       "ToolShowRow": {
         "additionalProperties": false,
         "properties": {
@@ -48675,6 +48780,30 @@
             ],
             "default": null,
             "title": "Labels"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Purpose"
+          },
+          "action_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Action Category"
           }
         },
         "required": [
@@ -54568,6 +54697,18 @@
           "name": "payload",
           "schema": {
             "$ref": "#/components/schemas/ToolProgressPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "tool.purpose",
+      "summary": "A refined purpose label for an existing tool row (same tool_id).",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/ToolPurposePayload"
           }
         }
       ]
