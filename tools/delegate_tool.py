@@ -365,7 +365,7 @@ def _build_child_agent(
         child._session_init_model_config["_delegate_from"] = parent_sid
         child._session_init_model_config[SUBAGENT_ID_KEY] = subagent_id
     child._delegate_profile_home = profile_home  # _ChildRun.await_child runs the conversation in this scope
-    setattr(child, "_visual_targets", visual_targets)
+    child._visual_targets = visual_targets
     if child_pool is not None:
         child._credential_pool = child_pool
 
