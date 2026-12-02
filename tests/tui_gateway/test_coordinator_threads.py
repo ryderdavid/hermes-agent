@@ -223,6 +223,16 @@ def test_a_completion_turn_names_each_thread_that_ran():
          "tool_count": 0, "duration_seconds": 61.0}]
 
 
+def test_a_completion_turn_names_each_threads_stored_transcript():
+    """hmy-7djd: the report carries the child session, so it opens the transcript after the roster forgot it."""
+    evt = {"type": "async_delegation", "delegation_id": "deleg_1", "goals": ["Draft release notes"], "results": [
+        {"task_index": 0, "status": "completed", "subagent_id": "sa-0-aaaa", "child_session_id": "20261202_child"}]}
+
+    [thread] = server._async_delegation_display_metadata(evt)["threads"]
+
+    assert thread["subagent_id"] == "sa-0-aaaa" and thread["child_session_id"] == "20261202_child"
+
+
 # ── subagent.reply ──────────────────────────────────────────────────────────
 @pytest.mark.parametrize("answered_by", ["user", "coordinator"])
 def test_the_first_reply_resumes_the_waiting_thread_and_later_ones_are_refused(runtime, answered_by):

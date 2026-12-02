@@ -162,3 +162,42 @@ def test_other_sessions_and_old_failures_stay_out():
 
     assert ad.failed_delegations_for_session("ui-1", "agent-1") == []
     assert ad.failed_delegations_for_session() == []
+
+
+# ── Finished workers (hmy-7djd) ──────────────────────────────────────────────
+def test_finished_workers_lists_each_named_worker_once_with_its_transcript():
+    _delegation("d-old", status="completed", is_batch=True, goals=["audit billing"], completed_at=time.time() - 30,
+                result={"results": [{"task_index": 0, "status": "completed", "subagent_id": "sa-0",
+                                     "child_session_id": "child-old", "duration_seconds": 12.0}]})
+    # A continued run of the same worker is newer: it wins.
+    _delegation("d-new", status="completed", is_batch=True, goals=["audit billing again"],
+                result={"results": [{"task_index": 0, "status": "completed", "subagent_id": "sa-0",
+                                     "child_session_id": "child-new", "duration_seconds": 30.5, "model": "m1",
+                                     "tool_trace": [{"tool": "read_file"}, {"tool": "terminal"}]},
+                                    {"task_index": 1, "status": "timeout", "subagent_id": "sa-1", "error": "slow"},
+                                    {"task_index": 2, "status": "completed", "summary": "legacy, no id"}]},
+                ui="ui-1")
+    _delegation("d-foreign", status="completed", is_batch=True, goals=["x"], ui="ui-2", parent="agent-2",
+                result={"results": [{"task_index": 0, "status": "completed", "subagent_id": "sa-foreign"}]})
+
+    rows = ad.finished_workers_for_session("ui-1")
+
+    assert [(r["subagent_id"], r["delegation_id"], r["status"]) for r in rows] == [
+        ("sa-0", "d-new", "completed"), ("sa-1", "d-new", "timeout")]
+    first = rows[0]
+    assert first["child_session_id"] == "child-new" and first["tool_count"] == 2
+    assert first["duration_seconds"] == 30.5 and first["model"] == "m1" and first["goal"] == "audit billing again"
+    assert first["started_at"] == pytest.approx(time.time() - 60, abs=30)
+    assert rows[1]["child_session_id"] is None
+    # The durable spawner id claims the same rows after a reload re-mints the UI id.
+    assert [r["subagent_id"] for r in ad.finished_workers_for_session("", "agent-1")] == ["sa-0", "sa-1"]
+
+
+def test_a_failed_task_that_names_its_worker_carries_that_identity():
+    _delegation("d-batch", status="completed", is_batch=True, goals=["a", "b"],
+                result={"results": [{"task_index": 1, "status": "error", "error": "boom", "subagent_id": "sa-1",
+                                     "child_session_id": "child-1"}]})
+
+    [row] = ad.failed_delegations_for_session("ui-1")
+
+    assert (row["subagent_id"], row["child_session_id"]) == ("sa-1", "child-1")

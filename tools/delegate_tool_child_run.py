@@ -104,6 +104,17 @@ def _fabricated_entry(idx: int, status: str, error: str, child: Any, duration: f
         entry["route"] = route
     return entry
 
+def _record_worker_identity(entry: dict[str, Any], subagent_id: Optional[str], child: Any) -> None:
+    """Name the worker on its result entry: ``subagent_id`` (the id a client opens or continues the thread by)
+    and ``child_session_id`` (its stored transcript). The entry is what the durable delegation row keeps, so a
+    client that reopens the chat after the worker ended can still list it and open its history (hmy-7djd)."""
+    if subagent_id:
+        entry["subagent_id"] = subagent_id
+    child_session_id = getattr(child, "session_id", None)
+    if isinstance(child_session_id, str) and child_session_id:
+        entry["child_session_id"] = child_session_id
+
+
 def _append_missed_steer(entry: dict[str, Any], late_steer: Optional[str]) -> None:
     """Record steer text that won the race with the child's failure/timeout."""
     if late_steer:
@@ -864,6 +875,7 @@ class _ChildRun:
             summary=redact_child_text(summary, force=False) if summary is not None else None,
         )
         _append_missed_steer(entry, late_steer)
+        _record_worker_identity(entry, self.subagent_id, self.child)
         return self.attach_worktree(entry)
 
     def close_steering(self) -> Optional[str]:

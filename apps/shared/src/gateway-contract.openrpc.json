@@ -19371,6 +19371,30 @@
             ],
             "default": null,
             "title": "Completed At"
+          },
+          "subagent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Subagent Id"
+          },
+          "child_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Child Session Id"
           }
         },
         "required": [
@@ -19491,6 +19515,106 @@
           "uploaded"
         ],
         "title": "FileAttachResult",
+        "type": "object"
+      },
+      "FinishedWorker": {
+        "additionalProperties": false,
+        "description": "``async_delegation.finished_workers_for_session`` row: one ended worker of this session, newest run only\n(hmy-7djd). ``started_at`` is the run's dispatch; ``child_session_id`` is its stored transcript (None for a\nresult written before the locator was recorded).",
+        "properties": {
+          "subagent_id": {
+            "title": "Subagent Id",
+            "type": "string"
+          },
+          "delegation_id": {
+            "title": "Delegation Id",
+            "type": "string"
+          },
+          "task_index": {
+            "default": 0,
+            "title": "Task Index",
+            "type": "integer"
+          },
+          "goal": {
+            "default": "",
+            "title": "Goal",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tool_count": {
+            "default": 0,
+            "title": "Tool Count",
+            "type": "integer"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Duration Seconds"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Model"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Started At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Completed At"
+          },
+          "child_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Child Session Id"
+          }
+        },
+        "required": [
+          "subagent_id",
+          "delegation_id",
+          "status"
+        ],
+        "title": "FinishedWorker",
         "type": "object"
       },
       "ForeignSessionRow": {
@@ -45802,7 +45926,7 @@
       },
       "SubagentListResult": {
         "additionalProperties": false,
-        "description": "``delegations``: recently failed async delegation tasks for the session (durable store), newest first.\n``queued``: this session's ``subagent.continue`` follow-ups still waiting for a slot, oldest first.",
+        "description": "``delegations``: recently failed async delegation tasks for the session (durable store), newest first.\n``queued``: this session's ``subagent.continue`` follow-ups still waiting for a slot, oldest first.\n``finished``: this session's ended workers (durable store, newest first), excluding any listed live.",
         "properties": {
           "subagents": {
             "items": {
@@ -45823,6 +45947,13 @@
               "$ref": "#/components/schemas/QueuedContinuation"
             },
             "title": "Queued",
+            "type": "array"
+          },
+          "finished": {
+            "items": {
+              "$ref": "#/components/schemas/FinishedWorker"
+            },
+            "title": "Finished",
             "type": "array"
           }
         },
