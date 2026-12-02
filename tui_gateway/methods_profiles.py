@@ -153,6 +153,8 @@ def _live_count_field(db, session_id) -> dict:
 
     The denormalized ``message_count`` also counts folded rows (orphaned compaction marks, full
     rewinds, model-only rows), which once made the roster wait for history no reader serves."""
+    import sqlite3  # bind_module drops imported names, so module-level sqlite3 is absent on server.
+
     try:
         return {"live_message_count": db.display_message_count(str(session_id))}
     except sqlite3.Error:

@@ -4,8 +4,6 @@ Async projection adapted from JoaoMarcos44's PR #70899; controls reuse the
 existing subagent.steer RPC rather than introducing a second steering runtime.
 """
 
-from tools.delegate_tool_worker_rows import stop_idle_worker, worker_row_fields
-
 from .method_ctx import HandlerRegistry, bind_module
 
 _registry = HandlerRegistry()
@@ -101,6 +99,9 @@ def _tail_subagent_record(session_id, transport, owner, subagent_id):
 
 @method("subagent.list")
 def _(rid, params):
+    # Late import: bind_module rebinds handlers onto server.py globals and skips imported names.
+    from tools.delegate_tool_worker_rows import worker_row_fields
+
     session_id = _str_param(params, "session_id")
     transport, owner = _current_session_steer_authority(session_id)
     if transport is None or owner is None:
@@ -221,6 +222,7 @@ def _failed_delegations(session_id, owner):
 @method("subagent.interrupt")
 def _(rid, params):
     from agent.interrupt_compat import request_hard_interrupt
+    from tools.delegate_tool_worker_rows import stop_idle_worker
 
     subagent_id = _str_param(params, "subagent_id")
     if not subagent_id:
