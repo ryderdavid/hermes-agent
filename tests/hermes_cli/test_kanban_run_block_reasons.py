@@ -198,3 +198,60 @@ def test_a_budget_park_still_makes_the_run_incomplete_and_lists_only_the_parked_
     (capability,) = [m for m in messages(world, "blocker") if ":blocked:" in m["message_id"]]
     assert "needs your approval for an unlisted command" in capability["body"]
     assert phase_of(world, "ep-1.2")["phase"] == "parked" and phase_of(world, "ep-1.1")["phase"] == BLOCKED
+
+
+# --------------------------------------------------------------------------
+# hermes-agent-dkt.71: a budget-parked issue beside another blocked card; the owner unblocks the
+# blocked one, and the run is stepped at once (a wake), not on the next dispatcher tick
+# --------------------------------------------------------------------------
+
+@pytest.fixture
+def wakes():
+    from hermes_cli import kanban_run_wake
+    seen: list = []
+    kanban_run_wake.set_listener(seen.append)
+    try:
+        yield seen
+    finally:
+        kanban_run_wake.set_listener(None)
+
+
+def test_unblocking_beside_a_parked_issue_wakes_the_run_and_the_woken_step_admits_the_card(world, wakes):
+    from tests.hermes_cli.test_kanban_run_incomplete import add_card, park
+    world.set_terms()
+    parked = add_card(world, "ep-1.2")
+    park(world, parked)
+    capability_block(world)
+    world.drive(2)
+    # Nothing else can move: the parked issue makes the run incomplete, so admission refuses the blocked card.
+    assert world.run()["status"] == inc.INCOMPLETE
+    wakes.clear()
+
+    assert kb.unblock_task(world.conn, world.task_id)
+    assert wakes == ["card_unblocked"]  # a prompt step, not the next 60-second tick
+    assert adm.check_claim(world.conn, world.task_id).reason == adm.RUN_NOT_ACTIVE  # only the step moves the run
+
+    # The woken tick: its run step returns the run to active (single writer), then the claim is admitted.
+    runs.run_step(world.conn)
+    assert world.run()["status"] == "active"
+    assert adm.check_claim(world.conn, world.task_id) is None
+    assert kb.claim_task(world.conn, world.task_id) is not None
+
+
+def test_an_unblock_inside_a_callers_transaction_or_of_an_ended_run_or_plain_card_wakes_nothing(world, wakes):
+    world.set_terms()
+    assert kb.block_task(world.conn, world.task_id, reason="wait", kind="needs_input")
+    with kb.write_txn(world.conn):  # composed (an answered question inside the run step): no wake before commit
+        assert kb.unblock_task(world.conn, world.task_id)
+    assert wakes == []
+
+    plain = kb.create_task(world.conn, title="not a run card", assignee="worker")
+    assert kb.block_task(world.conn, plain, reason="wait")
+    assert kb.unblock_task(world.conn, plain)
+    assert wakes == []
+
+    assert kb.block_task(world.conn, world.task_id, reason="wait", kind="needs_input")
+    with kb.write_txn(world.conn):
+        world.conn.execute("UPDATE epic_runs SET status = 'cancelled', ended_at = 1 WHERE id = ?", (world.run_id,))
+    assert kb.unblock_task(world.conn, world.task_id)
+    assert wakes == []

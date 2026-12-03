@@ -3847,8 +3847,15 @@ def unblock_task(conn: sqlite3.Connection, task_id: str) -> bool:
     """``blocked``/``scheduled`` -> its resumable phase (parent re-gated; ``review``
     when that is where it left off), closing any leaked run first. No post-commit
     side effects, so it composes into a caller's transaction (an answered run
-    question unblocks its card inside the run step, hermes-agent-dkt.26)."""
+    question unblocks its card inside the run step, hermes-agent-dkt.26).
+
+    Unblocked on its own (not inside a caller's transaction), a card of a run that has not ended
+    asks for a prompt run step once committed, so a run held ``incomplete`` (a budget-parked issue
+    beside this blocked card) returns to active and the card is admitted on that step, not on the
+    next dispatcher tick (hermes-agent-dkt.71). Only a wake signal: the run step alone changes the
+    run's status."""
     now = int(time.time())
+    composed = getattr(conn, "in_transaction", False)
     with write_txn(conn, allow_nested=True):
         resume_status = (
             _resume_status_from_events(conn, task_id)
@@ -3886,7 +3893,10 @@ def unblock_task(conn: sqlite3.Connection, task_id: str) -> bool:
                 else None
             ),
         )
-        return True
+    if not composed:
+        from hermes_cli.kanban_run_wake import wake_for_run_card
+        wake_for_run_card(conn, task_id, "card_unblocked")
+    return True
 
 
 def reopen_review_task(conn: sqlite3.Connection, task_id: str) -> bool:
