@@ -1683,3 +1683,16 @@ def real_bash() -> str:
             if candidate.exists():
                 return str(candidate)
     return found or "bash"
+
+
+@pytest.fixture
+def epic_beads_healthy(monkeypatch):
+    """Treat every epic run's Beads as healthy, for run tests that are not about Beads.
+
+    Run admission refuses a run card until its run has a healthy Beads check
+    (hermes-agent-y2n wired into dkt.15). Use it with
+    ``pytestmark = pytest.mark.usefixtures("epic_beads_healthy")``.
+    """
+    from hermes_cli import kanban_run_admission as _adm
+    monkeypatch.setattr(_adm, "_DEFAULT_CHECKS_INSTALLED", True)
+    monkeypatch.setitem(_adm._CHECKS, "beads_health", (_adm.BEADS_UNAVAILABLE, lambda conn, member: None))
