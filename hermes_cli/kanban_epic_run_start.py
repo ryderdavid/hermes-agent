@@ -483,8 +483,9 @@ def propose_run(conn: sqlite3.Connection, **kwargs: Any) -> dict:
 def _check_origin(origin: Any) -> dict:
     if not isinstance(origin, Mapping):
         raise ProposalError("origin must name the chat's session_id and home")
+    # The home as the chat's Threads compares it: resolved (hermes-agent-dkt.26).
     return {"session_id": _text(origin.get("session_id"), "origin.session_id"),
-            "home": _text(origin.get("home"), "origin.home")}
+            "home": str(Path(_text(origin.get("home"), "origin.home")).expanduser().resolve())}
 
 
 def _required_set(proposal: Mapping) -> list[dict]:

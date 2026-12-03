@@ -123,8 +123,10 @@ def create_run_card(
         )
         origin = runs._loads(run["origin"]) or {}
         if isinstance(origin, dict) and origin.get("session_id") and origin.get("home"):
+            # Resolved, as the chat's Threads list compares it (hermes-agent-dkt.26).
             chat_threads.record_chat_origin(
-                conn, task_id, session_id=str(origin["session_id"]), home=str(origin["home"]),
+                conn, task_id, session_id=str(origin["session_id"]),
+                home=str(Path(str(origin["home"])).expanduser().resolve()),
                 after_event_id=mark,
             )
         runs._insert_event(conn, run_id, "card_created", {"issue_id": issue_id, "task_id": task_id})

@@ -387,7 +387,9 @@ _SLACK_VIA_HERMES_ONLY = frozenset({
     # Recovery-only, after a restart lost a turn: `/hermes discard` reaches it.
     "discard",
     # One-time answer to the low-disk prompt; `/hermes autoprune on` reaches it.
-    "autoprune"})
+    "autoprune",
+    # The epic run a chat started (hermes-agent-dkt.26); `/hermes epic status` reaches it.
+    "epic"})
 
 
 def _sanitize_slack_name(raw: str) -> str:

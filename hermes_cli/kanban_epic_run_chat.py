@@ -1,0 +1,449 @@
+"""The originating chat controls its epic run (hermes-agent-dkt.26, task 5.1).
+
+Design Decision 14 of ``beads-epic-runner``: the chat is the control surface. Board side only;
+``gateway/epic_run_chat.py`` routes the ``/epic`` slash command here and delivers run messages.
+
+* **Which run.** A chat controls the unfinished runs whose ``origin`` (written at kickoff,
+  ``kanban_epic_run_start``) names one of its stored session ids in its profile home.
+* **status** shows the current writers with their heartbeat age, the next issue's waiting
+  reason, peak overlap and the width limit (``kanban_run_admission.parallelism_status``), done
+  and parked issues, open questions, Beads health and the last receipt.
+* **pause / resume** set the run's status. Admission refuses every claim path while the run is
+  paused (``kanban_run_admission.check_claim``); running writers finish their attempt.
+* **Answers.** Each question has a durable ID tied to its run, its card and issue, and the
+  run's chat. A bare answer is accepted only when exactly one question is pending; otherwise the
+  chat gets the pending questions, numbered by their IDs, and answers one by number. An answer
+  is recorded once (a compare-and-swap on the pending question, plus the reply's own key when
+  the chat has one), so a redelivered reply applies nothing. The run step then consumes it once
+  (:func:`install`): a card held by a block-recurrence question gets the answer as a comment and
+  is unblocked, which resumes only its issue.
+* **Messages.** Every run message is a row in ``epic_run_messages`` with a stable
+  ``message_id``, recorded before delivery is tried (questions record theirs in the same
+  transaction). Delivery notes each attempt and marks the message delivered only after the chat
+  took it; a restart in between redelivers the same ID, which the chat replaces in place.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any, Callable, Iterable, Optional
+
+from hermes_cli import kanban_epic_runs as runs
+
+PENDING = "pending"
+ANSWERED = "answered"
+CONSUMED = "consumed"
+
+MESSAGE_PENDING = "pending"
+MESSAGE_DELIVERED = "delivered"
+
+COMMAND = "epic"
+VERBS = ("status", "pause", "resume", "answer")
+CHAT_AUTHOR = "chat"
+
+HELP = (
+    "Control the epic run this chat started:\n"
+    "  /epic status            writers, what the next issue waits on, questions, Beads health\n"
+    "  /epic pause             stop admitting new work (running work finishes its attempt)\n"
+    "  /epic resume            admit work again\n"
+    "  /epic answer <text>     answer the one pending question\n"
+    "  /epic answer <n> <text> answer question #n\n"
+    "Name a run (er_...) after the verb when this chat has more than one."
+)
+
+_RUN_ID = re.compile(r"^er_[0-9a-f]+$")
+_QUESTION_NO = re.compile(r"^#?(\d+)$")
+
+AnswerConsumer = Callable[[runs.RunStepContext, sqlite3.Row], None]
+_CONSUMERS: dict[str, AnswerConsumer] = {}
+
+
+def _now() -> int:
+    return int(time.time())
+
+
+def _same_home(left: Any, right: Any) -> bool:
+    try:
+        return (isinstance(left, str) and isinstance(right, str) and bool(left) and bool(right)
+                and Path(left).expanduser().resolve() == Path(right).expanduser().resolve())
+    except (OSError, RuntimeError):
+        return False
+
+
+def _origin(run: sqlite3.Row) -> dict:
+    origin = runs._loads(run["origin"])
+    return origin if isinstance(origin, dict) else {}
+
+
+# --------------------------------------------------------------------------
+# Which runs a chat controls
+# --------------------------------------------------------------------------
+
+def chat_runs(conn: sqlite3.Connection, session_ids: Iterable[str], home: str) -> list[sqlite3.Row]:
+    """The unfinished runs whose origin names one of ``session_ids`` in profile ``home``, oldest first."""
+    ids = {s for s in session_ids if isinstance(s, str) and s}
+    if not ids or not home:
+        return []
+    try:
+        rows = conn.execute(
+            "SELECT * FROM epic_runs WHERE ended_at IS NULL AND origin IS NOT NULL ORDER BY created_at, id"
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []  # a board opened before the run tables existed
+    return [r for r in rows
+            if _origin(r).get("session_id") in ids and _same_home(_origin(r).get("home"), home)]
+
+
+# --------------------------------------------------------------------------
+# status
+# --------------------------------------------------------------------------
+
+def pending_questions(conn: sqlite3.Connection, run_id: str) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT * FROM epic_run_questions WHERE run_id = ? AND status = ? ORDER BY id", (run_id, PENDING),
+    ).fetchall()
+
+
+def _heartbeat_age(conn: sqlite3.Connection, task_id: str, now: int) -> Optional[int]:
+    row = conn.execute(
+        "SELECT r.last_heartbeat_at AS hb, r.started_at AS started FROM tasks t "
+        "JOIN task_runs r ON r.id = t.current_run_id WHERE t.id = ?", (task_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    seen = row["hb"] or row["started"]
+    return max(0, now - int(seen)) if seen else None
+
+
+def chat_status(conn: sqlite3.Connection, run_id: str, *, now: Optional[int] = None) -> dict[str, Any]:
+    """Everything ``/epic status`` shows, as data. Read-only."""
+    from hermes_cli.kanban_epic_run_beads_health import beads_health_status
+    from hermes_cli.kanban_run_admission import parallelism_status
+
+    now = _now() if now is None else now
+    run = runs.get_run(conn, run_id)
+    if run is None:
+        raise ValueError(f"no such run {run_id}")
+    parallel = parallelism_status(conn, run_id)
+    for writer in parallel["writers"]:
+        writer["heartbeat_age"] = _heartbeat_age(conn, writer["task_id"], now)
+    issues = conn.execute(
+        "SELECT r.issue_id AS issue_id, r.task_id AS task_id, t.status AS status FROM epic_run_requirements r "
+        "LEFT JOIN tasks t ON t.id = r.task_id WHERE r.run_id = ? ORDER BY r.id", (run_id,),
+    ).fetchall()
+    receipt = conn.execute(
+        "SELECT body, created_at FROM epic_run_messages WHERE run_id = ? AND kind = 'receipt' "
+        "ORDER BY id DESC LIMIT 1", (run_id,),
+    ).fetchone()
+    return {
+        "run_id": run_id, "epic_id": run["epic_id"], "run_status": run["status"],
+        "writers": parallel["writers"], "next_waiting": parallel["next_waiting"],
+        "peak_overlap": parallel["peak_overlap"], "width_limit": parallel["width_limit"],
+        "done": [i["issue_id"] for i in issues if i["status"] in ("done", "archived")],
+        "parked": [i["issue_id"] for i in issues if i["status"] == "blocked"],
+        "questions": [{"id": int(q["id"]), "issue_id": q["issue_id"], "body": q["body"]}
+                      for q in pending_questions(conn, run_id)],
+        "beads": beads_health_status(conn, run_id),
+        "last_receipt": receipt["body"] if receipt is not None else None,
+    }
+
+
+def _age(seconds: Optional[int]) -> str:
+    if seconds is None:
+        return "no heartbeat yet"
+    if seconds < 120:
+        return f"heartbeat {seconds}s ago"
+    return f"heartbeat {seconds // 60}m ago"
+
+
+def format_status(status: dict[str, Any]) -> str:
+    lines = [f"Run {status['run_id']} (epic {status['epic_id']}) is {status['run_status']}."]
+    if status["run_status"] == "paused":
+        lines.append("Paused: no new work is admitted until /epic resume.")
+    writers = status["writers"]
+    width = status["width_limit"]
+    lines.append(f"Writers: {len(writers)}" + (f" of {width}" if width else "")
+                 + f"; peak overlap {status['peak_overlap']}.")
+    for w in writers:
+        lines.append(f"  {w['issue_id']} (card {w['task_id']}, attempt {w['attempt']}): {_age(w['heartbeat_age'])}")
+    waiting = status["next_waiting"]
+    if waiting:
+        lines.append(f"Next: {waiting['issue_id']} waits on {waiting['reason']}: {waiting['detail']}")
+    else:
+        lines.append("Next: no issue is waiting.")
+    lines.append("Done: " + (", ".join(status["done"]) or "none") + ".")
+    lines.append("Parked: " + (", ".join(status["parked"]) or "none") + ".")
+    questions = status["questions"]
+    if questions:
+        lines.append(f"Open questions: {len(questions)}")
+        lines.extend(_question_line(q) for q in questions)
+    else:
+        lines.append("Open questions: none.")
+    beads = status["beads"]
+    lines.append(f"Beads: {beads['state']}. {beads['message']}")
+    lines.append("Last receipt: " + (status["last_receipt"] or "none yet."))
+    return "\n".join(lines)
+
+
+def _question_line(question: Any) -> str:
+    about = f" (issue {question['issue_id']})" if question["issue_id"] else ""
+    return f"  #{question['id']}{about}: {question['body']}"
+
+
+# --------------------------------------------------------------------------
+# pause / resume
+# --------------------------------------------------------------------------
+
+def set_status_from_chat(conn: sqlite3.Connection, run_id: str, status: str) -> str:
+    """``pause`` (active -> paused) or ``resume`` (paused -> active); returns the reply."""
+    from hermes_cli.kanban_db import write_txn
+    want, need = {"paused": ("paused", "active"), "active": ("active", "paused")}[status]
+    with write_txn(conn):
+        run = runs.get_run(conn, run_id)
+        if run is None or run["ended_at"] is not None or run["status"] not in runs.OPEN_RUN_STATUSES:
+            return f"Run {run_id} has ended; there is nothing to {'pause' if want == 'paused' else 'resume'}."
+        if run["status"] == want:
+            return f"Run {run_id} is already {want}."
+        conn.execute("UPDATE epic_runs SET status = ?, updated_at = ? WHERE id = ? AND status = ?",
+                     (want, _now(), run_id, need))
+        runs._insert_event(conn, run_id, "run_status", {"status": want, "by": CHAT_AUTHOR})
+    if want == "paused":
+        return (f"Run {run_id} is paused. No new work is admitted by any path; "
+                "cards already running finish their attempt. /epic resume restarts it.")
+    return f"Run {run_id} is active again; ready work is admitted on the next dispatcher tick."
+
+
+# --------------------------------------------------------------------------
+# Answers
+# --------------------------------------------------------------------------
+
+def answer_question(
+    conn: sqlite3.Connection, run_id: str, text: str, *,
+    question_id: Optional[int] = None, reply_key: Optional[str] = None,
+) -> dict[str, Any]:
+    """Record an answer once. ``outcome`` is ``applied``, ``choose`` (more than one question is
+    pending and none was named; ``questions`` lists them), ``already_answered``, ``no_pending``
+    or ``unknown_question``. ``reply_key`` identifies the chat's reply when it has one: a reply
+    seen before applies nothing, whatever is pending now."""
+    from hermes_cli.kanban_db import write_txn
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("an answer needs text")
+    with write_txn(conn):
+        if reply_key:
+            seen = conn.execute(
+                "SELECT * FROM epic_run_questions WHERE run_id = ? AND answer_key = ?", (run_id, reply_key),
+            ).fetchone()
+            if seen is not None:
+                return {"outcome": "already_answered", "question": seen}
+        if question_id is None:
+            pending = pending_questions(conn, run_id)
+            if not pending:
+                return {"outcome": "no_pending"}
+            if len(pending) > 1:
+                return {"outcome": "choose", "questions": pending}
+            question = pending[0]
+        else:
+            question = conn.execute(
+                "SELECT * FROM epic_run_questions WHERE run_id = ? AND id = ?", (run_id, int(question_id)),
+            ).fetchone()
+            if question is None:
+                return {"outcome": "unknown_question", "question_id": int(question_id)}
+        applied = conn.execute(
+            "UPDATE epic_run_questions SET status = ?, answer = ?, answered_at = ?, answer_key = ? "
+            "WHERE id = ? AND status = ?",
+            (ANSWERED, text, _now(), reply_key, question["id"], PENDING),
+        ).rowcount == 1
+        if not applied:
+            return {"outcome": "already_answered", "question": question}
+        runs._insert_event(conn, run_id, "question_answered", {
+            "question_id": int(question["id"]), "question_key": question["question_key"],
+            "issue_id": question["issue_id"], "by": CHAT_AUTHOR,
+        })
+    return {"outcome": "applied", "question": question}
+
+
+def format_answer(run_id: str, result: dict[str, Any]) -> str:
+    outcome = result["outcome"]
+    if outcome == "applied":
+        q = result["question"]
+        about = f" (issue {q['issue_id']})" if q["issue_id"] else ""
+        return (f"Answer recorded for question #{q['id']}{about}. "
+                "It resumes only that issue, on the run's next step.")
+    if outcome == "choose":
+        questions = result["questions"]
+        return "\n".join([
+            f"{len(questions)} questions are waiting in run {run_id}, so a bare answer could mean either. "
+            "Which one is it for?",
+            *(_question_line(q) for q in questions),
+            "Reply with /epic answer <number> <your answer>.",
+        ])
+    if outcome == "already_answered":
+        return f"Question #{result['question']['id']} was already answered; this reply changed nothing."
+    if outcome == "no_pending":
+        return f"No question is waiting in run {run_id}."
+    return f"Run {run_id} has no question #{result['question_id']}."
+
+
+def register_answer_consumer(prefix: str, consumer: AnswerConsumer) -> None:
+    """Apply an answered question whose key starts with ``prefix``, inside the run step."""
+    _CONSUMERS[prefix] = consumer
+
+
+def _resume_blocked_card(ctx: runs.RunStepContext, question: sqlite3.Row) -> None:
+    """A block-recurrence question: the answer goes on the card, and only that card is unblocked."""
+    from hermes_cli import kanban_db as kb
+    task_id = question["task_id"] or str(question["question_key"]).split(":")[1]
+    if kb.get_task(ctx.conn, task_id) is None:
+        return
+    kb.add_comment(ctx.conn, task_id, CHAT_AUTHOR, f"Answer to question #{question['id']}: {question['answer']}")
+    kb.unblock_task(ctx.conn, task_id)
+
+
+def consume_answers(ctx: runs.RunStepContext) -> None:
+    """Run phase: consume each answered question of the run exactly once."""
+    for question in ctx.conn.execute(
+        "SELECT * FROM epic_run_questions WHERE run_id = ? AND status = ? ORDER BY id", (ctx.run_id, ANSWERED),
+    ).fetchall():
+        key = str(question["question_key"])
+        consumer = next((fn for prefix, fn in _CONSUMERS.items() if key.startswith(prefix)), None)
+        if consumer is not None:
+            consumer(ctx, question)
+        if ctx.conn.execute(
+            "UPDATE epic_run_questions SET status = ?, consumed_at = ? WHERE id = ? AND status = ?",
+            (CONSUMED, ctx.now, question["id"], ANSWERED),
+        ).rowcount == 1:
+            ctx.event("question_consumed", {"question_id": int(question["id"]), "question_key": key,
+                                            "issue_id": question["issue_id"], "task_id": question["task_id"]})
+
+
+def install() -> None:
+    """Register the answer phase and the built-in consumers (idempotent)."""
+    register_answer_consumer("block_loop:", _resume_blocked_card)
+    runs.register_run_phase("chat_answers", consume_answers)
+
+
+# --------------------------------------------------------------------------
+# Messages to the originating chat
+# --------------------------------------------------------------------------
+
+def undelivered_messages(conn: sqlite3.Connection, home: str) -> list[dict[str, Any]]:
+    """Messages not yet delivered for runs started from a chat in profile ``home``, oldest first."""
+    try:
+        rows = conn.execute(
+            "SELECT m.*, r.origin AS origin FROM epic_run_messages m JOIN epic_runs r ON r.id = m.run_id "
+            "WHERE m.status = ? ORDER BY m.id", (MESSAGE_PENDING,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    out = []
+    for row in rows:
+        origin = runs._loads(row["origin"]) or {}
+        if isinstance(origin, dict) and origin.get("session_id") and _same_home(origin.get("home"), home):
+            out.append({"message_id": row["message_id"], "run_id": row["run_id"], "kind": row["kind"],
+                        "body": row["body"], "attempts": int(row["attempts"]),
+                        "session_id": str(origin["session_id"])})
+    return out
+
+
+def note_attempt(conn: sqlite3.Connection, message_id: str) -> None:
+    """Record a delivery attempt before it is made."""
+    from hermes_cli.kanban_db import write_txn
+    with write_txn(conn):
+        conn.execute("UPDATE epic_run_messages SET attempts = attempts + 1, attempted_at = ? "
+                     "WHERE message_id = ? AND status = ?", (_now(), message_id, MESSAGE_PENDING))
+
+
+def mark_delivered(conn: sqlite3.Connection, message_id: str) -> bool:
+    """The chat took the message: never deliver it again."""
+    from hermes_cli.kanban_db import write_txn
+    now = _now()
+    with write_txn(conn):
+        row = conn.execute("SELECT question_id FROM epic_run_messages WHERE message_id = ? AND status = ?",
+                           (message_id, MESSAGE_PENDING)).fetchone()
+        if row is None:
+            return False
+        conn.execute("UPDATE epic_run_messages SET status = ?, delivered_at = ? WHERE message_id = ?",
+                     (MESSAGE_DELIVERED, now, message_id))
+        if row["question_id"] is not None:
+            conn.execute("UPDATE epic_run_questions SET delivered_at = COALESCE(delivered_at, ?) WHERE id = ?",
+                         (now, row["question_id"]))
+    return True
+
+
+# --------------------------------------------------------------------------
+# The /epic command
+# --------------------------------------------------------------------------
+
+def _drop_words(text: str, count: int) -> str:
+    for _ in range(count):
+        text = re.sub(r"^\s*\S+", "", text, count=1)
+    return text.strip()
+
+
+def run_command(
+    args: str, *, session_ids: Iterable[str], home: str, boards: Iterable[tuple[str, Path]],
+    reply_key: Optional[str] = None, connect: Optional[Callable[[Path], Any]] = None,
+) -> str:
+    """``/epic <verb> [run] [args]`` for the chat named by ``session_ids`` in ``home``.
+
+    ``boards`` is ``(slug, kanban.db path)`` of every board; ``reply_key`` is the chat's own ID
+    for this reply, when it has one (answers only)."""
+    from hermes_cli.kanban_db_connect import connect_closing
+    connect = connect or (lambda path: connect_closing(db_path=Path(path)))
+    raw = args or ""
+    words = raw.split()
+    verb = words[0].lower() if words else ""
+    rest = words[1:]
+    consumed = 1
+    if verb in ("", "help", "-h", "--help", "?") or verb not in VERBS:
+        return HELP if verb in ("", "help", "-h", "--help", "?") else f"Unknown /epic verb {verb!r}.\n{HELP}"
+    named = rest[0] if rest and _RUN_ID.match(rest[0]) else None
+    if named:
+        rest, consumed = rest[1:], consumed + 1
+    session_ids = list(session_ids)
+    found: list[tuple[Path, sqlite3.Row]] = []
+    for _slug, path in boards:
+        try:
+            with connect(path) as conn:
+                found.extend((path, run) for run in chat_runs(conn, session_ids, home))
+        except sqlite3.Error:
+            continue
+    if named:
+        found = [(p, r) for p, r in found if r["id"] == named]
+        if not found:
+            return f"Run {named} was not started from this chat, or it has ended."
+    if not found:
+        return "This chat has no unfinished epic run."
+    if len(found) > 1:
+        return "\n".join(["This chat has more than one unfinished epic run; name one:",
+                          *(f"  {r['id']} (epic {r['epic_id']}, {r['status']})" for _p, r in found),
+                          f"For example: /epic {verb} {found[0][1]['id']}"])
+    path, run = found[0]
+    with connect(path) as conn:
+        if verb == "status":
+            return format_status(chat_status(conn, run["id"]))
+        if verb == "pause":
+            return set_status_from_chat(conn, run["id"], "paused")
+        if verb == "resume":
+            return set_status_from_chat(conn, run["id"], "active")
+        question_id = None
+        if rest and (m := _QUESTION_NO.match(rest[0])) and conn.execute(
+                "SELECT 1 FROM epic_run_questions WHERE run_id = ? AND id = ?", (run["id"], int(m.group(1))),
+        ).fetchone():
+            question_id, consumed = int(m.group(1)), consumed + 1
+        text = _drop_words(raw, consumed)  # the answer as typed, line breaks included
+        if not text:
+            return "An answer needs text: /epic answer [<number>] <your answer>."
+        return format_answer(run["id"], answer_question(conn, run["id"], text, question_id=question_id,
+                                                        reply_key=reply_key))
+
+
+__all__ = [
+    "answer_question", "chat_runs", "chat_status", "consume_answers", "format_answer", "format_status",
+    "install", "mark_delivered", "note_attempt", "pending_questions", "register_answer_consumer",
+    "run_command", "set_status_from_chat", "undelivered_messages",
+]

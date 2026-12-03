@@ -1045,7 +1045,29 @@ CREATE TABLE IF NOT EXISTS epic_run_questions (
     delivered_at INTEGER,
     answered_at  INTEGER,
     consumed_at  INTEGER,
+    -- The card and issue the question is about (hermes-agent-dkt.26), and the reply that
+    -- answered it: a reply delivered again finds its key here and applies nothing.
+    task_id      TEXT,
+    issue_id     TEXT,
+    answer_key   TEXT,
     UNIQUE (run_id, question_key)
+);
+
+-- Run messages to the originating chat (hermes-agent-dkt.26): recorded before any delivery
+-- attempt, under a stable ``message_id`` the receiving chat removes duplicates by.
+CREATE TABLE IF NOT EXISTS epic_run_messages (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id       TEXT NOT NULL,
+    message_id   TEXT NOT NULL UNIQUE,
+    kind         TEXT NOT NULL,
+    question_id  INTEGER,
+    body         TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'pending',
+    -- status: pending | delivered
+    attempts     INTEGER NOT NULL DEFAULT 0,
+    created_at   INTEGER NOT NULL,
+    attempted_at INTEGER,
+    delivered_at INTEGER
 );
 
 -- Run-level history (card-attempt history stays in task_events).
@@ -1088,6 +1110,7 @@ CREATE INDEX IF NOT EXISTS idx_epic_run_handoffs     ON epic_run_handoffs(task_i
 CREATE INDEX IF NOT EXISTS idx_epic_run_reqs_run     ON epic_run_requirements(run_id);
 CREATE INDEX IF NOT EXISTS idx_epic_run_actions_st   ON epic_run_actions(status, run_id);
 CREATE INDEX IF NOT EXISTS idx_epic_run_questions    ON epic_run_questions(run_id, status);
+CREATE INDEX IF NOT EXISTS idx_epic_run_messages     ON epic_run_messages(status, run_id);
 CREATE INDEX IF NOT EXISTS idx_epic_run_events_run   ON epic_run_events(run_id, id);
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status          ON tasks(status);
@@ -3334,7 +3357,7 @@ def block_task(
         _append_event(conn, task_id, event_kind, payload, run_id=run_id)
         if run_question is not None:
             from hermes_cli import kanban_epic_runs as epic_runs
-            epic_runs.record_question(conn, *run_question)
+            epic_runs.record_question(conn, **run_question)
         blocked_task = get_task(conn, task_id)
     _fire_task_hook("kanban_task_blocked", blocked_task, task_id, run_id, reason=reason)
     return True
@@ -3342,13 +3365,14 @@ def block_task(
 
 def _recurrence_route(
     conn: sqlite3.Connection, task_id: str, reason: Optional[str], payload: dict,
-) -> tuple[str, str, Optional[tuple[str, str, str]]]:
+) -> tuple[str, str, Optional[dict]]:
     """Recurrence route for :func:`block_task`: ``(new_status, event_kind, question)``.
 
     A card outside any epic run goes to ``triage`` as before. A run card never
     reaches Triage (and so never the decomposer): it stays ``blocked`` and the
     run gets a durable question, keyed per card and per block so recording the
-    same block again adds nothing. ``question`` is ``(run_id, key, body)``.
+    same block again adds nothing. ``question`` is the keyword arguments of
+    ``kanban_epic_runs.record_question``, naming the card and its issue.
     """
     from hermes_cli.kanban_run_cards import run_membership
 
@@ -3366,7 +3390,8 @@ def _recurrence_route(
         "It stays blocked until you answer."
     )
     payload.update(limit=BLOCK_RECURRENCE_LIMIT, run_id=member["run_id"], question_key=key)
-    return "blocked", "blocked", (str(member["run_id"]), key, body)
+    return "blocked", "blocked", {"run_id": str(member["run_id"]), "question_key": key, "body": body,
+                                  "task_id": str(task_id), "issue_id": member["issue_id"]}
 
 
 def _route_block(
@@ -3713,9 +3738,11 @@ def _landing_status_after_parents(conn: sqlite3.Connection, task_id: str) -> str
 
 def unblock_task(conn: sqlite3.Connection, task_id: str) -> bool:
     """``blocked``/``scheduled`` -> its resumable phase (parent re-gated; ``review``
-    when that is where it left off), closing any leaked run first."""
+    when that is where it left off), closing any leaked run first. No post-commit
+    side effects, so it composes into a caller's transaction (an answered run
+    question unblocks its card inside the run step, hermes-agent-dkt.26)."""
     now = int(time.time())
-    with write_txn(conn):
+    with write_txn(conn, allow_nested=True):
         resume_status = (
             _resume_status_from_events(conn, task_id)
             if _task_status(conn, task_id) == "blocked"

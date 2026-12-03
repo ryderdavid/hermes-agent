@@ -237,19 +237,22 @@ def list_actions(conn: sqlite3.Connection, run_id: str) -> list[sqlite3.Row]:
 
 def record_question(
     conn: sqlite3.Connection, run_id: str, question_key: str, body: str, *,
-    kind: str = "question",
+    kind: str = "question", task_id: Optional[str] = None, issue_id: Optional[str] = None,
 ) -> tuple[int, bool]:
     """Record a pending question for the run's chat; return ``(question_id, created)``.
 
     Runs inside the caller's write transaction. ``question_key`` is the
     question's identity within the run: recording the same key again returns
     the existing row and adds nothing. A new question also gets a
-    ``question_recorded`` run event.
+    ``question_recorded`` run event and its one chat message
+    (:func:`record_message`), in the same transaction, so the message exists
+    before any delivery is tried. ``task_id``/``issue_id`` name the card and
+    issue it is about: answering it resumes only that issue.
     """
     created = conn.execute(
-        "INSERT OR IGNORE INTO epic_run_questions (run_id, question_key, kind, body, created_at) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (run_id, question_key, kind, body, _now()),
+        "INSERT OR IGNORE INTO epic_run_questions (run_id, question_key, kind, body, created_at, "
+        "task_id, issue_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (run_id, question_key, kind, body, _now(), task_id, issue_id),
     ).rowcount == 1
     question_id = int(conn.execute(
         "SELECT id FROM epic_run_questions WHERE run_id = ? AND question_key = ?",
@@ -257,7 +260,34 @@ def record_question(
     ).fetchone()["id"])
     if created:
         _insert_event(conn, run_id, "question_recorded", {"question_id": question_id, "question_key": question_key})
+        about = f" (issue {issue_id})" if issue_id else ""
+        record_message(
+            conn, run_id, f"question:{question_id}",
+            f"Run {run_id} question #{question_id}{about}: {body}\n"
+            f"Answer with /epic answer {question_id} <your answer>.",
+            kind="question", question_id=question_id,
+        )
     return question_id, created
+
+
+def record_message(
+    conn: sqlite3.Connection, run_id: str, key: str, body: str, *,
+    kind: str, question_id: Optional[int] = None,
+) -> tuple[str, bool]:
+    """Record one message for the run's originating chat; return ``(message_id, created)``.
+
+    Runs inside the caller's write transaction. The message ID is stable
+    (``<run_id>:<key>``): recording the same key again adds nothing, and every
+    delivery attempt, including one after a restart, carries the same ID, so
+    the receiving chat removes duplicates by it.
+    """
+    message_id = f"{run_id}:{key}"
+    created = conn.execute(
+        "INSERT OR IGNORE INTO epic_run_messages (run_id, message_id, kind, question_id, body, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (run_id, message_id, kind, question_id, body, _now()),
+    ).rowcount == 1
+    return message_id, created
 
 
 def list_questions(conn: sqlite3.Connection, run_id: str) -> list[sqlite3.Row]:
@@ -752,6 +782,7 @@ __all__ = [
     "mismatch_reason",
     "operation_id",
     "record_action_result",
+    "record_message",
     "register_action_rules",
     "register_run_phase",
     "run_step",

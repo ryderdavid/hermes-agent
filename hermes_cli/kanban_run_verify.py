@@ -99,7 +99,8 @@ def verify_phase(ctx) -> None:
             last = rounds[-1]["reason"] if rounds else "the run has no frozen snapshot"
             record_question(ctx.conn, ctx.run_id, f"verify_blocked:{handoff_id}", (
                 f"Verification of card {req['task_id']} (handoff {handoff_id}) could not run "
-                f"after {len(rounds)} tries: {last}. The card stays in review until it is verified."))
+                f"after {len(rounds)} tries: {last}. The card stays in review until it is verified."),
+                task_id=str(req["task_id"]), issue_id=_issue_id(ctx.conn, ctx.run_id, req["task_id"]))
             continue
         boundary = _loads(req["boundary"], {})
         ctx.reserve(
