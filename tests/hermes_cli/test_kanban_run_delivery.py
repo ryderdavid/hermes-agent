@@ -106,6 +106,7 @@ class DeliveryWorld(IntegrateWorld):
     def set_terms(self, *, grant=False, criteria=(CHECKOUT,), target=TARGET):
         terms = {"repo": {"path": str(self.repo), "fork_branch": BRANCH, "staging_target": target,
                           "identity": "https://example.invalid/owner/repo.git"},
+                 "integration_ref": REF,  # the run's own integration branch (hermes-agent-dkt.43)
                  "deploy_grant": grant, "epic_title": "The epic",
                  "required": [{"issue_id": "ep-1.1", "criteria": list(criteria)}]}
         with kb.write_txn(self.conn):
@@ -364,6 +365,7 @@ def test_one_run_holds_the_staging_target_through_an_owner_observation(world, ad
 def _ready_run(world, epic_id: str) -> str:
     """A run whose one required issue is integrated with evidence on its head, delivering to TARGET."""
     terms = {"repo": {"path": str(world.repo), "fork_branch": f"{BRANCH}-2", "staging_target": TARGET},
+             "integration_ref": f"refs/heads/{BRANCH}-2",  # its own branch (hermes-agent-dkt.43)
              "deploy_grant": True, "required": [{"issue_id": f"{epic_id}.1", "criteria": []}]}
     run_id = runs.create_run(world.conn, epic_id=epic_id, base_sha=world.base, repo=str(world.repo), terms=terms)
     shot = snap.freeze_snapshot(world.conn, run_id, board_root=world.home, repo=world.repo,
