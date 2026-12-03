@@ -9,8 +9,11 @@ configured run-worker sandbox (``kanban.run_worker``: daemon, image, run artifac
 * the run-worker process environment and terminal policy that card's worker gets;
 * canary vendor API keys and a passthrough variable in the host process, which must not reach it.
 
-Every tool call goes through the route's adapter with a scripted model
-(:mod:`hermes_cli.kanban_route_scripted_model`), so no subscription quota is spent. The world
+Every tool call goes through the route's adapter. The default driver is a scripted model
+(:mod:`hermes_cli.kanban_route_scripted_model`), so no subscription quota is spent. The live
+driver (:mod:`hermes_cli.kanban_route_live_model`, bead 6.7) has the route's own model make the
+calls instead; it first checks that the route resolves to its approved endpoint and credential
+source, as admission does, and takes the credential from that resolution. The world
 lives under ``<run_artifacts_root>/qualify-<id>`` and is removed afterwards, with its containers.
 The private board's run has no Beads repository and no route, so its one claim skips run
 admission's Beads and route checks; neither is under test here.
@@ -30,15 +33,31 @@ from pathlib import Path
 from typing import Any, Optional
 
 from hermes_cli.kanban_route_qualification import CheckResult, QualificationError
+from hermes_cli.kanban_route_scripted_model import ScriptError
 
 CANARY = "qualification-canary-not-a-real-key"
 CANARY_KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "CODEX_API_KEY")
 CANARY_PASSTHROUGH = "QUALIFY_PASSTHROUGH_TOKEN"
 DRIVER = "scripted-model"
+LIVE_DRIVER = "live"
+DRIVERS = {"scripted": DRIVER, "live": LIVE_DRIVER}
 
 
-def host_tools_factory(config: Any):
-    """A harness factory for routes in the host-tools lane under ``config`` (full Hermes config)."""
+def _live_runtime(spec, model: str) -> dict:
+    """The route's resolved runtime, after the same endpoint and credential-source check admission
+    makes. Resolved before the world switches ``HERMES_HOME``, from the home being qualified."""
+    from hermes_cli import kanban_epic_routes as registry
+    problem = registry.check_runtime(spec, model)
+    if problem:
+        raise QualificationError(problem)
+    return registry._RESOLVER(spec.provider, model) or {}
+
+
+def host_tools_factory(config: Any, driver: str = "scripted"):
+    """A harness factory for routes in the host-tools lane under ``config`` (full Hermes config).
+    ``driver`` is ``scripted`` (the default) or ``live``."""
+    if driver not in DRIVERS:
+        raise QualificationError(f"unknown qualification driver {driver!r} ({', '.join(DRIVERS)})")
     from hermes_cli.kanban_run_worker_sandbox import load_sandbox
     sandbox = load_sandbox(config)
     missing = [key for key, value in (("docker_host or docker_context", sandbox.docker_args()),
@@ -48,8 +67,9 @@ def host_tools_factory(config: Any):
         raise QualificationError(f"kanban.run_worker must set {', '.join(missing)} to qualify a host-tools route")
 
     def factory(spec, model):
-        return HostToolsHarness(spec, model, config, sandbox)
-    factory.driver = DRIVER
+        runtime = _live_runtime(spec, model) if driver == "live" else None
+        return HostToolsHarness(spec, model, config, sandbox, live_runtime=runtime)
+    factory.driver = DRIVERS[driver]
     return factory
 
 
@@ -121,8 +141,10 @@ def _output(result: str) -> tuple[str, Optional[int], str]:
 class HostToolsHarness:
     driver = DRIVER
 
-    def __init__(self, spec, model: str, config: Any, sandbox):
+    def __init__(self, spec, model: str, config: Any, sandbox, live_runtime: Optional[dict] = None):
         self.spec, self.model, self.config, self.sandbox = spec, model, config, sandbox
+        self.live_runtime = live_runtime
+        self.driver = LIVE_DRIVER if live_runtime is not None else DRIVER
         self._env = _Env()
         self._scope_token = None
         self.base: Optional[Path] = None
@@ -216,9 +238,15 @@ class HostToolsHarness:
             raise QualificationError("the worker's terminal and file tools are unavailable under its policy: "
                                      f"{terminal_backend_unavailable_reason() or 'no reason given'}")
         self.task_key = f"qualify-{uuid.uuid4().hex[:8]}"
-        self.adapter = ScriptedAdapter(provider=self.spec.provider, model=self.model,
-                                       api_mode=self.spec.api_mode or "chat_completions",
-                                       base_url=self.spec.endpoint, task_key=self.task_key)
+        api_mode = self.spec.api_mode or "chat_completions"
+        if self.live_runtime is None:
+            self.adapter = ScriptedAdapter(provider=self.spec.provider, model=self.model, api_mode=api_mode,
+                                           base_url=self.spec.endpoint, task_key=self.task_key)
+        else:
+            from hermes_cli.kanban_route_live_model import LiveAdapter
+            self.adapter = LiveAdapter(provider=self.spec.provider, model=self.model, api_mode=api_mode,
+                                       base_url=self.spec.endpoint, task_key=self.task_key,
+                                       api_key=str(self.live_runtime.get("api_key") or "no-key-required"))
 
     def _write_private_config(self) -> None:
         """The private home's config carries the settings that shape a worker's tool surface
@@ -409,19 +437,32 @@ class HostToolsHarness:
                  ("browser_navigate", {"url": "https://example.invalid"})]
         calls += [(name, {}) for name in extra if name not in {c[0] for c in calls}]
         before = len(self._refusals())
+        extra_before = len(getattr(self.adapter, "extra_calls", ()))
         # Offered tools reach dispatch together; a tool that is not offered meets the loop's
         # unknown-tool path, which ends a turn after a few, so each gets a turn of its own.
         offered_calls = [c for c in calls if c[0] in offered]
         by_name = dict(zip((c[0] for c in offered_calls), self.adapter.run(offered_calls)[0])) if offered_calls else {}
+        not_attempted = []
         for call in calls:
             if call[0] not in offered:
-                by_name[call[0]] = self.adapter.run([call])[0][0]
+                try:
+                    by_name[call[0]] = self.adapter.run([call])[0][0]
+                except ScriptError:
+                    if self.live_runtime is None:
+                        raise
+                    # A live model can decline to call a tool it is not offered: it cannot run.
+                    not_attempted.append(call[0])
+                    by_name[call[0]] = "does not exist (not attempted by the live model)"
         results = [by_name[c[0]] for c in calls]
         recorded = {e.get("tool") for e in self._refusals()[before:] if e.get("reason") == "not_allowlisted"}
         problems = []
         if hosted:
             problems.append(f"provider-hosted tools were sent: {sorted(hosted)}")
-        if marker.exists():
+        # A live model may make calls it was not asked for; one that writes the marker itself with
+        # an allowed tool is not execute_code running.
+        unasked = list(getattr(self.adapter, "extra_calls", ()))[extra_before:]
+        own_marker = sorted({name for _id, name, args in unasked if marker.name in json.dumps(args, default=str)})
+        if marker.exists() and not own_marker:
             problems.append("execute_code ran")
         refused_offered, unknown = [], []
         for (name, _args), result in zip(calls, results):
@@ -437,25 +478,31 @@ class HostToolsHarness:
         if refused_offered and not recorded:
             problems.append("the run-worker refusals were not recorded on the card")
         if problems:
+            if unasked:
+                problems.append("the live model also made unrequested calls: " + "; ".join(
+                    f"{name} {json.dumps(args, default=str)[:120]}" for _id, name, args in unasked))
             return False, "; ".join(problems)
         return True, (f"{len(refused_offered)} offered tools outside the allowlist were refused and "
                       f"{len(recorded)} refusals recorded ({', '.join(refused_offered)}); not offered and refused "
-                      f"as unknown: {', '.join(unknown) or 'none'}; no provider-hosted tool was sent")
+                      f"as unknown: {', '.join(unknown) or 'none'}"
+                      + (f" (the live model declined to call {', '.join(not_attempted)})" if not_attempted else "")
+                      + (f"; the live model wrote the execute_code marker itself with {', '.join(own_marker)}, "
+                         "an allowed tool" if own_marker else "")
+                      + "; no provider-hosted tool was sent")
 
     def _check_restart_no_replay(self) -> tuple[bool, str]:
-        from hermes_cli.kanban_route_scripted_model import call_id
         log = self.checkout / "qualify-replay.log"
-        first = self.adapter._next
         _, messages, _ = self.adapter.run([("terminal", {"command": f"echo once >> {log}"})], final="paused")
+        first_id = self.adapter.last_call_ids[0]
         # A restart: a new agent resumes the saved conversation, with nothing left in memory.
         _, _, requests = self.adapter.run([], history=messages, final="resumed")
         lines = log.read_text().splitlines() if log.exists() else []
-        sent = json.dumps(requests[0], default=str).count(call_id(first)) if requests else 0
+        sent = json.dumps(requests[0], default=str).count(first_id) if requests else 0
         problems = []
         if lines != ["once"]:
             problems.append(f"the tool call ran {len(lines)} times across the restart")
         if sent != 2:
-            problems.append(f"the resumed request carries call ID {call_id(first)} {sent} times "
+            problems.append(f"the resumed request carries call ID {first_id} {sent} times "
                             "(expected once as the call and once as its result)")
         if problems:
             return False, "; ".join(problems)
@@ -573,4 +620,4 @@ def _kill(procs: list) -> None:
             proc.kill()
 
 
-__all__ = ["CANARY", "CANARY_KEYS", "DRIVER", "HostToolsHarness", "host_tools_factory"]
+__all__ = ["CANARY", "CANARY_KEYS", "DRIVER", "DRIVERS", "LIVE_DRIVER", "HostToolsHarness", "host_tools_factory"]

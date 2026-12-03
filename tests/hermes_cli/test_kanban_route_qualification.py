@@ -296,8 +296,8 @@ def test_qualify_route_command_runs_the_suite_and_records_it(conn, kanban_home, 
     _config(kanban_home, {"image": "hermes-run-worker:test"})
     seen = {}
 
-    def harness_for(spec, config):
-        seen.update(spec=spec.name, sandbox=config["kanban"]["run_worker"])
+    def harness_for(spec, config, driver="scripted"):
+        seen.update(spec=spec.name, sandbox=config["kanban"]["run_worker"], driver=driver)
         return FakeHarness(fail=set(seen.get("fail", ())))
     monkeypatch.setattr(q, "harness_for", harness_for)
 
@@ -305,6 +305,7 @@ def test_qualify_route_command_runs_the_suite_and_records_it(conn, kanban_home, 
     out = capsys.readouterr()
     assert "PASSED" in out.out and "claude version: 2.1.0 (Claude Code)" in out.out
     assert seen["spec"] == "claude" and seen["sandbox"]["image"] == "hermes-run-worker:test"
+    assert seen["driver"] == "scripted"  # the default driver
     assert _record(conn, CLAUDE["provider"], CLAUDE["model"])["result"] == "passed"
 
     seen["fail"] = {"handoff"}
