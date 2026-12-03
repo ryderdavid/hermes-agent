@@ -89,6 +89,70 @@ def test_direct_dispatch_is_refused(run_worker):
     assert _refusals(run_worker)[0][0]["tool"] == "execute_code"
 
 
+# --- The tool list under the real config (hermes-agent-dkt.49) -----------------
+
+def _tool_search_auto(board_home: Path) -> None:
+    """Ryder's live setting: Tool Search on."""
+    (board_home / "config.yaml").write_text("tools:\n  tool_search:\n    enabled: auto\n", encoding="utf-8")
+
+
+def _offered(toolsets) -> set:
+    import model_tools
+    return {d["function"]["name"] for d in model_tools.get_tool_definitions(
+        enabled_toolsets=list(toolsets), quiet_mode=True)}
+
+
+def test_run_worker_is_offered_the_handoff_directly_with_tool_search_on(run_worker, tmp_path):
+    """With Tool Search on, nothing a run worker may call is deferred behind tool_call (which its
+    allowlist refuses), and no Tool Search bridge tool is offered."""
+    import tools.epic_run_handoff_tool  # registers the tool
+    from tools.tool_search import BRIDGE_TOOL_NAMES
+    _tool_search_auto(tmp_path / ".hermes")
+    offered = _offered(policy.RUN_WORKER_TOOLSETS)
+    assert policy.RUN_HANDOFF_TOOL in offered
+    assert not offered & set(BRIDGE_TOOL_NAMES)
+    assert offered <= policy.ALLOWED_TOOLS
+
+
+def test_run_worker_is_not_offered_the_kanban_toolset(run_worker, tmp_path):
+    import model_tools
+    _tool_search_auto(tmp_path / ".hermes")
+    assert not {n for n in _offered(policy.RUN_WORKER_TOOLSETS) if n.startswith("kanban_")}
+    for toolsets in (list(policy.RUN_WORKER_TOOLSETS), [*policy.RUN_WORKER_TOOLSETS, "kanban"]):
+        selected = model_tools._select_tool_names(toolsets, None, quiet_mode=True)
+        assert not {n for n in selected if n.startswith("kanban_")}
+
+
+def test_ordinary_kanban_workers_still_get_the_kanban_toolset(board, monkeypatch):
+    import model_tools
+    monkeypatch.delenv(policy.RUN_WORKER_ENV, raising=False)
+    selected = model_tools._select_tool_names(["file", "terminal"], None, quiet_mode=True)
+    assert {"kanban_complete", "kanban_block", "kanban_comment"} <= selected
+
+
+@pytest.mark.parametrize("underlying", ["delegate_task", "execute_code", "kanban_complete",
+                                        policy.RUN_HANDOFF_TOOL])
+def test_tool_call_bridge_is_refused_on_direct_dispatch(run_worker, tmp_path, underlying):
+    """Direct callers: ``tool_call`` itself is outside the allowlist, so nothing is reached through it."""
+    import model_tools
+    _tool_search_auto(tmp_path / ".hermes")
+    result = json.loads(model_tools.handle_function_call(
+        "tool_call", {"name": underlying, "arguments": {}}, task_id="t",
+        enabled_toolsets=list(policy.RUN_WORKER_TOOLSETS)))
+    assert "not available to epic-run workers" in result["error"]
+    assert [r[0]["tool"] for r in _refusals(run_worker)] == ["tool_call"]
+
+
+@pytest.mark.parametrize("underlying", ["delegate_task", "execute_code", "kanban_complete", "memory"])
+def test_agent_loop_refuses_tools_reached_through_tool_call(run_worker, tmp_path, underlying):
+    from agent.tool_executor import _parse_tool_call
+    _tool_search_auto(tmp_path / ".hermes")
+    agent = SimpleNamespace(enabled_toolsets=list(policy.RUN_WORKER_TOOLSETS), disabled_toolsets=None)
+    parsed = _parse_tool_call(agent, _tool_call("tool_call", {"name": underlying, "arguments": {}}))
+    # Blocked before dispatch, either by the bridge scope or by the allowlist judging ``tool_call``.
+    assert parsed.scope_block and "not available" in parsed.scope_block
+
+
 def test_run_handoff_tool_exists_only_for_run_workers(board, monkeypatch):
     import tools.epic_run_handoff_tool  # registers the tool
     from tools.registry import registry
