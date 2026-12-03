@@ -982,6 +982,11 @@ def _migrate_add_optional_columns(conn: sqlite3.Connection) -> None:
     if _table_exists(conn, "epic_run_requirements") and "scope" not in _column_names(conn, "epic_run_requirements"):
         _add_column_if_missing(conn, "epic_run_requirements", "scope", "scope TEXT")
 
+    # Chat control (hermes-agent-dkt.26): a question's card, issue and answering reply.
+    if _table_exists(conn, "epic_run_questions"):
+        for name in ("task_id", "issue_id", "answer_key"):
+            _add_column_if_missing(conn, "epic_run_questions", name, f"{name} TEXT")
+
     # At most one unfinished run per epic (hermes-agent-dkt.12). Created here rather than in
     # SCHEMA_SQL so a board that already holds two unfinished runs of one epic still opens:
     # the index is then skipped with a warning, and the chat start's own check still refuses.
