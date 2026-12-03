@@ -17,6 +17,7 @@ check). A live model would otherwise answer the nudge with an unrequested handof
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 from typing import Any, Callable, Optional, Sequence
@@ -92,15 +93,48 @@ def match(calls: Sequence[tuple[str, dict]], made: Sequence[tuple[str, str, Any]
     return ids, [m for i, m in enumerate(made) if i not in used]
 
 
+class SourceHomePool:
+    """The route's credential pool, used from inside a qualification world (hermes-agent-dkt.77).
+
+    The world runs under its own private ``HERMES_HOME``, but the pool belongs to the home being
+    qualified: every pool call (selection, rotation after a rejected key, a token refresh and the
+    write-back of the rotated pair) runs with that home bound as the context-local Hermes home, so
+    the pool reads, locks and writes the owner's own credential store, never a copy in the world."""
+
+    def __init__(self, pool: Any, home: Any):
+        object.__setattr__(self, "_pool", pool)
+        object.__setattr__(self, "_home", str(home))
+
+    def __getattr__(self, name: str) -> Any:
+        value = getattr(self._pool, name)
+        if not callable(value):
+            return value
+
+        @functools.wraps(value)
+        def bound(*args, **kwargs):
+            from hermes_constants import reset_hermes_home_override, set_hermes_home_override
+            token = set_hermes_home_override(self._home)
+            try:
+                return value(*args, **kwargs)
+            finally:
+                reset_hermes_home_override(token)
+        return bound
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setattr(self._pool, name, value)
+
+
 class LiveAdapter:
     """One route's adapter with its live model. ``task_key`` names the terminal environment, so
     every turn reaches the same attempt container."""
 
-    def __init__(self, *, provider: str, model: str, api_mode: str, base_url: str, api_key: str, task_key: str):
+    def __init__(self, *, provider: str, model: str, api_mode: str, base_url: str, api_key: str, task_key: str,
+                 credential_pool: Any = None):
         if api_mode not in WIRE_FORMATS:
             raise ScriptError(f"no live driver for api_mode {api_mode!r} ({', '.join(WIRE_FORMATS)})")
         self.provider, self.model, self.api_mode, self.base_url = provider, model, api_mode, base_url
         self._api_key = api_key
+        self._credential_pool = credential_pool
         self.task_key = task_key
         self.requests: list[dict] = []
         self.last_call_ids: list[str] = []
@@ -111,7 +145,8 @@ class LiveAdapter:
         from tools.run_worker_policy import RUN_WORKER_TOOLSETS
         agent = run_agent.AIAgent(
             model=self.model, provider=self.provider, api_mode=self.api_mode, base_url=self.base_url,
-            api_key=self._api_key, quiet_mode=True, max_iterations=turns + _FOLLOW_UPS + 4,
+            api_key=self._api_key, credential_pool=self._credential_pool, quiet_mode=True,
+            max_iterations=turns + _FOLLOW_UPS + 4,
             skip_context_files=True, skip_memory=True, enabled_toolsets=list(RUN_WORKER_TOOLSETS))
         if agent.api_mode != self.api_mode:
             raise ScriptError(f"the adapter chose api_mode {agent.api_mode}, not the route's {self.api_mode}")
@@ -173,4 +208,4 @@ class LiveAdapter:
         return [by_id[cid] for cid in ids], messages, requests
 
 
-__all__ = ["DRIVER", "LiveAdapter", "made_calls", "match", "prompt"]
+__all__ = ["DRIVER", "LiveAdapter", "SourceHomePool", "made_calls", "match", "prompt"]

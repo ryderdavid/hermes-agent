@@ -453,10 +453,33 @@ def _resolve_runtime(provider: str, model: str) -> Mapping[str, Any]:
 _RESOLVER: RuntimeResolver = _resolve_runtime
 
 
-def set_runtime_resolver(resolver: Optional[RuntimeResolver]) -> None:
-    """Replace how routes are resolved (tests; None restores the real resolver)."""
-    global _RESOLVER
+def _resolve_credentials(provider: str, model: str) -> Mapping[str, Any]:
+    """The credential a worker on the route gets, resolved as live chat resolves it: the entry the
+    provider's credential pool selects now (an exhausted entry is skipped, then priority decides)
+    and the pool itself, so a rejected key can rotate to the next entry; or the resolved key when
+    the provider has no pool (hermes-agent-dkt.77)."""
+    from hermes_cli.runtime_provider import resolve_runtime_provider
+    runtime = resolve_runtime_provider(requested=provider, target_model=model)
+    return {"api_key": runtime.get("api_key"), "credential_pool": runtime.get("credential_pool")}
+
+
+_CREDENTIALS: RuntimeResolver = _resolve_credentials
+
+
+def set_runtime_resolver(resolver: Optional[RuntimeResolver],
+                         credentials: Optional[RuntimeResolver] = None) -> None:
+    """Replace how routes are resolved (tests; None restores the real resolvers). A replaced
+    ``resolver`` also gives the route's credentials unless ``credentials`` is passed."""
+    global _RESOLVER, _CREDENTIALS
     _RESOLVER = resolver or _resolve_runtime
+    _CREDENTIALS = credentials or resolver or _resolve_credentials
+
+
+def route_credentials(spec: RouteSpec, model: str) -> dict:
+    """``{"api_key", "credential_pool"}`` a worker on ``spec``/``model`` would use (see
+    :func:`_resolve_credentials`)."""
+    resolved = _CREDENTIALS(spec.provider, model) or {}
+    return {"api_key": resolved.get("api_key"), "credential_pool": resolved.get("credential_pool")}
 
 
 def check_runtime(spec: RouteSpec, model: str) -> Optional[str]:
@@ -525,6 +548,7 @@ __all__ = [
     "parse_route",
     "record_qualification",
     "route_context",
+    "route_credentials",
     "route_max_iterations",
     "set_runtime_resolver",
     "version_mismatch",
