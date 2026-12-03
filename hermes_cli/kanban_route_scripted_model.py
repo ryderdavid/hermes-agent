@@ -97,10 +97,11 @@ class ScriptedAdapter:
 
     def run(self, calls: Sequence[tuple[str, dict]], *, history: Optional[list] = None,
             final: str = "done", on_request: Optional[Callable[[int], None]] = None, purpose: str = "",
-            ) -> tuple[list[str], list[dict], list[dict]]:
+            retry: bool = True) -> tuple[list[str], list[dict], list[dict]]:
         """Run one conversation turn whose model makes ``calls`` in order. Returns each call's tool
         result, the conversation's messages and the provider requests the adapter built.
-        ``purpose`` is for a live model (the live driver's prompt); the script ignores it.
+        ``purpose`` and ``retry`` are for a live model (the live driver's prompt and its one retry
+        after a decline); the script ignores them.
 
         ``on_request(i)`` runs before the model answers request ``i`` (so after ``calls[i-1]``
         ran, while the turn and its container are still live)."""

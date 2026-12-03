@@ -30,8 +30,7 @@ def cmd_qualify_route(args: argparse.Namespace) -> int:
 
     def progress(check: q.CheckResult) -> None:
         if not as_json:
-            mark = "pass" if check.passed else ("note" if check.informational else "FAIL")
-            print(f"  [{mark}] {check.name}", file=sys.stderr, flush=True)
+            print(f"  [{q.check_mark(check)}] {check.name}", file=sys.stderr, flush=True)
 
     with kbc.connect_closing() as conn:
         try:

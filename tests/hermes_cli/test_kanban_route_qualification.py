@@ -405,7 +405,7 @@ def test_restart_no_replay_counts_a_call_outside_its_own_provider_replay_data(tm
 
         def run(self, calls, history=None, final="done", **_kw):
             if calls:
-                (tmp_path / "qualify-replay.log").write_text("once\n")
+                (tmp_path / "qualify-replay.a1b2c3").write_text("")
                 self.last_call_ids = ["toolu_1"]
                 return ["once"], [], []
             return [], [], [self.request]
