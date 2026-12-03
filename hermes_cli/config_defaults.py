@@ -1913,6 +1913,10 @@ DEFAULT_CONFIG = {
         # a route name (hermes_cli/kanban_epic_routes.py documents an entry). Empty = no route is
         # offered at kickoff. A route also needs a passing qualification record.
         "run_routes": {},
+        # Prefix of the branch each epic run owns and integrates onto, `<prefix><run id>`, created at
+        # confirmation from the base SHA (hermes_cli/kanban_run_branches.py). Publication publishes
+        # from it to the fork branch, which the run itself never moves.
+        "run_integration_prefix": "epic/",
         # Worker stdout/stderr log rotation at spawn time (2 MiB + one backup). Raise to keep more
         # early failure evidence from long-running workers.
         "worker_log_rotate_bytes": 2 * 1024 * 1024,
