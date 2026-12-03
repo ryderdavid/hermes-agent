@@ -4,8 +4,8 @@ beads-epic-runner Decision 2: the chat agent proposes, the person reads the prop
 starts only when the person's yes is confirmed against that exact proposal's digest. Board logic
 is :mod:`hermes_cli.kanban_epic_run_entry` (on top of ``kanban_epic_run_start``).
 
-Owner's chat only. The tools are never offered to an epic-run worker, a Kanban worker or a
-``delegate_task`` child (``check_fn``), and an epic-run worker that names them anyway is refused
+Owner's chat only. The tools are never offered to an epic-run worker, a Kanban worker, a cron run or
+a ``delegate_task`` child (``check_fn``), and an epic-run worker that names them anyway is refused
 before dispatch by the run-worker allowlist (:mod:`tools.run_worker_policy`), which does not list
 them. The run's origin is the dispatcher-injected ``session_id`` (only when that session is stored
 in this profile) and the resolved profile home; the model cannot name another chat.
@@ -102,11 +102,21 @@ CONFIRM_SCHEMA = {
 }
 
 
+def _cron_session() -> bool:
+    from utils import is_truthy_value
+    try:
+        from gateway.session_context import get_session_env
+        value = get_session_env("HERMES_CRON_SESSION", "") or ""
+    except Exception:  # standalone/tests: process env is the fallback
+        value = os.environ.get("HERMES_CRON_SESSION", "") or ""
+    return is_truthy_value(value)
+
+
 @no_cache_check_fn
 def owner_chat_only() -> bool:
-    """Offered in a person's chat; never to an epic-run worker, a Kanban worker or a delegate child."""
+    """Offered in a person's chat; never to an epic-run worker, a Kanban worker, a cron run or a delegate child."""
     from tools.run_worker_policy import run_worker_active
-    if run_worker_active() or os.environ.get("HERMES_KANBAN_TASK"):
+    if run_worker_active() or os.environ.get("HERMES_KANBAN_TASK") or _cron_session():
         return False
     try:
         from agent.delegation_context import is_delegated_child_context
