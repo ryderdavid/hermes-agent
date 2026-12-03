@@ -54,6 +54,25 @@ def _run(tmp_path, tasks, mode="ok"):
     return result, log, rows
 
 
+def _simulate_restart():
+    """Drop every piece of this process's in-memory Antigravity state, as a real Hermes restart does: the idle
+    map, the ended reasons, the parked workers' roster rows and the live-worker cap. The ACP sessions are
+    closed directly (no ``close_worker``, so no ended reason is recorded). A new process starts with none of
+    this; leaving the cap or a roster row behind leaks into the next test in this process (a refused slot, or
+    another test's ``subagent_id`` read back from ``list_active_subagents``)."""
+    import agent.antigravity_worker as aw
+    from tools.delegate_tool_registry import drop_idle_record
+    with aw._idle_lock:
+        idle = list(aw._idle.values())
+        aw._idle.clear()
+        aw._ended.clear()
+    for entry in idle:
+        entry.worker.session.close("simulated_restart")
+        drop_idle_record(entry.worker.subagent_id, entry.worker.child)
+    with aw._live_lock:
+        aw._live.clear()
+
+
 def test_antigravity_task_end_to_end(tmp_path):
     result, log, rows = _run(tmp_path, [{"goal": "Reply with exactly: ok", "worker_runtime": "antigravity",
                                          "worker_model": "Gemini 4 Neon", "reasoning_effort": "medium"}])
@@ -148,14 +167,7 @@ def test_restart_rejects_follow_up_and_reaps_orphans(tmp_path):
     orphan = subprocess.Popen(argv)
     write_orphan_record(orphan.pid, argv, None)
     # "restart": drop this process's in-memory worker state
-    with aw._idle_lock:
-        idle = list(aw._idle.values())
-        aw._idle.clear()
-        aw._ended.clear()
-    for entry in idle:
-        entry.worker.session.close("simulated_restart")
-        from tools.delegate_tool_registry import drop_idle_record
-        drop_idle_record(sid, entry.worker.child)
+    _simulate_restart()
     aw._orphans_reaped = False
     assert all(r["subagent_id"] != sid for r in list_active_subagents())
     out = continue_subagent(_parent(tmp_path), sid, "more", ui_session_id="", owner_transport=None,
@@ -185,12 +197,7 @@ def test_follow_up_after_restart_and_cache_removal_never_replays(tmp_path):
     sid = next(r["subagent_id"] for r in rows if r.get("worker_state"))
     model_config = dict(children[0]._session_init_model_config)
     assert model_config[EXTERNAL_RUNTIME_KEY] == "antigravity"
-    with aw._idle_lock:
-        idle = list(aw._idle.values())
-        aw._idle.clear()
-        aw._ended.clear()
-    for entry in idle:
-        entry.worker.session.close("simulated_restart")
+    _simulate_restart()
     shutil.rmtree(aw._thread_marker(sid).parent, ignore_errors=True)  # ordinary cache removal
     assert aw.ended_reason(sid) is None
     parent = _parent(tmp_path)
@@ -240,12 +247,7 @@ def test_restart_with_real_session_db_never_replays(tmp_path):
     assert result["results"][0]["status"] == "completed"
     sid = next(r["subagent_id"] for r in rows if r.get("worker_state"))
     # "restart": drop in-memory workers, the disposable cache marker and every DB handle.
-    with aw._idle_lock:
-        idle = list(aw._idle.values())
-        aw._idle.clear()
-        aw._ended.clear()
-    for entry in idle:
-        entry.worker.session.close("simulated_restart")
+    _simulate_restart()
     shutil.rmtree(aw._thread_marker(sid).parent, ignore_errors=True)
     assert aw.ended_reason(sid) is None
     release_or_close(db)
