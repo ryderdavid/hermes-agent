@@ -16,11 +16,16 @@ is never cut short (its runtime limit bounds it), and a card in review is left t
 off or integrating; a card that comes back from either is parked before it is dispatched again.
 
 Answering the question unblocks only that card, and the owner's unblock restarts the issue's clock:
-attempts started before it no longer count. Unblocking the card any other way does the same.
+attempts started before it no longer count. Unblocking the card any other way does the same. An
+answer that starts with ``drop`` instead takes the issue out of the run's scope
+(:func:`consume_answer`, hermes-agent-dkt.60): the same path as a closed-elsewhere ``drop``
+(:func:`hermes_cli.kanban_run_delivery.drop_requirement`), so it no longer blocks delivery, its
+cards are archived and its dependants stop waiting on it.
 """
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Mapping
 from typing import Optional
@@ -31,6 +36,7 @@ PHASE_NAME = "run_elapsed_cap"
 QUESTION_PREFIX = "elapsed_cap:"
 PARKED_EVENT = "issue_elapsed_cap_reached"
 _WAITING = ("ready", "todo")
+_DROP = re.compile(r"^\s*drop\b", re.IGNORECASE)
 
 
 def cap_seconds(run: sqlite3.Row) -> int:
@@ -117,7 +123,8 @@ def _park(ctx: runs.RunStepContext, issue_id: str, task_id: str, elapsed: float,
     runs.record_question(ctx.conn, ctx.run_id, key, (
         f"Issue {issue_id} (card {task_id}) is parked: {reason}. Its checkout and evidence are kept. "
         f"Answer to give it another {_duration(cap)} (its clock restarts and only this card resumes), "
-        "or take it out of the run's scope."), task_id=task_id, issue_id=issue_id)
+        "or answer drop to take it out of the run's scope (the issues that depend on it stop waiting on it)."),
+        task_id=task_id, issue_id=issue_id)
     ctx.event(PARKED_EVENT, {"issue_id": issue_id, "task_id": task_id, "elapsed_seconds": int(elapsed),
                              "cap_seconds": cap, "question_key": key})
 
@@ -151,13 +158,24 @@ def elapsed_phase(ctx: runs.RunStepContext) -> None:
             _park(ctx, issue_id, task_id, elapsed, cap, len(history), evidence)
 
 
+def consume_answer(ctx: runs.RunStepContext, question: sqlite3.Row) -> None:
+    """Answer consumer for ``elapsed_cap:`` questions: ``drop`` takes the issue out of the run's
+    scope; any other answer resumes only the parked card, with its clock restarted."""
+    from hermes_cli.kanban_epic_run_chat import _resume_blocked_card
+    from hermes_cli.kanban_run_delivery import drop_requirement
+    if _DROP.match(question["answer"] or "") and question["issue_id"]:
+        drop_requirement(ctx, str(question["issue_id"]), question, why="its elapsed-time cap was reached")
+        return
+    _resume_blocked_card(ctx, question)
+
+
 def install() -> None:
     """Register the phase (before the incomplete-run phase) and the answer consumer (idempotent)."""
-    from hermes_cli.kanban_epic_run_chat import _resume_blocked_card, register_answer_consumer
+    from hermes_cli.kanban_epic_run_chat import register_answer_consumer
     from hermes_cli.kanban_run_phases import PHASE_ORDER
     runs.register_run_phase(PHASE_NAME, elapsed_phase, order=PHASE_ORDER[PHASE_NAME])
-    register_answer_consumer(QUESTION_PREFIX, _resume_blocked_card)
+    register_answer_consumer(QUESTION_PREFIX, consume_answer)
 
 
-__all__ = ["PARKED_EVENT", "PHASE_NAME", "QUESTION_PREFIX", "cap_seconds", "elapsed_phase", "install",
-           "issue_history"]
+__all__ = ["PARKED_EVENT", "PHASE_NAME", "QUESTION_PREFIX", "cap_seconds", "consume_answer", "elapsed_phase",
+           "install", "issue_history"]

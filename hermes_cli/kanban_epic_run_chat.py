@@ -26,7 +26,9 @@ Design Decision 14 of ``beads-epic-runner``: the chat is the control surface. Bo
   consumer (:func:`register_answer_consumer`) or is marked non-blocking
   (:func:`register_non_blocking`): a phase reads its answer, and consuming it is all it takes to
   stop it blocking (hermes-agent-dkt.58). ``tests/hermes_cli/test_kanban_run_question_registry.py``
-  fails for a kind raised in the code without either.
+  fails for a kind raised in the code without either. A kind can also let the owner ask for an
+  answered question to be asked again (:func:`register_reask`): ``/epic answer <n> recheck`` on a
+  named observation the owner did not confirm asks it again for the same revision (hermes-agent-dkt.60).
 * **Messages.** Every run message is a row in ``epic_run_messages`` with a stable
   ``message_id``, recorded before delivery is tried (questions record theirs in the same
   transaction). Delivery notes each attempt and marks the message delivered only after the chat
@@ -75,6 +77,7 @@ HELP = (
     "  /epic resume            admit work again\n"
     "  /epic answer <text>     answer the one pending question\n"
     "  /epic answer <n> <text> answer question #n\n"
+    "  /epic answer <n> recheck ask an observation you did not confirm again, on the same revision\n"
     "Name a run (er_...) after the verb when this chat has more than one."
 )
 
@@ -83,6 +86,11 @@ _QUESTION_NO = re.compile(r"^#?(\d+)$")
 
 AnswerConsumer = Callable[[runs.RunStepContext, sqlite3.Row], None]
 _CONSUMERS: dict[str, AnswerConsumer] = {}
+# Question kinds whose already-answered question the owner may ask to have asked again
+# (``/epic answer <n> recheck``, hermes-agent-dkt.60): ``(conn, run_id, question, text)`` returns
+# the reply when the text is such a request, else None. Runs inside the answer's write transaction.
+Reasker = Callable[[sqlite3.Connection, str, sqlite3.Row, str], Optional[str]]
+_REASKERS: dict[str, Reasker] = {}
 # Question kinds (key prefixes) whose answer a phase reads itself, each with what reads it.
 _NON_BLOCKING: dict[str, str] = {}
 
@@ -376,8 +384,9 @@ def answer_question(
     question_id: Optional[int] = None, reply_key: Optional[str] = None,
 ) -> dict[str, Any]:
     """Record an answer once. ``outcome`` is ``applied``, ``choose`` (more than one question is
-    pending and none was named; ``questions`` lists them), ``already_answered``, ``no_pending``
-    or ``unknown_question``. ``reply_key`` identifies the chat's reply when it has one: a reply
+    pending and none was named; ``questions`` lists them), ``already_answered``, ``no_pending``,
+    ``unknown_question``, or ``reask`` (a question named by number was answered already, and its
+    kind took the text as a request to ask it again; ``reply`` says what happened). ``reply_key`` identifies the chat's reply when it has one: a reply
     seen before applies nothing, whatever is pending now."""
     from hermes_cli.kanban_db import write_txn
     text = (text or "").strip()
@@ -403,6 +412,12 @@ def answer_question(
             ).fetchone()
             if question is None:
                 return {"outcome": "unknown_question", "question_id": int(question_id)}
+        if question_id is not None and question["status"] != PENDING:
+            reask = next((fn for prefix, fn in _REASKERS.items()
+                          if str(question["question_key"]).startswith(prefix)), None)
+            reply = reask(conn, run_id, question, text) if reask is not None else None
+            if reply is not None:
+                return {"outcome": "reask", "question": question, "reply": reply}
         applied = conn.execute(
             "UPDATE epic_run_questions SET status = ?, answer = ?, answered_at = ?, answer_key = ? "
             "WHERE id = ? AND status = ?",
@@ -434,6 +449,8 @@ def format_answer(run_id: str, result: dict[str, Any]) -> str:
             *(_question_line(q) for q in questions),
             "Reply with /epic answer <number> <your answer>.",
         ])
+    if outcome == "reask":
+        return result["reply"]
     if outcome == "already_answered":
         return f"Question #{result['question']['id']} was already answered; this reply changed nothing."
     if outcome == "no_pending":
@@ -444,6 +461,11 @@ def format_answer(run_id: str, result: dict[str, Any]) -> str:
 def register_answer_consumer(prefix: str, consumer: AnswerConsumer) -> None:
     """Apply an answered question whose key starts with ``prefix``, inside the run step."""
     _CONSUMERS[prefix] = consumer
+
+
+def register_reask(prefix: str, reask: Reasker) -> None:
+    """Let the owner ask for an answered question of kind ``prefix`` to be asked again."""
+    _REASKERS[prefix] = reask
 
 
 def register_non_blocking(prefix: str, why: str) -> None:
@@ -669,6 +691,7 @@ def run_command(
 __all__ = [
     "answer_handling", "answer_question", "chat_runs", "chat_status", "claim_send", "consume_answers",
     "format_answer", "format_status", "install", "mark_delivered", "note_attempt", "note_sent",
-    "pending_questions", "register_answer_consumer", "register_non_blocking", "release_send", "run_command",
+    "pending_questions", "register_answer_consumer", "register_non_blocking", "register_reask", "release_send",
+    "run_command",
     "set_status_from_chat", "undelivered_messages",
 ]
