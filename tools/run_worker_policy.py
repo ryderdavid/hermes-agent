@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 RUN_WORKER_ENV = "HERMES_EPIC_RUN_WORKER"
 RUN_WORKER_ATTEMPT_DIR_ENV = "HERMES_EPIC_RUN_ATTEMPT_DIR"
 RUN_WORKER_WEB_CACHE_ENV = "HERMES_EPIC_RUN_WEB_CACHE"
+# The attempt's recorded boundary (JSON), saved with the run handoff request.
+RUN_WORKER_BOUNDARY_ENV = "HERMES_EPIC_RUN_BOUNDARY"
 
 RUN_HANDOFF_TOOL = "epic_run_handoff"
 # Toolsets a run worker's session is pinned to; ``epic_run`` holds the run handoff.

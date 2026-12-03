@@ -296,3 +296,24 @@ class EpicRunExecutor:
 
     def shutdown(self, *, wait: bool = False) -> None:
         self._pool.shutdown(wait=wait, cancel_futures=True)
+
+
+# --------------------------------------------------------------------------
+# Built-in kinds
+# --------------------------------------------------------------------------
+
+def _run_handoff_commit(action: ExecutorAction) -> ActionOutcome:
+    """The runner's commit of a run card's checkout after its worker exited (hermes-agent-dkt.17)."""
+    from hermes_cli.kanban_run_handoff import commit_handoff
+    outcome, result, reason = commit_handoff(action.inputs)
+    return ActionOutcome(outcome, result, reason)
+
+
+def _run_handoff_commit_observer(target: ObservedAction) -> Observation:
+    from hermes_cli.kanban_run_handoff import observe_commit
+    verdict, result, reason = observe_commit(target.inputs)
+    return Observation(verdict, result, reason)
+
+
+DEFAULT_REGISTRY.register("commit", _run_handoff_commit)
+DEFAULT_OBSERVERS.register("commit", _run_handoff_commit_observer)

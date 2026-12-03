@@ -52,6 +52,10 @@ _log = logging.getLogger(__name__)
 
 ACTION_KINDS = (
     "observe", "claim", "close", "verify", "integrate", "publish", "deploy", "smoke",
+    # The runner's commit of a run card's checkout after its worker exits
+    # (hermes_cli.kanban_run_handoff). Never rerun: an interrupted commit is
+    # settled by observing the checkout's HEAD.
+    "commit",
 )
 # At most one of these per run at a time, counting held-unknown outcomes.
 EXCLUSIVE_KINDS = frozenset({"integrate", "publish", "deploy"})

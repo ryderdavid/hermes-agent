@@ -1645,6 +1645,9 @@ _KANBAN_TERMINAL_STATUSES = {
     # kanban_request_review is a legitimate terminator: implementation done, awaiting a reviewer.
     "review": ("review_requested_by_worker", "worker requested review", "task {task_id} handed off for review by worker after {turns} turn(s)"),
     "changes_requested": ("changes_requested_by_reviewer", "reviewer requested changes", "reviewer returned task {task_id} for changes after {turns} turn(s)"),
+    # A run card's worker saved its run handoff (hermes-agent-dkt.17): the card stays ``running``
+    # until the runner commits and stamps it, but the worker is done and must not be nudged.
+    "handoff_requested": ("run_handoff_requested_by_worker", "worker requested the run handoff", "task {task_id} requested the run handoff after {turns} turn(s)"),
 }
 
 
