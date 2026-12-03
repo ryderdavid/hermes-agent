@@ -10,13 +10,9 @@ Opt-in, configured like ``test_run_worker_container.py``::
     HERMES_RUN_WORKER_TEST_CONFIG=/path/to/run-worker-test.yaml \\
     scripts/run_tests.sh -m integration tests/integration/test_route_qualification_container.py
 
-Two settings are pinned here, each for a defect the suite found (reported with bead dkt.28):
-
-* ``DOCKER_HOST`` is set to the configured daemon, because the Docker backend's requirement
-  check (``tools/terminal_tool_backends.py``) probes the environment's default daemon, not
-  ``TERMINAL_DOCKER_HOST``; with the default daemon down the worker loses its terminal and file tools.
-* Tool Search is off in the worker's config, because with it on ``epic_run_handoff`` is deferred
-  behind ``tool_call``, which the run-worker allowlist refuses, so the handoff check fails.
+The worker's config is Ryder's live shape: Tool Search on (``tool_search: auto``) and no
+``DOCKER_HOST`` in the environment, so the terminal reaches the run-worker daemon only through
+``kanban.run_worker`` (hermes-agent-dkt.49 removed the workarounds dkt.28 needed for both).
 """
 
 from __future__ import annotations
@@ -74,10 +70,10 @@ def world(tmp_path, monkeypatch):
     from hermes_cli.kanban_run_worker_sandbox import load_sandbox
     config = copy.deepcopy(_load_config())
     config["kanban"]["run_routes"] = copy.deepcopy(ROUTES)
-    config["tools"] = {"tool_search": {"enabled": "off"}}
+    config["tools"] = {"tool_search": {"enabled": "auto"}}
     sandbox = load_sandbox(config)
-    if sandbox.docker_host:
-        monkeypatch.setenv("DOCKER_HOST", sandbox.docker_host)
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
     home = tmp_path / "board-home"  # where the record is kept (the harness builds its own world)
     home.mkdir()
     monkeypatch.setenv("HERMES_HOME", str(home))
