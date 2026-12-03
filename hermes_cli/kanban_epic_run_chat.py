@@ -13,7 +13,8 @@ Design Decision 14 of ``beads-epic-runner``: the chat is the control surface. Bo
   waiting reason, peak overlap and the width limit
   (``kanban_run_admission.parallelism_status``), done and parked issues ("waiting on parked <id>"
   with why, ``kanban_run_incomplete``), issues dropped from scope and the dependants that no longer
-  wait on them (hermes-agent-dkt.48), open questions, Beads health and the last receipt.
+  wait on them (hermes-agent-dkt.48), issues the owner added to the required set
+  (``kanban_run_scope``, hermes-agent-dkt.45), open questions, Beads health and the last receipt.
 * **pause / resume** set the run's status. Admission refuses every claim path while the run is
   paused (``kanban_run_admission.check_claim``); running writers finish their attempt.
 * **Answers.** Each question has a durable ID tied to its run, its card and issue, and the
@@ -198,6 +199,7 @@ def chat_status(conn: sqlite3.Connection, run_id: str, *, now: Optional[int] = N
     from hermes_cli.kanban_run_delivery import DROPPED
     from hermes_cli.kanban_run_incomplete import blocked_issues, parked_issues
     from hermes_cli.kanban_run_issue_status import issue_phases
+    from hermes_cli.kanban_run_scope import added_issues
 
     now = _now() if now is None else now
     run = runs.get_run(conn, run_id)
@@ -226,6 +228,7 @@ def chat_status(conn: sqlite3.Connection, run_id: str, *, now: Optional[int] = N
         "done": [i["issue_id"] for i in issues
                  if i["status"] in ("done", "archived") and i["requirement"] != DROPPED],
         "dropped": _dropped(conn, run, issues),
+        "added": added_issues(conn, run_id),
         "parked": [p["issue_id"] for p in parked],
         "blocked": [{"issue_id": b["issue_id"], "task_id": b["task_id"], "why": b["why"]} for b in blocked],
         "waiting_on_parked": parked,
@@ -330,6 +333,9 @@ def format_status(status: dict[str, Any]) -> str:
         lines.append(f"Dropped from scope: {dropped['issue_id']}"
                      + (f"; {', '.join(released)} no longer wait{'s' if len(released) == 1 else ''} on it."
                         if released else "."))
+    for added in status.get("added") or []:
+        lines.append(f"Added to scope by your confirmed change: {added['issue_id']} ({added['title']}), "
+                     f"from discovery {added['discovery_id']}.")
     questions = status["questions"]
     if questions:
         lines.append(f"Open questions: {len(questions)}")
