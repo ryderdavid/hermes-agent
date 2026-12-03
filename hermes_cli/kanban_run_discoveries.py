@@ -189,9 +189,11 @@ def _due(ctx: runs.RunStepContext, rounds: list[sqlite3.Row]) -> bool:
 
 
 def _beads_ready(conn: sqlite3.Connection, run_id: str) -> bool:
-    """Discoveries are filed only while the run's Beads health check passes."""
+    """Discoveries are filed only while the run's Beads health check passes, with no Beads outage
+    open and no Beads write unknown (bead 1.8)."""
     from hermes_cli.kanban_epic_run_beads_health import beads_admission_refusal
-    return beads_admission_refusal(conn, run_id) is None
+    from hermes_cli.kanban_run_store_outage import beads_writes_blocked
+    return beads_admission_refusal(conn, run_id) is None and beads_writes_blocked(conn, run_id) is None
 
 
 def _title(row: sqlite3.Row) -> str:

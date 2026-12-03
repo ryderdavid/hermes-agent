@@ -1085,13 +1085,30 @@ def _coerce_session_store(session_store: Any) -> dict[str, str]:
     return {"status": state if state in {"ok", "unavailable", "retrying"} else "unknown"}
 
 
+def _coerce_kanban_boards(boards: Any) -> dict[str, dict[str, Any]]:
+    """Per-board dispatcher health (hermes-agent-dkt.9): status, and the open outage's ID and start.
+    No paths or error text."""
+    clean: dict[str, dict[str, Any]] = {}
+    for slug, entry in (boards.items() if isinstance(boards, dict) else ()):
+        if not isinstance(entry, dict):
+            continue
+        state = str(entry.get("status") or "")
+        record: dict[str, Any] = {"status": state if state in {"ok", "unavailable"} else "unknown"}
+        if entry.get("outage_id"):
+            record["outage_id"] = str(entry["outage_id"])
+        if isinstance(entry.get("since"), (int, float)) and not isinstance(entry.get("since"), bool):
+            record["since"] = int(entry["since"])
+        clean[str(slug)] = record
+    return clean
+
+
 def _prepare_runtime_status_update(
     *, gateway_state: Any = _UNSET, exit_reason: Any = _UNSET, restart_requested: Any = _UNSET,
     active_agents: Any = _UNSET, active_work: Any = _UNSET, platform: Any = _UNSET, platform_state: Any = _UNSET,
     error_code: Any = _UNSET, error_message: Any = _UNSET, needs_attention: Any = _UNSET,
     retrying_since: Any = _UNSET, served_profiles: Any = _UNSET, session_store: Any = _UNSET,
     parked_profiles: Any = _UNSET, multiplex_standalone_reason: Any = _UNSET,
-    platform_metrics: Any = _UNSET,
+    platform_metrics: Any = _UNSET, kanban_boards: Any = _UNSET,
     ingress_url: Any = _UNSET, listener_base: Any = _UNSET, clear_profile_platforms: bool = False,
     drop_profile_platforms: Optional[str] = None, keep_platforms: Iterable[str] = (),
     load_existing: bool = True, reload_existing: bool = False,
@@ -1132,6 +1149,7 @@ def _prepare_runtime_status_update(
             ("parked_profiles", parked_profiles, lambda v: {str(k): str(r) for k, r in dict(v or {}).items()}),
             ("multiplex_standalone_reason", multiplex_standalone_reason, lambda v: str(v) if v else None),
             ("session_store", session_store, _coerce_session_store),
+            ("kanban_boards", kanban_boards, _coerce_kanban_boards),
         ))
         if platform is not _UNSET:
             platform_payload = copy.deepcopy(payload["platforms"].get(platform, {}))

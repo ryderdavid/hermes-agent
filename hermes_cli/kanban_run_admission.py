@@ -18,6 +18,8 @@ A claim is refused, with a named reason, when:
   (bead 2.3 supplies the check; with none registered Beads counts as healthy), or another
   registered check refuses (:func:`register_admission_check`, e.g. a Beads claim not yet
   confirmed);
+* a Beads write of the run has an unknown result (``write_unknown``, bead 1.8): the run settles
+  it by observation before it admits new work;
 * its worker route is withdrawn: not approved, not in the plan, not qualified, or not resolving
   to its approved endpoint and credential source (``route_unavailable``, bead 6.1);
 * its declared scope overlaps a running card of the run, or either is unscoped
@@ -62,6 +64,8 @@ MEMORY_PRESSURE = "memory_pressure"
 # Beads claims (bead 2.6): another actor holds the issue, or the run's claim is not confirmed yet.
 OWNER_CLAIM = "owner_claim"
 CLAIM_UNCONFIRMED = "claim_unconfirmed"
+# Store outages (bead 1.8): a Beads write's result is unknown, so the run reconciles first.
+WRITE_UNKNOWN = "write_unknown"
 # Status-only reasons: dispatcher gates that hold a card before any claim is tried.
 DEPENDENCY = "dependency"
 COOLDOWN = "cooldown"
@@ -146,6 +150,9 @@ def current_capacity() -> Capacity:
 AdmissionCheck = Callable[[sqlite3.Connection, sqlite3.Row], Optional[str]]
 _CHECKS: dict[str, tuple[str, AdmissionCheck]] = {}
 _BEADS_HEALTH = "beads_health"
+# Store outages (bead 1.8): an unknown Beads write is named before any other registered check.
+_STORE_WRITE_UNKNOWN = "store_write_unknown"
+_CHECK_ORDER = {_BEADS_HEALTH: 0, _STORE_WRITE_UNKNOWN: 1}
 
 
 def register_admission_check(name: str, check: AdmissionCheck, *, reason: Optional[str] = None) -> None:
@@ -180,6 +187,9 @@ def _install_default_checks() -> None:
     # A run card waits until its issue's Beads claim is confirmed (bead 2.6).
     from hermes_cli.kanban_epic_run_beads_claims import install_admission_checks
     install_admission_checks()
+    # A Beads write with an unknown result holds new work until it is settled (bead 1.8).
+    from hermes_cli.kanban_run_store_outage import install_admission_check as install_outage_check
+    install_outage_check()
     # A run card's worker route must be approved, in the plan, qualified and resolve as approved (bead 6.1).
     from hermes_cli.kanban_epic_run_routes import install_admission_check as install_route_check
     install_route_check()
@@ -190,7 +200,7 @@ def _install_default_checks() -> None:
 
 def _registered_checks() -> list[tuple[str, str, AdmissionCheck]]:
     _install_default_checks()
-    ordered = sorted(_CHECKS.items(), key=lambda item: item[0] != _BEADS_HEALTH)
+    ordered = sorted(_CHECKS.items(), key=lambda item: _CHECK_ORDER.get(item[0], 2))
     return [(name, reason, check) for name, (reason, check) in ordered]
 
 
