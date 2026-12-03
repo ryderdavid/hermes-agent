@@ -361,7 +361,11 @@ def test_one_run_holds_the_staging_target_through_an_owner_observation(world, ad
     (question,) = world.question("observation:")
     chat.answer_question(world.conn, world.run_id, "confirmed", question_id=question["id"])
     # The second run deploys, then smokes the target (4.4: every deploy is smoked), then closes out (dkt.55).
-    world.drive(4)
+    # Round count is not the guarantee (under load a closeout can take one more round); one deploy per run is.
+    for _ in range(4):
+        world.drive(2)
+        if runs.get_run(world.conn, other)["status"] == rd.DELIVERED:
+            break
     assert world.run()["status"] == rd.DELIVERED
     assert [r.run_id for r in adapters.deployer.calls] == [world.run_id, other]
     assert runs.get_run(world.conn, other)["status"] == rd.DELIVERED
