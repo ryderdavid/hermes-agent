@@ -1629,6 +1629,10 @@ def config_context_length_for_runtime(agent, config=None) -> Optional[int]:
     Reuses construction's own scoping (``_scope_context_length_to_default_runtime``): the pin describes
     the configured default route, so an unrelated runtime never inherits it.
     """
+    from agent.route_context_cap import route_context_length
+    _route_cap = route_context_length(getattr(agent, "base_url", ""), getattr(agent, "model", ""))
+    if _route_cap is not None:
+        return _route_cap
     try:
         from hermes_cli.config import get_compatible_custom_providers, load_config
         _agent_cfg = config if isinstance(config, dict) else load_config()
@@ -1734,6 +1738,13 @@ def _resolve_context_length(agent, _agent_cfg, base_url):
                 _config_context_length = int(_cp_ctx_resolved)
         if _config_context_length is None:
             _warn_invalid_custom_provider_context_length(agent, _custom_providers)
+
+    # An epic-run route's cap (kanban.run_routes.<route>.context_length, registered by the run
+    # worker or the qualification suite) is the explicit window for that endpoint and model.
+    from agent.route_context_cap import route_context_length
+    agent._route_context_length = route_context_length(agent.base_url, agent.model)
+    if agent._route_context_length is not None:
+        _config_context_length = agent._route_context_length
 
     # Persisted for switch_model / fallback AFTER the custom_providers branch (per-model overrides).
     agent._config_context_length = _config_context_length

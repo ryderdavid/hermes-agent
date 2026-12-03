@@ -1911,7 +1911,9 @@ DEFAULT_CONFIG = {
         },
         # Epic-run worker routes: the allowlist of approved subscription and local routes, keyed by
         # a route name (hermes_cli/kanban_epic_routes.py documents an entry). Empty = no route is
-        # offered at kickoff. A route also needs a passing qualification record.
+        # offered at kickoff. A route also needs a passing qualification record. An entry's optional
+        # `context_length` caps its worker's window (Ollama num_ctx, LM Studio load, compression);
+        # a local http(s) route defaults to 65536 and a hosted one is uncapped unless it sets one.
         "run_routes": {},
         # Prefix of the branch each epic run owns and integrates onto, `<prefix><run id>`, created at
         # confirmation from the base SHA (hermes_cli/kanban_run_branches.py). Publication publishes

@@ -93,6 +93,12 @@ def build_kanban_policy(connection, params, config):
         policy = run_worker.apply_to_policy(policy, boundary)
         toolsets = policy.toolsets
         context['run_worker'] = boundary.as_dict()
+        # The route's context cap (kanban.run_routes.<route>.context_length, or the local-route
+        # default), frozen with the attempt like its model; bind_worker_context applies it.
+        from hermes_cli.kanban_epic_routes import route_context
+        capped = route_context(kanban_config, task.provider_override, task.model_override)
+        if capped is not None:
+            context['route_context'] = capped
     request = json.loads(policy.request_json)
     request.update(source='kanban', board=board, task_id=task.id, run_id=task.current_run_id)
     return replace(policy, source='kanban', platform='cli', toolsets=toolsets,
@@ -202,6 +208,9 @@ def bind_worker_context(frame):
     if context.get('run_worker'):
         from hermes_cli.kanban_run_worker import RunWorkerBoundary, worker_env
         env.update(worker_env(RunWorkerBoundary.from_dict(context['run_worker'])))
+    # The attempt's route cap, if any, before the agent is built (agent/route_context_cap.py).
+    from agent.route_context_cap import bind_route_context
+    bind_route_context(context.get('route_context'))
     from hermes_cli.kanban_db_dispatch import _worker_terminal_timeout_env
     for key in ('TERMINAL_TIMEOUT', 'TERMINAL_MAX_FOREGROUND_TIMEOUT'):
         value = _worker_terminal_timeout_env(context['max_runtime_seconds'], os.environ.get(key))

@@ -79,10 +79,11 @@ class SuiteResult:
     record_id: Optional[int] = None
     problem: str = ""
     driver: Optional[str] = None  # who made the tool calls: scripted-model or live
+    context_length: Optional[int] = None  # the route's context cap the agent ran under (None: uncapped)
 
     def evidence(self) -> dict:
         return {"suite": "route-qualification/1", "route": self.route, "checks": [asdict(c) for c in self.checks],
-                "problem": self.problem or None}
+                "problem": self.problem or None, "context_length": self.context_length}
 
 
 class QualificationError(ValueError):
@@ -121,20 +122,24 @@ def run_suite(conn: sqlite3.Connection, spec: registry.RouteSpec, model: Optiona
     """Run every check for one route through its harness and record the result on ``conn``.
 
     The versions are read before the checks, so the record names what was tested. A vendor CLI
-    the route names but that is not installed fails the suite without running it.
+    the route names but that is not installed fails the suite without running it. The checks run
+    under the route's context cap (the one its run worker gets), and the evidence records it.
     """
+    from agent.route_context_cap import route_context_scope
     model = _model_for(spec, model)
     installed = versions.probe(spec.adapter, spec.vendor_cli)
     result = SuiteResult(route=spec.name, provider=spec.provider, model=model, lane=spec.lane,
                          adapter=spec.adapter, adapter_version=installed.adapter_version,
                          vendor_cli=spec.vendor_cli, vendor_cli_version=installed.vendor_cli_version,
-                         passed=False, driver=getattr(harness_factory, "driver", None))
+                         passed=False, driver=getattr(harness_factory, "driver", None),
+                         context_length=spec.effective_context_length())
     if spec.vendor_cli and not installed.vendor_cli_version:
         result.problem = f"{spec.vendor_cli} is not installed or does not report a version"
         result.vendor_cli_version = "(not installed)"
     else:
         try:
-            with harness_factory(spec, model) as harness:
+            with route_context_scope(spec.endpoint, model, result.context_length), \
+                    harness_factory(spec, model) as harness:
                 for name in CHECKS:
                     check = _run_check(harness, name)
                     result.checks.append(check)
@@ -171,6 +176,8 @@ def format_report(result: SuiteResult) -> str:
              f"  adapter version: {result.adapter_version}"]
     if result.driver:
         lines.append(f"  driver: {result.driver}")
+    if result.context_length:
+        lines.append(f"  context length: {result.context_length}")
     if result.vendor_cli:
         lines.append(f"  {result.vendor_cli} version: {result.vendor_cli_version}")
     for check in result.checks:
