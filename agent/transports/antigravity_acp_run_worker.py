@@ -93,7 +93,8 @@ class AcpRunAttempt:
 
     def seal(self) -> seal_mod.Seal:
         b = self.boundary
-        read_only = tuple(dict.fromkeys([b.git_common_dir, b.git_dir, b.snapshot, b.web_cache]))
+        policy = [str(Path(self.private_home) / rel) for rel in seal_mod.POLICY_RELS]
+        read_only = tuple(dict.fromkeys([b.git_common_dir, b.git_dir, b.snapshot, b.web_cache, *policy]))
         from hermes_constants import get_hermes_home
         homes = tuple(dict.fromkeys([self.board_home, str(get_hermes_home())]))
         return seal_mod.Seal(private_home=self.private_home, checkout=b.checkout, scratch=str(self.scratch),

@@ -64,6 +64,9 @@ SECURITY_SERVICES = (
 )
 SETTINGS_REL = ".gemini/antigravity-cli/settings.json"
 MCP_CONFIG_REL = ".gemini/config/mcp_config.json"
+# agy's own policy files inside the private home: Hermes writes them, and the seal keeps them
+# read-only to the tree, so a tool cannot loosen agy's permissions or add MCP servers mid-session.
+POLICY_RELS = (SETTINGS_REL, MCP_CONFIG_REL, ".gemini/config/projects")
 
 
 class SealUnavailable(RuntimeError):
@@ -191,7 +194,8 @@ def deny_rules(paths: Iterable[str]) -> list[str]:
 def write_settings(home: os.PathLike | str, *, protect: Iterable[str]) -> Path:
     """The private home's agy settings: Default mode (ask before edits and commands), strict tool
     permission, deny rules for *protect*, and no MCP servers of its own (the one Hermes server
-    comes through ``session/new``). Rewritten on every start, so a tool cannot loosen it for later."""
+    comes through ``session/new``). Rewritten on every start; the seal keeps it read-only to the tree
+    (:data:`POLICY_RELS`)."""
     home = Path(home)
     settings = home / SETTINGS_REL
     settings.parent.mkdir(parents=True, exist_ok=True)
@@ -206,6 +210,7 @@ def write_settings(home: os.PathLike | str, *, protect: Iterable[str]) -> Path:
     mcp = home / MCP_CONFIG_REL
     mcp.parent.mkdir(parents=True, exist_ok=True)
     mcp.write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
+    (home / ".gemini/config/projects").mkdir(parents=True, exist_ok=True)
     return settings
 
 
@@ -225,7 +230,7 @@ def login_command(private_home: os.PathLike | str, executable: str,
                     w.split("=", 1)[0] + "=" + shlex.quote(w.split("=", 1)[1]) for w in words)
 
 
-__all__ = ["MCP_CONFIG_REL", "OWNER_STORE_DIRS", "OWNER_STORE_FILES", "SANDBOX_EXEC", "SECURITY_SERVICES",
-           "SETTINGS_REL", "Seal", "SealUnavailable", "available", "default_private_home", "deny_rules",
+__all__ = ["MCP_CONFIG_REL", "OWNER_STORE_DIRS", "OWNER_STORE_FILES", "POLICY_RELS", "SANDBOX_EXEC",
+           "SECURITY_SERVICES", "SETTINGS_REL", "Seal", "SealUnavailable", "available", "default_private_home", "deny_rules",
            "ensure_private_home", "login_command", "owner_home", "seal_profile", "sealed_argv", "write_profile",
            "write_settings"]

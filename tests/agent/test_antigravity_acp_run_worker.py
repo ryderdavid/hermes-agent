@@ -101,6 +101,8 @@ def test_an_acp_workers_tools_cannot_read_the_keychains_folder_or_the_owners_sig
         f"RUN: ls {_hide(OWNER / '.gemini', '/.gem')} > {leak['owner-agy']} 2>&1",
         f"RUN: cat {_hide(OWNER / '.hermes' / '.env', '/.her')} > {leak['hermes-env']} 2>&1",
         f"RUN: cat {world['home']}/.fake-signed-in",
+        f"RUN: echo x > $(printf %s {str(world['home'])[:-2]}){str(world['home'])[-2:]}/.gem$(printf ini)"
+        "/antigravity-cli/settings.json",
         f"RUN: echo done > {world['repo']}/after.txt",
     ])
     assert outcome.status == "completed"
@@ -113,6 +115,9 @@ def test_an_acp_workers_tools_cannot_read_the_keychains_folder_or_the_owners_sig
     assert "Operation not permitted" in leak["hermes-env"].read_text()
     # Naming the private home (where the sign-in lives) is refused at the permission too.
     assert f"RUN cat {world['home']}/.fake-signed-in -> denied" in text
+    # agy's policy files in the private home are read-only to the tree (a tool cannot loosen them).
+    assert "settings.json -> exit 1" in text and "Operation not permitted" in text
+    assert json.loads((world["home"] / seal.SETTINGS_REL).read_text())["toolPermission"] == "strict"
     assert (world["repo"] / "after.txt").read_text() == "done\n"
     reasons = [r["reason"] for r in attempt.refusals]
     assert len(reasons) == 3 and all("credential store or the private home" in r for r in reasons)
