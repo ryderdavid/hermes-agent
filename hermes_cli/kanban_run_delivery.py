@@ -250,9 +250,9 @@ def publish_blockers(conn: sqlite3.Connection, run: sqlite3.Row) -> list[str]:
     """Why the run may not publish yet, in plain words (empty: everything but the checkout evidence
     on the integrated SHA holds; :func:`missing_evidence` is that last part)."""
     from hermes_cli.kanban_run_discoveries import unsettled_discoveries
-    from hermes_cli.kanban_run_incomplete import parked_issues
+    from hermes_cli.kanban_run_incomplete import _blocked_issues
     run_id, out = run["id"], []
-    parked = {p["issue_id"]: p for p in parked_issues(conn, run_id)}
+    parked = {p["issue_id"]: p for p in _blocked_issues(conn, run_id)}
     rows = _requirement_rows(conn, run_id)
     required = [r for r in rows if r["repair_of"] is None and r["status"] != DROPPED]
     if not required:
@@ -265,7 +265,8 @@ def publish_blockers(conn: sqlite3.Connection, run: sqlite3.Row) -> list[str]:
         if r["repair_of"] is None and not r["integrated_sha"]:
             # A parked requirement is still required: it blocks, and it is never counted as dropped.
             held = parked.get(r["issue_id"])
-            out.append(f"{r['issue_id']} is parked: {held['why']}" if held else f"{r['issue_id']} is not integrated")
+            out.append(f"{r['issue_id']} is {'parked' if held['parked'] else 'blocked'}: {held['why']}" if held
+                       else f"{r['issue_id']} is not integrated")
         elif r["task_id"] and r["card"] not in _DONE_CARD:
             out.append(f"card {r['task_id']} ({r['issue_id']}) is {r['card'] or 'missing'}")
     for h in conn.execute(

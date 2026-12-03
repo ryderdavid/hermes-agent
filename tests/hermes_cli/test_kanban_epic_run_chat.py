@@ -235,7 +235,9 @@ def test_status_shows_writers_waiting_reason_overlap_questions_and_beads(conn, k
     assert "Writers: 1 of 2; peak overlap 1." in reply
     assert f"bd-1 (card {cards['bd-1']}, attempt" in reply and "heartbeat" in reply
     assert "Next: bd-2 waits on scope_overlap" in reply
-    assert "Parked: bd-3." in reply and "Done: none." in reply
+    # Blocked twice behind a question is not parking (hermes-agent-dkt.68): it waits on the owner.
+    assert "Parked: none." in reply and "Done: none." in reply
+    assert f"Blocked, waiting on you: bd-3 (card {cards['bd-3']})." in reply
     assert "Open questions: 1" in reply and "(issue bd-3): " in reply
     assert "Beads: " in reply and "Last receipt: none yet." in reply
 

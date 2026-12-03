@@ -1,12 +1,19 @@
 """Parked issues and incomplete runs (beads-epic-runner Decision 10; hermes-agent-dkt.24, task 4.3).
 
 **Parked.** A required issue is parked when its run card (or a repair card of it) is ``blocked``
-and the issue is neither integrated nor taken out of the required set. The budget (1.5) and the
-breaker park a card when its charged attempts run out without progress (``gave_up``); a card blocked
-twice for the same reason stays ``blocked`` behind a question (3.5); an issue past its elapsed-time
-cap is parked behind a question (:mod:`hermes_cli.kanban_run_elapsed`); a cancellation parks it
-``stopped``. Independent issues keep running meanwhile, and a dependant shows
-"waiting on parked <id>" (:func:`~hermes_cli.kanban_run_release.unmet`).
+for one of the spec's two parking reasons, and the issue is neither integrated nor taken out of the
+required set: its charged attempts ran out without progress (the budget, 1.5, and the breaker park it
+with a ``gave_up`` event), or its elapsed-time cap was reached (:mod:`hermes_cli.kanban_run_elapsed`).
+Independent issues keep running meanwhile, and a dependant shows "waiting on parked <id>"
+(:func:`~hermes_cli.kanban_run_release.unmet`).
+
+**Blocked, waiting on the owner** (hermes-agent-dkt.68). Any other block is not parking
+(:func:`block_cause` names it): a ``capability`` block raised for an unlisted command, a card the owner
+cancelled or terminated (``stopped``), a held end, a card the worker blocked (once, or twice behind a
+block-recurrence question), or a card blocked on a discovery. Such a card does not make the run
+incomplete: ``/epic status`` shows it ``blocked`` with its real reason, and when no question about the
+card already asks the owner, the run sends one message per block naming it (:func:`notify_blocks`).
+The run stays ``active``, so a claim right after the owner unblocks the card is admitted.
 
 **Incomplete.** When nothing is outstanding (no card of the run can still move without the owner,
 and no handoff, commit, verification or integration is in flight) and a required issue is parked,
@@ -23,6 +30,7 @@ unblocked or resolved the parked card, or the issue left the required set), the 
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from typing import Optional
 
@@ -45,33 +53,112 @@ def _out_of_scope() -> tuple[str, ...]:
     return (DROPPED, VERIFY_ELSEWHERE)
 
 
-def _why(conn: sqlite3.Connection, task_id: str) -> str:
-    """Why a card is parked, in plain words, from its newest block event."""
+# Why a run card is blocked (:func:`block_cause`). Only the first two are parking.
+BUDGET = "budget"
+ELAPSED_CAP = "elapsed_cap"
+CAPABILITY = "capability"
+STOPPED = "stopped"
+HELD = "held"
+DISCOVERY = "discovery"
+REPEATED = "repeated_block"
+WORKER = "worker_block"
+UNKNOWN = "unknown"
+PARKING_CAUSES = (BUDGET, ELAPSED_CAP)
+# Causes the run tells the owner about itself (a discovery is settled by the run or asks its own
+# question; a parked issue is in the incomplete blocker message).
+_NOTIFY = (CAPABILITY, STOPPED, HELD, REPEATED, WORKER)
+
+_CAPABILITY_REASON = re.compile(r"^Needs approval to run `(?P<cmd>.*)` \((?P<desc>.*)\), and nobody is attached",
+                                re.DOTALL)
+
+
+def _block_event(conn: sqlite3.Connection, task_id: str) -> Optional[sqlite3.Row]:
+    """The card's newest block event; a ``blocked`` event that only classified a breaker park in
+    place (``kanban_db.block_task``) is skipped, so the park itself is read."""
     from hermes_cli import kanban_db as kb
-    row = conn.execute(
-        "SELECT kind, payload FROM task_events WHERE task_id = ? AND kind IN "
-        "('blocked', 'gave_up', 'block_loop_detected') ORDER BY id DESC LIMIT 1", (task_id,)).fetchone()
+    for row in conn.execute(
+            "SELECT id, kind, payload FROM task_events WHERE task_id = ? AND kind IN "
+            "('blocked', 'gave_up', 'block_loop_detected') ORDER BY id DESC", (task_id,)):
+        if not kb._json_dict(row["payload"]).get("classified_in_place"):
+            return row
+    return None
+
+
+def _capability_why(reason: str) -> str:
+    m = _CAPABILITY_REASON.match(reason)
+    command = f" `{m['cmd']}` ({m['desc']})" if m else ""
+    why = f"needs your approval for an unlisted command{command}"
+    return why + ("; approve or change the command, then unblock the card to retry" if m
+                  else f": {reason}" if reason else "; unblock the card to retry")
+
+
+def block_cause(conn: sqlite3.Connection, task_id: str) -> dict:
+    """Why a ``blocked`` card is blocked: ``{cause, parked, why, event_id}``. ``parked`` is true only
+    for the spec's parking reasons (:data:`PARKING_CAUSES`); ``why`` is in plain words, with the
+    pending question about the card, if any."""
+    from hermes_cli import kanban_db as kb
+    row = _block_event(conn, task_id)
     payload = kb._json_dict(row["payload"]) if row is not None else {}
+    reason = str(payload.get("reason") or "").strip()
     if payload.get("budget_exhausted"):
-        why = (f"its charged attempts ran out without progress "
-               f"({payload.get('attempts_without_progress')} in a row)")
+        cause, why = BUDGET, (f"its charged attempts ran out without progress "
+                              f"({payload.get('attempts_without_progress')} in a row)")
     elif row is not None and row["kind"] == "gave_up":
-        why = f"it failed {payload.get('failures')} times in a row"
+        cause, why = BUDGET, f"it failed {payload.get('failures')} times in a row"
+    elif payload.get("elapsed_cap"):
+        cause, why = ELAPSED_CAP, reason
+    elif payload.get("kind") == "blocked_on_discovery" or _on_discovery(conn, task_id):
+        cause, why = DISCOVERY, reason or "it was blocked on a discovery"
+    elif payload.get("kind") == CAPABILITY:
+        cause, why = CAPABILITY, _capability_why(reason)
+    elif payload.get("stopped"):
+        detail = reason.removeprefix("stopped:").strip()
+        cause, why = STOPPED, ("terminated by you" + (f" ({detail})" if detail and detail != "cancelled" else "")
+                               + "; unblock the card to retry")
+    elif payload.get("held"):
+        cause, why = HELD, f"{reason or 'held'}; unblock the card to retry"
+    elif row is not None and (row["kind"] == "block_loop_detected"
+                              or str(payload.get("question_key") or "").startswith("block_loop:")):
+        cause, why = REPEATED, (f"its worker blocked {payload.get('recurrences') or 'twice'} times for the same "
+                                f"reason: {reason or '(no reason given)'}")
+    elif row is not None:
+        cause, why = WORKER, f"its worker blocked it: {reason or '(no reason given)'}; unblock the card to retry"
     else:
-        why = str(payload.get("reason") or "it was blocked")
+        cause, why = UNKNOWN, "it was blocked"
     error = payload.get("error") if row is not None and row["kind"] == "gave_up" else None
     if error:
         why += f"; last error: {str(error)[:200]}"
-    question = conn.execute(
-        "SELECT id FROM epic_run_questions WHERE task_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1",
-        (task_id,)).fetchone()
+    question = _pending_question(conn, task_id)
     if question is not None:
         why += f"; question #{question['id']} waits for your answer"
-    return why
+    return {"cause": cause, "parked": cause in PARKING_CAUSES, "why": why,
+            "event_id": int(row["id"]) if row is not None else None}
 
 
-def parked_issues(conn: sqlite3.Connection, run_id: str) -> list[dict]:
-    """The run's parked required issues, as ``{issue_id, task_id, why}``, in requirement order."""
+def _on_discovery(conn: sqlite3.Connection, task_id: str) -> bool:
+    """The card's newest handoff ended blocked on a discovery (:mod:`hermes_cli.kanban_run_blocked`)."""
+    try:
+        row = conn.execute("SELECT status FROM epic_run_handoffs WHERE task_id = ? "
+                           "ORDER BY requested_at DESC, rowid DESC LIMIT 1", (task_id,)).fetchone()
+    except sqlite3.OperationalError:
+        return False
+    return row is not None and row["status"] == "blocked"
+
+
+def _pending_question(conn: sqlite3.Connection, task_id: str) -> Optional[sqlite3.Row]:
+    return conn.execute(
+        "SELECT id FROM epic_run_questions WHERE task_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1",
+        (task_id,)).fetchone()
+
+
+def _why(conn: sqlite3.Connection, task_id: str) -> str:
+    """Why a card is blocked, in plain words, from its newest block event."""
+    return block_cause(conn, task_id)["why"]
+
+
+def _blocked_issues(conn: sqlite3.Connection, run_id: str) -> list[dict]:
+    """Every required issue whose card (or a repair card of it) is ``blocked``, as
+    ``{issue_id, task_id, why, cause, parked, event_id}``, in requirement order."""
     rows = conn.execute(
         "SELECT r.issue_id, r.repair_of, r.task_id, r.integrated_sha, r.status, t.status AS card "
         "FROM epic_run_requirements r LEFT JOIN tasks t ON t.id = r.task_id WHERE r.run_id = ? ORDER BY r.id",
@@ -85,8 +172,24 @@ def parked_issues(conn: sqlite3.Connection, run_id: str) -> list[dict]:
                 or req["status"] in _out_of_scope()):
             continue
         seen.add(issue)
-        out.append({"issue_id": issue, "task_id": r["task_id"], "why": _why(conn, r["task_id"])})
+        out.append({"issue_id": issue, "task_id": r["task_id"], **block_cause(conn, r["task_id"])})
     return out
+
+
+def parked_issues(conn: sqlite3.Connection, run_id: str) -> list[dict]:
+    """The run's parked required issues, as ``{issue_id, task_id, why}`` (and the cause), in
+    requirement order. Only the spec's parking reasons count (:data:`PARKING_CAUSES`)."""
+    return [p for p in _blocked_issues(conn, run_id) if p["parked"]]
+
+
+def blocked_issues(conn: sqlite3.Connection, run_id: str) -> list[dict]:
+    """The run's required issues blocked for any other reason (waiting on the owner, not parked)."""
+    return [p for p in _blocked_issues(conn, run_id) if not p["parked"]]
+
+
+def issue_block(conn: sqlite3.Connection, run_id: str, issue_id: str) -> Optional[dict]:
+    """The blocked entry for ``issue_id`` (``parked`` says whether it is parked), or None."""
+    return next((p for p in _blocked_issues(conn, run_id) if p["issue_id"] == issue_id), None)
 
 
 def parked_task(conn: sqlite3.Connection, run_id: str, issue_id: str) -> Optional[dict]:
@@ -167,10 +270,27 @@ def _blocker(ctx: runs.RunStepContext, sha: Optional[str], parked: list[dict]) -
         kind="blocker")
 
 
+def notify_blocks(ctx: runs.RunStepContext) -> None:
+    """One message per block of a card that waits on the owner for a reason other than parking,
+    keyed by the block event (a restart or a later tick records nothing new). Skipped when a
+    question about the card already asks the owner (a block-recurrence question, for one), and for
+    a discovery block, which the run settles or asks about itself."""
+    for b in blocked_issues(ctx.conn, ctx.run_id):
+        if b["cause"] not in _NOTIFY or b["event_id"] is None or _pending_question(ctx.conn, b["task_id"]):
+            continue
+        state = "stopped" if b["cause"] == STOPPED else "blocked"
+        runs.record_message(ctx.conn, ctx.run_id, f"blocked:{b['task_id']}:{b['event_id']}", (
+            f"Card {b['task_id']} ({b['issue_id']}) is {state}: {b['why']}. The run waits on "
+            f"you for {b['issue_id']}; nothing is published until it is done."),
+            kind="notice" if b["cause"] == STOPPED else "blocker")
+
+
 def incomplete_phase(ctx: runs.RunStepContext) -> None:
-    """Move the run between ``active`` and ``incomplete`` as the condition changes."""
+    """Move the run between ``active`` and ``incomplete`` as the condition changes, and tell the
+    owner about cards blocked waiting on them (:func:`notify_blocks`)."""
     if ctx.run["status"] not in ("active", INCOMPLETE):
         return
+    notify_blocks(ctx)
     parked = parked_issues(ctx.conn, ctx.run_id)
     stuck = bool(parked) and not outstanding(ctx.conn, ctx.run_id)
     if stuck:
@@ -195,6 +315,8 @@ def install() -> None:
 
 
 __all__ = [
-    "INCOMPLETE", "INCOMPLETE_EVENT", "PHASE_NAME", "RESUMED_EVENT", "incomplete_phase", "install",
-    "outstanding", "parked_issues", "parked_task", "waiting_on_parked",
+    "BUDGET", "CAPABILITY", "DISCOVERY", "ELAPSED_CAP", "HELD", "INCOMPLETE", "INCOMPLETE_EVENT", "PARKING_CAUSES",
+    "PHASE_NAME", "REPEATED", "RESUMED_EVENT", "STOPPED", "UNKNOWN", "WORKER", "block_cause", "blocked_issues",
+    "incomplete_phase", "install", "issue_block", "notify_blocks", "outstanding", "parked_issues", "parked_task",
+    "waiting_on_parked",
 ]

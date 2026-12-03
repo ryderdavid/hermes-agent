@@ -8,8 +8,8 @@ Design Decision 14 of ``beads-epic-runner``: the chat is the control surface. Bo
 * **status** shows each issue's current phase (``kanban_run_issue_status``, hermes-agent-dkt.54):
   waiting to start and why, running with its route, heartbeat age and last verified checkpoint
   (and whether a silent writer's claim is held until its processes are gone, hermes-agent-dkt.8),
-  handed off, verifying, accepted and waiting to integrate, integrating, integrated, parked or
-  blocked and why, or done. Attempt numbers are the card's own, from 1. Then the next issue's
+  handed off, verifying, accepted and waiting to integrate, integrating, integrated, parked (budget
+  or elapsed-time cap) or blocked waiting on the owner and why (hermes-agent-dkt.68), or done. Attempt numbers are the card's own, from 1. Then the next issue's
   waiting reason, peak overlap and the width limit
   (``kanban_run_admission.parallelism_status``), done and parked issues ("waiting on parked <id>"
   with why, ``kanban_run_incomplete``), issues dropped from scope and the dependants that no longer
@@ -188,7 +188,7 @@ def chat_status(conn: sqlite3.Connection, run_id: str, *, now: Optional[int] = N
     from hermes_cli.kanban_epic_run_beads_health import beads_health_status
     from hermes_cli.kanban_run_admission import parallelism_status
     from hermes_cli.kanban_run_delivery import DROPPED
-    from hermes_cli.kanban_run_incomplete import parked_issues
+    from hermes_cli.kanban_run_incomplete import blocked_issues, parked_issues
     from hermes_cli.kanban_run_issue_status import issue_phases
 
     now = _now() if now is None else now
@@ -209,6 +209,7 @@ def chat_status(conn: sqlite3.Connection, run_id: str, *, now: Optional[int] = N
         "SELECT body, created_at FROM epic_run_messages WHERE run_id = ? AND kind = 'receipt' "
         "ORDER BY id DESC LIMIT 1", (run_id,),
     ).fetchone()
+    parked, blocked = parked_issues(conn, run_id), blocked_issues(conn, run_id)
     return {
         "run_id": run_id, "epic_id": run["epic_id"], "run_status": run["status"],
         "writers": parallel["writers"], "issues": issue_phases(conn, run_id),
@@ -217,8 +218,9 @@ def chat_status(conn: sqlite3.Connection, run_id: str, *, now: Optional[int] = N
         "done": [i["issue_id"] for i in issues
                  if i["status"] in ("done", "archived") and i["requirement"] != DROPPED],
         "dropped": _dropped(conn, run, issues),
-        "parked": [i["issue_id"] for i in issues if i["status"] == "blocked"],
-        "waiting_on_parked": parked_issues(conn, run_id),
+        "parked": [p["issue_id"] for p in parked],
+        "blocked": [{"issue_id": b["issue_id"], "task_id": b["task_id"], "why": b["why"]} for b in blocked],
+        "waiting_on_parked": parked,
         "questions": [{"id": int(q["id"]), "issue_id": q["issue_id"], "body": q["body"]}
                       for q in pending_questions(conn, run_id)],
         "beads": beads_health_status(conn, run_id),
@@ -311,6 +313,10 @@ def format_status(status: dict[str, Any]) -> str:
         lines.append("Next: no issue is waiting.")
     lines.append("Done: " + (", ".join(status["done"]) or "none") + ".")
     lines.append("Parked: " + (", ".join(status["parked"]) or "none") + ".")
+    blocked = status.get("blocked") or []
+    if blocked:
+        lines.append("Blocked, waiting on you: " + ", ".join(f"{b['issue_id']} (card {b['task_id']})"
+                                                          for b in blocked) + ".")
     for dropped in status.get("dropped") or []:
         released = dropped["dependants"]
         lines.append(f"Dropped from scope: {dropped['issue_id']}"
