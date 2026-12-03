@@ -17,10 +17,17 @@ Board logic lives in ``hermes_cli/kanban_epic_run_chat.py``; this module only bi
   recorded before the publish and the message is marked delivered only after a viewer took it, so
   a restart in between publishes the same key again, and the viewer replaces it in place
   instead of showing it twice.
+* :func:`deliver_platform_run_messages` (hermes-agent-dkt.42) runs on the same tick for a run
+  started from a messaging chat (Telegram and others): the origin session's stored route names
+  the platform and chat, and the message goes through the adapter that answers that chat. Such a
+  platform cannot remove duplicates by ID, so the send is claimed durably on the board before it
+  is tried (``kanban_epic_run_chat.claim_send``); a claim found after a restart is acknowledged,
+  never sent again. Live-viewer delivery leaves those messages to it.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import closing
 from pathlib import Path
@@ -159,6 +166,8 @@ def _deliver_for(authority) -> int:
         try:
             with closing(connect(db_path=Path(path))) as conn:
                 for message in chat.undelivered_messages(conn, home):
+                    if _messaging_source(authority, message["session_id"]) is not None:
+                        continue  # a messaging chat: deliver_platform_run_messages sends it
                     live_id, live = _live_session(authority, message["session_id"], cache)
                     if live is None:
                         continue  # nobody can see it now: it stays pending for a later tick
@@ -169,4 +178,123 @@ def _deliver_for(authority) -> int:
                         delivered += 1
         except Exception:
             logger.warning("epic run messages: delivery from board %s failed", path, exc_info=True)
+    return delivered
+
+
+# --------------------------------------------------------------------------
+# Delivery to messaging chats (hermes-agent-dkt.42)
+# --------------------------------------------------------------------------
+
+def _messaging_source(authority, session_id: str):
+    """The stored route of the messaging chat (not an app chat) a run's origin session belongs to:
+    the origin session's own entry, else the entry of the segment that continues it by compression.
+    ``None`` for an app chat or an unknown session."""
+    runner = getattr(authority, "runner", None)
+    lookup = getattr(getattr(runner, "session_store", None), "lookup_by_session_id", None)
+    if lookup is None:
+        return None
+    ids = [session_id]
+    db = getattr(authority, "db", None)
+    if db is not None:
+        try:
+            tip = db.get_compression_tip(session_id)
+        except Exception:
+            tip = None
+        if tip and tip != session_id:
+            ids.append(tip)
+    entry = next((e for e in map(lookup, ids) if e is not None and getattr(e, "origin", None) is not None), None)
+    if entry is None:
+        return None
+    from gateway.config import Platform
+    if entry.origin.platform == Platform.LOCAL:
+        return None
+    from gateway.session_identity import replace_source
+    restore = getattr(runner, "_restored_source", None)
+    return replace_source(restore(entry) if restore is not None else entry.origin)
+
+
+def _on_board(path, fn, *args):
+    from hermes_cli.kanban_db_connect import connect
+    with closing(connect(db_path=Path(path))) as conn:
+        return fn(conn, *args)
+
+
+def _platform_messages(conn, authority, home: str) -> list[tuple[dict, Any]]:
+    from hermes_cli import kanban_epic_run_chat as chat
+    out = []
+    for message in chat.undelivered_messages(conn, home):
+        source = _messaging_source(authority, message["session_id"])
+        if source is not None:
+            out.append((message, source))
+    return out
+
+
+async def _send(runner, adapter, source, message: dict) -> tuple[bool, Optional[str]]:
+    """``(sent, platform message id)``. A raise or a ``SendResult(success=False)`` is a refusal."""
+    metadata = None
+    build = getattr(runner, "_thread_metadata_for_target", None)
+    if build is not None:
+        try:
+            metadata = build(source.platform, source.chat_id, source.thread_id, chat_type=source.chat_type,
+                             adapter=adapter)
+        except Exception:  # thread routing is optional: send to the chat itself
+            logger.debug("epic run messages: no thread metadata for %s", source.platform.value, exc_info=True)
+    # Never a turn's answer: a relay stream open for a reply must not be sealed with it.
+    metadata = {**(metadata or {}), "_interim_send": True}
+    try:
+        result = await adapter.send(str(source.chat_id), message["body"], metadata=metadata)
+    except Exception:
+        logger.warning("epic run messages: %s send of %s raised", source.platform.value, message["message_id"],
+                       exc_info=True)
+        return False, None
+    if getattr(result, "success", True) is False:
+        logger.warning("epic run messages: %s refused %s: %s", source.platform.value, message["message_id"],
+                       getattr(result, "error", None) or "unknown error")
+        return False, None
+    sent_id = getattr(result, "message_id", None)
+    return True, None if sent_id is None else str(sent_id)
+
+
+async def deliver_platform_run_messages(runner) -> int:
+    """Send every undelivered message of a run started from a messaging chat through the adapter
+    that answers that chat, at most once; returns how many were delivered."""
+    from gateway.session_authorities import async_owner_scope, serving_authorities
+    delivered = 0
+    for authority in serving_authorities(runner):
+        try:
+            async with async_owner_scope(authority):
+                delivered += await _deliver_platform_for(runner, authority)
+        except Exception:
+            logger.warning("epic run messages: platform delivery for %s failed", authority.profile_id,
+                           exc_info=True)
+    return delivered
+
+
+async def _deliver_platform_for(runner, authority) -> int:
+    from hermes_cli import kanban_epic_run_chat as chat
+    home = str(Path(authority.profile_id).resolve())
+    resolve = getattr(runner, "_delivery_adapter_for", None)
+    delivered = 0
+    for _slug, path in _boards():
+        try:
+            pending = await asyncio.to_thread(_on_board, path, _platform_messages, authority, home)
+            for message, source in pending:
+                adapter = resolve(source) if resolve is not None else None
+                if adapter is None:
+                    continue  # the chat's bot is not connected now: it stays pending for a later tick
+                message_id = message["message_id"]
+                route = {"platform": source.platform.value, "chat_id": source.chat_id, "thread_id": source.thread_id}
+                claim = await asyncio.to_thread(_on_board, path, chat.claim_send, message_id, route)
+                if claim == chat.CLAIMED:
+                    sent, platform_id = await _send(runner, adapter, source, message)
+                    if not sent:
+                        await asyncio.to_thread(_on_board, path, chat.release_send, message_id)
+                        continue
+                    await asyncio.to_thread(_on_board, path, chat.note_sent, message_id, platform_id)
+                elif claim != chat.SETTLE:
+                    continue
+                if await asyncio.to_thread(_on_board, path, chat.mark_delivered, message_id):
+                    delivered += 1
+        except Exception:
+            logger.warning("epic run messages: platform delivery from board %s failed", path, exc_info=True)
     return delivered

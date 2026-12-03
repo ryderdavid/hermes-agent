@@ -1073,6 +1073,22 @@ CREATE TABLE IF NOT EXISTS epic_run_messages (
     delivered_at INTEGER
 );
 
+-- Platform sends of run messages to a messaging chat (hermes-agent-dkt.42). A messaging platform
+-- cannot remove duplicates by ID, so the send is claimed here, durably, before it is tried. A claim
+-- left by a process that died may have reached the chat, so its message is never sent again.
+CREATE TABLE IF NOT EXISTS epic_run_message_sends (
+    message_id          TEXT PRIMARY KEY,
+    platform            TEXT NOT NULL,
+    chat_id             TEXT NOT NULL,
+    thread_id           TEXT,
+    state               TEXT NOT NULL,
+    -- state: sending | sent | unconfirmed (a sending claim a later process found)
+    claimed_by          TEXT NOT NULL,
+    claimed_at          INTEGER NOT NULL,
+    sent_at             INTEGER,
+    platform_message_id TEXT
+);
+
 -- Run-level history (card-attempt history stays in task_events).
 CREATE TABLE IF NOT EXISTS epic_run_events (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,

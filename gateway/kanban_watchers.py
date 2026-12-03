@@ -120,8 +120,10 @@ class GatewayKanbanWatchersMixin:
                 logger.warning("kanban notifier tick failed: %s", exc)
             try:
                 # Epic-run questions and messages to their originating chat (hermes-agent-dkt.26).
-                from gateway.epic_run_chat import deliver_run_messages
+                from gateway.epic_run_chat import deliver_platform_run_messages, deliver_run_messages
                 await asyncio.to_thread(deliver_run_messages, self)
+                # ...and to a messaging chat's platform, claimed before each send (hermes-agent-dkt.42).
+                await deliver_platform_run_messages(self)
             except Exception as exc:
                 logger.warning("epic run message delivery failed: %s", exc)
             await self._sleep_between_ticks(interval)

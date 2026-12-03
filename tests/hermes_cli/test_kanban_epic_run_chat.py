@@ -317,6 +317,164 @@ def test_a_message_waits_while_no_viewer_is_connected(conn, kanban_home, monkeyp
 
 
 # --------------------------------------------------------------------------
+# Delivery to a messaging chat's platform (hermes-agent-dkt.42)
+# --------------------------------------------------------------------------
+
+class _FakeAdapter:
+    """A messaging platform adapter that records what it was asked to send; it never reaches a
+    real platform. ``refuse`` answers the next sends with ``SendResult(success=False)``."""
+
+    def __init__(self, sent: list, refuse: int = 0):
+        self.sent, self.refuse = sent, refuse
+
+    async def send(self, chat_id, content, metadata=None):
+        from gateway.platforms.base import SendResult
+        if self.refuse:
+            self.refuse -= 1
+            return SendResult(success=False, error="flood wait")
+        self.sent.append({"chat_id": chat_id, "text": content, "metadata": metadata})
+        return SendResult(success=True, message_id=str(900 + len(self.sent)))
+
+
+class _Crash(BaseException):
+    """The gateway process dies: nothing after this point runs."""
+
+
+def _gateway(kanban_home, origin, adapter, viewer_frames=None):
+    """A gateway process whose session store routes the run's origin session ``CHAT`` to
+    ``origin`` and whose ``adapter`` answers that chat."""
+    from gateway.session_events import SessionEvents
+    sessions = {}
+    if viewer_frames is not None:  # an app viewer of the same session
+        live = SimpleNamespace(event_stream=SessionEvents())
+        live.event_stream.observers.add(viewer_frames.append)
+        sessions[CHAT] = live
+    entry = SimpleNamespace(session_id=CHAT, origin=origin, transport_profile=None)
+    store = SimpleNamespace(lookup_by_session_id=lambda sid: entry if sid == CHAT else None)
+    runner = SimpleNamespace(session_store=store, _delivery_adapter_for=lambda source: adapter)
+    runner.session_authority = SimpleNamespace(profile_id=str(kanban_home), sessions=sessions, db=None,
+                                               runner=runner)
+    return runner
+
+
+def _telegram(thread_id=None):
+    from gateway.config import Platform
+    from gateway.session import SessionSource
+    return SessionSource(platform=Platform.TELEGRAM, chat_id="12345", chat_type="dm", user_id="777",
+                         thread_id=thread_id)
+
+
+def _deliver_all(runner):
+    import asyncio
+    from gateway import epic_run_chat as delivery
+    viewers = delivery.deliver_run_messages(runner)
+    return viewers, asyncio.run(delivery.deliver_platform_run_messages(runner))
+
+
+def _question_message(conn, kanban_home, monkeypatch):
+    from gateway import epic_run_chat as delivery
+    run_id, cards = _run(conn, kanban_home)
+    _park_with_question(conn, cards["bd-1"], "needs the staging password")
+    monkeypatch.setattr(delivery, "_boards", lambda: [("default", kb.kanban_db_path())])
+    (q,) = runs.list_questions(conn, run_id)
+    return run_id, q, f"{run_id}:question:{q['id']}"
+
+
+def _send_row(conn, message_id):
+    return conn.execute("SELECT * FROM epic_run_message_sends WHERE message_id = ?", (message_id,)).fetchone()
+
+
+def test_a_run_message_reaches_a_telegram_chat_once(conn, kanban_home, monkeypatch):
+    run_id, q, message_id = _question_message(conn, kanban_home, monkeypatch)
+    sent, frames = [], []
+    runner = _gateway(kanban_home, _telegram(), _FakeAdapter(sent), viewer_frames=frames)
+    assert _deliver_all(runner) == (0, 1)
+    assert _deliver_all(runner) == (0, 0)  # acknowledged: never again
+
+    (only,) = sent
+    assert only["chat_id"] == "12345" and f"/epic answer {q['id']}" in only["text"]
+    assert frames == []  # an app viewer of the chat does not take it in the platform's place
+    row = conn.execute("SELECT status, attempts FROM epic_run_messages WHERE message_id = ?",
+                       (message_id,)).fetchone()
+    assert (row["status"], row["attempts"]) == ("delivered", 1)
+    send = _send_row(conn, message_id)
+    assert (send["platform"], send["chat_id"], send["state"], send["platform_message_id"]) == (
+        "telegram", "12345", "sent", "901")
+    assert runs.list_questions(conn, run_id)[0]["delivered_at"]
+
+
+def test_a_telegram_topic_gets_the_message_in_its_thread(conn, kanban_home, monkeypatch):
+    _run_id, _q, message_id = _question_message(conn, kanban_home, monkeypatch)
+    sent = []
+    runner = _gateway(kanban_home, _telegram(thread_id="42"), _FakeAdapter(sent))
+    runner._thread_metadata_for_target = lambda platform, chat_id, thread_id, **kw: {"thread_id": thread_id}
+    assert _deliver_all(runner) == (0, 1)
+    assert sent[0]["metadata"]["thread_id"] == "42"
+    assert _send_row(conn, message_id)["thread_id"] == "42"
+
+
+@pytest.mark.parametrize("dies_in", ["note_sent", "mark_delivered"])
+def test_a_restart_between_send_and_acknowledgement_does_not_resend(conn, kanban_home, monkeypatch, dies_in):
+    """The platform took the message, then the gateway died before acknowledging it. The next
+    process finds the claim and acknowledges the message without sending it again."""
+    _run_id, _q, message_id = _question_message(conn, kanban_home, monkeypatch)
+    sent = []
+    real = getattr(chat, dies_in)
+
+    def die(*_args, **_kw):
+        raise _Crash()
+
+    monkeypatch.setattr(chat, dies_in, die)
+    with pytest.raises(_Crash):
+        _deliver_all(_gateway(kanban_home, _telegram(), _FakeAdapter(sent)))
+    assert len(sent) == 1
+    assert chat.undelivered_messages(conn, str(kanban_home))  # not acknowledged
+
+    monkeypatch.setattr(chat, dies_in, real)
+    after_restart = _gateway(kanban_home, _telegram(), _FakeAdapter(sent))
+    assert _deliver_all(after_restart) == (0, 1)
+    assert _deliver_all(after_restart) == (0, 0)
+    assert len(sent) == 1  # the chat saw it once
+    assert chat.undelivered_messages(conn, str(kanban_home)) == []
+    expected = "unconfirmed" if dies_in == "note_sent" else "sent"
+    assert _send_row(conn, message_id)["state"] == expected
+
+
+def test_a_refused_send_is_tried_again(conn, kanban_home, monkeypatch):
+    _run_id, _q, message_id = _question_message(conn, kanban_home, monkeypatch)
+    sent = []
+    runner = _gateway(kanban_home, _telegram(), _FakeAdapter(sent, refuse=1))
+    assert _deliver_all(runner) == (0, 0)
+    assert sent == [] and _send_row(conn, message_id) is None  # nothing reached the chat: claim released
+    assert _deliver_all(runner) == (0, 1)
+    assert len(sent) == 1
+    row = conn.execute("SELECT status, attempts FROM epic_run_messages WHERE message_id = ?",
+                       (message_id,)).fetchone()
+    assert (row["status"], row["attempts"]) == ("delivered", 2)
+
+
+def test_a_message_waits_while_the_chat_bot_is_offline(conn, kanban_home, monkeypatch):
+    _run_id, _q, message_id = _question_message(conn, kanban_home, monkeypatch)
+    runner = _gateway(kanban_home, _telegram(), None)
+    assert _deliver_all(runner) == (0, 0)
+    assert _send_row(conn, message_id) is None
+    assert len(chat.undelivered_messages(conn, str(kanban_home))) == 1
+
+
+def test_an_app_chat_still_gets_the_message_through_its_viewers_only(conn, kanban_home, monkeypatch):
+    from gateway.config import Platform
+    from gateway.session import SessionSource
+    _run_id, _q, message_id = _question_message(conn, kanban_home, monkeypatch)
+    sent, frames = [], []
+    app = SessionSource(platform=Platform.LOCAL, chat_id=CHAT, chat_type="dm")
+    runner = _gateway(kanban_home, app, _FakeAdapter(sent), viewer_frames=frames)
+    assert _deliver_all(runner) == (1, 0)
+    assert sent == [] and _send_row(conn, message_id) is None
+    shown = [f["params"]["payload"] for f in frames if f["params"]["type"] == "notification.show"]
+    assert [p["key"] for p in shown] == [message_id]
+
+
+# --------------------------------------------------------------------------
 # Run cards appear in the originating chat's Threads
 # --------------------------------------------------------------------------
 
