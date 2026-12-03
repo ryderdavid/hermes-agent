@@ -72,7 +72,9 @@ def _clean_start(world):
 
 
 def _record(world, task_id, attempt, checkout, branch):
-    rco._record_checkout(world.conn, task_id, attempt, checkout, branch, world.base, [])
+    from hermes_cli.kanban_run_cards import card_attempt
+    number = card_attempt(world.conn, task_id, attempt) or 1
+    rco._record_checkout(world.conn, task_id, attempt, number, checkout, branch, world.base, [])
 
 
 def _beads_writes(world, issues=("ep-1.1",)):
