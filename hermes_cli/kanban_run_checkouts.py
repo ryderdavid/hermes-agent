@@ -1,8 +1,10 @@
 """Per-attempt checkouts for epic-run cards (beads-epic-runner Durability Decision 5).
 
 A run card's every attempt works in its own linked worktree, made fresh when the dispatcher
-claims the attempt: ``<repo>/.worktrees/<task>-r<attempt>`` on branch ``wt/<task>-r<attempt>``,
-started at the run's expected head (else its base SHA). A retry therefore never inherits a failed
+claims the attempt: ``<run artifacts root>/epic-runs/<run>/checkouts/<task>-r<attempt>`` on branch
+``wt/<task>-r<attempt>``, started at the run's expected head (else its base SHA). The run artifacts
+root is ``kanban.run_worker.run_artifacts_root``, else the board's folder, so the checkout sits
+with everything else the run-worker container binds (hermes-agent-dkt.40). A retry therefore never inherits a failed
 attempt's edits, and the failed attempt's checkout is left where it was: Kanban's workspace
 cleanup never removes a run card's checkout (:func:`preserve_checkout`). Ordinary cards are
 unchanged: they keep one worktree across attempts and the usual cleanup.
@@ -20,11 +22,13 @@ card as a ``run_checkout`` event.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from pathlib import Path
 from typing import Optional
 
 from hermes_cli import kanban_db_workspace as kbw
+from hermes_cli.kanban_epic_snapshot import run_dir
 from hermes_cli.kanban_run_worker import run_card
 
 CHECKOUT_EVENT = "run_checkout"
@@ -143,10 +147,22 @@ def _record_checkout(conn: sqlite3.Connection, task_id: str, attempt: int, check
         }, run_id=attempt)
 
 
-def attempt_checkout(conn: sqlite3.Connection, task, *, board: Optional[str] = None
-                     ) -> Optional[tuple[Path, str]]:
+def _artifacts_root(conn: sqlite3.Connection) -> Path:
+    """``kanban.run_worker.run_artifacts_root``, else the folder holding *conn*'s board."""
+    from hermes_cli.config import load_config_readonly
+    from hermes_cli.kanban_db_connect import _main_db_file
+    from hermes_cli.kanban_run_worker_sandbox import artifacts_root, load_sandbox
+    db_file = _main_db_file(conn)
+    if not db_file:
+        raise ValueError("cannot place a run checkout for a board with no database file")
+    return artifacts_root(load_sandbox(load_config_readonly()), Path(db_file).resolve().parent)
+
+
+def attempt_checkout(conn: sqlite3.Connection, task, *, board: Optional[str] = None,
+                     artifacts_root: Optional[os.PathLike] = None) -> Optional[tuple[Path, str]]:
     """``(checkout, branch)`` for a claimed run card's attempt, made fresh; ``None`` for any other
-    card. Re-resolving the same attempt (a retried spawn) returns its existing checkout."""
+    card. Re-resolving the same attempt (a retried spawn) returns its existing checkout.
+    *artifacts_root* defaults to the configured run artifacts root."""
     if task.workspace_kind != "worktree" or not task.current_run_id:
         return None
     card = run_card(conn, task.id)
@@ -155,7 +171,8 @@ def attempt_checkout(conn: sqlite3.Connection, task, *, board: Optional[str] = N
     repo_root = _repo_root(task, card["repo"], board)
     attempt = int(task.current_run_id)
     folder, branch = attempt_names(task.id, attempt)
-    target = repo_root / ".worktrees" / folder
+    root = Path(artifacts_root) if artifacts_root is not None else _artifacts_root(conn)
+    target = run_dir(root, card["run_id"]) / "checkouts" / folder
     if target.exists():
         # A retried spawn of the same attempt: the checkout it made must still be untouched.
         base = _recorded_base(conn, task.id, attempt) or _start_point(repo_root, card)

@@ -16,6 +16,7 @@ def build_kanban_policy(connection, params, config):
     from hermes_cli.profiles import resolve_profile_env
     from gateway.session_policy import build_policy
     from hermes_cli import kanban_run_worker as run_worker
+    from hermes_cli.kanban_run_worker_sandbox import SandboxConfigError
     authority, actor = connection.authority, connection.actor
     if not connection.native_owner or 'session:create' not in actor.capabilities:
         raise RuntimeStoreError('permission_denied')
@@ -52,10 +53,13 @@ def build_kanban_policy(connection, params, config):
             boundary = None
             if run_worker.run_card(conn, task.id) is not None:
                 from hermes_cli.kanban_epic_snapshot import board_root_for_db
+                from hermes_cli.kanban_run_worker_sandbox import artifacts_root, load_sandbox
+                # The attempt folder lives under the run artifacts root (kanban.run_worker).
+                root = artifacts_root(load_sandbox(config), board_root_for_db(path))
                 boundary = run_worker.prepare_boundary(
-                    conn, board_root=board_root_for_db(path), task_id=task.id,
+                    conn, board_root=root, task_id=task.id,
                     attempt=task.current_run_id, checkout=task.workspace_path, image='')
-    except run_worker.RunWorkerError as exc:
+    except (run_worker.RunWorkerError, SandboxConfigError) as exc:
         raise RuntimeStoreError('invalid_kanban_claim', detail=str(exc)) from exc
     except (ValueError, OSError, sqlite3.Error) as exc:
         raise RuntimeStoreError('invalid_kanban_claim') from exc
@@ -85,7 +89,7 @@ def build_kanban_policy(connection, params, config):
     if boundary is not None:
         # Run cards write to the board only through the run handoff: no kanban toolset.
         base = json.loads(policy.terminal_json or '{}')
-        boundary = replace(boundary, image=run_worker.run_worker_image(config, base))
+        boundary = run_worker.with_sandbox(boundary, config, base)
         policy = run_worker.apply_to_policy(policy, boundary)
         toolsets = policy.toolsets
         context['run_worker'] = boundary.as_dict()

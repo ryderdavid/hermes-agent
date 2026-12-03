@@ -1,17 +1,19 @@
-"""Run-worker container boundary against real Docker (hermes-agent-dkt.13).
+"""Run-worker container boundary against real Docker (hermes-agent-dkt.13, hermes-agent-dkt.40).
 
 Drives the actual Hermes tool layer (``model_tools.handle_function_call``: terminal,
 file tools, run handoff) under a run card's frozen terminal policy, with no model.
 Marker files prove the boundary; the runner then commits and the handoff names it.
 
-Opt-in: needs a Docker daemon and a folder the Docker VM shares with this host::
+Opt-in. Every sandbox value comes from a config file with a ``kanban.run_worker`` section, the
+same shape as ``~/.hermes/config.yaml`` (``docker_host`` or ``docker_context``, ``image`` and
+``run_artifacts_root`` must be set; nothing falls back to a default)::
 
-    HERMES_RUN_WORKER_DOCKER_ROOT=/Volumes/FileStore/tmp-run-worker \\
-    HERMES_RUN_WORKER_DOCKER_IMAGE=hermes-run-worker:local \\
-    DOCKER_HOST=unix://$HOME/.colima/default/docker.sock \\
+    HERMES_RUN_WORKER_TEST_CONFIG=/path/to/run-worker-test.yaml \\
     scripts/run_tests.sh -m integration tests/integration/test_run_worker_container.py
 
-The image needs bash and git (any small Debian image with git installed works).
+``run_artifacts_root`` must be a folder the Docker VM shares: the test puts its board, repository,
+snapshot, attempt folder and checkout there. Build the image with ``hermes kanban run-worker setup``
+(or ``scripts/build-run-worker-image.sh``).
 """
 
 from __future__ import annotations
@@ -27,43 +29,67 @@ import pytest
 
 pytestmark = pytest.mark.integration
 
-ROOT = os.environ.get("HERMES_RUN_WORKER_DOCKER_ROOT")
-IMAGE = os.environ.get("HERMES_RUN_WORKER_DOCKER_IMAGE", "hermes-run-worker:local")
+CONFIG_FILE = os.environ.get("HERMES_RUN_WORKER_TEST_CONFIG")
 
 
-@pytest.fixture(autouse=True)
-def _beads_healthy(monkeypatch):
-    """These tests are not about Beads health: treat every run's Beads as healthy.
-    (The real hook refuses a run card until its run has a healthy Beads check.)"""
-    from hermes_cli import kanban_run_admission as _adm
-    monkeypatch.setattr(_adm, "_DEFAULT_CHECKS_INSTALLED", True)
-    monkeypatch.setitem(_adm._CHECKS, "beads_health", (_adm.BEADS_UNAVAILABLE, lambda conn, member: None))
+def _load_config() -> dict:
+    import yaml
+    return yaml.safe_load(Path(CONFIG_FILE).read_text(encoding="utf-8-sig")) or {}
 
 
-def _docker_ok() -> bool:
+def _sandbox():
+    from hermes_cli.kanban_run_worker_sandbox import load_sandbox
+    return load_sandbox(_load_config())
+
+
+def _docker(*args: str) -> list[str]:
+    """The docker CLI pointed at the configured daemon, never the environment's."""
+    return ["docker", *SANDBOX.docker_args(), *args]
+
+
+def _skip_reason():
+    if not CONFIG_FILE:
+        return "set HERMES_RUN_WORKER_TEST_CONFIG to a config file with a kanban.run_worker section"
+    sandbox = _sandbox()
+    missing = [key for key, value in (("docker_host or docker_context", sandbox.docker_args()),
+                                      ("image", sandbox.image), ("run_artifacts_root", sandbox.run_artifacts_root))
+               if not value]
+    if missing:
+        return f"kanban.run_worker in {CONFIG_FILE} must set {', '.join(missing)}"
     try:
-        return subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True,
-                              timeout=30, check=False).returncode == 0
+        found = subprocess.run(["docker", *sandbox.docker_args(), "image", "inspect", sandbox.image],
+                               capture_output=True, timeout=30, check=False).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
-        return False
+        found = False
+    return None if found else f"build {sandbox.image} on {sandbox.docker_args()} (hermes kanban run-worker setup)"
 
 
-if not ROOT or not _docker_ok():
-    pytest.skip("set HERMES_RUN_WORKER_DOCKER_ROOT (a folder shared with the Docker VM) and build "
-                f"{IMAGE} to run the real-container boundary checks", allow_module_level=True)
+if (_reason := _skip_reason()) is not None:
+    pytest.skip(_reason, allow_module_level=True)
+SANDBOX = _sandbox()
+CONFIG = _load_config()
 
 
 @pytest.fixture
 def world(monkeypatch):
-    from tests.hermes_cli.test_kanban_run_worker import add_worktree, make_repo
+    # Not about Beads health: admission treats this run's Beads as healthy (as the unit tests do).
+    from hermes_cli import kanban_run_admission as _adm
+    monkeypatch.setattr(_adm, "_DEFAULT_CHECKS_INSTALLED", True)
+    monkeypatch.setitem(_adm._CHECKS, "beads_health", (_adm.BEADS_UNAVAILABLE, lambda conn, member: None))
+    from dataclasses import replace
+    from tests.hermes_cli.test_kanban_run_worker import make_repo
     from hermes_cli import kanban_db as kb
     from hermes_cli import kanban_db_connect as kbc
     from hermes_cli import kanban_epic_runs as runs
     from hermes_cli import kanban_epic_snapshot as snap
     from hermes_cli import kanban_run_worker as rw
+    from hermes_cli import kanban_run_worker_sandbox as sb
+    from hermes_cli.kanban_run_checkouts import attempt_checkout
 
-    base_dir = Path(ROOT) / f"rw-{uuid.uuid4().hex[:8]}"
+    # One folder per test inside the configured run artifacts root.
+    base_dir = Path(SANDBOX.run_artifacts_root) / f"rw-{uuid.uuid4().hex[:8]}"
     base_dir.mkdir(parents=True)
+    artifacts = sb.artifacts_root(replace(SANDBOX, run_artifacts_root=str(base_dir / "artifacts")), "/unused")
     home = base_dir / "hermes-home"
     home.mkdir()
     monkeypatch.setenv("HERMES_HOME", str(home))
@@ -72,19 +98,24 @@ def world(monkeypatch):
     monkeypatch.setenv("MY_SKILL_TOKEN", "ghp-test-not-a-real-token")
     kb.init_db()
     repo, base = make_repo(base_dir)
-    checkout = add_worktree(repo, "t1", base)
     with kbc.connect_closing() as conn:
         run_id = runs.create_run(conn, epic_id="ep-1", base_sha=base, repo=str(repo))
-        shot = snap.freeze_snapshot(conn, run_id, board_root=home, repo=repo,
+        shot = snap.freeze_snapshot(conn, run_id, board_root=artifacts, repo=repo,
                                     change_dir=repo / "openspec" / "changes" / "demo",
                                     visuals=["docs/mock.png"], check_paths=["scripts/check.sh"])
-        task_id = kb.create_task(conn, title="ep-1.1", workspace_kind="worktree", workspace_path=str(checkout))
+        task_id = kb.create_task(conn, title="ep-1.1", workspace_kind="worktree", workspace_path=str(repo))
         with kb.write_txn(conn):
             conn.execute("INSERT INTO epic_run_requirements (run_id, issue_id, task_id, created_at, updated_at) "
                          "VALUES (?, 'ep-1.1', ?, 0, 0)", (run_id, task_id))
         claimed = kb.claim_task(conn, task_id)
-        boundary = rw.prepare_boundary(conn, board_root=home, task_id=task_id, attempt=claimed.current_run_id,
-                                       checkout=checkout, image=IMAGE)
+        checkout, _branch = attempt_checkout(conn, claimed, artifacts_root=artifacts)
+        boundary = rw.prepare_boundary(conn, board_root=artifacts, task_id=task_id,
+                                       attempt=claimed.current_run_id, checkout=checkout, image="")
+        boundary = rw.with_sandbox(boundary, CONFIG, {})
+    # Everything the container binds, except the repository's Git metadata, is under the root.
+    for path in (boundary.checkout, boundary.snapshot, boundary.web_cache, boundary.attempt_dir):
+        assert Path(path).is_relative_to(artifacts), path
+    assert boundary.image == SANDBOX.image and SANDBOX.docker_args()
     for key, value in rw.worker_env(boundary).items():
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("HERMES_KANBAN_DB", str(kb.kanban_db_path()))
@@ -179,18 +210,23 @@ def test_marker_files_untracked_spec_git_status_and_runner_commit(world):
     from tools import terminal_tool
     container = next(env._container_id for key, env in terminal_tool._active_environments.items()
                      if world["task_key"] in key)
-    mounts = json.loads(subprocess.run(["docker", "inspect", "--format", "{{json .Mounts}}", container],
+    mounts = json.loads(subprocess.run(_docker("inspect", "--format", "{{json .Mounts}}", container),
                                        capture_output=True, text=True, check=True).stdout)
     binds = {(m["Source"], m["Destination"], m["RW"]) for m in mounts if m["Type"] == "bind"}
     assert binds == {(str(checkout), str(checkout), True), (b.git_common_dir, b.git_common_dir, False),
                      (b.snapshot, b.snapshot, False), (b.web_cache, b.web_cache, False)}, binds
     assert not [m for m in mounts if m["Type"] == "volume"], mounts
+    # The container runs on the configured daemon and carries the runner's label.
+    labels = json.loads(subprocess.run(_docker("inspect", "--format", "{{json .Config.Labels}}", container),
+                                       capture_output=True, text=True, check=True).stdout)
+    assert labels.get("hermes-epic-runner") == "1", labels
 
     # The run handoff, then the runner's commit after the worker is gone.
     saved = _call(world, "epic_run_handoff", {"summary": "marker work"})
     assert saved.get("ok"), saved
     from tools.terminal_tool_lifecycle import cleanup_vm
     cleanup_vm(world["task_key"])  # the worker exits
+    _wait_gone(container)
     from hermes_cli import kanban_db_connect as kbc
     from hermes_cli import kanban_run_handoff as run_handoff
     with kbc.connect_closing() as conn:
@@ -203,6 +239,20 @@ def test_marker_files_untracked_spec_git_status_and_runner_commit(world):
     assert outcome == "succeeded" and result["sha"] == head
     assert set(result["changed_paths"]) == {"marker-inside.txt", "scripts/check.sh"}
     assert run_handoff.commit_handoff(inputs)[1]["sha"] == head  # no second commit
+
+
+def _wait_gone(container: str) -> None:
+    """The worker's teardown removes exactly its own container."""
+    import time
+    from tools.environments.docker import DockerEnvironment
+    DockerEnvironment.wait_for_all_teardowns(timeout=30)
+    for _ in range(30):
+        left = subprocess.run(_docker("ps", "-a", "-q", "--filter", f"id={container}"),
+                              capture_output=True, text=True, check=True).stdout.strip()
+        if not left:
+            return
+        time.sleep(1)
+    raise AssertionError(f"container {container[:12]} was not removed")
 
 
 def test_refused_tools_are_recorded(world):
@@ -222,12 +272,15 @@ def test_missing_shared_folder_fails_closed(world, monkeypatch):
     from tools.terminal_scope import reset_terminal_scope, set_terminal_scope
     b = world["boundary"]
     scope = rw.terminal_scope(b)
-    scope["TERMINAL_DOCKER_REQUIRED_PATHS"] = json.dumps([b.snapshot + "/does-not-exist"])
+    from hermes_cli.kanban_run_worker_sandbox import artifacts_hint
+    scope["TERMINAL_DOCKER_REQUIRED_PATHS"] = json.dumps([{"path": b.snapshot + "/does-not-exist",
+                                                           "hint": artifacts_hint()}])
     token = set_terminal_scope(scope)
     key = world["task_key"] + "-missing"
     try:
         import model_tools
         out = json.loads(model_tools.handle_function_call("terminal", {"command": "echo hi"}, task_id=key))
         assert out.get("exit_code") != 0 and "not visible inside the container" in json.dumps(out), out
+        assert "kanban.run_worker.run_artifacts_root" in json.dumps(out), out  # names the key to change
     finally:
         reset_terminal_scope(token)

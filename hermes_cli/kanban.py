@@ -157,6 +157,9 @@ def kanban_command(args: argparse.Namespace) -> int:
     # the `--board` routing override (else `--board beta boards show` reports beta).
     if action == "boards":
         return _dispatch_boards(args)
+    # `run-worker …` manages the host's Docker sandbox, not a board.
+    if action == "run-worker":
+        return _dispatch_run_worker(args)
 
     # `--board <slug>` pins HERMES_KANBAN_BOARD for the duration of this call so it inherits the
     # exact resolution the dispatcher uses for workers.
@@ -199,6 +202,24 @@ def kanban_command(args: argparse.Namespace) -> int:
 
 # --- Handlers ---
 
+def _dispatch_run_worker(args: argparse.Namespace) -> int:
+    """``hermes kanban run-worker setup|cleanup`` (hermes_cli/kanban_run_worker_setup.py)."""
+    import subprocess
+    from hermes_cli.config import load_config
+    from hermes_cli import kanban_run_worker_setup as setup
+    from hermes_cli.kanban_run_worker_sandbox import SandboxConfigError, load_sandbox
+    action = getattr(args, "run_worker_action", None)
+    if action not in ("setup", "cleanup"):
+        return _err("usage: hermes kanban run-worker {setup,cleanup}", 2)
+    try:
+        sandbox = load_sandbox(load_config())
+        if action == "setup":
+            return setup.setup(sandbox, build=not getattr(args, "no_build", False))
+        return setup.cleanup(sandbox)
+    except (SandboxConfigError, setup.SetupError, OSError, subprocess.SubprocessError) as exc:
+        return _err(f"kanban run-worker {action}: {exc}")
+
+
 def _profile_author() -> str:
     """Best-effort author name for an interactive CLI call."""
     from hermes_cli.profiles import current_profile_name
@@ -211,7 +232,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "schedule", "unblock", "promote", "archive", "dispatch", "daemon", "repair",
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review",
-    "gc",
+    "gc", "run-worker",
 })
 
 _DELEGATED_CHILD_DENIED_BOARD_ACTIONS: frozenset[str] = frozenset({
@@ -1426,6 +1447,9 @@ def run_slash(rest: str) -> str:
     except argparse.ArgumentError as exc:
         return f"⚠ /kanban usage error\n{_usage_for_error()}\n{exc}"
 
+    if getattr(args, "kanban_action", None) == "run-worker":
+        return ("⚠ /kanban run-worker drives Docker and Colima on the host: run "
+                "`hermes kanban run-worker …` in a terminal instead.")
     with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
         try:
             kanban_command(args)

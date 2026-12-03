@@ -1,4 +1,6 @@
-"""Run-card checkouts: preserved after a failed attempt, fresh for a retry (hermes-agent-dkt.7).
+"""Run-card checkouts: preserved after a failed attempt, fresh for a retry (hermes-agent-dkt.7),
+made under the run artifacts root with everything else the run-worker container binds
+(hermes-agent-dkt.40).
 
 Spec: beads-epic-runner Durability Decision 5; kanban-unattended-durability requirement
 "Workers cannot run destructive or publishing commands" ("A failed checkout SHALL be preserved,
@@ -80,6 +82,15 @@ def _dispatch(conn):
     return Path(spawned[0])
 
 
+def _checkout_dir(conn, task_id, attempt, root=None):
+    """``<run artifacts root>/epic-runs/<run>/checkouts/<task>-r<attempt>``; the root defaults to
+    the board's folder."""
+    from hermes_cli.kanban_db_connect import _main_db_file
+    run_id = rc.run_membership(conn, task_id)["run_id"]
+    root = Path(root) if root else Path(_main_db_file(conn)).resolve().parent
+    return root / "epic-runs" / run_id / "checkouts" / f"{task_id}-r{attempt}"
+
+
 def _fail_attempt(conn, task_id):
     task = kb.get_task(conn, task_id)
     kbd._record_task_failure(conn, task_id, "worker crashed", outcome="crashed", release_claim=True,
@@ -93,7 +104,7 @@ def test_retry_gets_a_fresh_checkout_and_the_failed_one_is_preserved(conn, repo)
     task_id = _run_card(conn, repo, base)
     first = _dispatch(conn)
     attempt1 = kb.get_task(conn, task_id)
-    assert first == repo / ".worktrees" / f"{task_id}-r{attempt1.current_run_id}"
+    assert first == _checkout_dir(conn, task_id, attempt1.current_run_id)
     assert attempt1.workspace_path == str(first) and attempt1.branch_name == f"wt/{task_id}-r{attempt1.current_run_id}"
     assert _git(first, "rev-parse", "HEAD") == base  # started at the run's head, not main's HEAD
     (first / "README.md").write_text("half-done edit\n")
@@ -102,12 +113,27 @@ def test_retry_gets_a_fresh_checkout_and_the_failed_one_is_preserved(conn, repo)
     _fail_attempt(conn, task_id)
     second = _dispatch(conn)
     attempt2 = kb.get_task(conn, task_id)
-    assert second != first and second == repo / ".worktrees" / f"{task_id}-r{attempt2.current_run_id}"
+    assert second != first and second == _checkout_dir(conn, task_id, attempt2.current_run_id)
     assert attempt2.workspace_path == str(second)
     assert (second / "README.md").read_text() == "base\n" and not (second / "scratch.txt").exists()
     assert _git(second, "status", "--porcelain") == ""
     # The failed attempt's checkout is untouched.
     assert (first / "README.md").read_text() == "half-done edit\n" and (first / "scratch.txt").exists()
+
+
+def test_checkouts_go_under_the_configured_run_artifacts_root(conn, repo, tmp_path, monkeypatch):
+    from hermes_cli import config as hermes_config
+    repo, base = repo
+    shared = tmp_path / "shared-with-the-vm"
+    monkeypatch.setattr(hermes_config, "load_config_readonly",
+                        lambda: {"kanban": {"run_worker": {"run_artifacts_root": str(shared)}}})
+    task_id = _run_card(conn, repo, base)
+    checkout = _dispatch(conn)
+    attempt = kb.get_task(conn, task_id)
+    assert checkout == _checkout_dir(conn, task_id, attempt.current_run_id, root=shared)
+    assert _git(checkout, "rev-parse", "HEAD") == base
+    assert str(checkout) in _git(repo, "worktree", "list")
+    assert not (repo / ".worktrees").exists()
 
 
 def test_a_run_cards_checkout_survives_workspace_cleanup(conn, repo):

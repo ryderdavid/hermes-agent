@@ -7,7 +7,9 @@ For each attempt of a run card :func:`prepare_boundary` records, before the
 worker starts, where everything is, and :func:`apply_to_policy` pins the
 attempt's session to it:
 
-* a fresh Docker container (non-persistent, never reused across processes);
+* a fresh Docker container (non-persistent, never reused across processes), on the Docker
+  daemon ``kanban.run_worker`` names and labelled ``hermes-epic-runner=1``
+  (:mod:`hermes_cli.kanban_run_worker_sandbox`);
 * the checkout mounted writable at its own path;
 * the snapshot, the repository's Git metadata and the attempt's web cache
   mounted read-only at their own paths, so ``git status`` / ``git diff`` work;
@@ -32,6 +34,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from hermes_cli.kanban_epic_snapshot import get_snapshot, run_dir, verify_snapshot
+from hermes_cli.kanban_run_worker_sandbox import (LABEL_KEY, LABEL_VALUE, artifacts_hint, load_sandbox,
+                                                  repository_hint)
 
 HANDOFF_TRAILER = "Hermes-Run-Handoff"
 _RUNNER_NAME = "Hermes epic runner"
@@ -65,6 +69,9 @@ class RunWorkerBoundary:
     image: str
     # The goal's never list (``epic_runs.terms["never"]``): commands the worker may never run.
     never: tuple[str, ...] = ()
+    # The Docker daemon the container runs on (``kanban.run_worker.docker_host`` / ``docker_context``).
+    docker_host: str = ""
+    docker_context: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -104,6 +111,8 @@ def never_list(terms: Optional[str]) -> tuple[str, ...]:
 
 
 def attempt_dir(board_root: os.PathLike | str, run_id: str, task_id: str, attempt: int) -> Path:
+    """*board_root* is the run artifacts root (``kanban.run_worker.run_artifacts_root``, else the
+    board's folder: :func:`hermes_cli.kanban_run_worker_sandbox.artifacts_root`)."""
     return run_dir(board_root, run_id) / "attempts" / f"{task_id}-r{attempt}"
 
 
@@ -121,7 +130,8 @@ def prepare_boundary(
     checkout: os.PathLike | str, image: str,
 ) -> RunWorkerBoundary:
     """Record the attempt's boundary before its worker starts. Fails closed when the task is
-    not a run card, the run has no snapshot, or the snapshot no longer matches its digest."""
+    not a run card, the run has no snapshot, or the snapshot no longer matches its digest.
+    *board_root* is the run artifacts root, which holds the attempt folder."""
     card = run_card(conn, task_id)
     if card is None:
         raise RunWorkerError(f"task {task_id} is not a card of an open epic run")
@@ -181,10 +191,23 @@ def terminal_scope(boundary: RunWorkerBoundary, base: Optional[dict[str, str]] =
                                            "GIT_CONFIG_VALUE_0": "*"}),
         "TERMINAL_DOCKER_RUN_AS_HOST_USER": "true",
         "TERMINAL_DOCKER_SEALED": "true",
-        "TERMINAL_DOCKER_REQUIRED_PATHS": json.dumps(
-            [str(Path(boundary.checkout) / ".git"), boundary.git_dir, boundary.snapshot, boundary.web_cache]),
+        "TERMINAL_DOCKER_REQUIRED_PATHS": json.dumps(required_paths(boundary)),
+        "TERMINAL_DOCKER_HOST": boundary.docker_host,
+        "TERMINAL_DOCKER_CONTEXT": boundary.docker_context,
+        "TERMINAL_DOCKER_LABELS": json.dumps({LABEL_KEY: LABEL_VALUE}),
     })
     return scope
+
+
+def required_paths(boundary: RunWorkerBoundary) -> list[dict[str, str]]:
+    """Paths the container must see (fail closed otherwise), each naming the config key to change.
+    The checkout, snapshot and web cache live under the run artifacts root; the Git dir lives in
+    the repository's own metadata."""
+    artifacts, repository = artifacts_hint(), repository_hint()
+    return [{"path": str(Path(boundary.checkout) / ".git"), "hint": artifacts},
+            {"path": boundary.git_dir, "hint": repository},
+            {"path": boundary.snapshot, "hint": artifacts},
+            {"path": boundary.web_cache, "hint": artifacts}]
 
 
 def worker_env(boundary: RunWorkerBoundary) -> dict[str, str]:
@@ -201,13 +224,21 @@ def worker_env(boundary: RunWorkerBoundary) -> dict[str, str]:
 
 
 def run_worker_image(config: Optional[dict], base_scope: dict[str, str]) -> str:
-    """``kanban.run_worker_image`` when set, else the profile's Docker image."""
-    kanban = config.get("kanban") if isinstance(config, dict) else None
-    image = kanban.get("run_worker_image") if isinstance(kanban, dict) else None
-    if isinstance(image, str) and image.strip():
-        return image.strip()
+    """``kanban.run_worker.image`` (or the older ``kanban.run_worker_image``) when set, else the
+    profile's Docker image."""
+    image = load_sandbox(config).image
+    if image:
+        return image
     from hermes_cli.config_defaults import DEFAULT_SANDBOX_IMAGE
     return base_scope.get("TERMINAL_DOCKER_IMAGE") or DEFAULT_SANDBOX_IMAGE
+
+
+def with_sandbox(boundary: RunWorkerBoundary, config: Optional[dict], base_scope: dict[str, str]
+                 ) -> RunWorkerBoundary:
+    """*boundary* on the configured Docker daemon and image (``kanban.run_worker``)."""
+    sandbox = load_sandbox(config)
+    return replace(boundary, image=run_worker_image(config, base_scope),
+                   docker_host=sandbox.docker_host, docker_context=sandbox.docker_context)
 
 
 def apply_to_policy(policy, boundary: RunWorkerBoundary):
