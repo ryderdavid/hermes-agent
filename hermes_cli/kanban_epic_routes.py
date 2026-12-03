@@ -9,7 +9,7 @@ work, only when all of these hold:
    names the route's ``lane`` (``host-tools`` or ``external-agent``), its ``adapter``, the
    ``endpoint`` the provider must resolve to, the ``credential_sources`` it may resolve from
    (``fnmatch`` patterns over the resolved runtime's ``source``), an optional ``api_mode`` and
-   ``vendor_cli``, an optional ``context_length``, and ``plan_models``.
+   ``vendor_cli``, an optional ``context_length`` and ``max_iterations``, and ``plan_models``.
 2. **Included in the plan.** The model is in the entry's ``plan_models``: the models the
    subscription covers without paid extra usage. That list is the definition of "included in
    the plan"; anything else is not offered.
@@ -33,6 +33,10 @@ change of the cap withdraws the route (``version_mismatch``) until it is requali
 (hermes-agent-dkt.70). Ollama ignores ``num_ctx`` on its OpenAI-compatible endpoint, so an Ollama
 route qualifies only when the server loads the model at the cap on its own
 (:mod:`hermes_cli.kanban_route_ollama_cap`).
+
+**Model calls.** A route's ``max_iterations`` caps the model calls one attempt of its worker makes,
+over ``kanban.run_worker.max_iterations`` (:func:`hermes_cli.kanban_budget.run_worker_max_iterations`,
+hermes-agent-dkt.76). It does not withdraw the route.
 
 The resolved endpoint and credential source are checked before admitting work
 (:func:`check_runtime`, used by :mod:`hermes_cli.kanban_epic_run_routes`), since they depend on
@@ -97,6 +101,7 @@ class RouteSpec:
     api_mode: Optional[str] = None
     vendor_cli: Optional[str] = None
     context_length: Optional[int] = None  # as configured; see effective_context_length()
+    max_iterations: Optional[int] = None  # model calls per attempt; None = kanban.run_worker's cap
 
     def effective_context_length(self) -> Optional[int]:
         """The window this route's worker runs with: its ``context_length``, else
@@ -174,6 +179,15 @@ def _context_length(entry: Mapping, name: str) -> Optional[int]:
     return value
 
 
+def _max_iterations(entry: Mapping, name: str) -> Optional[int]:
+    value = entry.get("max_iterations")
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise RouteConfigError(f"run route {name!r}: max_iterations must be a whole number of model calls, at least 1")
+    return value
+
+
 def parse_route(name: str, entry: Any) -> RouteSpec:
     if not isinstance(entry, Mapping):
         raise RouteConfigError(f"run route {name!r} must be a mapping")
@@ -192,6 +206,7 @@ def parse_route(name: str, entry: Any) -> RouteSpec:
         api_mode=_str(entry, "api_mode", name, required=False),
         vendor_cli=_str(entry, "vendor_cli", name, required=False),
         context_length=_context_length(entry, name),
+        max_iterations=_max_iterations(entry, name),
     )
 
 
@@ -480,6 +495,16 @@ def route_context(kanban_config: Optional[Mapping], provider: Optional[str],
     return {"endpoint": spec.endpoint, "model": model, "context_length": cap}
 
 
+def route_max_iterations(kanban_config: Optional[Mapping], provider: Optional[str]) -> Optional[int]:
+    """The ``max_iterations`` the run route for ``provider`` sets, or None (no valid entry, or it
+    sets none; :func:`hermes_cli.kanban_budget.run_worker_max_iterations` then falls back)."""
+    if not provider:
+        return None
+    specs, _errors = parse_allowlist(kanban_config)
+    spec = next((s for s in specs if s.provider == provider), None)
+    return spec.max_iterations if spec is not None else None
+
+
 __all__ = [
     "DEFAULT_LOCAL_CONTEXT_LENGTH",
     "INVALID_CONFIG",
@@ -500,6 +525,7 @@ __all__ = [
     "parse_route",
     "record_qualification",
     "route_context",
+    "route_max_iterations",
     "set_runtime_resolver",
     "version_mismatch",
 ]

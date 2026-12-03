@@ -99,6 +99,13 @@ def build_kanban_policy(connection, params, config):
         capped = route_context(kanban_config, task.provider_override, task.model_override)
         if capped is not None:
             context['route_context'] = capped
+        # The attempt's model-call cap (hermes-agent-dkt.76), frozen the same way: run cards are not
+        # goal cards, so ``card_max_turns`` never applies, and the profile's chat ``agent.max_turns``
+        # (unlimited by default) must not bound an unattended worker. worker_max_iterations applies it.
+        from hermes_cli.kanban_budget import run_worker_max_iterations
+        from hermes_cli.kanban_epic_routes import route_max_iterations
+        context['max_iterations'] = run_worker_max_iterations(
+            kanban_config, route_max_iterations=route_max_iterations(kanban_config, task.provider_override))
     request = json.loads(policy.request_json)
     request.update(source='kanban', board=board, task_id=task.id, run_id=task.current_run_id)
     return replace(policy, source='kanban', platform='cli', toolsets=toolsets,
@@ -241,6 +248,14 @@ def bind_worker_context(frame):
     _watch_submitter(Path(context['db']), context['run_id'])
     os.environ.update(env)
     os.chdir(context['workspace'])
+
+
+def worker_max_iterations(frame, default):
+    """The ``max_iterations`` a managed worker builds its agent with: a run card's frozen cap, else
+    ``default`` (the session's ``agent.max_turns``), so ordinary cards and chats are unchanged."""
+    context = json.loads((frame.get('policy') or {}).get('kanban_json') or 'null')
+    cap = context.get('max_iterations') if isinstance(context, dict) and context.get('run_worker') else None
+    return cap if isinstance(cap, int) and not isinstance(cap, bool) and cap > 0 else default
 
 
 _TURNS_DONE = threading.Event()

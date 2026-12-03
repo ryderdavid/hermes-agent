@@ -1908,6 +1908,10 @@ DEFAULT_CONFIG = {
             "vm_cpus": None,
             "vm_memory_gib": None,
             "vm_disk_gib": None,
+            # Model calls (tool rounds) one run-card attempt may make before it stops, charged like a
+            # timeout. Independent of agent.max_turns; a route's own `max_iterations` wins. Frozen with
+            # the attempt. Keep in sync with DEFAULT_RUN_WORKER_MAX_ITERATIONS (kanban_budget.py).
+            "max_iterations": 100,
         },
         # Epic-run worker routes: the allowlist of approved subscription and local routes, keyed by
         # a route name (hermes_cli/kanban_epic_routes.py documents an entry). Empty = no route is
@@ -1917,7 +1921,8 @@ DEFAULT_CONFIG = {
         # Changing it withdraws the route until requalified. Ollama ignores num_ctx on /v1, so an
         # Ollama route's plan model must load at the cap by itself: a variant made with
         # `PARAMETER num_ctx <cap>` (e.g. ornith:9b-ctx64k), or OLLAMA_CONTEXT_LENGTH on the server;
-        # qualification loads it once and refuses any other window (hermes-agent-dkt.70).
+        # qualification loads it once and refuses any other window (hermes-agent-dkt.70). An entry's
+        # optional `max_iterations` overrides run_worker.max_iterations for that route's workers.
         "run_routes": {},
         # Prefix of the branch each epic run owns and integrates onto, `<prefix><run id>`, created at
         # confirmation from the base SHA (hermes_cli/kanban_run_branches.py). Publication publishes

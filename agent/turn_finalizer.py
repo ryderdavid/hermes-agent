@@ -72,15 +72,22 @@ def _record_kanban_budget_exhausted(
                 "terminal write to; not recording it", kanban_task,
             )
             return
+        error = (
+            f"Iteration budget exhausted ({api_call_count}/{max_iterations}) — "
+            "task could not complete within the allowed iterations"
+        )
+        from tools.run_worker_policy import run_worker_active
+        if run_worker_active():
+            # A run card's attempt ends only through its handoff; the owner reads this as the
+            # attempt's end (``/epic status``, the park reason). Charged like a timeout (hermes-agent-dkt.76).
+            from hermes_cli.kanban_budget import iteration_cap_error
+            error = iteration_cap_error(max_iterations)
         _conn = _kbc.connect()
         try:
             _kbd._record_task_failure(
                 _conn,
                 kanban_task,
-                error=(
-                    f"Iteration budget exhausted ({api_call_count}/{max_iterations}) — "
-                    "task could not complete within the allowed iterations"
-                ),
+                error=error,
                 outcome="timed_out",
                 # The configured ``kanban.failure_limit``; the card's own ``max_retries`` still wins.
                 failure_limit=_kbd.configured_failure_limit(),
