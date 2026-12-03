@@ -1,0 +1,16 @@
+{
+  "description": "Start the epic run the person said yes to. Call it only when the person's latest message confirms the proposal you showed them; never in the turn that made the proposal, never on your own judgment. Pass the digest shown with that proposal. If the proposal changed (Beads, the branch, or an edited term), or a choice is still unresolved, nothing starts: show the returned `text` (with the new proposal, if any) and wait for a new yes.",
+  "name": "epic_run_confirm",
+  "parameters": {
+    "properties": {
+      "digest": {
+        "description": "The proposal's digest as shown (at least 12 characters).",
+        "type": "string"
+      }
+    },
+    "required": [
+      "digest"
+    ],
+    "type": "object"
+  }
+}
