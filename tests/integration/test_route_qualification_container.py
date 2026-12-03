@@ -125,3 +125,22 @@ def test_a_broken_boundary_records_a_failed_qualification(world, monkeypatch):
     assert "outside the checkout" in by_name["boundary"].detail
     status = registry.load_catalog(conn, config["kanban"]).status(spec.provider, result.model)
     assert status.reason == registry.NOT_QUALIFIED and "failed" in status.detail
+
+
+def test_the_world_stays_off_a_pinned_owner_board(world, monkeypatch):
+    """An isolated board (HERMES_KANBAN_HOME, as a test gateway runs) keeps only the record.
+
+    The world's run, card and pending commit must go to its private board: left on the owner's
+    board, the executor kept observing the deleted world forever (hermes-agent-dkt.34)."""
+    from hermes_cli import kanban_db as kb
+    from hermes_cli import kanban_route_qualification as q
+    config, conn, _sandbox = world
+    board_home = kb.kanban_home()
+    monkeypatch.setenv("HERMES_KANBAN_HOME", str(board_home))
+    assert kb.kanban_db_path() == board_home / "kanban.db"
+    _spec, result = _run(config, conn, "codex")
+    assert result.passed, q.format_report(result)
+    assert conn.execute("SELECT COUNT(*) FROM epic_run_route_qualifications").fetchone()[0] == 1
+    assert conn.execute("SELECT id, epic_id, status FROM epic_runs").fetchall() == []
+    assert conn.execute("SELECT id, title, status FROM tasks").fetchall() == []
+    assert conn.execute("SELECT id, kind, status FROM epic_run_actions").fetchall() == []
