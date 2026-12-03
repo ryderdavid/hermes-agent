@@ -46,7 +46,7 @@
   - a create-succeeds/update-fails store fails the probe;
   - a healthy maintainer repository and its worktree pass;
   - no Beads data is moved.
-- [ ] 2.4 Chat start: the proposal with probes, the bound confirmation, the required set, the base SHA, and one unfinished run per epic. Verify:
+- [x] 2.4 Chat start: the proposal with probes, the bound confirmation, the required set, the base SHA, and one unfinished run per epic. Verify:
   - changing a material term forces a new confirmation;
   - a request while a run is incomplete points to it.
 - [x] 2.5 Snapshot with digest, the read-only worker copy, and the Docker run-worker environment: a fresh container per attempt, the checkout writable, the snapshot and Git metadata read-only, no credential mounts and no board mount. Add the tool allowlist (terminal, file tools, Hermes `web_search` and `web_extract` running on the host with a per-attempt page cache mounted read-only, run handoff) with hosted tools off, including Codex hosted web search, and the runner commit after the worker exits. Verify with Codex and marker files:
@@ -54,7 +54,7 @@
   - an untracked spec is readable;
   - `git status` works in the container;
   - the handoff names the runner's commit.
-- [ ] 2.6 Beads claims through the executor, admission only after the claim is confirmed, recovery by issue ID, and fresh checkouts from the expected base, verified before the first write. Verify:
+- [x] 2.6 Beads claims through the executor, admission only after the claim is confirmed, recovery by issue ID, and fresh checkouts from the expected base, verified before the first write. Verify:
   - an issue claimed by another actor waits, with the owner named;
   - a dependent issue's checkout contains its integrated prerequisite.
 - [x] 2.7 One admission check on every run-card claim path, parallel reservation, and status waiting reasons with peak overlap. Verify:
@@ -74,7 +74,7 @@
   - an accepted but unintegrated card keeps its dependants waiting;
   - a dead-worker sweep after the handoff request but before the commit queues no retry;
   - a restart after the commit but before the stamp stamps the existing SHA once.
-- [ ] 3.3 Verification in a separate context without board access or credentials, covering ancestry, the changed-path report, checks, checkout probes, and the unreadable-status failure. Evidence bound to candidate SHA, base and probe digest. Verify: a candidate test that looks for credentials or the board finds neither, and a failing handoff returns to ready with the check named.
+- [x] 3.3 Verification in a separate context without board access or credentials, covering ancestry, the changed-path report, checks, checkout probes, and the unreadable-status failure. Evidence bound to candidate SHA, base and probe digest. Verify: a candidate test that looks for credentials or the board finds neither, and a failing handoff returns to ready with the check named.
 - [ ] 3.4 Discovery rules: stay under the existing criterion and budget, ask on a new obligation, file follow-ups, and use idempotent IDs. Verify:
   - after a kill right after filing, the next tick files nothing new;
   - a regression under an existing criterion creates no new budget;
