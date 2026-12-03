@@ -398,7 +398,9 @@ def _start_gateway_start_cron_and_housekeeping(runner):
         InProcessCronScheduler, resolve_cron_scheduler, scheduler_for_profile_mode)
     cron_stop = threading.Event()
     # A cron run's start and end re-publish gateway_state.json's active_agents (hermes-agent-dkt.78).
-    runner._watch_cron_work_count(asyncio.get_running_loop())
+    watch_cron_work = getattr(runner, "_watch_cron_work_count", None)
+    if watch_cron_work is not None:
+        watch_cron_work(asyncio.get_running_loop())
     # ONE gateway process per host multiplexes every profile, so its cron ticker owns EVERY
     # profile's store — `gateway.multiplex_profiles` gates adapters, not cron. Gating the tick set
     # on that flag left every non-launch profile's jobs in a store no ticker visited: they
