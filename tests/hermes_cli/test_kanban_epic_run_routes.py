@@ -23,6 +23,7 @@ from hermes_cli import kanban_epic_runs as runs
 from hermes_cli import kanban_epic_snapshot as snapshot
 from hermes_cli import kanban_run_admission as adm
 from hermes_cli import kanban_run_cards as rc
+from tests.hermes_cli.test_kanban_epic_run_start import git_repo
 
 # These tests claim run cards but are not about Beads.
 pytestmark = pytest.mark.usefixtures("epic_beads_healthy")
@@ -125,7 +126,7 @@ class FakeReader:
         return {i: "unknown" for i in ids}
 
     def head(self, branch):
-        return "a" * 40
+        return self.head_sha
 
     def identity(self):
         return "https://example.invalid/owner/repo.git"
@@ -137,6 +138,7 @@ def _kwargs(tmp_path, issues=("bd-1", "bd-2"), **over):
         (change / "specs").mkdir(parents=True)
         (change / "design.md").write_text("# Design\n")
     reader = FakeReader([_issue(i) for i in issues])
+    reader.head_sha = git_repo(tmp_path)
     probe = {"check": "tests pass", "expected": "exit 0", "where": "checkout", "command": "true"}
     kw = dict(epic_id=EPIC, repo_path=str(tmp_path), fork_branch="epic/branch", deploy_grant=False,
               default_route=CODEX, change_dir=str(change), width_limit=4,

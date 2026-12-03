@@ -31,14 +31,15 @@ FEATURE = {"feature.txt": "feature\n", "tests/test_feature.sh": "test -f feature
 
 
 class IntegrateWorld(VerifyWorld):
-    """The verification world, with the run's integration branch named in its terms."""
+    """The verification world, with the run's own integration branch named in its terms (the fork
+    branch is a different one: the run never integrates onto it)."""
 
     def __init__(self, *args):
         super().__init__(*args)
         _git(self.repo, "branch", BRANCH, self.base)
         with kb.write_txn(self.conn):
             self.conn.execute("UPDATE epic_runs SET terms = ? WHERE id = ?", (json.dumps(
-                {"repo": {"path": str(self.repo), "fork_branch": BRANCH}}), self.run_id))
+                {"repo": {"path": str(self.repo), "fork_branch": "fork"}, "integration_ref": REF}), self.run_id))
         self._siblings = 0
 
     def ref(self) -> str:
@@ -342,3 +343,123 @@ def test_the_repair_card_is_a_run_card_and_its_integration_completes_the_origina
     # The original's change and the sibling's are both in the integrated revision.
     assert _git(world.repo, "merge-base", "--is-ancestor", world.row(original)["candidate_commit"], merged) == ""
     assert _git(world.repo, "merge-base", "--is-ancestor", sibling, merged) == ""
+
+
+# --------------------------------------------------------------------------
+# hermes-agent-dkt.43: integration never moves a checked-out branch; settled proposal refs go
+# --------------------------------------------------------------------------
+
+def _held_questions(world):
+    return [q for q in runs.list_questions(world.conn, world.run_id)
+            if q["question_key"].startswith(ri.HELD_QUESTION_PREFIX) and q["status"] == "pending"]
+
+
+def _free_and_answer(world, checkout):
+    from hermes_cli.kanban_epic_run_chat import answer_question
+    _git(world.repo, "worktree", "remove", "--force", str(checkout))
+    (question,) = _held_questions(world)
+    assert answer_question(world.conn, world.run_id, "freed it", question_id=question["id"])["outcome"] == "applied"
+
+
+def _proposals(world) -> set[int]:
+    return set(ri.branches.proposal_refs(str(world.repo / ".git"), world.run_id))
+
+
+def test_integration_never_moves_a_checked_out_branch(world, merges):
+    checkout = world.repo.parent / "owner-checkout"
+    _git(world.repo, "worktree", "add", "-q", str(checkout), BRANCH)
+    handoff_id = world.hand_off(FEATURE)
+
+    assert world.ref() == world.base == world.head()
+    assert _git(checkout, "status", "--porcelain").strip() == ""  # the checkout shows nothing reversed
+    (action,) = world.integrate_actions()
+    result = runs.action_result(action)
+    assert (action["status"], result["status"]) == ("accepted", ri.BRANCH_CHECKED_OUT)
+    assert merges == []  # refused before any build
+    (question,) = _held_questions(world)
+    assert str(checkout) in question["body"] and "integration branch integration is checked out" in question["body"]
+    assert world.row(handoff_id)["status"] == handoff.ACCEPTED and world.task().status == "review"
+    assert world.events("integration_refused")[0]["ref"] == REF
+
+    world.drive(2)  # held: nothing more is tried while the question is pending
+    assert len(world.integrate_actions()) == 1
+
+    _free_and_answer(world, checkout)
+    world.drive(3)
+    assert world.row(handoff_id)["status"] == handoff.INTEGRATED
+    assert world.ref() == world.head() == world.row(handoff_id)["candidate_commit"]
+
+
+def test_a_branch_checked_out_during_the_build_is_refused_before_the_swap(world, monkeypatch):
+    checkout = world.repo.parent / "late-checkout"
+    real = ri._combine
+
+    def combine_then_check_out(*args, **kwargs):
+        combined = real(*args, **kwargs)
+        _git(world.repo, "worktree", "add", "-q", str(checkout), BRANCH)
+        return combined
+    monkeypatch.setattr(ri, "_combine", combine_then_check_out)
+    handoff_id = world.hand_off(FEATURE)
+
+    assert world.ref() == world.base == world.head()
+    (action,) = world.integrate_actions()
+    assert runs.action_result(action)["status"] == ri.BRANCH_CHECKED_OUT
+    assert str(checkout) in _held_questions(world)[0]["body"]
+    assert world.row(handoff_id)["status"] == handoff.ACCEPTED
+
+
+def test_a_run_naming_no_integration_branch_never_integrates_onto_the_fork_branch(world):
+    with kb.write_txn(world.conn):
+        world.conn.execute("UPDATE epic_runs SET terms = ? WHERE id = ?", (json.dumps(
+            {"repo": {"path": str(world.repo), "fork_branch": BRANCH}}), world.run_id))
+    handoff_id = world.hand_off(FEATURE)
+
+    assert world.integrate_actions() == [] and world.ref() == world.base
+    assert any("name no integration branch" in q["body"] for q in runs.list_questions(world.conn, world.run_id))
+    assert world.row(handoff_id)["status"] == handoff.ACCEPTED
+
+
+def test_settled_proposal_refs_are_pruned_and_recovery_by_sha_survives_a_restart(world, merges, monkeypatch):
+    # Round 1 builds and proposes, then is refused before the swap: settled, nothing moved.
+    checkout = world.repo.parent / "late-checkout"
+    real = ri._combine
+
+    def combine_then_check_out(*args, **kwargs):
+        combined = real(*args, **kwargs)
+        if not checkout.exists():
+            _git(world.repo, "worktree", "add", "-q", str(checkout), BRANCH)
+        return combined
+    monkeypatch.setattr(ri, "_combine", combine_then_check_out)
+    handoff_id = world.hand_off(FEATURE)
+    (first,) = world.integrate_actions()
+    assert runs.action_result(first)["status"] == ri.BRANCH_CHECKED_OUT
+    assert _proposals(world) == {first["id"]}
+
+    # Round 2 lists round 1 as settled, prunes it, swaps, and the gateway dies before recording.
+    monkeypatch.setattr(ri, "_combine", real)
+    _free_and_answer(world, checkout)
+    runs.run_step(world.conn)
+    second = world.integrate_actions()[-1]
+    assert runs.action_inputs(second)["prune_proposals"] == [first["id"]]
+    claimed, result = _crash_mid_integrate(world, run_it=True)
+    assert claimed["id"] == second["id"] and result["pruned"] == [ri.proposal_ref(world.run_id, first["id"])]
+    assert _proposals(world) == {second["id"]}
+    assert world.ref() == result["new_sha"] != world.head()  # moved, not recorded
+
+    # The restart: the unsettled round's own proposal ref was never listed, so recovery reads it.
+    assert second["id"] not in ri._prunable(world.conn, runs.get_run(world.conn, world.run_id))
+    step = runs.run_step(world.conn, startup=True)
+    assert second["id"] in step.unknown
+    world.drive(2)
+    second = world.integrate_actions()[-1]
+    observed = runs.action_result(second)["observation"]
+    assert (second["outcome"], observed["recovered"], observed["new_sha"]) == ("succeeded", True, result["new_sha"])
+    assert world.row(handoff_id)["status"] == handoff.INTEGRATED and world.head() == result["new_sha"]
+
+    # The accepted one is kept until the run ends; then every proposal ref goes.
+    run = runs.get_run(world.conn, world.run_id)
+    assert ri._prunable(world.conn, run) == [first["id"]] and _proposals(world) == {second["id"]}
+    git_dir = str(world.repo / ".git")
+    assert ri.branches.prune_proposal_refs(git_dir, world.run_id) == [ri.proposal_ref(world.run_id, second["id"])]
+    assert _proposals(world) == set() and world.ref() == result["new_sha"]
+    assert len(merges) == 2  # round 1 and round 2; the recovery merged nothing

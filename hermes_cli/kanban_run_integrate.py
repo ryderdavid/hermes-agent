@@ -5,11 +5,16 @@ The integration branch moves only after the combined commit passes.
 1. **The run phase** (:func:`integrate_phase`) reserves at most one ``integrate`` action per run at
    a time, for the oldest accepted handoff that may integrate now, under the key
    ``integrate:<handoff>:<expected head>:<round>``. The action carries the run's expected head, so
-   a result for an older head is rejected as stale. The integration ref is ``terms["integration_ref"]``
-   or ``refs/heads/<terms["repo"]["fork_branch"]>``.
+   a result for an older head is rejected as stale. The integration ref is ``terms["integration_ref"]``:
+   the run's own branch, created at confirmation (:mod:`hermes_cli.kanban_run_branches`), never the
+   fork branch. The action also lists the run's settled integrate actions whose proposal refs may go.
 2. **The executor** runs :func:`run_integration` outside the board lock:
 
+   * the settled proposal refs it lists are pruned (keeping the one the head came from);
    * the ref must still hold the expected head, else the run is held for inspection;
+   * the ref must not be checked out in any worktree (checked here and again just before the
+     swap): ``update-ref`` would move it under that checkout. A refusal holds the run with a
+     question and moves nothing;
    * the combined commit is built in a fresh, self-contained clone
      (:func:`~hermes_cli.kanban_run_verify_context.make_clone`), never in the repository: a
      fast-forward to the candidate when it descends from the head, otherwise a merge that keeps
@@ -34,7 +39,8 @@ The integration branch moves only after the combined commit passes.
      issue's Beads claim and probes. While it is open the original handoff waits; when the
      repair's own handoff integrates, the original (and any earlier repair of the issue) is
      integrated with it;
-   * the ref held another SHA: a question, and no further integration until it is answered;
+   * the ref held another SHA, or is checked out in a worktree: a question, and no further
+     integration until it is answered (a checked-out refusal is retried as a new round then);
    * the integration could not run: the next pass tries a new round, and after
      :data:`MAX_INTEGRATE_ROUNDS` the run asks.
 
@@ -55,6 +61,7 @@ import uuid
 from pathlib import Path
 from typing import Callable, Optional
 
+from hermes_cli import kanban_run_branches as branches
 from hermes_cli.kanban_epic_snapshot import Snapshot, get_snapshot, run_dir, verify_snapshot
 from hermes_cli.kanban_run_handoff import ACCEPTED, _loads, get_handoff, integrate_in_txn, list_handoffs
 from hermes_cli.kanban_run_verify import _board_root, _changed_frozen_file, _plan, _run_checks
@@ -80,6 +87,7 @@ INTEGRATED = "integrated"
 CONFLICT = "conflict"
 CHECKS_FAILED = "checks_failed"
 FOREIGN_HEAD = "foreign_head"
+BRANCH_CHECKED_OUT = "branch_checked_out"
 # A result with one of these settles its handoff and head: the phase does not try that pair again.
 _FINAL_STATUSES = (INTEGRATED, CONFLICT, CHECKS_FAILED, FOREIGN_HEAD)
 
@@ -121,15 +129,10 @@ def _terms(run: sqlite3.Row) -> dict:
 
 
 def integration_ref(run: sqlite3.Row) -> Optional[str]:
-    """The run's integration branch, as a full ref name."""
-    terms = _terms(run)
-    if terms.get("integration_ref"):
-        return str(terms["integration_ref"])
-    repo = terms.get("repo") if isinstance(terms.get("repo"), dict) else {}
-    branch = str(repo.get("fork_branch") or "").strip()
-    if not branch:
-        return None
-    return branch if branch.startswith("refs/") else f"refs/heads/{branch}"
+    """The run's own integration branch, as a full ref name. Never the fork branch: a run whose
+    terms name none is asked about, not integrated onto the branch a person may have checked out."""
+    ref = str(_terms(run).get("integration_ref") or "").strip()
+    return ref or None
 
 
 def _repo_path(run: sqlite3.Row) -> Optional[str]:
@@ -187,6 +190,18 @@ def _final(action: sqlite3.Row) -> bool:
             and _result(action).get("status") in _FINAL_STATUSES)
 
 
+def _prunable(conn: sqlite3.Connection, run: sqlite3.Row) -> list[int]:
+    """Integrate actions whose outcome is settled and recorded (accepted on the board), except the
+    one the run's head came from: their proposal refs may be pruned."""
+    settled = []
+    for action in conn.execute("SELECT * FROM epic_run_actions WHERE run_id = ? AND kind = ? AND status = 'accepted' "
+                               "ORDER BY id", (run["id"], INTEGRATE_KIND)).fetchall():
+        if _result(action).get("new_sha") and _result(action).get("new_sha") == run["expected_head"]:
+            continue  # the accepted one: kept until the run ends
+        settled.append(int(action["id"]))
+    return settled
+
+
 def _held(conn: sqlite3.Connection, run_id: str) -> bool:
     return conn.execute(
         "SELECT 1 FROM epic_run_questions WHERE run_id = ? AND question_key LIKE ? AND status = 'pending' LIMIT 1",
@@ -238,6 +253,7 @@ def integrate_phase(ctx) -> None:
                 "repo": _repo_path(ctx.run), "git_dir": boundary.get("git_common_dir"),
                 "snapshot": str(snapshot.path), "probe_digest": snapshot.digest,
                 "image": boundary.get("image"), "board_root": _board_root(conn), "round": len(rounds) + 1,
+                "prune_proposals": _prunable(conn, ctx.run),
             },
             key=f"{INTEGRATE_KEY_PREFIX}{handoff_id}:{head}:{len(rounds) + 1}",
         )
@@ -319,10 +335,14 @@ def _integrate(inputs: dict, run_id: str, action_id: int, attempt: int) -> dict:
     git_dir = _git_dir(inputs)
     result = {"candidate_sha": candidate, "old_sha": old, "ref": ref, "new_sha": None,
               "probe_digest": str(inputs["probe_digest"]), "conflict_paths": [], "checks": {}}
+    result["pruned"] = _prune(git_dir, run_id, inputs.get("prune_proposals"), action_id)
     actual = read_ref(git_dir, ref)
     if actual != old:
         return {**result, "status": FOREIGN_HEAD, "actual": actual,
                 "reason": f"{ref} holds {actual or 'nothing'}, not the expected head {old}"}
+    refusal = branches.checked_out_reason(git_dir, ref, what="integration branch")
+    if refusal is not None:
+        return {**result, "status": BRANCH_CHECKED_OUT, "reason": refusal}
     snapshot = Snapshot(Path(snapshot_path), str(inputs["probe_digest"]))
     if not verify_snapshot(snapshot):
         raise VerifyContextError("the run's snapshot no longer matches its digest")
@@ -357,6 +377,9 @@ def _integrate(inputs: dict, run_id: str, action_id: int, attempt: int) -> dict:
         host_git(clone, "update-ref", _COMBINED_REF, combined)
         _repo_git(git_dir, "fetch", "-q", "--no-tags", "--no-write-fetch-head", str(clone),
                   f"+{_COMBINED_REF}:{proposal}")
+        refusal = branches.checked_out_reason(git_dir, ref, what="integration branch")
+        if refusal is not None:  # checked out while the combined commit was built and checked
+            return {**result, "status": BRANCH_CHECKED_OUT, "reason": refusal}
         swap = _repo_git(git_dir, "update-ref", "-m", f"hermes epic run {run_id}: integrate {inputs.get('handoff_id')}",
                          ref, combined, old, check=False)
         if swap.returncode != 0:
@@ -367,6 +390,18 @@ def _integrate(inputs: dict, run_id: str, action_id: int, attempt: int) -> dict:
         return {**result, "status": INTEGRATED, "new_sha": combined, "reason": "integrated"}
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _prune(git_dir: str, run_id: str, settled, action_id: int) -> list[str]:
+    """Prune the listed settled proposal refs (never this action's). Cleanup never stops the
+    integration: a failure is logged and the refs wait for the next round or the run's end."""
+    if not settled:
+        return []
+    try:
+        return branches.prune_proposal_refs(git_dir, run_id, settled, keep=(action_id,))
+    except VerifyContextError as exc:
+        _log.warning("epic run %s: proposal refs not pruned: %s", run_id, exc)
+        return []
 
 
 def run_integration(inputs: dict, *, run_id: str, action_id: int, attempt: int = 1) -> tuple[str, dict, Optional[str]]:
@@ -412,6 +447,12 @@ def on_integrate_accepted(ctx, action: sqlite3.Row) -> None:
         _record_integration(ctx, action, inputs, result)
     elif status in (CONFLICT, CHECKS_FAILED):
         _repair(ctx, action, inputs, result, status)
+    elif status == BRANCH_CHECKED_OUT:
+        record_question(ctx.conn, ctx.run_id, f"{HELD_QUESTION_PREFIX}{action['id']}", (
+            f"{result.get('reason')} Nothing more is integrated until you answer this question; then the "
+            f"run tries again. Card {inputs.get('task_id')} stays in review."))
+        ctx.event("integration_refused", {"handoff_id": inputs.get("handoff_id"), "ref": inputs.get("ref"),
+                                          "reason": result.get("reason")}, action_id=action["id"])
     elif status == FOREIGN_HEAD:
         record_question(ctx.conn, ctx.run_id, f"{HELD_QUESTION_PREFIX}{action['id']}", (
             f"The integration branch {inputs.get('ref')} holds {result.get('actual') or 'nothing'}, not the "
@@ -520,6 +561,7 @@ def install() -> None:
 
 
 __all__ = [
+    "BRANCH_CHECKED_OUT",
     "CHECKS_FAILED",
     "CONFLICT",
     "FOREIGN_HEAD",

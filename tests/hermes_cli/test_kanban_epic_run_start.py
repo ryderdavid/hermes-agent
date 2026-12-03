@@ -74,10 +74,37 @@ def _issue(iid, *, deps=(), priority=2, criteria="- it works", description="", *
             + [{"issue_id": iid, "depends_on_id": d, "type": "blocks"} for d in deps], **extra}
 
 
-class FakeReader:
-    """Beads and Git as a dict: what the real RepoReader would read."""
+def _git(cwd, *args):
+    return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout
 
-    def __init__(self, issues, *, head="a" * 40, outside=None):
+
+def git_repo(path, branch="epic/branch") -> str:
+    """Make ``path`` a disposable repository (checked out on ``main``) with the fork ``branch``;
+    return the branch's head. Confirmation creates the run's integration branch here."""
+    path = Path(path)
+    if not (path / ".git").exists():
+        _git(path.parent, "init", "-q", "-b", "main", str(path))
+        _git(path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+             "commit", "-q", "--allow-empty", "-m", "base")
+    if _git(path, "branch", "--list", branch).strip() == "":
+        _git(path, "branch", branch)
+    return _git(path, "rev-parse", f"refs/heads/{branch}").strip()
+
+
+def advance(path, branch="epic/branch") -> str:
+    """A new commit on ``branch`` (not checked out anywhere); return it."""
+    tree = _git(path, "rev-parse", f"{branch}^{{tree}}").strip()
+    sha = _git(path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+               "commit-tree", tree, "-p", branch, "-m", "moved").strip()
+    _git(path, "update-ref", f"refs/heads/{branch}", sha)
+    return sha
+
+
+class FakeReader:
+    """Beads as a dict: what the real RepoReader would read. The branch head is read from the
+    disposable repository :func:`_kwargs` makes, unless a test sets ``head_sha``."""
+
+    def __init__(self, issues, *, head=None, outside=None):
         self.issues = {i["id"]: i for i in issues}
         self.head_sha = head
         self.outside = dict(outside or {})
@@ -108,6 +135,9 @@ def _kwargs(tmp_path, reader, **over):
     if not change.exists():
         (change / "specs").mkdir(parents=True)
         (change / "design.md").write_text("# Design\n")
+    head = git_repo(tmp_path)
+    if reader.head_sha is None:
+        reader.head_sha = head
     kw = dict(epic_id=EPIC, repo_path=str(tmp_path), fork_branch="epic/branch", staging_target="practice",
               deploy_grant=False, default_route=ROUTE, change_dir=str(change), width_limit=4,
               kanban_config={}, reader=reader, route_catalog=_offered(ROUTE, CLAUDE),
@@ -167,7 +197,7 @@ def _dependency_added_in_beads(kw, reader):
 
 
 def _branch_moved(kw, reader):
-    reader.head_sha = "b" * 40
+    reader.head_sha = advance(kw["repo_path"])
 
 
 @pytest.mark.parametrize("change", [
@@ -390,7 +420,7 @@ def test_confirmation_writes_everything_in_one_transaction(conn, tmp_path):
 
     run = runs.get_run(conn, run_id)
     assert json.loads(run["origin"]) == ORIGIN
-    assert run["base_sha"] == run["expected_head"] == "a" * 40
+    assert run["base_sha"] == run["expected_head"] == reader.head_sha
     assert run["repo"] == str(tmp_path.resolve())
     terms = json.loads(run["terms"])
     assert terms["width_limit"] == 3 and terms["digest"] == proposal["digest"]
@@ -447,6 +477,7 @@ def test_a_failed_confirmation_writes_nothing(conn, tmp_path, monkeypatch, fail_
         assert _count(conn, table) == 0, table
     runs_dir = Path(_board_root()) / "epic-runs"
     assert not runs_dir.exists() or not list(runs_dir.iterdir())
+    assert _git(tmp_path, "for-each-ref", "refs/heads/epic/er_*").strip() == ""  # no branch left
 
 
 def test_confirmation_requires_the_originating_chat(conn, tmp_path):
@@ -489,3 +520,82 @@ def test_criteria_from_beads_text():
         "changing a term asks again;", "one run per epic."]
     assert start.criteria_from_text("It works.") == ["It works."]
     assert start.criteria_from_text("") == []
+
+
+# --- The run's own integration branch and the checked-out guard (hermes-agent-dkt.43) ------
+
+def test_confirmation_creates_the_runs_own_integration_branch_at_the_base(conn, tmp_path):
+    reader = FakeReader([_issue("bd-1")])
+    kw = _kwargs(tmp_path, reader)
+    proposal = start.build_proposal(**kw)
+    assert proposal["integration"] == {"prefix": "epic/", "branch": "epic/<run id>", "publishes_to": "epic/branch"}
+
+    run_id = _confirm(conn, kw, proposal)
+
+    terms = json.loads(runs.get_run(conn, run_id)["terms"])
+    assert terms["integration_branch"] == f"epic/{run_id}"
+    assert terms["integration_ref"] == f"refs/heads/epic/{run_id}"
+    assert _git(tmp_path, "rev-parse", terms["integration_ref"]).strip() == reader.head_sha
+    assert _git(tmp_path, "rev-parse", "refs/heads/epic/branch").strip() == reader.head_sha  # untouched
+    from hermes_cli.kanban_run_integrate import integration_ref
+    assert integration_ref(runs.get_run(conn, run_id)) == terms["integration_ref"]
+    confirmed = json.loads(runs.list_events(conn, run_id)[-1]["payload"])
+    assert confirmed["integration_branch"] == f"epic/{run_id}"
+
+
+def test_the_integration_prefix_comes_from_config(conn, tmp_path, kanban_home):
+    (kanban_home / "config.yaml").write_text("kanban:\n  run_integration_prefix: runs/\n")
+    reader = FakeReader([_issue("bd-1")])
+    kw = _kwargs(tmp_path, reader, kanban_config=None)  # read through the config loader
+    assert start.build_proposal(**kw)["integration"]["branch"] == "runs/<run id>"
+    run_id = _confirm(conn, kw)
+    assert _git(tmp_path, "rev-parse", f"refs/heads/runs/{run_id}").strip() == reader.head_sha
+
+    with pytest.raises(start.ProposalError, match="run_integration_prefix"):
+        start.build_proposal(**_kwargs(tmp_path, reader, kanban_config={"run_integration_prefix": "bad..name/"}))
+
+
+def test_a_run_whose_fork_branch_is_checked_out_is_refused_with_the_reason(conn, tmp_path):
+    reader = FakeReader([_issue("bd-1")])
+    kw = _kwargs(tmp_path, reader)
+    checkout = tmp_path / "owner-checkout"
+    _git(tmp_path, "worktree", "add", "-q", str(checkout), "epic/branch")
+
+    proposal = start.build_proposal(**kw)
+    (question,) = [q for q in proposal["unresolved"] if q["key"] == "branch_checked_out:epic/branch"]
+    assert question["blocking"] and str(checkout) in question["question"]
+    with pytest.raises(start.StartRefused) as refused:
+        _confirm(conn, kw, proposal)
+
+    assert refused.value.reason == "branch_checked_out"
+    assert "fork branch epic/branch is checked out in the worktree" in str(refused.value)
+    assert str(checkout) in str(refused.value)
+    assert _count(conn, "epic_runs") == 0
+    assert _git(tmp_path, "for-each-ref", "refs/heads/epic/er_*").strip() == ""
+
+
+def test_a_fork_branch_checked_out_after_the_proposal_is_refused_at_confirmation(conn, tmp_path):
+    reader = FakeReader([_issue("bd-1")])
+    proposal = start.build_proposal(**_kwargs(tmp_path, reader))
+    assert not [q for q in proposal["unresolved"] if q["key"].startswith("branch_checked_out:")]
+    _git(tmp_path, "checkout", "-q", "epic/branch")  # the main checkout, this time
+
+    with pytest.raises(start.StartRefused) as refused:
+        start.confirm_proposal(conn, proposal, confirmed_digest=proposal["digest"], origin=ORIGIN,
+                               board_root=_board_root())
+    assert refused.value.reason == "branch_checked_out"
+    assert str(tmp_path) in str(refused.value)
+    assert _count(conn, "epic_runs") == 0
+
+
+def test_a_fork_branch_being_rebased_counts_as_checked_out(conn, tmp_path):
+    reader = FakeReader([_issue("bd-1")])
+    proposal = start.build_proposal(**_kwargs(tmp_path, reader))
+    rebase = tmp_path / ".git" / "rebase-merge"
+    rebase.mkdir()
+    (rebase / "head-name").write_text("refs/heads/epic/branch\n")  # HEAD is detached meanwhile
+
+    with pytest.raises(start.StartRefused) as refused:
+        start.confirm_proposal(conn, proposal, confirmed_digest=proposal["digest"], origin=ORIGIN,
+                               board_root=_board_root())
+    assert refused.value.reason == "branch_checked_out"

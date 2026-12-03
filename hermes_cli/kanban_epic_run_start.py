@@ -28,6 +28,14 @@ This is the run's creation path; the conversational agent (bead 5.1) sits on top
 4. One unfinished run per epic: checked here, and enforced by the partial unique index
    ``idx_epic_runs_one_unfinished`` on ``epic_runs(epic_id) WHERE ended_at IS NULL``.
 
+**The integration branch** (hermes-agent-dkt.43, :mod:`hermes_cli.kanban_run_branches`). The
+proposal shows the branch the run will own, ``<prefix><run id>`` (``kanban.run_integration_prefix``,
+default ``epic/``); the run ID is assigned at confirmation, which creates that branch at the base
+SHA (create-only, so no existing branch moves) and records it as ``terms["integration_ref"]``.
+Publication later publishes from it to the fork branch. A fork branch checked out in any worktree
+is a blocking unresolved choice in the proposal, and :func:`confirm_proposal` re-checks it
+against the repository and refuses with ``branch_checked_out`` and the reason.
+
 Scopes are mandatory in spirit: admission runs an unscoped issue alone, so a missing scope is
 always surfaced as an unresolved choice ("issue X has no scope, so it will run alone").
 """
@@ -56,8 +64,9 @@ class ProposalError(ValueError):
 
 
 class StartRefused(Exception):
-    """The run was not started. ``reason`` is ``run_unfinished``, ``proposal_changed`` or
-    ``unresolved``; ``run_id`` names the unfinished run; ``proposal`` is the one to ask about."""
+    """The run was not started. ``reason`` is ``run_unfinished``, ``proposal_changed``,
+    ``unresolved`` or ``branch_checked_out``; ``run_id`` names the unfinished run; ``proposal``
+    is the one to ask about."""
 
     def __init__(self, reason: str, message: str, *, run_id: Optional[str] = None,
                  run_status: Optional[str] = None, proposal: Optional[dict] = None):
@@ -463,8 +472,25 @@ def build_proposal(
                      "visuals": sorted(set(visuals)), "check_paths": sorted(set(check_paths)),
                      "check_commands": list(check_commands)},
     }
+    proposal["integration"] = _integration_terms(repo_path, fork_branch, kanban_config, questions)
     proposal["digest"] = proposal_digest(proposal)
     return proposal
+
+
+def _integration_terms(repo_path: str, fork_branch: str, kanban_config: Mapping, questions: list) -> dict:
+    """The run's own integration branch as the proposal shows it, and a blocking choice when the
+    fork branch is checked out in a worktree (the run would never move it)."""
+    from hermes_cli import kanban_run_branches as branches
+    prefix = kanban_config.get("run_integration_prefix")
+    prefix = branches.DEFAULT_PREFIX if prefix is None else str(prefix).strip()
+    if not prefix or not branches.valid_prefix(prefix):
+        raise ProposalError(f"kanban.run_integration_prefix {prefix!r} does not make a valid branch name")
+    refusal = _fork_branch_checked_out({"path": repo_path, "fork_branch": fork_branch})
+    if refusal is not None:
+        questions.append({"key": f"branch_checked_out:{fork_branch}", "issue_id": None, "blocking": True,
+                          "question": refusal})
+    return {"prefix": prefix, "branch": branches.integration_branch(prefix, branches.RUN_ID_PLACEHOLDER),
+            "publishes_to": fork_branch}
 
 
 # --------------------------------------------------------------------------
@@ -542,6 +568,7 @@ def confirm_proposal(
     from hermes_cli import kanban_epic_runs as runs
     from hermes_cli import kanban_epic_snapshot as snapshot
     from hermes_cli import kanban_run_admission as admission
+    from hermes_cli import kanban_run_branches as branches
 
     origin = _check_origin(origin)
     digest = proposal_digest(proposal)
@@ -549,6 +576,9 @@ def confirm_proposal(
         raise StartRefused("proposal_changed",
                            "The proposal changed after it was confirmed; confirm the new proposal.",
                            proposal=dict(proposal))
+    refusal = _fork_branch_checked_out(proposal["repo"])
+    if refusal is not None:
+        raise StartRefused("branch_checked_out", refusal, proposal=dict(proposal))
     blocking = [q for q in proposal["unresolved"] if q["blocking"]]
     if blocking:
         raise StartRefused("unresolved", "Resolve these before the run can start: "
@@ -558,6 +588,7 @@ def confirm_proposal(
         raise ProposalError("the proposal names no OpenSpec change folder to snapshot")
 
     run_id: Optional[str] = None
+    created: Optional[tuple[str, str, str]] = None  # (git dir, ref, sha) of the branch made here
     terms = {**proposal, "width_limit": proposal["width"]["limit"]}
     try:
         with runs._write_txn(conn):
@@ -567,6 +598,9 @@ def confirm_proposal(
             base = proposal["repo"]["base_sha"]
             run_id = runs.create_run(conn, epic_id=proposal["epic_id"], repo=proposal["repo"]["path"],
                                      base_sha=base, expected_head=base, terms=terms, origin=origin)
+            branch = branches.integration_branch(proposal["integration"]["prefix"], run_id)
+            terms = {**terms, "integration_branch": branch, "integration_ref": branches.as_ref(branch)}
+            conn.execute("UPDATE epic_runs SET terms = ? WHERE id = ?", (runs._canonical(terms), run_id))
             now = runs._now()
             for req in proposal["required"]:
                 conn.execute(
@@ -581,17 +615,42 @@ def confirm_proposal(
             runs._insert_event(conn, run_id, CONFIRMED_EVENT, {
                 "proposal_digest": digest, "snapshot_digest": frozen.digest, "origin": origin,
                 "base_sha": base, "required": [r["issue_id"] for r in proposal["required"]],
-                "expected_width": proposal["width"]["expected"], "width_limit": proposal["width"]["limit"]})
+                "expected_width": proposal["width"]["expected"], "width_limit": proposal["width"]["limit"],
+                "integration_branch": branch})
+            # Last, so a failure above leaves no branch; a failed commit below removes it again.
+            git_dir = branches.git_common_dir(proposal["repo"]["path"])
+            branches.create_branch(git_dir, terms["integration_ref"], base)
+            created = (git_dir, terms["integration_ref"], base)
     except sqlite3.IntegrityError:
+        _remove_branch(created)
         _remove_run_dir(board_root, run_id)
         existing = unfinished_run(conn, proposal["epic_id"])
         if existing is not None:
             raise _refuse_unfinished(existing) from None
         raise
     except BaseException:
+        _remove_branch(created)
         _remove_run_dir(board_root, run_id)
         raise
     return run_id
+
+
+def _fork_branch_checked_out(repo: Mapping) -> Optional[str]:
+    """The refusal when the fork branch is checked out in a worktree now, read from the repository."""
+    from hermes_cli import kanban_run_branches as branches
+    from hermes_cli.kanban_run_verify_context import VerifyContextError
+    try:
+        return branches.checked_out_reason(branches.git_common_dir(repo["path"]), repo["fork_branch"],
+                                           what="fork branch")
+    except VerifyContextError as exc:
+        raise ProposalError(f"the repository's worktrees cannot be read: {exc}") from exc
+
+
+def _remove_branch(created: Optional[tuple[str, str, str]]) -> None:
+    """Drop the integration branch a rolled-back confirmation created (only while unmoved)."""
+    if created is not None:
+        from hermes_cli import kanban_run_branches as branches
+        branches.remove_branch(*created)
 
 
 def _remove_run_dir(board_root: str, run_id: Optional[str]) -> None:
