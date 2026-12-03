@@ -208,7 +208,9 @@ def outstanding(conn: sqlite3.Connection, run_id: str) -> list[str]:
 def install() -> None:
     """Register the phase, for active and incomplete runs (idempotent): an answer can resume a
     card while the run is incomplete."""
-    runs.register_run_phase(PHASE_NAME, _phase, statuses=("active", runs.INCOMPLETE))
+    from hermes_cli.kanban_run_phases import PHASE_ORDER
+    runs.register_run_phase(PHASE_NAME, _phase, statuses=("active", runs.INCOMPLETE),
+                            order=PHASE_ORDER[PHASE_NAME])
 
 
 __all__ = ["BLOCKED", "OBSERVE_PREFIX", "PHASE_NAME", "RESUMED", "TARGET", "install", "observe_key",

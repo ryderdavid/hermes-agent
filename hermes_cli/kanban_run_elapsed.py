@@ -154,7 +154,8 @@ def elapsed_phase(ctx: runs.RunStepContext) -> None:
 def install() -> None:
     """Register the phase (before the incomplete-run phase) and the answer consumer (idempotent)."""
     from hermes_cli.kanban_epic_run_chat import _resume_blocked_card, register_answer_consumer
-    runs.register_run_phase(PHASE_NAME, elapsed_phase)
+    from hermes_cli.kanban_run_phases import PHASE_ORDER
+    runs.register_run_phase(PHASE_NAME, elapsed_phase, order=PHASE_ORDER[PHASE_NAME])
     register_answer_consumer(QUESTION_PREFIX, _resume_blocked_card)
 
 

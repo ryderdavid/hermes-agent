@@ -669,7 +669,8 @@ def install() -> None:
     from hermes_cli.kanban_epic_run_chat import register_answer_consumer
     from hermes_cli.kanban_run_incomplete import install as install_incomplete
     install_incomplete()
-    runs.register_run_phase(PHASE_NAME, delivery_phase)
+    from hermes_cli.kanban_run_phases import PHASE_ORDER
+    runs.register_run_phase(PHASE_NAME, delivery_phase, order=PHASE_ORDER[PHASE_NAME])
     register_answer_consumer(CLOSED_ELSEWHERE_PREFIX, consume_closed_elsewhere)
     kanban_run_receipt.install()
 

@@ -46,10 +46,14 @@ def conn(kanban_home):
 
 
 @pytest.fixture
-def phases():
-    """Register phases for one test; restore the registries afterwards."""
+def phases(monkeypatch):
+    """Register phases for one test; restore the registries afterwards. Only the test's own phases
+    run: the dispatcher tick's built-in ones are not installed (hermes-agent-dkt.51)."""
+    from hermes_cli import kanban_run_phases
+    monkeypatch.setattr(kanban_run_phases, "install_run_phases", lambda: None)
     saved_phases = dict(runs._PHASES)
     saved_rules = dict(runs._ACTION_RULES)
+    runs._PHASES.clear()  # nor any an earlier tick in this process installed
     try:
         yield runs.register_run_phase
     finally:

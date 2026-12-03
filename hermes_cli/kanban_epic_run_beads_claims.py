@@ -192,7 +192,8 @@ def _phase(ctx: runs.RunStepContext) -> None:
 def install() -> None:
     """Register the run phase (idempotent). The gateway calls this when it
     starts the executor; importing the module registers nothing."""
-    runs.register_run_phase(PHASE_NAME, _phase)
+    from hermes_cli.kanban_run_phases import PHASE_ORDER
+    runs.register_run_phase(PHASE_NAME, _phase, order=PHASE_ORDER[PHASE_NAME])
 
 
 # --------------------------------------------------------------------------

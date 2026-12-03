@@ -293,7 +293,8 @@ def on_file_accepted(ctx: runs.RunStepContext, action: sqlite3.Row) -> None:
 def install() -> None:
     """Register the run phase and the ``file`` result rule (idempotent). The gateway calls this when
     it starts the executor; importing the module registers nothing."""
-    runs.register_run_phase(PHASE_NAME, _phase)
+    from hermes_cli.kanban_run_phases import PHASE_ORDER
+    runs.register_run_phase(PHASE_NAME, _phase, order=PHASE_ORDER[PHASE_NAME])
     runs.register_action_rules(FILE_KIND, on_accept=on_file_accepted)
 
 

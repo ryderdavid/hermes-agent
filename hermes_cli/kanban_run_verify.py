@@ -308,7 +308,8 @@ def on_verify_accepted(ctx, action: sqlite3.Row) -> None:
 def install() -> None:
     """Register the run phase and the ``verify`` result rule (idempotent)."""
     from hermes_cli import kanban_epic_runs as runs
-    runs.register_run_phase("run_verify", verify_phase)
+    from hermes_cli.kanban_run_phases import PHASE_ORDER
+    runs.register_run_phase("run_verify", verify_phase, order=PHASE_ORDER["run_verify"])
     runs.register_action_rules(VERIFY_KIND, on_accept=on_verify_accepted)
 
 

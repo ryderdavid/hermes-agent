@@ -417,7 +417,8 @@ def on_integrated(ctx: runs.RunStepContext, handoff: sqlite3.Row, integrated_sha
 def install() -> None:
     """Register the release phase, the ``close`` result rule and the integrated hook (idempotent)."""
     from hermes_cli.kanban_run_integrate import register_integrated_hook
-    runs.register_run_phase(PHASE_NAME, release_phase)
+    from hermes_cli.kanban_run_phases import PHASE_ORDER
+    runs.register_run_phase(PHASE_NAME, release_phase, order=PHASE_ORDER[PHASE_NAME])
     runs.register_action_rules(CLOSE_KIND, on_accept=on_close_accepted)
     register_integrated_hook(HOOK_NAME, on_integrated)
 

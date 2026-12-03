@@ -290,15 +290,10 @@ class GatewayKanbanWatchersMixin:
         # settles actions a previous process left running; the executor then
         # runs reserved run actions outside the board lock after each tick.
         from gateway.epic_run_executor import EpicRunExecutor
-        from gateway import (epic_run_adapters, epic_run_beads_claims, epic_run_beads_close,
-                             epic_run_beads_health, epic_run_discoveries)
-        epic_run_beads_health.install()
-        epic_run_beads_claims.install()
-        epic_run_beads_close.install()
-        epic_run_discoveries.install()
-        # The delivery phase with the real publish, deploy and smoke adapters (staging targets from
-        # kanban.run_staging_targets, read at boot like the rest of the dispatcher config).
-        epic_run_adapters.install_from_config(kanban_cfg)
+        from gateway.epic_run_install import install_all as install_epic_runs
+        # Every built-in run phase (the same set and order as the dispatcher tick installs), then the
+        # executor's handlers and the real delivery adapters (staging targets read at boot).
+        install_epic_runs(kanban_cfg)
         run_executor = EpicRunExecutor(
             dispatcher._board_slugs,
             skip_board=lambda slug: slug in dispatcher.disabled_corrupt_boards,

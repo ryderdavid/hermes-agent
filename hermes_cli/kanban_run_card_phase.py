@@ -140,9 +140,10 @@ def _phase(ctx: runs.RunStepContext) -> None:
 
 
 def install() -> None:
-    """Register the run phase (idempotent). The dispatcher tick installs it before the release
-    phase, so a new card's dependency links and hold are settled in the same step."""
-    runs.register_run_phase(PHASE_NAME, _phase)
+    """Register the run phase (idempotent). It runs first (``kanban_run_phases.PHASE_ORDER``), before
+    the claims and release phases, so a new card's dependency links and hold are settled in the same step."""
+    from hermes_cli.kanban_run_phases import PHASE_ORDER
+    runs.register_run_phase(PHASE_NAME, _phase, order=PHASE_ORDER[PHASE_NAME])
 
 
 __all__ = ["PHASE_NAME", "create_run_cards", "install", "run_worker_assignee"]

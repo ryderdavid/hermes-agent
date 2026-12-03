@@ -55,8 +55,12 @@ def conn(kanban_home):
 
 
 @pytest.fixture
-def phases():
+def phases(monkeypatch):
+    # Only the test's own phases run: the dispatcher tick's built-in ones are not installed (dkt.51).
+    from hermes_cli import kanban_run_phases
+    monkeypatch.setattr(kanban_run_phases, "install_run_phases", lambda: None)
     saved = dict(runs._PHASES)
+    runs._PHASES.clear()  # nor any an earlier tick in this process installed
     try:
         yield runs.register_run_phase
     finally:
