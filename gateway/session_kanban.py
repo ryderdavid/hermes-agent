@@ -63,6 +63,12 @@ def build_kanban_policy(connection, params, config):
         skills=skills, goal_mode=task.goal_mode, goal_max_turns=task.goal_max_turns,
         goal_text='\n\n'.join(p for p in (task.title, task.body) if p), context=context,
         max_runtime_seconds=task.max_runtime_seconds, accept_hooks=True)
+    # Explicit limits (beads-epic-runner Decision 4): the card's override, else ``kanban.*`` config,
+    # else the placeholder defaults. The raw card fields above stay as they were for ordinary cards.
+    from hermes_cli.kanban_budget import card_limits
+    kanban_config = config.get('kanban') if isinstance(config, dict) else None
+    context['limits'] = card_limits(kanban_config, card_max_turns=task.goal_max_turns,
+                                    card_max_runtime_seconds=task.max_runtime_seconds).as_dict()
     context['db'] = str(path)
     request = json.loads(policy.request_json)
     request.update(source='kanban', board=board, task_id=task.id, run_id=task.current_run_id)
@@ -420,6 +426,7 @@ def _run_task_turns(agent, frame, history, context):
                                         turn_author=KANBAN_TURN_AUTHOR)
         return result.get('final_response', '')
     run_kanban_goal_loop(task_id=context['task_id'], goal_text=context['goal_text'], run_turn=turn,
-        task_status_fn=status, block_fn=block, max_turns=context['goal_max_turns'] or DEFAULT_MAX_TURNS,
+        task_status_fn=status, block_fn=block,
+        max_turns=(context.get('limits') or {}).get('max_turns') or context['goal_max_turns'] or DEFAULT_MAX_TURNS,
         first_response=result.get('final_response', ''))
     return result
