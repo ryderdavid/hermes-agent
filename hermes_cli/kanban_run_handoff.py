@@ -356,10 +356,11 @@ def _supersede_in_txn(conn: sqlite3.Connection, req: sqlite3.Row, reason: str,
 DROPPED_REASON = "its issue was dropped from the run's scope"
 
 
-def supersede_dropped_in_txn(conn: sqlite3.Connection, req: sqlite3.Row) -> bool:
+def supersede_dropped_in_txn(conn: sqlite3.Connection, req: sqlite3.Row, *, reason: str = DROPPED_REASON) -> bool:
     """Supersede an open handoff (requested, stamped or accepted) whose issue was dropped from the
-    run's scope (hermes-agent-dkt.72): it is never committed, verified or integrated."""
-    return _supersede_in_txn(conn, req, DROPPED_REASON, (REQUESTED, *STAMPED_STATUSES))
+    run's scope (hermes-agent-dkt.72), or whose run work is no longer wanted (a closed-elsewhere
+    ``verify``, hermes-agent-dkt.73): it is never committed, verified or integrated."""
+    return _supersede_in_txn(conn, req, reason, (REQUESTED, *STAMPED_STATUSES))
 
 
 def _issue_dropped(conn: sqlite3.Connection, req: sqlite3.Row) -> bool:

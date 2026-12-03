@@ -158,15 +158,17 @@ def elapsed_phase(ctx: runs.RunStepContext) -> None:
             _park(ctx, issue_id, task_id, elapsed, cap, len(history), evidence)
 
 
-def consume_answer(ctx: runs.RunStepContext, question: sqlite3.Row) -> None:
+def consume_answer(ctx: runs.RunStepContext, question: sqlite3.Row) -> Optional[str]:
     """Answer consumer for ``elapsed_cap:`` questions: ``drop`` takes the issue out of the run's
-    scope; any other answer resumes only the parked card, with its clock restarted."""
-    from hermes_cli.kanban_epic_run_chat import _resume_blocked_card
+    scope (it waits while an integration of the issue is in flight, hermes-agent-dkt.73); any other
+    answer resumes only the parked card, with its clock restarted."""
+    from hermes_cli.kanban_epic_run_chat import DEFER, _resume_blocked_card
     from hermes_cli.kanban_run_delivery import drop_requirement
     if _DROP.match(question["answer"] or "") and question["issue_id"]:
-        drop_requirement(ctx, str(question["issue_id"]), question, why="its elapsed-time cap was reached")
-        return
+        dropped = drop_requirement(ctx, str(question["issue_id"]), question, why="its elapsed-time cap was reached")
+        return DEFER if dropped == DEFER else None
     _resume_blocked_card(ctx, question)
+    return None
 
 
 def install() -> None:
