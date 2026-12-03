@@ -10,7 +10,9 @@ One entry per requirement row (repair cards included), read from the board alone
 * **accepted, waiting to integrate**: verified, with why it is not integrating yet;
 * **integrating**: an integrate action for its handoff is in flight;
 * **integrated** (not yet closed in Beads) and **done** (closed in Beads, or done outside the run);
-* **parked** or **blocked on a discovery**, with why; **dropped from scope**.
+* **parked** (its charged attempts ran out, or its elapsed-time cap was reached) or **blocked**
+  waiting on the owner for any other reason (an unlisted command, a termination, a discovery, a
+  worker's block), with why (``kanban_run_incomplete.block_cause``); **dropped from scope**.
 
 Attempt numbers are the card's own (``kanban_run_cards.card_attempt``): 1 for its first attempt.
 """
@@ -118,7 +120,7 @@ def issue_phase(conn: sqlite3.Connection, run: sqlite3.Row, row: sqlite3.Row,
     from hermes_cli import kanban_run_handoff as rh
     from hermes_cli.kanban_run_cards import card_attempt
     from hermes_cli.kanban_run_delivery import DROPPED as REQ_DROPPED, VERIFY_ELSEWHERE
-    from hermes_cli.kanban_run_incomplete import _why
+    from hermes_cli.kanban_run_incomplete import block_cause
     out: dict[str, Any] = {"issue_id": row["issue_id"], "task_id": row["task_id"], "attempt": None, "detail": ""}
 
     def phase(name: str, detail: str = "", attempt: Optional[int] = None) -> dict[str, Any]:
@@ -168,8 +170,11 @@ def issue_phase(conn: sqlite3.Connection, run: sqlite3.Row, row: sqlite3.Row,
         return phase(ACCEPTED, f"commit {sha} passed verification; "
                      + _why_not_integrating(conn, run, task_id, handoff["handoff_id"]), handoff_attempt)
     if status == "blocked":
+        # Parked only for the spec's parking reasons; any other block waits on the owner and says
+        # why (an unlisted command, a termination, a discovery...; hermes-agent-dkt.68).
         on_discovery = handoff is not None and handoff["status"] == "blocked"
-        return phase(BLOCKED if on_discovery else PARKED, _why(conn, task_id),
+        cause = block_cause(conn, task_id)
+        return phase(PARKED if cause["parked"] and not on_discovery else BLOCKED, cause["why"],
                      handoff_attempt if on_discovery else (attempts or None))
     if status == "review":
         return phase(IN_REVIEW, "its card is in review without a run handoff", attempts or None)

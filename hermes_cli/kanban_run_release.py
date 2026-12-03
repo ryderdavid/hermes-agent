@@ -197,18 +197,25 @@ def _verified_unmet(conn: sqlite3.Connection, run: sqlite3.Row, dep: str, lineag
             f"{dep} was verified on")
 
 
-def _parked(conn: sqlite3.Connection, run_id: str, issue_id: str) -> bool:
-    """The issue's card, or a repair card of it, is parked ``blocked`` (hermes-agent-dkt.24)."""
-    return conn.execute(
+def _blocked(conn: sqlite3.Connection, run_id: str, issue_id: str) -> Optional[str]:
+    """``parked`` when the issue's card, or a repair card of it, is parked (hermes-agent-dkt.24),
+    ``blocked`` when it is blocked waiting on the owner for another reason (hermes-agent-dkt.68),
+    else None."""
+    if conn.execute(
         "SELECT 1 FROM epic_run_requirements r JOIN tasks t ON t.id = r.task_id WHERE r.run_id = ? "
         "AND COALESCE(r.repair_of, r.issue_id) = ? AND t.status = 'blocked' LIMIT 1", (run_id, issue_id),
-    ).fetchone() is not None
+    ).fetchone() is None:
+        return None
+    from hermes_cli.kanban_run_incomplete import issue_block
+    entry = issue_block(conn, run_id, issue_id)
+    return None if entry is None else ("parked" if entry["parked"] else "blocked")
 
 
 def unmet(conn: sqlite3.Connection, run: sqlite3.Row, issue_id: str, *,
           rows: Optional[dict[str, sqlite3.Row]] = None, lineage: Optional[list[str]] = None) -> list[str]:
     """Why ``issue_id`` is not ready, one line per unmet prerequisite; empty when it is ready. A
-    parked prerequisite reads ``parked <id>``, so callers show "waiting on parked <id>"."""
+    parked prerequisite reads ``parked <id>``, so callers show "waiting on parked <id>"; one blocked
+    waiting on the owner for another reason reads ``blocked <id>``."""
     rows = _required_rows(conn, run["id"]) if rows is None else rows
     lineage = head_lineage(conn, run) if lineage is None else lineage
     waiting = []
@@ -218,7 +225,8 @@ def unmet(conn: sqlite3.Connection, run: sqlite3.Row, issue_id: str, *,
             why = _verified_unmet(conn, run, dep, lineage)
             waiting.extend([why] if why else [])
         elif not sha:
-            waiting.append(f"parked {dep}" if _parked(conn, run["id"], dep) else f"{dep} is not integrated yet")
+            held = _blocked(conn, run["id"], dep)
+            waiting.append(f"{held} {dep}" if held else f"{dep} is not integrated yet")
         elif not in_head(run, sha, lineage):
             waiting.append(f"the run's head {str(run['expected_head'])[:12]} does not contain "
                            f"{dep}'s integration {sha[:12]}")

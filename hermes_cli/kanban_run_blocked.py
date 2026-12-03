@@ -26,10 +26,10 @@ Then the card returns to ready (``todo`` behind an open parent) with its failure
 a comment says what settled, and the handoff becomes ``resumed``. A card someone else moved out of
 ``blocked`` meanwhile is left where it is, and the handoff is resumed all the same.
 
-Until then the card is parked (:mod:`hermes_cli.kanban_run_incomplete`). While the run itself can
-still settle the discovery (record it, file it, or read the child's status), :func:`outstanding`
-says so, so the run does not turn ``incomplete``. A question waiting for the owner is not
-outstanding: the run is incomplete until it is answered.
+Until then the card is blocked, not parked (:func:`hermes_cli.kanban_run_incomplete.block_cause`;
+hermes-agent-dkt.68): a discovery block never turns the run ``incomplete``. While the run itself
+can still settle the discovery (record it, file it, or read the child's status), :func:`outstanding`
+says so. A question waiting for the owner is not outstanding; the question is the owner's message.
 """
 
 from __future__ import annotations

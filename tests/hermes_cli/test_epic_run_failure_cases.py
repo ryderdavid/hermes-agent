@@ -31,6 +31,7 @@ from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_db_connect as kbc
 from hermes_cli import kanban_db_dispatch as kbd
 from hermes_cli import kanban_epic_runs as runs
+from hermes_cli import kanban_run_admission as adm
 from hermes_cli import kanban_run_delivery as rd
 from hermes_cli import kanban_run_handoff as handoff
 from hermes_cli import kanban_run_incomplete as inc
@@ -274,11 +275,14 @@ def test_unlisted_command_blocks_with_capability_then_resumes(world, adapters, d
     assert world.task().status == "blocked" and len(guard.claims) == 1
     assert runs.list_actions(world.conn, world.run_id) == [] or not world.actions("commit")
 
-    # Nothing else is outstanding, so the run waits on the owner (incomplete, one blocker message).
-    assert world.run()["status"] == inc.INCOMPLETE
+    # Not parked (hermes-agent-dkt.68): the run stays active and waits on the owner, with one
+    # message naming the command, and a claim right after the owner's unblock is admitted.
+    assert world.run()["status"] == "active" and inc.parked_issues(world.conn, world.run_id) == []
+    (message,) = world.conn.execute("SELECT body FROM epic_run_messages WHERE run_id = ? AND kind = 'blocker'",
+                                    (world.run_id,)).fetchall()
+    assert NEEDS_APPROVAL in message["body"] and "parked" not in message["body"]
     assert kb.unblock_task(world.conn, world.task_id)  # the owner approves and resumes it
-    world.drive(1)  # the next tick returns the run to active before anything claims
-    assert world.run()["status"] == "active"
+    assert adm.check_claim(world.conn, world.task_id) is None
     _finish_and_deliver(world)
     assert world.run()["status"] == rd.DELIVERED and len(delivered) == 1
     assert [c[0] for c in guard.claims] == [world.task_id, world.task_id]
@@ -321,10 +325,11 @@ def test_cancellation_during_a_restart(world, adapters, delivered, guard, combin
     assert world.task_id not in [r["id"] for r in kbd._lane_rows(world.conn, "ready")]
     assert len(guard.claims) == 1 and world.actions() == []
 
-    assert world.run()["status"] == inc.INCOMPLETE  # waits on the owner, publishes nothing
+    # Not parked (hermes-agent-dkt.68): the run stays active, waits on the owner, publishes nothing.
+    assert world.run()["status"] == "active" and inc.parked_issues(world.conn, world.run_id) == []
+    assert adm.check_claim(world.conn, world.task_id).reason == adm.STOPPED
     assert kb.unblock_task(world.conn, world.task_id)  # only the owner's resume releases it
-    world.drive(1)
-    assert world.run()["status"] == "active"
+    assert adm.check_claim(world.conn, world.task_id) is None
     _finish_and_deliver(world)
     assert world.run()["status"] == rd.DELIVERED and len(delivered) == 1
 

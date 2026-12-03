@@ -280,7 +280,14 @@ def test_blocked_on_a_new_obligation_raises_one_question_and_is_not_charged(worl
     assert disc.get_discovery(world.conn, did)["status"] == "asked"
     # The owner decides: the run does not count this as something it can settle itself.
     assert incomplete.outstanding(world.conn, world.run_id) == []
-    assert "question" in incomplete.parked_issues(world.conn, world.run_id)[0]["why"]
+    # Blocked on a discovery, not parked (hermes-agent-dkt.68): the run stays active, and the
+    # question is the owner's only message.
+    assert incomplete.parked_issues(world.conn, world.run_id) == []
+    (held,) = incomplete.blocked_issues(world.conn, world.run_id)
+    assert held["cause"] == incomplete.DISCOVERY and "question" in held["why"]
+    assert runs.get_run(world.conn, world.run_id)["status"] == "active"
+    assert world.conn.execute("SELECT COUNT(*) FROM epic_run_messages WHERE run_id = ? AND kind = 'blocker'",
+                              (world.run_id,)).fetchone()[0] == 0
 
     outcome = chat.answer_question(world.conn, world.run_id, "No, leave tokens to a follow-up")
     assert outcome["outcome"] == "applied"
