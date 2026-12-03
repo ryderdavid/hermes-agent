@@ -16,6 +16,8 @@ A claim is refused, with a named reason, when:
   (bead 2.3 supplies the check; with none registered Beads counts as healthy), or another
   registered check refuses (:func:`register_admission_check`, e.g. a Beads claim not yet
   confirmed);
+* its worker route is withdrawn: not approved, not in the plan, not qualified, or not resolving
+  to its approved endpoint and credential source (``route_unavailable``, bead 6.1);
 * its declared scope overlaps a running card of the run, or either is unscoped
   (``scope_overlap``): unscoped issues run alone. Scope is a scheduling estimate, not a
   boundary;
@@ -176,6 +178,9 @@ def _install_default_checks() -> None:
     # A run card waits until its issue's Beads claim is confirmed (bead 2.6).
     from hermes_cli.kanban_epic_run_beads_claims import install_admission_checks
     install_admission_checks()
+    # A run card's worker route must be approved, in the plan, qualified and resolve as approved (bead 6.1).
+    from hermes_cli.kanban_epic_run_routes import install_admission_check as install_route_check
+    install_route_check()
 
 
 def _registered_checks() -> list[tuple[str, str, AdmissionCheck]]:
@@ -435,9 +440,10 @@ def parallelism_status(
     conn: sqlite3.Connection, run_id: str, *, capacity: Optional[Capacity] = None,
     memory_pressure: Optional[str] = None,
 ) -> dict[str, Any]:
-    """What limits the run's parallelism, as data: the current writers, the actual reason the
-    next issue waits, the width limit and the peak observed overlap. ``fault`` is True when a
-    lane is free, work is ready and nothing names a reason. Read-only."""
+    """What limits the run's parallelism, as data: the current writers (each with the route its
+    attempt runs on), the actual reason the next issue waits, the width limit and the peak
+    observed overlap. ``fault`` is True when a lane is free, work is ready and nothing names a
+    reason. Read-only."""
     from hermes_cli import kanban_db as kb
     from hermes_cli import kanban_epic_runs as runs
     run = runs.get_run(conn, run_id)
@@ -445,11 +451,13 @@ def parallelism_status(
         raise ValueError(f"no such run {run_id}")
     writers = _writers(conn, run_id)
     width = width_limit(run["terms"])
+    from hermes_cli.kanban_epic_run_routes import attempt_route
     status: dict[str, Any] = {
         "run_id": run_id,
         "run_status": run["status"],
         "writers": [{"issue_id": w["issue_id"], "task_id": w["task_id"], "assignee": w["assignee"],
-                     "started_at": w["started_at"], "attempt": w["attempt"]} for w in writers],
+                     "started_at": w["started_at"], "attempt": w["attempt"],
+                     "route": attempt_route(conn, w["attempt"])} for w in writers],
         "width_limit": width,
         "next_waiting": None,
         "peak_overlap": peak_overlap(conn, run_id),

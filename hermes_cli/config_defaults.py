@@ -1909,6 +1909,10 @@ DEFAULT_CONFIG = {
             "vm_memory_gib": None,
             "vm_disk_gib": None,
         },
+        # Epic-run worker routes: the allowlist of approved subscription and local routes, keyed by
+        # a route name (hermes_cli/kanban_epic_routes.py documents an entry). Empty = no route is
+        # offered at kickoff. A route also needs a passing qualification record.
+        "run_routes": {},
         # Worker stdout/stderr log rotation at spawn time (2 MiB + one backup). Raise to keep more
         # early failure evidence from long-running workers.
         "worker_log_rotate_bytes": 2 * 1024 * 1024,

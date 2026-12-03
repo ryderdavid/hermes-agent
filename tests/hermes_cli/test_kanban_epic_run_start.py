@@ -19,6 +19,7 @@ import pytest
 from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_db_connect as kbc
 from hermes_cli import kanban_epic_run_beads_health as beads_health
+from hermes_cli import kanban_epic_routes as registry
 from hermes_cli import kanban_epic_run_start as start
 from hermes_cli import kanban_epic_runs as runs
 from hermes_cli import kanban_epic_snapshot as snapshot
@@ -29,6 +30,19 @@ EPIC = "bd-epic"
 # since run cards link to the resolved home the chat's Threads list compares (hermes-agent-dkt.26).
 ORIGIN = {"session_id": "sess-1", "home": os.path.realpath(tempfile.gettempdir())}
 ROUTE = {"provider": "openai-codex", "model": "gpt-5.5"}
+CLAUDE = {"provider": "claude-subscription", "model": "claude-opus"}
+
+
+def _offered(*routes):
+    """A route registry where exactly ``routes`` are approved, in the plan and qualified."""
+    models: dict = {}
+    for r in routes:
+        models.setdefault(r["provider"], []).append(r["model"])
+    specs = tuple(registry.RouteSpec(name=p, provider=p, lane="host-tools", adapter="a", approved=True,
+                                     endpoint=f"process://{p}", credential_sources=("process",),
+                                     plan_models=tuple(m)) for p, m in sorted(models.items()))
+    quals = {(r["provider"], r["model"], "host-tools"): {"result": "passed", "adapter": "a"} for r in routes}
+    return registry.RouteCatalog(specs, {}, quals)
 
 
 @pytest.fixture
@@ -96,7 +110,7 @@ def _kwargs(tmp_path, reader, **over):
         (change / "design.md").write_text("# Design\n")
     kw = dict(epic_id=EPIC, repo_path=str(tmp_path), fork_branch="epic/branch", staging_target="practice",
               deploy_grant=False, default_route=ROUTE, change_dir=str(change), width_limit=4,
-              kanban_config={}, reader=reader,
+              kanban_config={}, reader=reader, route_catalog=_offered(ROUTE, CLAUDE),
               criteria={iid: [{"criterion": "it works", "probe": _probe()}] for iid in reader.issues},
               scopes={iid: [f"src/{iid}"] for iid in reader.issues})
     kw.update(over)
@@ -128,7 +142,7 @@ def _change_scope(kw, reader):
 
 
 def _change_route(kw, reader):
-    kw["route_overrides"] = {"bd-1": {"provider": "claude-subscription", "model": "claude-opus"}}
+    kw["route_overrides"] = {"bd-1": dict(CLAUDE)}
 
 
 def _change_grant(kw, reader):
@@ -358,7 +372,7 @@ def test_blocking_choices_refuse_the_confirmation(conn, tmp_path):
 
 def test_routes_default_and_per_issue_overrides(tmp_path):
     reader = FakeReader([_issue("bd-1"), _issue("bd-2")])
-    claude = {"provider": "claude-subscription", "model": "claude-opus"}
+    claude = CLAUDE
     proposal = start.build_proposal(**_kwargs(tmp_path, reader, route_overrides={"bd-2": claude}))
     assert proposal["routes"] == {"default": ROUTE, "overrides": {"bd-2": claude}}
     assert {r["issue_id"]: r["route"] for r in proposal["required"]} == {"bd-1": ROUTE, "bd-2": claude}
