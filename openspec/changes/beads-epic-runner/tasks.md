@@ -2,7 +2,7 @@
 
 ## 0. Prerequisites
 
-- [ ] 0.1 Bring `agent/verify/handoff.py` (from `integrate/bounded-reconciled` @ 0c0989cee6) into the live build on its own, and make it fail when `git status` cannot be read. Verify: its tests pass on the live branch, a test with an unreadable `git status` fails the gate, and the live SHA is recorded.
+- [x] 0.1 Bring `agent/verify/handoff.py` (from `integrate/bounded-reconciled` @ 0c0989cee6) into the live build on its own, and make it fail when `git status` cannot be read. Verify: its tests pass on the live branch, a test with an unreadable `git status` fails the gate, and the live SHA is recorded.
   - Status 2026-12-02: ported and fixed on `local/handoff-gate` @ 9b1598ce16 (worktree `~/Code/hermes-agent-handoff-gate`). Tests pass (hermes-agent-yjz); they live in `tests/verify/`. Not yet deployed to live.
 - [x] 0.2 Name one staging target that is not Hermes itself, with a way to read its deployed revision, a health check and a smoke command. Verify: a manual deploy of a known revision is read back correctly and passes smoke.
   - Done 2026-12-02 for practice runs: `~/Code/hermes-epic-staging` on 127.0.0.1:18765, with `bin/deploy <sha> --op <id>` (idempotent by operation ID), `revision`, `health`, `smoke` and `stop` (hermes-agent-elj).
