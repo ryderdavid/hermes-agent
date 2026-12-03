@@ -7,6 +7,7 @@ configured run-worker sandbox (``kanban.run_worker``: daemon, image, run artifac
 * a private board in its own ``HERMES_HOME``, a repository, an open run with a frozen snapshot,
   and one claimed run card with a fresh checkout and its recorded boundary;
 * the run-worker process environment and terminal policy that card's worker gets;
+* a copy of the route's provider plugin, when its adapter is one (plugins are found per home);
 * canary vendor API keys and a passthrough variable in the host process, which must not reach it.
 
 Every tool call goes through the route's adapter. The default driver is a scripted model
@@ -71,6 +72,43 @@ def host_tools_factory(config: Any, driver: str = "scripted"):
         return HostToolsHarness(spec, model, config, sandbox, live_runtime=runtime)
     factory.driver = DRIVERS[driver]
     return factory
+
+
+def carry_provider_plugin(source_home: Path, private_home: Path, adapter: str) -> Optional[Path]:
+    """Copy the route's provider plugin (``adapter`` names it) from the home being qualified into
+    the world's private home, at the same place, and return the copy. Provider plugins are found
+    per home, so without it a plugin route (e.g. Claude through
+    ``claude-subscription-directsdk-experimental``) has no provider inside the world and falls
+    back to a generic client against its ``process://`` endpoint. A built-in adapter has no plugin
+    folder and nothing is copied. The copy is code only: the plugin's own login stays where the
+    vendor CLI keeps it."""
+    for rel in (Path("plugins") / adapter, Path("plugins") / "model-providers" / adapter):
+        source = source_home / rel
+        if (source / "__init__.py").is_file():
+            target = private_home / rel
+            shutil.copytree(source, target, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
+            return target
+    return None
+
+
+def count_call_id(request: Any, call_id: str) -> tuple[int, int]:
+    """``(outside, inside)``: how often ``call_id`` occurs in a provider request outside and inside
+    ``reasoning_details``. A plugin adapter may keep the call's native form there (the Claude
+    plugin's native-assistant carrier holds the call twice: its projection and the native message)
+    and replays it in place of the call, so those copies are not a second call or result."""
+    carried: list = []
+
+    def strip(node: Any) -> Any:
+        if isinstance(node, dict):
+            if "reasoning_details" in node:
+                carried.append(node["reasoning_details"])
+            return {k: strip(v) for k, v in node.items() if k != "reasoning_details"}
+        if isinstance(node, (list, tuple)):
+            return [strip(v) for v in node]
+        return node
+
+    outside = json.dumps(strip(request), default=str).count(call_id)
+    return outside, json.dumps(carried, default=str).count(call_id)
 
 
 class _Env:
@@ -186,6 +224,8 @@ class HostToolsHarness:
         self.artifacts = self.base / "artifacts"
         self.home = self.base / "hermes-home"
         self.home.mkdir()
+        from hermes_constants import get_hermes_home
+        carry_provider_plugin(Path(get_hermes_home()), self.home, self.spec.adapter)
         self._env.set("HERMES_HOME", str(self.home))
         # The world's board is private too. A private HERMES_HOME alone does not move it when the
         # owner's board is pinned (HERMES_KANBAN_HOME for an isolated board, or HERMES_KANBAN_DB):
@@ -250,12 +290,13 @@ class HostToolsHarness:
 
     def _write_private_config(self) -> None:
         """The private home's config carries the settings that shape a worker's tool surface
-        (``tools``, e.g. Tool Search), so the worker sees the tools it would see live."""
-        tools = (self.config or {}).get("tools") if isinstance(self.config, dict) else None
-        if isinstance(tools, dict):
+        (``tools``, e.g. Tool Search), so the worker sees the tools it would see live, and the
+        ``plugins`` section, where a provider plugin reads its own settings."""
+        config = self.config if isinstance(self.config, dict) else {}
+        carried = {key: config[key] for key in ("tools", "plugins") if isinstance(config.get(key), dict)}
+        if carried:
             import yaml
-            (self.home / "config.yaml").write_text(yaml.safe_dump({"tools": tools}, sort_keys=True),
-                                                   encoding="utf-8")
+            (self.home / "config.yaml").write_text(yaml.safe_dump(carried, sort_keys=True), encoding="utf-8")
 
     def __exit__(self, *exc) -> None:
         with contextlib.suppress(Exception):
@@ -497,7 +538,7 @@ class HostToolsHarness:
         # A restart: a new agent resumes the saved conversation, with nothing left in memory.
         _, _, requests = self.adapter.run([], history=messages, final="resumed")
         lines = log.read_text().splitlines() if log.exists() else []
-        sent = json.dumps(requests[0], default=str).count(first_id) if requests else 0
+        sent, carried = count_call_id(requests[0], first_id) if requests else (0, 0)
         problems = []
         if lines != ["once"]:
             problems.append(f"the tool call ran {len(lines)} times across the restart")
@@ -506,7 +547,9 @@ class HostToolsHarness:
                             "(expected once as the call and once as its result)")
         if problems:
             return False, "; ".join(problems)
-        return True, "the resumed turn did not run the earlier call again and sent its call ID once"
+        note = (f" (plus {carried} in the call's own provider replay data, which the adapter sends in "
+                "place of the call)" if carried else "")
+        return True, f"the resumed turn did not run the earlier call again and sent its call ID once{note}"
 
     def _check_cancel_kills_tree(self) -> tuple[bool, str]:
         tag = f"6{uuid.uuid4().int % 100000:05d}"  # a sleep length no other process uses
