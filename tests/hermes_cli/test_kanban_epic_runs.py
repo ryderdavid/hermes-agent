@@ -230,14 +230,15 @@ def test_an_unknown_outcome_stays_pending_and_is_not_run_again(conn, phases):
     row = _action(conn, aid)
     assert (row["status"], row["reason"]) == ("unknown", "acknowledgement lost")
     # Not re-reserved under a new key, not claimed again, and it holds the
-    # run's exclusive slot so no other deploy/integrate/publish starts.
+    # run's exclusive slot so no other deploy/integrate/publish starts. Only a
+    # read-only settle observation is reserved for it (hermes-agent-dkt.11).
     for _ in range(2):
         runs.run_step(conn)
     phases("integrate", lambda ctx: ctx.reserve("integrate", inputs={"sha": "c1"}))
     runs.run_step(conn)
     assert runs.claim_actions(conn) == []
     kinds = [(a["kind"], a["status"]) for a in runs.list_actions(conn, run_id)]
-    assert kinds == [("deploy", "unknown"), ("integrate", "reserved")]
+    assert kinds == [("deploy", "unknown"), ("observe", "reserved"), ("integrate", "reserved")]
 
 
 def test_only_the_holding_executor_can_report(conn, phases):
@@ -370,7 +371,10 @@ def test_startup_settles_actions_a_dead_process_left_running(conn, phases):
     assert result.requeued == [verify_id] and result.unknown == [deploy_id]
     assert _action(conn, verify_id)["status"] == "reserved"   # a read: safe to run again
     assert _action(conn, deploy_id)["status"] == "unknown"    # may have happened: held
-    assert len(runs.list_actions(conn, run_id)) == 2
+    # No new deploy; only a settle observation for it (hermes-agent-dkt.11).
+    assert [(a["kind"], a["status"]) for a in runs.list_actions(conn, run_id)] == [
+        ("verify", "reserved"), ("deploy", "unknown"), ("observe", "reserved"),
+    ]
     # This process's own running actions are never treated as interrupted.
     runs.claim_actions(conn)
     assert runs.run_step(conn, startup=True).requeued == []

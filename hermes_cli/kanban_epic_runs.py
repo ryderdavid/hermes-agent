@@ -21,6 +21,19 @@ Extension points for later phases:
 * :func:`register_action_rules` adds, per action kind, an extra match check
   (on top of the expected-head check) and an ``on_accept`` callback that
   applies an accepted result in the same transaction.
+
+Unknown outcomes (hermes-agent-dkt.11). An action whose outcome is unknown
+(a lost acknowledgement, a handler that raised, a restart mid-action) is
+never run again. The run step reserves a read-only *settle observation* for
+it: an ``observe`` action under the key ``observe:settle:<id>:<round>``,
+whose inputs name the action. The executor reads the external truth with the
+observer registered for that action's kind and reports a verdict:
+``succeeded`` or ``failed`` settles the action (then judged like any
+result, so a moved head still rejects it, with the outcome recorded), and
+``pending`` keeps it unknown until a later round. Rounds back off from
+:data:`OBSERVE_RETRY_SECONDS` to :data:`OBSERVE_RETRY_MAX_SECONDS`. Settle
+observations run whatever the run's state: a real external effect is
+recorded even if the run was paused or has ended.
 """
 
 from __future__ import annotations
@@ -52,6 +65,14 @@ OPEN_RUN_STATUSES = ("active", "paused")
 OUTCOMES = ("succeeded", "failed", "unknown")
 # Action statuses that still occupy an exclusive slot.
 _EXCLUSIVE_BUSY = ("running", "finished", "unknown")
+
+# Settle observations (see the module docstring).
+SETTLE_OBSERVE_PREFIX = "observe:settle:"
+OBSERVE_VERDICTS = ("succeeded", "failed", "pending")
+OBSERVE_RETRY_SECONDS = 30
+OBSERVE_RETRY_MAX_SECONDS = 600
+# Settle observations still outstanding for their target.
+_OBSERVE_OUTSTANDING = ("reserved", "running", "finished")
 
 # One identity per process. Startup recovery treats ``running`` actions held
 # by any other identity as interrupted; this process's own are never touched.
@@ -99,6 +120,16 @@ def action_key(kind: str, inputs: Optional[dict] = None, expected_head: Optional
 def operation_id(run_id: str, key: str) -> str:
     """Idempotency token an executor hands to external systems for one action."""
     return f"{run_id}/{key}"
+
+
+def settle_observe_key(target_id: int, round_: int) -> str:
+    """Key of the ``round_``-th observation that settles action ``target_id``."""
+    return f"{SETTLE_OBSERVE_PREFIX}{int(target_id)}:{int(round_)}"
+
+
+def is_settle_observation(kind: str, key: str) -> bool:
+    """True for an ``observe`` action reserved to settle an unknown outcome."""
+    return kind == "observe" and str(key or "").startswith(SETTLE_OBSERVE_PREFIX)
 
 
 # --------------------------------------------------------------------------
@@ -298,12 +329,13 @@ def _run_tables_present(conn: sqlite3.Connection) -> bool:
 
 
 def _runs_needing_step(conn: sqlite3.Connection) -> list[str]:
-    """Open runs, plus closed runs that still have results to record (a real
-    external effect is recorded whatever the run's state)."""
+    """Open runs, plus closed runs that still have results to record or
+    unknown outcomes to settle (a real external effect is recorded whatever
+    the run's state)."""
     rows = conn.execute(
         "SELECT id FROM epic_runs WHERE ended_at IS NULL "
-        "UNION SELECT run_id FROM epic_run_actions WHERE status IN ('running', 'finished') "
-        "ORDER BY 1"
+        "UNION SELECT run_id FROM epic_run_actions "
+        "WHERE status IN ('running', 'finished', 'unknown') ORDER BY 1"
     ).fetchall()
     return [r[0] for r in rows]
 
@@ -338,6 +370,7 @@ def run_step(
                 if startup:
                     _recover_interrupted_actions(ctx)
                 _settle_finished_actions(ctx)
+                _request_observations(ctx)
                 if run["status"] == "active" and run["ended_at"] is None:
                     for phase in list(_PHASES.values()):
                         phase(ctx)
@@ -408,29 +441,118 @@ def mismatch_reason(run: sqlite3.Row, action: sqlite3.Row) -> Optional[str]:
 
 def _settle_finished_actions(ctx: RunStepContext) -> None:
     for action in ctx.actions("finished"):
+        if is_settle_observation(action["kind"], action["action_key"]):
+            _apply_observation(ctx, action)
+            continue
         if action["outcome"] not in ("succeeded", "failed"):
             _hold_unknown(ctx, action, action["reason"] or "outcome unknown")
             continue
-        reason = mismatch_reason(ctx.run, action)
-        if reason is not None:
-            ctx.conn.execute(
-                "UPDATE epic_run_actions SET status = 'rejected', reason = ?, settled_at = ? "
-                "WHERE id = ?", (reason, ctx.now, action["id"]),
-            )
-            ctx.event("action_rejected", {"kind": action["kind"], "reason": reason},
-                      action_id=action["id"])
-            ctx.result.rejected.append(action["id"])
-            continue
+        _judge(ctx, action)
+
+
+def _judge(ctx: RunStepContext, action: sqlite3.Row) -> None:
+    """Accept a succeeded/failed result that still matches the run, or
+    reject it with the reason (the reported outcome stays recorded)."""
+    reason = mismatch_reason(ctx.run, action)
+    if reason is not None:
         ctx.conn.execute(
-            "UPDATE epic_run_actions SET status = 'accepted', settled_at = ? WHERE id = ?",
-            (ctx.now, action["id"]),
+            "UPDATE epic_run_actions SET status = 'rejected', reason = ?, settled_at = ? "
+            "WHERE id = ?", (reason, ctx.now, action["id"]),
         )
-        ctx.event("action_accepted", {"kind": action["kind"], "outcome": action["outcome"]},
+        ctx.event("action_rejected", {"kind": action["kind"], "reason": reason},
                   action_id=action["id"])
-        ctx.result.accepted.append(action["id"])
-        rules = _ACTION_RULES.get(action["kind"])
-        if rules is not None and rules.on_accept is not None:
-            rules.on_accept(ctx, action)
+        ctx.result.rejected.append(action["id"])
+        return
+    ctx.conn.execute(
+        "UPDATE epic_run_actions SET status = 'accepted', settled_at = ? WHERE id = ?",
+        (ctx.now, action["id"]),
+    )
+    ctx.event("action_accepted", {"kind": action["kind"], "outcome": action["outcome"]},
+              action_id=action["id"])
+    ctx.result.accepted.append(action["id"])
+    rules = _ACTION_RULES.get(action["kind"])
+    if rules is not None and rules.on_accept is not None:
+        rules.on_accept(ctx, action)
+
+
+def _apply_observation(ctx: RunStepContext, observe: sqlite3.Row) -> None:
+    """Record a finished settle observation and apply its verdict to the
+    unknown action it names. An observation that could not be read, or
+    whose verdict is ``pending``, leaves the action unknown."""
+    ctx.conn.execute(
+        "UPDATE epic_run_actions SET status = 'accepted', settled_at = ? WHERE id = ?",
+        (ctx.now, observe["id"]),
+    )
+    ctx.event("action_accepted", {"kind": "observe", "outcome": observe["outcome"]},
+              action_id=observe["id"])
+    ctx.result.accepted.append(observe["id"])
+
+    target_id = action_inputs(observe).get("settles")
+    target = ctx.conn.execute(
+        "SELECT * FROM epic_run_actions WHERE id = ? AND run_id = ?", (target_id, ctx.run_id),
+    ).fetchone()
+    if target is None or target["status"] != "unknown":
+        ctx.event("observation_ignored", {
+            "observe_id": observe["id"], "settles": target_id,
+            "reason": "no unknown action to settle",
+        })
+        return
+    observed = action_result(observe)
+    verdict = observed.get("verdict") if observe["outcome"] == "succeeded" else None
+    if verdict not in ("succeeded", "failed"):
+        ctx.event("observation_inconclusive", {
+            "kind": target["kind"], "observe_id": observe["id"],
+            "reason": observe["reason"] or "observation could not settle the outcome",
+        }, action_id=target["id"])
+        return
+    result = action_result(target)
+    result["observation"] = observed.get("observed") or {}
+    reason = observe["reason"] or f"settled by observation {observe['id']}"
+    ctx.conn.execute(
+        "UPDATE epic_run_actions SET outcome = ?, result = ?, reason = ? WHERE id = ?",
+        (verdict, _canonical(result), reason, target["id"]),
+    )
+    ctx.event("action_settled", {
+        "kind": target["kind"], "outcome": verdict, "observe_id": observe["id"],
+    }, action_id=target["id"])
+    _judge(ctx, ctx.conn.execute(
+        "SELECT * FROM epic_run_actions WHERE id = ?", (target["id"],),
+    ).fetchone())
+
+
+def _request_observations(ctx: RunStepContext) -> None:
+    """Reserve a settle observation for each unknown action that has none
+    outstanding, backing off between inconclusive rounds. The unknown action
+    itself is never reserved, claimed or run again."""
+    for target in ctx.actions("unknown"):
+        if target["kind"] == "observe":
+            continue
+        prior = ctx.conn.execute(
+            "SELECT status, settled_at FROM epic_run_actions WHERE run_id = ? "
+            "AND action_key LIKE ? ORDER BY id",
+            (ctx.run_id, f"{SETTLE_OBSERVE_PREFIX}{int(target['id'])}:%"),
+        ).fetchall()
+        if any(p["status"] in _OBSERVE_OUTSTANDING for p in prior):
+            continue
+        if prior:
+            wait = min(OBSERVE_RETRY_SECONDS * 2 ** (len(prior) - 1), OBSERVE_RETRY_MAX_SECONDS)
+            if ctx.now < (prior[-1]["settled_at"] or 0) + wait:
+                continue
+        round_ = len(prior) + 1
+        ctx.reserve(
+            "observe",
+            inputs={
+                "settles": target["id"],
+                "kind": target["kind"],
+                "action_key": target["action_key"],
+                "operation_id": operation_id(ctx.run_id, target["action_key"]),
+                "expected_head": target["expected_head"],
+                "inputs": action_inputs(target),
+                "round": round_,
+            },
+            expected_head=None,
+            key=settle_observe_key(target["id"], round_),
+        )
 
 
 # --------------------------------------------------------------------------
@@ -444,6 +566,7 @@ def claim_actions(
     kinds: Optional[Iterable[str]] = None,
     limit: Optional[int] = None,
     max_verify_per_run: int = MAX_VERIFY_PER_RUN,
+    settle_observations: bool = False,
 ) -> list[sqlite3.Row]:
     """Move reserved actions of active runs to ``running`` for this executor.
 
@@ -451,6 +574,9 @@ def claim_actions(
     deploy) at a time, counting finished and unknown ones, and at most
     ``max_verify_per_run`` running verify actions. ``kinds`` restricts the
     claim to kinds the executor can run; others stay reserved.
+
+    Settle observations are claimed only with ``settle_observations``, and
+    then whatever the run's state (they are reads that record real effects).
     """
     if limit is not None and limit <= 0:
         return []
@@ -460,8 +586,9 @@ def claim_actions(
     with _write_txn(conn):
         candidates = conn.execute(
             "SELECT a.* FROM epic_run_actions a JOIN epic_runs r ON r.id = a.run_id "
-            "WHERE a.status = 'reserved' AND r.status = 'active' AND r.ended_at IS NULL "
-            "ORDER BY a.id"
+            "WHERE a.status = 'reserved' AND ((r.status = 'active' AND r.ended_at IS NULL) "
+            "OR (a.kind = 'observe' AND a.action_key LIKE ?)) ORDER BY a.id",
+            (SETTLE_OBSERVE_PREFIX + "%",),
         ).fetchall()
         busy_exclusive: dict[str, int] = {}
         running_verify: dict[str, int] = {}
@@ -477,7 +604,10 @@ def claim_actions(
             if limit is not None and len(claimed) >= limit:
                 break
             kind, run_id = action["kind"], action["run_id"]
-            if allowed is not None and kind not in allowed:
+            if is_settle_observation(kind, action["action_key"]):
+                if not settle_observations:
+                    continue
+            elif allowed is not None and kind not in allowed:
                 continue
             if kind in EXCLUSIVE_KINDS and busy_exclusive.get(run_id, 0) >= 1:
                 continue
@@ -536,7 +666,11 @@ __all__ = [
     "EXCLUSIVE_KINDS",
     "EXECUTOR_INSTANCE_ID",
     "MAX_VERIFY_PER_RUN",
+    "OBSERVE_RETRY_MAX_SECONDS",
+    "OBSERVE_RETRY_SECONDS",
+    "OBSERVE_VERDICTS",
     "RERUNNABLE_KINDS",
+    "SETTLE_OBSERVE_PREFIX",
     "RunStepContext",
     "RunStepResult",
     "action_inputs",
@@ -545,6 +679,7 @@ __all__ = [
     "claim_actions",
     "create_run",
     "get_run",
+    "is_settle_observation",
     "list_actions",
     "list_events",
     "mismatch_reason",
@@ -556,6 +691,7 @@ __all__ = [
     "run_step_locked",
     "set_expected_head",
     "set_run_status",
+    "settle_observe_key",
     "unregister_action_rules",
     "unregister_run_phase",
 ]
