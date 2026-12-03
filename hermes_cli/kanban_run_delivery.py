@@ -21,11 +21,12 @@ SHA (its ``expected_head``), so a moved head makes every earlier step stale.
      ``verify:final:<sha>:<round>`` that runs the check commands and every required issue's
      checkout probes on the integrated SHA (:func:`run_final_check`). Only a passing one authorises.
 
-2. **Publish**: one ``publish`` action, key ``publish:<sha>:<round>``, from the run's integration
-   ref (:func:`delivery_ref`) to the fork branch, opening or updating the PR.
+2. **Publish**: one ``publish`` action, key ``publish:<sha>:<round>``, pushing the run's integration
+   ref (:func:`delivery_ref`) to the fork as a PR branch and opening or updating the PR into the
+   fork branch. A fork without pull requests (not GitHub) publishes the branch alone, and says so.
 3. **Deploy**, with a grant: once publication is accepted, one ``deploy`` of that SHA to the staging
-   target (the executor passes the action's operation ID), then one ``smoke`` running the staging
-   probes against it. A run holds its staging target from its first deploy until the run ends
+   target (the executor passes the action's operation ID), then one ``smoke`` running the target's
+   own checks and the staging probes against it; every probe must pass on that SHA. A run holds its staging target from its first deploy until the run ends
    (delivered or abandoned), so through every owner observation; another run waits.
 4. **Named observations**: after the smoke passes (or after publication without a grant), each
    criterion whose probe is an ``observation`` becomes one durable question for the owner, keyed
@@ -33,7 +34,8 @@ SHA (its ``expected_head``), so a moved head makes every earlier step stale.
 5. **Delivered** once the staging probes and every named observation confirm that SHA: the run's
    status becomes ``delivered``, it ends, one ``run_delivered`` event records the PR, the deployed
    revision, the probe results, the observations and the follow-ups, and every hook registered with
-   :func:`register_delivered_hook` runs in the same transaction (bead 4.4 sends the receipt).
+   :func:`register_delivered_hook` runs in the same transaction: the receipt
+   (:mod:`hermes_cli.kanban_run_receipt`) is one of them.
 
 A failed smoke, or an observation the owner does not confirm, leaves delivery open and tells the
 chat which revision staging is running. A step that could not run is tried again after a back-off,
@@ -46,7 +48,7 @@ has not integrated it, does not count. The run asks whether to verify it, re-run
 its checkout probes on the integrated SHA; anything else waits for the issue to be reopened.
 
 The executor side (the handler contract and result shapes for ``publish``, ``deploy`` and
-``smoke``) is :mod:`gateway.epic_run_delivery`; bead 4.4 plugs the real adapters in there.
+``smoke``) is :mod:`gateway.epic_run_delivery`; the real adapters are :mod:`gateway.epic_run_adapters`.
 """
 
 from __future__ import annotations
@@ -282,7 +284,7 @@ def _valid(ctx: runs.RunStepContext, kind: str, action: sqlite3.Row, sha: str, d
     if kind == PUBLISH_KIND:
         if result.get("published_sha") != sha:
             return f"the fork branch was published at {result.get('published_sha')}, not {sha}"
-        if not result.get("pr_url"):
+        if not result.get("pr_url") and not (result.get("no_pr_reason") and result.get("published_ref")):
             return "publication named no pull request"
     elif kind == DEPLOY_KIND:
         if result.get("deployed_revision") != sha:
@@ -418,10 +420,12 @@ def _smoke_passed(ctx: runs.RunStepContext, sha: str, action: sqlite3.Row) -> bo
     expected = {p["criterion_id"] for p in criteria(ctx.run, "staging", [r["issue_id"] for r in
                                                                       required_issues(ctx.conn, ctx.run_id)])}
     seen = {p.get("criterion_id") for p in probes if isinstance(p, dict) and p.get("passed") is True}
-    if result.get("revision") == sha and expected <= seen:
+    # The target's own checks (health, smoke command) are probes too: any failing probe fails.
+    failing = {str(p.get("criterion_id")) for p in probes if isinstance(p, dict) and p.get("passed") is not True}
+    if result.get("revision") == sha and expected <= seen and not failing:
         return True
     revision = result.get("revision") or "an unknown revision"
-    failed = sorted(expected - seen)
+    failed = sorted((expected - seen) | failing)
     if runs.record_message(ctx.conn, ctx.run_id, f"smoke_failed:{action['id']}", (
             f"Run {ctx.run_id}: the staging smoke for {sha[:12]} did not pass"
             f"{' (' + ', '.join(failed) + ')' if failed else ''}. Delivery stays open; staging is running "
@@ -448,6 +452,7 @@ def _deliver(ctx: runs.RunStepContext, sha: str, published: sqlite3.Row, deploye
         "published_ref": pub.get("published_ref"), "pr_url": pub.get("pr_url"), "pr_number": pub.get("pr_number"),
         "deployed": deployed is not None, "staging_target": staging_target(ctx.run) if deployed is not None else None,
         "deployed_revision": dep.get("deployed_revision"), "operation_id": dep.get("operation_id"),
+        "target_operation_id": dep.get("target_operation_id"), "no_pr_reason": pub.get("no_pr_reason"),
         "staging_probes": runs.action_result(smoked).get("probes", []) if smoked is not None else [],
         "observations": [{"criterion_id": o["criterion_id"], "issue_id": o["issue_id"],
                           "question_id": o["question_id"], "answer": o["answer"]} for o in observations],
@@ -561,6 +566,7 @@ def delivery_phase(ctx: runs.RunStepContext) -> None:
     published = _step(ctx, PUBLISH_KIND, sha, snapshot.digest, lambda: {
         "ref": delivery_ref(ctx.run), "fork_branch": repo.get("fork_branch"), "repo": _repo_path(ctx.run),
         "fork_identity": repo.get("identity") or (terms.get("beads") or {}).get("fork_url"),
+        "publish_branch": repo.get("publish_branch"),
         "epic_id": ctx.run["epic_id"], "title": f"{ctx.run['epic_id']}: {terms.get('epic_title') or 'epic run'}",
         "issues": issues, "follow_ups": [f["beads_id"] or f["discovery_id"] for f in _follow_ups(ctx.conn, ctx.run_id)]})
     if published is None:
@@ -587,11 +593,10 @@ def delivery_phase(ctx: runs.RunStepContext) -> None:
                                        "operation_id": runs.operation_id(ctx.run_id, deployed["action_key"])},
                       action_id=deployed["id"])
         probes = criteria(ctx.run, "staging", issues)
-        if probes:
-            smoked = _step(ctx, SMOKE_KIND, sha, snapshot.digest,
-                              lambda: {"staging_target": target, "probes": probes})
-            if smoked is None or not _smoke_passed(ctx, sha, smoked):
-                return
+        # Always smoked, probes or not: the smoker also runs the target's own health and smoke checks.
+        smoked = _step(ctx, SMOKE_KIND, sha, snapshot.digest, lambda: {"staging_target": target, "probes": probes})
+        if smoked is None or not _smoke_passed(ctx, sha, smoked):
+            return
     observations = _observations(ctx, sha, issues)
     if observations is None:
         return
@@ -652,10 +657,12 @@ def run_final_check(inputs: dict, *, run_id: str, attempt: int = 1) -> tuple[str
 
 
 def install() -> None:
-    """Register the run phase and the closed-elsewhere answer consumer (idempotent)."""
+    """Register the run phase, the closed-elsewhere answer consumer and the receipt (idempotent)."""
+    from hermes_cli import kanban_run_receipt
     from hermes_cli.kanban_epic_run_chat import register_answer_consumer
     runs.register_run_phase(PHASE_NAME, delivery_phase)
     register_answer_consumer(CLOSED_ELSEWHERE_PREFIX, consume_closed_elsewhere)
+    kanban_run_receipt.install()
 
 
 __all__ = [
