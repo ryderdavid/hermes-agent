@@ -1083,7 +1083,32 @@ CREATE TABLE IF NOT EXISTS epic_run_handoffs (
     UNIQUE (task_id, attempt_run_id)
 );
 
+-- Discoveries from run handoffs (``hermes_cli.kanban_run_discoveries``), one per
+-- handoff item, recorded before anything is filed. discovery_id is
+-- ``<handoff_id>:<item_id>``. kind: criterion | obligation | follow_up | existing.
+-- status: recorded | filed | asked | matched.
+CREATE TABLE IF NOT EXISTS epic_run_discoveries (
+    discovery_id     TEXT PRIMARY KEY,
+    run_id           TEXT NOT NULL,
+    handoff_id       TEXT NOT NULL,
+    item_id          TEXT NOT NULL,
+    task_id          TEXT NOT NULL,
+    issue_id         TEXT,
+    kind             TEXT NOT NULL,
+    status           TEXT NOT NULL,
+    criterion_id     TEXT,
+    criterion_issue  TEXT,
+    matched_issue    TEXT,
+    text             TEXT NOT NULL,
+    scope            TEXT,
+    beads_id         TEXT,
+    question_id      INTEGER,
+    created_at       INTEGER NOT NULL,
+    settled_at       INTEGER
+);
+
 CREATE INDEX IF NOT EXISTS idx_epic_runs_status      ON epic_runs(status);
+CREATE INDEX IF NOT EXISTS idx_epic_run_discoveries  ON epic_run_discoveries(run_id, status);
 CREATE INDEX IF NOT EXISTS idx_epic_run_handoffs     ON epic_run_handoffs(task_id, status);
 CREATE INDEX IF NOT EXISTS idx_epic_run_reqs_run     ON epic_run_requirements(run_id);
 CREATE INDEX IF NOT EXISTS idx_epic_run_actions_st   ON epic_run_actions(status, run_id);
