@@ -324,7 +324,8 @@ def confirm_for_chat(conn, *, board_root: str, origin: Mapping, digest: str, ses
     _drop_pending(record)
     return {"ok": True, "outcome": "started", "run_id": run_id, "epic_id": record["epic_id"],
             "text": (f"Run {run_id} started for epic {record['epic_id']} from the proposal you confirmed "
-                     f"({short(record['digest'])}). /epic status shows its progress.")}
+                     f"({short(record['digest'])}). To see its progress, type /epic status in this chat; it is "
+                     "a chat command, not a terminal or `hermes` CLI command.")}
 
 
 def _proposed(proposal: Mapping) -> dict:

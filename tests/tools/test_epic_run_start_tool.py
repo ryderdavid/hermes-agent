@@ -226,6 +226,8 @@ def test_confirming_that_exact_proposal_creates_the_run(chat):
 
     result = last_result(conversation.messages, "epic_run_confirm")
     assert result["outcome"] == "started" and f"Run {result['run_id']} started" in reply
+    # The status path is the chat command, never a CLI (hermes-agent-dkt.67).
+    assert "type /epic status in this chat" in result["text"] and "not a terminal" in result["text"]
     [run] = _runs()
     assert run["id"] == result["run_id"] and run["epic_id"] == chat["epic"]
     assert json.loads(run["origin"]) == {"session_id": SESSION, "home": str(chat["home"].resolve())}
