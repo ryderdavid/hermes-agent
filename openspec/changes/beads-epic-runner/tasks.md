@@ -34,7 +34,7 @@
   - a result for a moved head is discarded;
   - with staging still showing the old revision on the first recovery tick, the deploy stays pending and is not repeated;
   - after a lost acknowledgement, a later observation records success.
-- [ ] 2.3 Beads health check before confirmation, after a configuration change and after recovery (hermes-agent-y2n):
+- [x] 2.3 Beads health check before confirmation, after a configuration change and after recovery (hermes-agent-y2n):
   - the resolved project (`bd context --json`);
   - effective settings, covering routing, extra repositories and the sync remote;
   - a probe issue updated and read back;
@@ -68,7 +68,7 @@
   - run cards and delegated children are refused for both calls;
   - the recovery and finalizer prompts point to the run handoff;
   - an ordinary card is unaffected.
-- [ ] 3.2 Stamped pending run handoffs in `review`, excluded from review selection, slot reservation, claims, approval, reopen and notifications. One charge per rejected handoff ID. Done only after verified integration. The handoff request is saved against the attempt before the worker exits, reclaim honours it, and the runner commits, records the SHA, then stamps. Verify:
+- [x] 3.2 Stamped pending run handoffs in `review`, excluded from review selection, slot reservation, claims, approval, reopen and notifications. One charge per rejected handoff ID. Done only after verified integration. The handoff request is saved against the attempt before the worker exits, reclaim honours it, and the runner commits, records the SHA, then stamps. Verify:
   - with review dispatch on, a run card in review gets no reviewer and no notification, while a control review card does;
   - two rejected handoffs count two charges;
   - an accepted but unintegrated card keeps its dependants waiting;
