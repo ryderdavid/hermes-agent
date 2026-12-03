@@ -121,7 +121,7 @@ Every worker, whatever its provider, works behind the same boundary:
 - it can write only its assigned checkout;
 - it can read the snapshot but not change it;
 - it writes to the board only through the trusted handoff interface;
-- it reaches only an allowlist of tools: terminal, file tools and the run handoff;
+- it reaches only an allowlist of tools: terminal, file tools, Hermes's own web search and page reading, and the run handoff;
 - it holds no credentials and no API keys. Provider sign-in stays outside the worker's tools.
 
 How each provider meets that boundary is Decision 15.
@@ -285,7 +285,7 @@ Hermes is multi-model, and a run is too. The provider is chosen at kickoff, not 
 
 The provider client runs in the Hermes process on the host, so provider sign-in never enters the container. Kanban checkouts are linked worktrees whose Git metadata lives outside the checkout, which is one more reason the runner, not the worker, makes the commit (Decision 6).
 
-**Only allowlisted tools.** Run workers get the terminal, the file tools and the run handoff. Delegation, `execute_code`, the browser, other MCP servers and provider-hosted tools stay off until each enforces the same limits. That includes the Codex Responses hosted `web_search`, which Hermes can otherwise switch on.
+**Only allowlisted tools.** Run workers get the terminal, the file tools, Hermes's own `web_search` and `web_extract`, and the run handoff. Hermes's web tools behave the same on every provider and are logged by Hermes. Fetched pages are untrusted input, and the worker prompt says so. A page that tells the worker to do something can reach no further than the container. Delegation, `execute_code`, the browser, other MCP servers and provider-hosted tools stay off until each enforces the same limits. That includes the Codex Responses hosted `web_search`, which would replace Hermes's own search on Codex alone.
 
 **Antigravity in the host-tools lane needs more than the plugin's guard.** The plugin stops `agy` when it sees a native tool event, but nothing shows the stop happens before the tool runs. So `agy` itself runs under OS confinement that limits it to the checkout, unless qualification shows a denial that happens before execution.
 

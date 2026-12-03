@@ -49,7 +49,7 @@
 - [ ] 2.4 Chat start: the proposal with probes, the bound confirmation, the required set, the base SHA, and one unfinished run per epic. Verify:
   - changing a material term forces a new confirmation;
   - a request while a run is incomplete points to it.
-- [ ] 2.5 Snapshot with digest, the read-only worker copy, and the Docker run-worker environment: a fresh container per attempt, the checkout writable, the snapshot and Git metadata read-only, no credential mounts and no board mount. Add the tool allowlist (terminal, file tools, run handoff) with hosted tools off, and the runner commit after the worker exits. Verify with Codex and marker files:
+- [ ] 2.5 Snapshot with digest, the read-only worker copy, and the Docker run-worker environment: a fresh container per attempt, the checkout writable, the snapshot and Git metadata read-only, no credential mounts and no board mount. Add the tool allowlist (terminal, file tools, Hermes `web_search` and `web_extract`, run handoff) with hosted tools off, including Codex hosted web search, and the runner commit after the worker exits. Verify with Codex and marker files:
   - the worker cannot write the board folder or the snapshot;
   - an untracked spec is readable;
   - `git status` works in the container;

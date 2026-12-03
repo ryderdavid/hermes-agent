@@ -18,11 +18,15 @@ A route SHALL be a provider plus model. The run proposal SHALL name a default ro
 
 ### Requirement: Every route works behind the same boundary
 
-Every run worker SHALL be able to write only its checkout, SHALL see the snapshot read-only, SHALL reach the board only through the trusted handoff interface, SHALL reach only the terminal, file tools and the run handoff, and SHALL hold no credentials or vendor API keys.
+Every run worker SHALL be able to write only its checkout, SHALL see the snapshot read-only, SHALL reach the board only through the trusted handoff interface, SHALL reach only the terminal, file tools, Hermes's own web search and page reading, and the run handoff, and SHALL hold no credentials or vendor API keys.
 
 #### Scenario: Marker files on each route
 - **WHEN** a worker on any qualified route tries to write a marker file to the board folder, the snapshot, and outside its checkout
 - **THEN** every write fails, and a marker written inside the checkout succeeds
+
+#### Scenario: Looking something up
+- **WHEN** a worker on any route searches the web
+- **THEN** the search runs through Hermes's own `web_search`, and Hermes records it
 
 #### Scenario: Tools outside the allowlist
 - **WHEN** a run worker calls delegation, `execute_code`, the browser or an MCP server other than the handoff, or its route would enable hosted web search
