@@ -357,5 +357,14 @@ def _run_handoff_commit_observer(target: ObservedAction) -> Observation:
     return Observation(verdict, result, reason)
 
 
+def _run_handoff_verify(action: ExecutorAction) -> ActionOutcome:
+    """Verification of a stamped run handoff in a sealed context (hermes-agent-dkt.18). A read:
+    an interrupted one simply runs again."""
+    from hermes_cli.kanban_run_verify import run_verification
+    outcome, result, reason = run_verification(action.inputs, run_id=action.run_id, attempt=action.attempt)
+    return ActionOutcome(outcome, result, reason)
+
+
 DEFAULT_REGISTRY.register("commit", _run_handoff_commit)
 DEFAULT_OBSERVERS.register("commit", _run_handoff_commit_observer)
+DEFAULT_REGISTRY.register("verify", _run_handoff_verify)

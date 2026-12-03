@@ -16,7 +16,7 @@ from pathlib import Path
 
 from agent.verification_evidence import record_verify_run
 from agent.verify.recipes import Recipe
-from agent.verify.runner import DEFAULT_PHASE_TIMEOUT, VerifyResult, run_verify
+from agent.verify.runner import DEFAULT_PHASE_TIMEOUT, CommandExecutor, VerifyResult, run_verify
 
 
 @dataclass(frozen=True)
@@ -71,9 +71,12 @@ def _revision_problem(root: Path, revision: str) -> tuple[str | None, str | None
 
 def gate_handoff(
     root: str | Path, contract: HandoffContract, *, session_id: str | None = None,
-    phase_timeout: float = DEFAULT_PHASE_TIMEOUT,
+    phase_timeout: float = DEFAULT_PHASE_TIMEOUT, execute: CommandExecutor | None = None,
 ) -> HandoffDecision:
-    """Run *contract*'s required checks at its exact revision and record the outcome."""
+    """Run *contract*'s required checks at its exact revision and record the outcome.
+
+    ``execute`` runs each check outside this process (epic-run verification's sealed container);
+    the revision and clean-tree reads stay here, before and after the checks."""
     root = Path(root)
     pending = tuple(contract.optional)
     command = f"handoff gate @ {contract.revision[:12]}"
@@ -83,7 +86,7 @@ def gate_handoff(
     if problem is None:
         result = run_verify(
             root, Recipe(name="handoff", kind="handoff", test=list(contract.required)),
-            phases=("test",), phase_timeout=phase_timeout, skip_start=True,
+            phases=("test",), phase_timeout=phase_timeout, skip_start=True, execute=execute,
         )
         # A check that rewrites tracked files or moves HEAD invalidates its own evidence.
         _, problem = _revision_problem(root, contract.revision)
