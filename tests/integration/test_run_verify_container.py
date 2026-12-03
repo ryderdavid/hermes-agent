@@ -33,6 +33,15 @@ DOCKER_HOST = os.environ.get("HERMES_RUN_VERIFY_DOCKER_HOST") or os.environ.get(
 SECRETS = {"OPENAI_API_KEY": "sk-test-not-a-real-key", "GITHUB_TOKEN": "ghp-test-not-a-real-token"}
 
 
+@pytest.fixture(autouse=True)
+def _beads_healthy(monkeypatch):
+    """These tests are not about Beads health: treat every run's Beads as healthy.
+    (The real hook refuses a run card until its run has a healthy Beads check.)"""
+    from hermes_cli import kanban_run_admission as _adm
+    monkeypatch.setattr(_adm, "_DEFAULT_CHECKS_INSTALLED", True)
+    monkeypatch.setitem(_adm._CHECKS, "beads_health", (_adm.BEADS_UNAVAILABLE, lambda conn, member: None))
+
+
 def _docker_ok() -> bool:
     env = {**os.environ, **({"DOCKER_HOST": DOCKER_HOST} if DOCKER_HOST else {})}
     try:
