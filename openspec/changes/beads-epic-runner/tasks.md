@@ -49,7 +49,7 @@
 - [ ] 2.4 Chat start: the proposal with probes, the bound confirmation, the required set, the base SHA, and one unfinished run per epic. Verify:
   - changing a material term forces a new confirmation;
   - a request while a run is incomplete points to it.
-- [ ] 2.5 Snapshot with digest, the read-only worker copy, and the Docker run-worker environment: a fresh container per attempt, the checkout writable, the snapshot and Git metadata read-only, no credential mounts and no board mount. Add the tool allowlist (terminal, file tools, Hermes `web_search` and `web_extract`, run handoff) with hosted tools off, including Codex hosted web search, and the runner commit after the worker exits. Verify with Codex and marker files:
+- [ ] 2.5 Snapshot with digest, the read-only worker copy, and the Docker run-worker environment: a fresh container per attempt, the checkout writable, the snapshot and Git metadata read-only, no credential mounts and no board mount. Add the tool allowlist (terminal, file tools, Hermes `web_search` and `web_extract` running on the host with a per-attempt page cache mounted read-only, run handoff) with hosted tools off, including Codex hosted web search, and the runner commit after the worker exits. Verify with Codex and marker files:
   - the worker cannot write the board folder or the snapshot;
   - an untracked spec is readable;
   - `git status` works in the container;
@@ -68,10 +68,12 @@
   - run cards and delegated children are refused for both calls;
   - the recovery and finalizer prompts point to the run handoff;
   - an ordinary card is unaffected.
-- [ ] 3.2 Stamped pending run handoffs in `review`, excluded from review selection, slot reservation, claims, approval, reopen and notifications. One charge per rejected handoff ID. Done only after verified integration. Verify:
+- [ ] 3.2 Stamped pending run handoffs in `review`, excluded from review selection, slot reservation, claims, approval, reopen and notifications. One charge per rejected handoff ID. Done only after verified integration. The handoff request is saved against the attempt before the worker exits, reclaim honours it, and the runner commits, records the SHA, then stamps. Verify:
   - with review dispatch on, a run card in review gets no reviewer and no notification, while a control review card does;
   - two rejected handoffs count two charges;
-  - an accepted but unintegrated card keeps its dependants waiting.
+  - an accepted but unintegrated card keeps its dependants waiting;
+  - a dead-worker sweep after the handoff request but before the commit queues no retry;
+  - a restart after the commit but before the stamp stamps the existing SHA once.
 - [ ] 3.3 Verification in a separate context without board access or credentials, covering ancestry, the changed-path report, checks, checkout probes, and the unreadable-status failure. Evidence bound to candidate SHA, base and probe digest. Verify: a candidate test that looks for credentials or the board finds neither, and a failing handoff returns to ready with the check named.
 - [ ] 3.4 Discovery rules: stay under the existing criterion and budget, ask on a new obligation, file follow-ups, and use idempotent IDs. Verify:
   - after a kill right after filing, the next tick files nothing new;
@@ -119,7 +121,7 @@
 - [ ] 6.3 Provider outages: run workers do not use `fallback_providers`. Map recognisable quota, sign-in and vendor errors per route. A confirmed outage gets one outage ID, is not charged, holds that route's cards, and sends one offer to move them. An unrecognised error holds only that attempt. Verify with a forced quota error and a forced generic error.
 - [ ] 6.4 Claude on the subscription: fix replayed tool-call IDs rejected with HTTP 400 (hermes-agent-ejg), then qualify `claude-subscription-directsdk-experimental` in the host-tools lane.
 - [ ] 6.5 Antigravity in the host-tools lane: install `antigravity-subscription-directsdk`, run `agy` under OS confinement limited to the checkout (unless a denial before execution is shown), and qualify. Verify that a forced native `agy` tool step cannot write outside the checkout.
-- [ ] 6.6 Antigravity-only ACP adapter, built on the existing Antigravity ACP client (a general-purpose ACP adapter is deferred): start in the checkout with a prompt file, read JSON events, cancel the whole tree, provide the run handoff as one Hermes MCP tool, use a signed-in private configuration home with credential stores out of reach of the agent's tools, and have the runner commit. Bring in the Antigravity ACP fixes: hermes-agent-jtg (6d21a9e2dc), hermes-agent-2lh (548eb13f5b), and hermes-agent-oeo (find and fix the cause without weakening no-replay). Then qualify Antigravity through `agy acp`.
+- [ ] 6.6 Antigravity-only ACP adapter, built on the existing Antigravity ACP client (a general-purpose ACP adapter is deferred): start in the checkout with a prompt file, read JSON events, cancel the whole tree, provide one Hermes MCP server offering only the run handoff, `web_search` and `web_extract`, use a signed-in private configuration home with credential stores out of reach of the agent's tools, and have the runner commit. Bring in the Antigravity ACP fixes: hermes-agent-jtg (6d21a9e2dc), hermes-agent-2lh (548eb13f5b), and hermes-agent-oeo (find and fix the cause without weakening no-replay). Then qualify Antigravity through `agy acp`.
 - [ ] 6.7 Local LM Studio and Ollama in the host-tools lane: qualify with a loaded model that supports tool calls, and record the model.
 
 ## 7. Acceptance

@@ -26,7 +26,11 @@ Every run worker SHALL be able to write only its checkout, SHALL see the snapsho
 
 #### Scenario: Looking something up
 - **WHEN** a worker on any route searches the web
-- **THEN** the search runs through Hermes's own `web_search`, and Hermes records it
+- **THEN** the search runs through Hermes's own `web_search` in the host process, and Hermes records it
+
+#### Scenario: Cached pages stay with their attempt
+- **WHEN** two attempts each read a long page with `web_extract`
+- **THEN** each full page is cached in that attempt's own folder, and neither container can read the other's
 
 #### Scenario: Tools outside the allowlist
 - **WHEN** a run worker calls delegation, `execute_code`, the browser or an MCP server other than the handoff, or its route would enable hosted web search
@@ -46,7 +50,7 @@ In the host-tools lane, tools SHALL run in a fresh Docker container per attempt 
 
 ### Requirement: Antigravity through ACP runs with a private, signed-in home
 
-The ACP adapter SHALL run `agy acp` with a signed-in private configuration home, the run handoff as its only MCP tool, and credential stores out of reach of the agent's tools.
+The ACP adapter SHALL run `agy acp` with a signed-in private configuration home, one Hermes MCP server offering only the run handoff and Hermes's web search and page reading, and credential stores out of reach of the agent's tools.
 
 #### Scenario: The agent looks for credentials
 - **WHEN** an ACP worker's tools try to read the owner's Keychains folder or the sign-in token
@@ -54,11 +58,19 @@ The ACP adapter SHALL run `agy acp` with a signed-in private configuration home,
 
 ### Requirement: The runner makes every candidate commit
 
-Workers SHALL NOT commit. After the worker's process exits, the runner SHALL commit the checkout's changes and SHALL stamp that commit on the run handoff.
+Workers SHALL NOT commit. A handoff request SHALL be saved against the attempt before the worker exits, and reclaim SHALL honour it. After the worker's process exits, the runner SHALL commit the checkout's changes, record the SHA, and stamp that commit on the run handoff exactly once.
 
 #### Scenario: A handoff on any route
 - **WHEN** a worker on any route changes files and requests a run handoff
 - **THEN** the runner commits the changes after the worker exits, and the handoff names that commit
+
+#### Scenario: The worker exits before the runner commits
+- **WHEN** a worker has requested a handoff and exited, and the dead-worker sweep runs before the runner commits
+- **THEN** the card is not reclaimed, no retry is queued, and the runner's commit and stamp proceed
+
+#### Scenario: A restart between commit and stamp
+- **WHEN** the gateway restarts after the runner's commit and before the stamp
+- **THEN** recovery stamps the recorded SHA exactly once, and no second commit is made
 
 ### Requirement: Qualification is per route and per version
 
@@ -82,7 +94,7 @@ Hermes's provider fallback SHALL NOT apply to run workers. A confirmed provider 
 
 #### Scenario: A subscription quota runs out
 - **WHEN** the Claude subscription returns a recognised quota error during an attempt
-- **THEN** the attempt is not charged, no other provider is used for it, Claude's cards wait, and one message offers to move them
+- **THEN** the attempt is not charged, no other provider is used for it, cards on the affected route wait, and one message offers to move them
 
 #### Scenario: The owner moves the waiting issues
 - **WHEN** the owner accepts the offer

@@ -12,7 +12,7 @@ Every write that ends, charges, stops or releases a run-card attempt SHALL carry
 - **WHEN** a Terminate aimed at attempt A arrives after attempt B has started
 - **THEN** B keeps running
 
-### Requirement: Only confirmed infrastructure interruptions are free
+### Requirement: Only confirmed restarts and provider outages are free
 
 An attempt's end SHALL be recorded with its cause, identity, retry eligibility and accounting effect. A confirmed infrastructure interruption SHALL require the attempt's own owner admission and a captured restart cause. A bare interrupted row, a dead PID or a nearby restart SHALL NOT suffice. This cause and a confirmed provider outage SHALL be the only free causes. One outage SHALL carry one outage ID and count once against the run's ceiling.
 
