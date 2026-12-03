@@ -12,12 +12,12 @@
 ## 1. Durability
 
 - [x] 1.1 Bind every terminal write to its attempt ID and claim: crash, timeout, iteration exhaustion (`agent/turn_finalizer.py:66`), stale-claim expiry, cancellation and run-step writes. Verify: deliver attempt A's finalizer and a Terminate aimed at A after attempt B has started. B is unchanged.
-- [ ] 1.2 Interruption causes. A confirmed restart requires the attempt's own owner admission and a captured restart cause. Record infrastructure metadata on the crash and timeout paths. Record one outage ID per outage. Hold ambiguous outcomes. Verify:
+- [x] 1.2 Interruption causes. A confirmed restart requires the attempt's own owner admission and a captured restart cause. Record infrastructure metadata on the crash and timeout paths. Record one outage ID per outage. Hold ambiguous outcomes. Verify:
   - a card with one prior failure, interrupted by a captured restart, keeps a count of one;
   - a crash near an unrelated restart is charged;
   - one restart under three cards counts once.
-- [ ] 1.3 Durable stop on cancellation, without resetting the failure count, including the dashboard's Terminate for run cards. Verify: a terminated run card stays stopped, with an unchanged count, including when the cancellation coincides with a restart.
-- [ ] 1.4 Pass the configured `kanban.failure_limit` on the crash (`hermes_cli/kanban_db_dispatch.py:1312`), timeout (`:734`) and iteration-exhaustion paths. Verify:
+- [x] 1.3 Durable stop on cancellation, without resetting the failure count, including the dashboard's Terminate for run cards. Verify: a terminated run card stays stopped, with an unchanged count, including when the cancellation coincides with a restart.
+- [x] 1.4 Pass the configured `kanban.failure_limit` on the crash (`hermes_cli/kanban_db_dispatch.py:1312`), timeout (`:734`) and iteration-exhaustion paths. Verify:
   - with `failure_limit` 4 and no override, a second crash, timeout or exhaustion retries;
   - `max_retries` 1 blocks on the first crash.
 - [x] 1.5 Explicit limits through `build_kanban_policy` (`gateway/session_kanban.py`), the elapsed-time cap, and the progress test. Verify: commits without a newly passing check or reproduced failure count as no progress, and confirmed restarts do not count.
@@ -49,7 +49,7 @@
 - [ ] 2.4 Chat start: the proposal with probes, the bound confirmation, the required set, the base SHA, and one unfinished run per epic. Verify:
   - changing a material term forces a new confirmation;
   - a request while a run is incomplete points to it.
-- [ ] 2.5 Snapshot with digest, the read-only worker copy, and the Docker run-worker environment: a fresh container per attempt, the checkout writable, the snapshot and Git metadata read-only, no credential mounts and no board mount. Add the tool allowlist (terminal, file tools, Hermes `web_search` and `web_extract` running on the host with a per-attempt page cache mounted read-only, run handoff) with hosted tools off, including Codex hosted web search, and the runner commit after the worker exits. Verify with Codex and marker files:
+- [x] 2.5 Snapshot with digest, the read-only worker copy, and the Docker run-worker environment: a fresh container per attempt, the checkout writable, the snapshot and Git metadata read-only, no credential mounts and no board mount. Add the tool allowlist (terminal, file tools, Hermes `web_search` and `web_extract` running on the host with a per-attempt page cache mounted read-only, run handoff) with hosted tools off, including Codex hosted web search, and the runner commit after the worker exits. Verify with Codex and marker files:
   - the worker cannot write the board folder or the snapshot;
   - an untracked spec is readable;
   - `git status` works in the container;
@@ -64,7 +64,7 @@
 
 ## 3. Handoffs, verification and discoveries
 
-- [ ] 3.1 Trusted run membership and `chat_origin` written in the card-creation transaction. Refuse `kanban_create`, and refuse `kanban_complete` from an active run worker. Run-card versions of the worker prompt, recovery prompt and goal finalizer. Verify:
+- [x] 3.1 Trusted run membership and `chat_origin` written in the card-creation transaction. Refuse `kanban_create`, and refuse `kanban_complete` from an active run worker. Run-card versions of the worker prompt, recovery prompt and goal finalizer. Verify:
   - run cards and delegated children are refused for both calls;
   - the recovery and finalizer prompts point to the run handoff;
   - an ordinary card is unaffected.
