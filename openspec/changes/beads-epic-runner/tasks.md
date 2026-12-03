@@ -96,7 +96,7 @@
 
 ## 5. Chat control
 
-- [ ] 5.1 `status`, `pause`, `resume`, durable questions and messages with stable IDs, answers consumed once, and run cards in Threads. Verify:
+- [x] 5.1 `status`, `pause`, `resume`, durable questions and messages with stable IDs, answers consumed once, and run cards in Threads. Verify:
   - two pending questions and a bare "yes" produce a numbered choice;
   - a replayed answer applies once;
   - a restart between message delivery and acknowledgement shows the message once, because the receiving chat deduplicates by message ID;
