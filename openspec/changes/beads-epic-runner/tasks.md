@@ -126,7 +126,7 @@
 
 ## 7. Acceptance
 
-- [ ] 7.1 Happy path on a disposable repository: two dependent issues, deployed to the practice staging target, on the first proof provider. Record the run events and the receipt.
+- [x] 7.1 Happy path on a disposable repository: two dependent issues, deployed to the practice staging target, on the first proof provider. Record the run events and the receipt.
 - [ ] 7.1a Run each other route's boundary and handoff tests (Claude, Antigravity in both lanes, a local model). Then run one mixed-provider delivery with the two issues on two different routes. Record each route and version with the receipt.
 - [ ] 7.2 Failure cases, one at a time:
   - an interruption after a write but before its acknowledgement;
