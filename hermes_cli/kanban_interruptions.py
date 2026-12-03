@@ -22,6 +22,11 @@ own scope). Past the ceiling a new outage is charged.
 An outcome that cannot be read (a captured restart whose owner admission is now unreadable or
 disagrees) is ``ambiguous``: held for reconciliation, with no retry, charge or fallback.
 Everything else is ``worker_failure`` and is charged as before.
+
+Cancelling a run card (durability decision 2) writes a durable stop on the attempt's run
+(``stop_requested``) before its claim is released. Whichever path then ends the attempt reads the
+stop first: the end is ``cancelled``, the card parks ``blocked`` with a sticky ``stopped`` marker,
+and its failure count is left as it was. Only an explicit unblock resumes it.
 """
 
 from __future__ import annotations
@@ -44,7 +49,9 @@ CONFIRMED_RESTART = "confirmed_restart"
 CONFIRMED_PROVIDER_OUTAGE = "confirmed_provider_outage"
 FREE_CEILING_REACHED = "free_ceiling_reached"
 AMBIGUOUS = "ambiguous"
+CANCELLED = "cancelled"
 WORKER_FAILURE = "worker_failure"
+STOP_EVENT = "stop_requested"
 
 assert {CONFIRMED_RESTART, CONFIRMED_PROVIDER_OUTAGE} == FREE_END_CAUSES
 
@@ -52,7 +59,8 @@ assert {CONFIRMED_RESTART, CONFIRMED_PROVIDER_OUTAGE} == FREE_END_CAUSES
 @dataclass(frozen=True)
 class EndCause:
     """How one attempt ended. ``free``: no failure is charged and the card retries. ``held``:
-    the card is parked ``blocked`` for reconciliation, neither retried nor charged."""
+    the card is parked ``blocked`` (for reconciliation, or stopped by a cancellation), neither
+    retried nor charged."""
 
     cause: str
     outage_id: Optional[str] = None
@@ -64,7 +72,7 @@ class EndCause:
 
     @property
     def held(self) -> bool:
-        return self.cause == AMBIGUOUS
+        return self.cause in (AMBIGUOUS, CANCELLED)
 
     @property
     def charged(self) -> bool:
@@ -181,6 +189,9 @@ def classify_attempt_end(conn: sqlite3.Connection, task_id: str, run_id: Optiona
     if run_id is None:
         return WORKER_FAILURE_END
     try:
+        stops = _run_events(conn, task_id, run_id, STOP_EVENT)
+        if stops:  # a durable stop outranks every other cause, a captured restart included
+            return EndCause(CANCELLED, detail=str(stops[-1].get("reason") or "cancelled"))
         restart = _restart_cause(conn, task_id, run_id)
         cause = restart if restart is not None and restart.free else (
             _provider_outage_cause(conn, task_id, run_id) or restart)
@@ -209,9 +220,48 @@ def record_hold(conn: sqlite3.Connection, task_id: str, cause: EndCause, run_id:
     if not cause.held:
         return
     from hermes_cli import kanban_db as kb
-    kb._append_event(conn, task_id, "blocked", {
-        "reason": f"held for reconciliation: {cause.detail or cause.cause}",
-        "held": True, "end_cause": cause.as_metadata()}, run_id=run_id)
+    if cause.cause == CANCELLED:
+        payload = {"reason": f"stopped: {cause.detail or 'cancelled'}", "stopped": True}
+    else:
+        payload = {"reason": f"held for reconciliation: {cause.detail or cause.cause}", "held": True}
+    kb._append_event(conn, task_id, "blocked", {**payload, "end_cause": cause.as_metadata()}, run_id=run_id)
+
+
+def is_run_card(conn: sqlite3.Connection, task_id: str) -> bool:
+    """True when ``task_id`` delivers a requirement of an epic run."""
+    try:
+        return conn.execute("SELECT 1 FROM epic_run_requirements WHERE task_id = ? LIMIT 1",
+                            (task_id,)).fetchone() is not None
+    except sqlite3.OperationalError:  # a board without the epic-run tables
+        return False
+
+
+def stop_requested(conn: sqlite3.Connection, task_id: str, run_id: Optional[int]) -> bool:
+    return run_id is not None and bool(_run_events(conn, task_id, run_id, STOP_EVENT))
+
+
+def append_stop(conn: sqlite3.Connection, task_id: str, run_id: int, reason: Optional[str]) -> None:
+    """The durable stop, inside the caller's transaction, before the attempt's claim is released."""
+    from hermes_cli import kanban_db as kb
+    kb._append_event(conn, task_id, STOP_EVENT, {"reason": reason or "cancelled"}, run_id=int(run_id))
+
+
+def stop_released_attempt(conn: sqlite3.Connection, task_id: str, attempt, reason: Optional[str]) -> bool:
+    """Stop a run card whose attempt ``attempt`` already ended (a sweep, or a restart, released it
+    first) while nothing has claimed the card since. A card that finished (``done``/``archived``)
+    or that a later attempt holds is left alone. True when the card is now stopped."""
+    from hermes_cli import kanban_db as kb
+    from hermes_cli.kanban_attempt import attempt_is_latest_released
+    with kb.write_txn(conn):
+        if not attempt_is_latest_released(conn, task_id, attempt):
+            return False
+        cur = conn.execute("UPDATE tasks SET status = 'blocked' WHERE id = ? "
+                           "AND status IN ('ready', 'review', 'todo', 'blocked')", (task_id,))
+        if cur.rowcount != 1:
+            return False
+        append_stop(conn, task_id, attempt.run_id, reason)
+        record_hold(conn, task_id, EndCause(CANCELLED, detail=reason or "cancelled"), attempt.run_id)
+    return True
 
 
 def record_provider_outage(

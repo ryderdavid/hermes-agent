@@ -994,11 +994,11 @@ def terminate_run_endpoint(run_id: int, payload: TerminateRunBody, board: Option
     """
     with _board_conn(board) as (board, conn):
         r = _require_run(conn, run_id)
-        if r.ended_at is not None:
-            raise _conflict(f"run {run_id} already ended")
+        # An ended run's Terminate still stops a run card whose attempt a restart or sweep ended first.
         attempt = kanban_db.AttemptBinding(int(r.id), r.claim_lock)
         if not kanban_db.reclaim_task(conn, r.task_id, reason=payload.reason, attempt=attempt):
-            raise _conflict(f"cannot terminate run {run_id}: task {r.task_id} is no longer in a reclaimable state")
+            raise _conflict(f"run {run_id} already ended" if r.ended_at is not None else
+                            f"cannot terminate run {run_id}: task {r.task_id} is no longer in a reclaimable state")
         return {"ok": True, "run_id": run_id, "task_id": r.task_id}
 
 

@@ -27,7 +27,9 @@ from typing import Optional
 from typing import TYPE_CHECKING
 
 from hermes_cli.kanban_attempt import AttemptBinding, attempt_is_latest_released, attempt_is_live
-from hermes_cli.kanban_interruptions import EndCause, classify_attempt_end, landing_status, record_hold
+from hermes_cli.kanban_interruptions import (
+    EndCause, classify_attempt_end, landing_status, record_hold, stop_requested,
+)
 from hermes_cli.quiet_single_query import KANBAN_WORKER_EXIT_TRAILER
 
 if TYPE_CHECKING:
@@ -1376,6 +1378,16 @@ def _record_task_failure(
                 "kanban: %s write for task %s ignored: attempt run=%s is no longer current",
                 outcome, task_id, attempt.run_id,
             )
+            return False
+        if release_claim and attempt is not None and stop_requested(conn, task_id, attempt.run_id):
+            # A cancellation's durable stop outranks this end: the card parks stopped, uncharged.
+            stop = classify_attempt_end(conn, task_id, attempt.run_id)
+            conn.execute("UPDATE tasks SET status = 'blocked', claim_lock = NULL, claim_expires = NULL, "
+                         "worker_pid = NULL, worker_started_at = NULL WHERE id = ? AND status = 'running'", (task_id,))
+            run_id = _kb._end_run(conn, task_id, outcome=outcome, status=outcome, error=error,
+                                  metadata={"end_cause": stop.as_metadata()}, expected_run_id=attempt.run_id)
+            _kb._append_event(conn, task_id, outcome, {"error": error, "end_cause": stop.as_metadata()}, run_id=run_id)
+            record_hold(conn, task_id, stop, run_id)
             return False
         retry_status = (
             _kb._retry_status_for_run(conn, task_id, row["current_run_id"])
