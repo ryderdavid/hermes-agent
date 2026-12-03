@@ -87,8 +87,8 @@
   - a failing combined check leaves the ref unmoved;
   - a crash after the ref moved is recorded as success without a second merge;
   - a repeated conflict yields one repair card.
-- [ ] 4.2 Releasing dependants on verified integration: readiness from Beads dependencies plus integration records, card Done, and an idempotent Beads `close`. Verify: issue A → B, with a restart between A's integration and its Beads close. B becomes ready, and A is closed once.
-- [ ] 4.2a Publication authorised by checkout evidence, and delivery completed by staging probes and named observations for that SHA. Follow-ups do not block, a requirement closed elsewhere triggers a question, and a staging probe without a grant is raised at confirmation. Verify each case on the disposable repository.
+- [x] 4.2 Releasing dependants on verified integration: readiness from Beads dependencies plus integration records, card Done, and an idempotent Beads `close`. Verify: issue A → B, with a restart between A's integration and its Beads close. B becomes ready, and A is closed once.
+- [x] 4.2a Publication authorised by checkout evidence, and delivery completed by staging probes and named observations for that SHA. Follow-ups do not block, a requirement closed elsewhere triggers a question, and a staging probe without a grant is raised at confirmation. Verify each case on the disposable repository.
 - [ ] 4.3 Incomplete runs: one blocker message, nothing published or deployed, "waiting on parked", and a return to active. Verify: with deploy granted and one required issue parked, nothing is published or deployed.
 - [ ] 4.4 Publish, deploy with an operation ID to `~/Code/hermes-epic-staging`, staging probes, named observations, one run per staging target, and the receipt. Verify:
   - with no grant, the run ends at an open PR and a question;
