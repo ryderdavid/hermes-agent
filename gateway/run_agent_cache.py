@@ -303,6 +303,21 @@ class GatewayAgentCacheMixin:
         _write_runtime_status_quiet(active_agents=self._active_work_count())
         observe_running_chats(key for key, _ in self._running_agent_items())
 
+    def _watch_cron_work_count(self, loop) -> None:
+        """Re-publish ``active_agents`` on ``loop`` whenever cron's running-job set changes.
+
+        A cron run is counted (``_active_cron_job_count``) but crosses no turn boundary of its own:
+        a persist made while it ran (the owner drain's done callback, any slot release) wrote it as
+        live work, and nothing rewrote the count when it ended, so ``/api/status`` reported a busy
+        gateway the control socket called idle (hermes-agent-dkt.78)."""
+        from cron.scheduler import set_running_set_listener
+
+        def changed() -> None:
+            with suppress(RuntimeError):  # the loop already closed
+                loop.call_soon_threadsafe(self._persist_active_agents)
+
+        set_running_set_listener(changed)
+
     def _release_running_agent_state(
         self, session_key: str, *, run_generation: Optional[int] = None
     ) -> bool:
