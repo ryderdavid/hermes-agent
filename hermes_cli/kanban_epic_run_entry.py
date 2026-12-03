@@ -43,7 +43,7 @@ _WHERE = {"checkout": "on a checkout", "staging": "on staging"}
 _TERMS = {
     "epic_title": "the epic's title", "repo": "the repository, fork branch, branch head or staging target",
     "deploy_grant": "the deploy grant", "routes": "the worker routes",
-    "required": "the required issues, their criteria, probes or scopes",
+    "required": "the required issues, their descriptions, criteria, probes or scopes",
     "outside_dependencies": "dependencies outside the run", "width": "the expected width",
     "unresolved": "the unresolved choices", "card_limits": "the card limits",
     "beads": "the Beads location", "snapshot": "the OpenSpec change or snapshot inputs",

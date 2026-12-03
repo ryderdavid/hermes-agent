@@ -200,9 +200,22 @@ def _branch_moved(kw, reader):
     reader.head_sha = advance(kw["repo_path"])
 
 
+def _description_changed_in_beads(kw, reader):
+    reader.issues["bd-1"]["description"] = "Run the barrier step before handing off."
+
+
+def _design_added_in_beads(kw, reader):
+    reader.issues["bd-1"]["design"] = "Use a lock file."
+
+
+def _notes_added_in_beads(kw, reader):
+    reader.issues["bd-2"]["notes"] = "The old helper is deprecated."
+
+
 @pytest.mark.parametrize("change", [
     _change_probe, _change_scope, _change_route, _change_grant, _change_width,
     _new_issue_in_beads, _issue_retitled_in_beads, _dependency_added_in_beads, _branch_moved,
+    _description_changed_in_beads, _design_added_in_beads, _notes_added_in_beads,
 ])
 def test_changing_a_material_term_forces_a_new_confirmation(conn, tmp_path, change):
     reader = FakeReader([_issue("bd-1"), _issue("bd-2")])
@@ -242,6 +255,44 @@ def test_an_unchanged_proposal_confirms(conn, tmp_path):
     assert start.build_proposal(**kw)["digest"] == start.build_proposal(**kw)["digest"]
     run_id = _confirm(conn, kw)
     assert runs.get_run(conn, run_id)["status"] == "active"
+
+
+# --- The Beads issue text is frozen and digest-covered (hermes-agent-dkt.62) ---------------
+
+def _finish(conn, run_id):
+    with kb.write_txn(conn):
+        conn.execute("UPDATE epic_runs SET status = 'delivered', ended_at = 1 WHERE id = ?", (run_id,))
+
+
+def test_the_snapshot_freezes_each_issues_description_design_and_notes(conn, tmp_path):
+    reader = FakeReader([_issue("bd-1", description="Do the steps.\n\nScope: src/bd-1",
+                                design="One module.", notes="Ask nobody."), _issue("bd-2")])
+    kw = _kwargs(tmp_path, reader)
+    proposal = start.build_proposal(**kw)
+    assert proposal["required"][0]["description"] == "Do the steps.\n\nScope: src/bd-1"
+    run_id = _confirm(conn, kw, proposal)
+
+    snap = snapshot.get_snapshot(conn, run_id)
+    frozen = {r["issue_id"]: r for r in json.loads((snap.path / "required-set.json").read_text())}
+    assert (frozen["bd-1"]["description"], frozen["bd-1"]["design"], frozen["bd-1"]["notes"]) == (
+        "Do the steps.\n\nScope: src/bd-1", "One module.", "Ask nobody.")
+    assert (frozen["bd-2"]["description"], frozen["bd-2"]["design"], frozen["bd-2"]["notes"]) == ("", "", "")
+    terms = json.loads(runs.get_run(conn, run_id)["terms"])
+    assert terms["required"][0]["description"] == "Do the steps.\n\nScope: src/bd-1"
+
+
+def test_the_snapshot_digest_changes_when_only_a_description_changes(conn, tmp_path):
+    reader = FakeReader([_issue("bd-1", description="first wording")])
+    kw = _kwargs(tmp_path, reader)
+    first = _confirm(conn, kw)
+    _finish(conn, first)
+    reader.issues["bd-1"]["description"] = "second wording"
+    second = _confirm(conn, kw)
+    _finish(conn, second)
+    again = _confirm(conn, kw)  # the same inputs again: the same digest
+
+    digests = [snapshot.get_snapshot(conn, r).digest for r in (first, second, again)]
+    assert digests[0] != digests[1] and digests[1] == digests[2]
 
 
 # --- Acceptance: a request while a run is incomplete points to it --------------------------

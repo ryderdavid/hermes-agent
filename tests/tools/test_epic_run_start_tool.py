@@ -287,7 +287,7 @@ def test_a_change_in_beads_before_the_yes_asks_again(chat):
         reply = conversation.turn("yes", _confirm_turn())
         result = last_result(conversation.messages, "epic_run_confirm")
         assert result["reason"] == "proposal_changed" and _runs() == []
-        assert "the required issues, their criteria, probes or scopes" in reply
+        assert "the required issues, their descriptions, criteria, probes or scopes" in reply
         assert "Composer folds on every screen" in reply and result["short_digest"] != seen
         assert f"Digest: {result['short_digest']}." in reply
 
