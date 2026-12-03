@@ -13,7 +13,7 @@ requirement link and ``chat_origin`` in one transaction). Every card gets:
   :func:`hermes_cli.kanban_budget.card_limits` reads first);
 * its confirmed route as the card's model and provider (bead 6.1 re-applies it on every attempt);
 * a body holding the issue's Beads description, design and notes as the run froze them (terms and
-  snapshot, never re-read from Beads), each capped at :data:`ISSUE_TEXT_CAP` characters with an
+  snapshot, never re-read from Beads), together capped at :data:`ISSUE_TEXT_CAP` characters with an
   explicit truncation marker pointing at the snapshot's ``required-set.json`` (hermes-agent-dkt.62),
   then its acceptance criteria, scope and prerequisites;
 * a parent link from each recorded ``depends_on`` card in the run, so it starts in ``todo``. That is
@@ -34,10 +34,13 @@ from typing import Mapping, Optional
 from hermes_cli import kanban_epic_runs as runs
 
 PHASE_NAME = "run_cards"
-# Per field. Over three times the longest description on Hermes's own Beads board (about 1,800
-# characters) and about 1,500 tokens, so real instructions arrive whole while a pasted log cannot crowd out the
-# worker's context. The snapshot (mounted read-only in the worker) always holds the full text.
+# Shared by the description, design and notes, in that order. Over three times the longest description
+# on Hermes's own Beads board (about 1,800 characters), so real instructions arrive whole, and it leaves
+# room for the criteria inside the 8 KiB the worker context shows of a card body
+# (kanban_db_context._CTX_MAX_BODY_BYTES). The budget shrinks further when the rest of the body is long,
+# so that cap never cuts the criteria. The snapshot (mounted read-only in the worker) holds the full text.
 ISSUE_TEXT_CAP = 6000
+_LABEL_SUFFIX = " (from Beads, frozen when the run was confirmed):"
 _ISSUE_TEXT_LABELS = (("description", "Issue description"), ("design", "Design"), ("notes", "Notes"))
 
 
@@ -78,32 +81,42 @@ def _required_terms(terms: Mapping) -> dict[str, Mapping]:
             if isinstance(r, Mapping) and r.get("issue_id")}
 
 
-def _capped(text: str, full_text_at: Optional[str]) -> str:
-    if len(text) <= ISSUE_TEXT_CAP:
-        return text
-    where = f"in {full_text_at}" if full_text_at else "in the run snapshot's required-set.json"
-    return (text[:ISSUE_TEXT_CAP].rstrip() + f"\n[truncated: showing the first {ISSUE_TEXT_CAP} of "
-            f"{len(text)} characters; the full text is {where}]")
+def _marker(shown: int, total: int, full_text_at: Optional[str]) -> str:
+    where = full_text_at or "the run snapshot's required-set.json"
+    return f"[truncated: showing the first {shown} of {total} characters; the full text is in {where}]"
 
 
 def _body(run: sqlite3.Row, issue_id: str, req: Mapping, *, snapshot_path: Optional[str] = None) -> str:
     """The card's body: what the run worker is told. Terms written before hermes-agent-dkt.62 carry
     no Beads text, and their cards get none."""
-    lines = [f"Beads issue {issue_id} of epic {run['epic_id']}, in epic run {run['id']}."]
-    full_text_at = f"{snapshot_path}/required-set.json" if snapshot_path else None
-    for field, label in _ISSUE_TEXT_LABELS:
-        text = req.get(field)
-        if isinstance(text, str) and text.strip():
-            lines += ["", f"{label} (from Beads, frozen when the run was confirmed):",
-                      _capped(text.strip(), full_text_at)]
+    from hermes_cli.kanban_db_context import _CTX_MAX_BODY_BYTES
+
+    head = [f"Beads issue {issue_id} of epic {run['epic_id']}, in epic run {run['id']}."]
+    tail: list[str] = []
     criteria = [c.get("text") for c in req.get("criteria") or () if isinstance(c, Mapping) and c.get("text")]
     if criteria:
-        lines += ["", "Acceptance criteria:", *(f"- {c}" for c in criteria)]
+        tail += ["", "Acceptance criteria:", *(f"- {c}" for c in criteria)]
     if req.get("scope"):
-        lines += ["", "Scope: " + ", ".join(map(str, req["scope"]))]
+        tail += ["", "Scope: " + ", ".join(map(str, req["scope"]))]
     if req.get("depends_on"):
-        lines += ["", "Starts after: " + ", ".join(map(str, req["depends_on"]))]
-    return "\n".join(lines)
+        tail += ["", "Starts after: " + ", ".join(map(str, req["depends_on"]))]
+
+    full_text_at = f"{snapshot_path}/required-set.json" if snapshot_path else None
+    texts = [(label, req[field].strip()) for field, label in _ISSUE_TEXT_LABELS
+             if isinstance(req.get(field), str) and req[field].strip()]
+    overhead = sum(len(f"\n\n{label}{_LABEL_SUFFIX}\n\n") + len(_marker(len(t), len(t), full_text_at))
+                   for label, t in texts)
+    budget = max(0, min(ISSUE_TEXT_CAP, _CTX_MAX_BODY_BYTES - len("\n".join(head + tail)) - overhead))
+    middle: list[str] = []
+    for label, text in texts:
+        take = min(len(text), budget)
+        budget -= take
+        middle += ["", f"{label}{_LABEL_SUFFIX}"]
+        if take == len(text):
+            middle.append(text)
+        else:
+            middle += ([text[:take].rstrip()] if take else []) + [_marker(take, len(text), full_text_at)]
+    return "\n".join(head + middle + tail)
 
 
 def _limits(terms: Mapping) -> dict:

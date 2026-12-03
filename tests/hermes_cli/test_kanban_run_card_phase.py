@@ -206,6 +206,7 @@ def test_a_description_changed_after_confirmation_does_not_change_the_card(conn,
 
 
 def test_a_long_description_is_truncated_with_an_explicit_marker(conn, tmp_path):
+    from hermes_cli.kanban_db_context import _CTX_MAX_BODY_BYTES
     cap = phase.ISSUE_TEXT_CAP
     long_text = "a" * cap + "TAIL" + "b" * 500
     run_id, _ = _start_with(conn, tmp_path, _issue(A, description=long_text, notes="short notes"))
@@ -213,13 +214,29 @@ def test_a_long_description_is_truncated_with_an_explicit_marker(conn, tmp_path)
     _step(conn)
 
     body = _body_of(conn, run_id, A)
-    snap = snapshot.get_snapshot(conn, run_id)
-    marker = (f"[truncated: showing the first {cap} of {len(long_text)} characters; "
-              f"the full text is in {snap.path}/required-set.json]")
-    assert "a" * cap + "\n" + marker in body and "TAIL" not in body
-    assert "Notes (from Beads, frozen when the run was confirmed):\nshort notes" in body
-    frozen = json.loads((snap.path / "required-set.json").read_text())
+    full = f"{snapshot.get_snapshot(conn, run_id).path}/required-set.json"
+    assert "a" * cap + f"\n[truncated: showing the first {cap} of {len(long_text)} characters; " \
+                       f"the full text is in {full}]" in body and "TAIL" not in body
+    # The cap is shared: the notes after a description that used it all are named, not dropped.
+    assert ("Notes (from Beads, frozen when the run was confirmed):\n[truncated: showing the first 0 of 11 "
+            f"characters; the full text is in {full}]") in body
+    # The whole body fits what the worker context shows of it, criteria included.
+    assert len(body) <= _CTX_MAX_BODY_BYTES and body.endswith("Scope: src/bd-a")
+    assert "Acceptance criteria:\n- it works" in body
+    frozen = json.loads((snapshot.get_snapshot(conn, run_id).path / "required-set.json").read_text())
     assert frozen[0]["description"] == long_text  # the snapshot keeps the whole text
+
+
+def test_long_criteria_shrink_the_issue_text_budget_and_are_never_cut(conn, tmp_path):
+    from hermes_cli.kanban_db_context import _CTX_MAX_BODY_BYTES
+    run_id, _ = _start_with(conn, tmp_path, _issue(A))
+    run = runs.get_run(conn, run_id)
+    criteria = [{"id": f"{A}#c{n}", "text": f"criterion {n} " + "c" * 400, "probe": None} for n in range(10)]
+    req = {"issue_id": A, "description": "d" * 5000, "criteria": criteria, "scope": ["src/a"], "depends_on": []}
+    body = phase._body(run, A, req, snapshot_path="/snap")
+    assert len(body) <= _CTX_MAX_BODY_BYTES
+    assert all(f"- {c['text']}" in body for c in criteria) and body.endswith("Scope: src/a")
+    assert "of 5000 characters; the full text is in /snap/required-set.json]" in body
 
 
 def test_terms_from_before_issue_text_still_make_cards(conn, tmp_path):
