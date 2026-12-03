@@ -36,8 +36,8 @@ _PROBE = {"type": "object", "properties": {
 PROPOSE_SCHEMA = {
     "name": PROPOSE_TOOL,
     "description": (
-        "Propose an epic run when the person asks to implement (run, build) a Beads epic, e.g. "
-        "\"implement epic X and deploy it to staging\". Reads the epic's open child issues from Beads "
+        "Propose a run of a Beads epic for the person to confirm. Use it when the person asks to "
+        "implement (run, build) an epic, e.g. \"implement epic X and deploy it to staging\". Reads the epic's open child issues from Beads "
         "and the fork branch, and returns the proposal in plain words (`text`) with its `digest`: "
         "repository, fork branch, staging, deploy grant, worker route, each required issue with its "
         "criteria and probes, the expected width and why, and the unresolved choices. Call it first "
