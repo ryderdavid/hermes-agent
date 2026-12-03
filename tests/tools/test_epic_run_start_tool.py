@@ -403,6 +403,41 @@ def test_a_kanban_worker_is_not_offered_the_tools(chat, monkeypatch):
     assert not owner_chat_only()
 
 
+def _offered_on_hermes_cli(disabled=None) -> set:
+    import model_tools
+    return {d["function"]["name"] for d in model_tools.get_tool_definitions(
+        enabled_toolsets=["hermes-cli"], disabled_toolsets=disabled, quiet_mode=True)} & {
+        "epic_run_propose", "epic_run_confirm"}
+
+
+def test_a_cron_run_is_not_offered_the_tools(chat, monkeypatch):
+    # hermes-cron carries the core tools (hermes-agent-0ee.2). A cron run's agent is built with the
+    # scheduler's denylist, which strips the toolset even from a per-job hermes-cli list; and the
+    # handler's check refuses inside a cron session (the scheduler sets HERMES_CRON_SESSION).
+    from cron.scheduler import _resolve_cron_disabled_toolsets
+    from gateway.session_context import _VAR_MAP
+    from tools.epic_run_start_tool import owner_chat_only
+    assert _offered_on_hermes_cli()
+    for cfg in ({}, {"cron": {"allow_agent_scheduling": True}}):
+        assert not _offered_on_hermes_cli(_resolve_cron_disabled_toolsets(cfg))
+    token = _VAR_MAP["HERMES_CRON_SESSION"].set("1")
+    try:
+        assert not owner_chat_only()
+    finally:
+        _VAR_MAP["HERMES_CRON_SESSION"].reset(token)
+    monkeypatch.setenv("HERMES_CRON_SESSION", "1")  # standalone cron entrypoints use the process env
+    assert not owner_chat_only()
+
+
+def test_a_delegate_child_is_not_offered_the_tools(chat):
+    from agent.delegation_context import delegated_child_context
+    from tools.epic_run_start_tool import owner_chat_only
+    assert _offered_on_hermes_cli()
+    with delegated_child_context("child-1"):
+        assert not owner_chat_only()
+        assert not _offered_on_hermes_cli()
+
+
 # --------------------------------------------------------------------------
 # /epic start <epic> [repo]
 # --------------------------------------------------------------------------

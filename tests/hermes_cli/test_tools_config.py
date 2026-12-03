@@ -872,6 +872,21 @@ def test_agent_disabled_toolsets_python_literal_string_form_still_wins():
     assert not (_RECENTLY_SHIPPED_TOOLSETS & enabled)
 
 
+def test_epic_run_start_is_the_owners_choice_on_the_checklist():
+    """hermes-agent-0ee.2: ``epic_run_start`` is a checklist row, not a silently recovered platform
+    toolset, so an owner who saved a list without it after it was offered keeps it off."""
+    from hermes_cli.tools_config import _configurable_keys
+
+    assert "epic_run_start" in _configurable_keys()
+    declined = {"platform_toolsets": {"cli": ["memory"]},
+                "known_builtin_toolsets": {"cli": sorted(_configurable_keys())}}
+    assert "epic_run_start" not in _get_platform_tools(declined, "cli", include_default_mcp_servers=False)
+    chosen = {"platform_toolsets": {"cli": ["memory", "epic_run_start"]}}
+    assert "epic_run_start" in _get_platform_tools(chosen, "cli", include_default_mcp_servers=False)
+    composite = {"platform_toolsets": {"cli": ["hermes-cli"]}}
+    assert "epic_run_start" in _get_platform_tools(composite, "cli", include_default_mcp_servers=False)
+
+
 def test_disabled_composite_debugging_prunes_constituent_platform_toolsets():
     """#97015: ``agent.disabled_toolsets: [debugging]`` must hide member
     toolsets on ``hermes tools --summary``, not only strip them at runtime."""

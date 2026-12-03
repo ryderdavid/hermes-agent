@@ -2561,6 +2561,29 @@ def test_load_enabled_toolsets_falls_back_when_tui_env_invalid(monkeypatch, caps
     assert capsys.readouterr().err.strip()  # a fallback warning is printed
 
 
+def test_load_enabled_toolsets_epic_run_start_follows_the_owners_saved_list(monkeypatch):
+    """hermes-agent-0ee.2: an owner's chat gets ``epic_run_start`` only through the reviewed
+    first-release back-fill, and an owner who unchecked it (the checklist recorded it as offered)
+    keeps it off."""
+    monkeypatch.delenv("HERMES_TUI_TOOLSETS", raising=False)
+    monkeypatch.setitem(sys.modules, "hermes_cli.plugins", types.SimpleNamespace(discover_plugins=lambda: None))
+
+    import agent.coding_context as cc
+    import hermes_cli.config as config_mod
+    from hermes_cli.tools_config import _RECENTLY_SHIPPED_TOOLSETS, _configurable_keys
+
+    monkeypatch.setattr(cc, "coding_selection", lambda **_: None)
+    monkeypatch.setattr(server, "_load_disabled_toolsets", lambda: None)
+    declined = {"platform_toolsets": {"cli": ["memory"]},
+                "known_builtin_toolsets": {"cli": sorted(_configurable_keys())}}
+    monkeypatch.setattr(config_mod, "load_config", lambda: declined)
+    assert "epic_run_start" not in server._load_enabled_toolsets("tui")
+
+    if "epic_run_start" in _RECENTLY_SHIPPED_TOOLSETS:
+        monkeypatch.setattr(config_mod, "load_config", lambda: {"platform_toolsets": {"cli": ["memory"]}})
+        assert "epic_run_start" in server._load_enabled_toolsets("tui")
+
+
 def test_load_enabled_toolsets_warns_when_config_fallback_fails(monkeypatch, capsys):
     monkeypatch.setenv("HERMES_TUI_TOOLSETS", "nope")
     monkeypatch.setitem(
