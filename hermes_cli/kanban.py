@@ -739,6 +739,10 @@ def _cmd_claim(args: argparse.Namespace) -> int:
             existing = kb.get_task(conn, args.task_id)
             if existing is None:
                 return _err(f"no such task: {args.task_id}")
+            from hermes_cli.kanban_run_admission import check_claim
+            refusal = check_claim(conn, args.task_id)
+            if refusal is not None:
+                return _err(f"cannot claim {args.task_id}: {refusal.reason}: {refusal.detail}")
             return _err(f"cannot claim {args.task_id}: status={existing.status} "
                         f"lock={existing.claim_lock or '(none)'}")
         workspace = kbw.resolve_workspace(task)
