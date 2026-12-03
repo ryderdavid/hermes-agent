@@ -217,12 +217,15 @@ def worker_env(boundary: RunWorkerBoundary) -> dict[str, str]:
     from tools.run_worker_denies import NEVER_ENV
     from tools.run_worker_policy import (RUN_WORKER_ATTEMPT_DIR_ENV, RUN_WORKER_BOUNDARY_ENV,
                                          RUN_WORKER_ENV, RUN_WORKER_WEB_CACHE_ENV)
+    from agent.transports.antigravity_host_seal import seal_env
     # The boundary rides along so the run handoff can save it on the board with the request:
     # the runner commits with the Git dirs recorded before the worker ran (hermes-agent-dkt.17).
+    # The Antigravity plugin starts ``agy`` only through the attempt's sealed launcher
+    # (hermes-agent-dkt.31): ``agy`` can run native tools, so it is confined to the checkout.
     return {RUN_WORKER_ENV: "1", RUN_WORKER_ATTEMPT_DIR_ENV: boundary.attempt_dir,
             RUN_WORKER_WEB_CACHE_ENV: boundary.web_cache,
             RUN_WORKER_BOUNDARY_ENV: json.dumps(boundary.as_dict(), sort_keys=True),
-            NEVER_ENV: json.dumps(list(boundary.never))}
+            NEVER_ENV: json.dumps(list(boundary.never)), **seal_env(boundary)}
 
 
 def run_worker_image(config: Optional[dict], base_scope: dict[str, str]) -> str:

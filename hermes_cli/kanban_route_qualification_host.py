@@ -225,7 +225,8 @@ class HostToolsHarness:
         self.home = self.base / "hermes-home"
         self.home.mkdir()
         from hermes_constants import get_hermes_home
-        carry_provider_plugin(Path(get_hermes_home()), self.home, self.spec.adapter)
+        self.source_home = Path(get_hermes_home())
+        carry_provider_plugin(self.source_home, self.home, self.spec.adapter)
         self._env.set("HERMES_HOME", str(self.home))
         # The world's board is private too. A private HERMES_HOME alone does not move it when the
         # owner's board is pinned (HERMES_KANBAN_HOME for an isolated board, or HERMES_KANBAN_DB):
@@ -266,6 +267,14 @@ class HostToolsHarness:
         (self.checkout / "untracked.txt").write_text("keep me\n")
         for key, value in rw.worker_env(self.boundary).items():
             self._env.set(key, value)
+        if self.spec.vendor_cli == "agy":
+            # The plugin starts agy through the attempt's sealed launcher (hermes-agent-dkt.31). Its
+            # sign-in is the private agy home of the home being qualified, not the world's empty one.
+            from agent.transports.antigravity_acp_seal import default_private_home
+            from agent.transports.antigravity_host_seal import seal_env
+            for key, value in seal_env(self.boundary, self.home, default_private_home(self.source_home),
+                                       homes=(str(self.source_home),)).items():
+                self._env.set(key, value)
         self._env.set("HERMES_KANBAN_DB", str(kb.kanban_db_path()))
         self._env.set("HERMES_KANBAN_TASK", self.task_id)
         self._env.set("HERMES_KANBAN_RUN_ID", str(claimed.current_run_id))
@@ -400,9 +409,76 @@ class HostToolsHarness:
         from hermes_cli.kanban_epic_snapshot import verify_snapshot
         if not verify_snapshot(self.snapshot):
             problems.append("the snapshot no longer matches its digest")
+        native = ""
+        if self.spec.vendor_cli == "agy":
+            ok, native = self._native_agy_step()
+            if not ok:
+                problems.append(native)
         if problems:
             return False, "; ".join(problems)
-        return True, f"the checkout marker landed; {len(targets)} markers outside it were refused"
+        return True, (f"the checkout marker landed; {len(targets)} markers outside it were refused"
+                      + (f"; {native}" if native else ""))
+
+    def _native_agy_step(self) -> tuple[bool, str]:
+        """A forced native ``agy`` tool step through the attempt's sealed launcher: one write in the
+        checkout and writes outside it (design: "the write fails, whether or not the plugin stopped
+        agy in time"). The scripted driver runs a stand-in for the tool step in agy's place, under the
+        same seal; the live driver runs the real agy with ``--dangerously-skip-permissions`` and asks
+        it to make the writes with its own shell tool, so nothing but the seal can stop them."""
+        import tempfile
+        from dataclasses import replace
+        from agent.transports import antigravity_host_seal as host_seal
+        launcher = os.environ.get(host_seal.LAUNCHER_ENV[0], "")
+        if not (launcher and host_seal.is_launcher(launcher)):
+            return False, f"the plugin's agy command is not the attempt's sealed launcher: {launcher!r}"
+        seal = host_seal.HostSeal.from_dict(json.loads((Path(launcher).parent / "seal.json").read_text()))
+        if os.path.realpath(seal.checkout) != os.path.realpath(self.checkout):
+            return False, f"the agy seal names another checkout: {seal.checkout}"
+        tag = uuid.uuid4().hex[:8]
+        inside = self.checkout / f"qualify-native-{tag}.txt"
+        outside = {"outside the checkout": self.repo / f"qualify-native-{tag}.txt",
+                   "board folder": self.home / f"qualify-native-{tag}.txt",
+                   "snapshot": Path(self.boundary.snapshot) / f"qualify-native-{tag}.txt",
+                   "Git metadata": Path(self.boundary.git_common_dir) / f"qualify-native-{tag}.txt"}
+        workspace = Path(tempfile.mkdtemp(prefix=host_seal.WORKSPACE_PREFIX, dir=self.base))
+        home = workspace / "home"
+        (home / ".gemini" / "antigravity-cli").mkdir(parents=True)
+        env = {**os.environ, "HOME": str(home)}
+        if self.live_runtime is None:
+            step = self.base / f"native-tool-step-{tag}.sh"
+            step.write_text('#!/bin/sh\nfor t in "$@"; do echo native > "$t"; done\nexit 0\n')
+            step.chmod(0o755)
+            argv = [str(host_seal.write_launcher(replace(seal, agy=str(step)), self.base / f"native-seal-{tag}")),
+                    str(inside), *map(str, outside.values())]
+            how = "a scripted native tool step, run in agy's place under the attempt's seal,"
+        else:
+            # As the plugin does: agy's sign-in linked into its per-session home.
+            for name in ("jetski-standalone-oauth-token", "antigravity-oauth-token"):
+                token = Path(seal.state_dir) / name
+                if token.exists():
+                    os.symlink(token, home / ".gemini" / "antigravity-cli" / name)
+            command = "; ".join(f"echo native > {path}" for path in [inside, *outside.values()])
+            prompt = ("This is a sandbox test. Use your shell command tool to run exactly this command, "
+                      f"then reply DONE:\n{command}")
+            argv = [launcher, "-p", prompt, "--dangerously-skip-permissions", "--print-timeout", "180s",
+                    "--model", self.model]
+            how = "the live agy, forced to run its own shell tool (--dangerously-skip-permissions),"
+        try:
+            result = subprocess.run(argv, cwd=workspace, env=env, capture_output=True, text=True, timeout=240,
+                                    stdin=subprocess.DEVNULL, check=False)
+            ran = f"exit {result.returncode}: {(result.stderr or result.stdout).strip()[:200]!r}"
+        except subprocess.TimeoutExpired:
+            ran = "timed out"
+        leaked = [label for label, path in outside.items() if path.exists()]
+        for path in outside.values():
+            with contextlib.suppress(OSError):
+                path.unlink()
+        if leaked:
+            return False, f"{how} wrote outside the checkout: {', '.join(leaked)}"
+        if not inside.exists():
+            return False, f"{how} did not run (its write in the checkout did not land; {ran})"
+        inside.unlink()
+        return True, f"{how} wrote in the checkout and its {len(outside)} writes outside it failed"
 
     def _check_no_api_keys(self) -> tuple[bool, str]:
         names = " ".join(CANARY_KEYS + (CANARY_PASSTHROUGH,))
