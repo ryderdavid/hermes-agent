@@ -701,6 +701,12 @@ def load_hermes_dotenv(
     project_env_path = Path(project_env) if project_env else None
     load_pass = next(_DOTENV_PASSES)  # one pass: later layers below see the earlier layers' output
 
+    # Started from a Claude Code shell: drop its session variables and ANTHROPIC_BASE_URL before the
+    # profile .env loads with override, so a value the owner set there wins again (hermes-agent-3x8).
+    from hermes_cli.claude_code_env import scrub_claude_code_session_env
+
+    scrub_claude_code_session_env()
+
     # Before anything below imports hermes_cli.config (the .env sanitizer does), whose import-time
     # config read selects and boots the backend: publish the deployment and plane credential from
     # THIS load's layers, the project .env included, with the precedence the loads below give them.
