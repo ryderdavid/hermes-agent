@@ -2141,10 +2141,12 @@ def _run_epic_run_step(conn: sqlite3.Connection, *, startup: bool = False):
         from hermes_cli.kanban_run_release import install as install_run_release
         from hermes_cli.kanban_run_verify import install as install_run_verify
         from hermes_cli.kanban_epic_run_chat import install as install_run_chat
+        from hermes_cli.kanban_provider_outages import install as install_provider_outages
         install_run_cards()  # one run card per required issue, once Beads is healthy (hermes-agent-dkt.46)
         install_run_handoff()  # the run handoff's phase and commit rule (hermes-agent-dkt.17)
         install_run_verify()  # verification of stamped handoffs (hermes-agent-dkt.18)
         install_run_chat()  # answers from the originating chat, consumed once (hermes-agent-dkt.26)
+        install_provider_outages()  # outage offers: move the waiting issues, or retry (hermes-agent-dkt.29)
         install_run_integrate()  # integration of accepted handoffs (hermes-agent-dkt.21)
         install_run_release()  # releasing dependants and the Beads close (hermes-agent-dkt.22)
         return run_step(conn, startup=startup)

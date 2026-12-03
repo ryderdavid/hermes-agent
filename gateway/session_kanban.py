@@ -307,17 +307,21 @@ def _run_worker_turns(agent, frame, history):
                                           **({'task_id': task_id} if task_id else {}),
                                           **({'turn_author': author} if author is not None else {}))
     from hermes_cli.turn_exit import credential_failure_flags, turn_exit_code
-    code, last_output = 1, ''
+    from hermes_cli import kanban_provider_outages as outages
+    code, last_output, provider_error = 1, '', None
     try:
         result = _run_task_turns(agent, frame, history, context)
         code = turn_exit_code(result, kanban_worker=True)
         last_output = str(result.get('final_response') or '')[-500:] if isinstance(result, dict) else ''
+        provider_error = outages.recognise_result(result)
         return result
     except Exception as exc:
         code = turn_exit_code(None, kanban_worker=True, **credential_failure_flags(exc))
+        provider_error = outages.recognise_exception(exc, provider=getattr(agent, 'provider', '') or '',
+                                                     model=getattr(agent, 'model', '') or '')
         raise
     finally:
-        _record_worker_result(context, code, last_output)
+        _record_worker_result(context, code, last_output, provider_error)
 
 
 def record_start_failure(frame, exc):
@@ -327,10 +331,14 @@ def record_start_failure(frame, exc):
     if context is None:
         return
     from hermes_cli.turn_exit import credential_failure_flags, turn_exit_code
-    _record_worker_result(context, turn_exit_code(None, kanban_worker=True, **credential_failure_flags(exc)), '')
+    from hermes_cli.kanban_provider_outages import recognise_exception
+    policy = frame['policy']
+    _record_worker_result(context, turn_exit_code(None, kanban_worker=True, **credential_failure_flags(exc)), '',
+                          recognise_exception(exc, provider=policy.get('provider') or '',
+                                              model=policy.get('model') or ''))
 
 
-def _record_worker_result(context, code, last_output):
+def _record_worker_result(context, code, last_output, provider_error=None):
     _TURNS_DONE.set()
     import os
     from hermes_cli.kanban_db_connect import connect_closing
@@ -342,6 +350,17 @@ def _record_worker_result(context, code, last_output):
             kb._append_event(conn, context['task_id'], 'worker_result',
                 {'pid': os.getpid(), 'claim_lock': context['claim_lock'], 'exit_code': code,
                  'last_output': last_output}, run_id=context['run_id'])
+            if provider_error is not None:
+                # A run card's provider error, read by the attempt end (beads-epic-runner Decision 15):
+                # a recognised quota, sign-in or vendor error is a free outage that holds its route;
+                # anything else holds only this attempt. An ordinary card records nothing.
+                from hermes_cli.kanban_provider_outages import record_attempt_error
+                try:  # a savepoint: the exit code above is kept whatever happens here
+                    with kb.write_txn(conn, allow_nested=True):
+                        record_attempt_error(conn, context['task_id'], context['run_id'], provider_error)
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).exception('kanban provider error record failed')
 
 
 def record_worker_loss(policy, reason, *, pid=None, bound=False):

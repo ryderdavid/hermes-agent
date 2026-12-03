@@ -221,7 +221,8 @@ def confirm_route_change(
                                  "The route change differs from the one confirmed; confirm it again.",
                                  change=change)
     catalog = catalog if catalog is not None else registry.load_catalog(conn)
-    with runs._write_txn(conn):
+    # Nested is allowed: a chat confirmation is applied inside the run step's transaction (bead 6.3).
+    with runs._write_txn(conn, allow_nested=True):
         run = _open_run(conn, str(change["run_id"]))
         terms = _loads(run["terms"])
         if _digest(terms) != change["terms_digest"]:
