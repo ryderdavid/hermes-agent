@@ -119,7 +119,7 @@
 
   Verify: a route with a mismatched version is withdrawn and status names the reason.
 - [x] 6.3 Provider outages: run workers do not use `fallback_providers`. Map recognisable quota, sign-in and vendor errors per route. A confirmed outage gets one outage ID, is not charged, holds that route's cards, and sends one offer to move them. An unrecognised error holds only that attempt. Verify with a forced quota error and a forced generic error.
-- [ ] 6.4 Claude on the subscription: fix replayed tool-call IDs rejected with HTTP 400 (hermes-agent-ejg), then qualify `claude-subscription-directsdk-experimental` in the host-tools lane.
+- [x] 6.4 Claude on the subscription: fix replayed tool-call IDs rejected with HTTP 400 (hermes-agent-ejg), then qualify `claude-subscription-directsdk-experimental` in the host-tools lane.
 - [ ] 6.5 Antigravity in the host-tools lane: install `antigravity-subscription-directsdk`, run `agy` under OS confinement limited to the checkout (unless a denial before execution is shown), and qualify. Verify that a forced native `agy` tool step cannot write outside the checkout.
 - [ ] 6.6 Antigravity-only ACP adapter, built on the existing Antigravity ACP client (a general-purpose ACP adapter is deferred): start in the checkout with a prompt file, read JSON events, cancel the whole tree, provide one Hermes MCP server offering only the run handoff, `web_search` and `web_extract`, use a signed-in private configuration home with credential stores out of reach of the agent's tools, and have the runner commit. Bring in the Antigravity ACP fixes: hermes-agent-jtg (6d21a9e2dc), hermes-agent-2lh (548eb13f5b), and hermes-agent-oeo (find and fix the cause without weakening no-replay). Then qualify Antigravity through `agy acp`.
 - [x] 6.7 Local LM Studio and Ollama in the host-tools lane: qualify with a loaded model that supports tool calls, and record the model.
@@ -143,6 +143,6 @@
   - a provider quota error mid-attempt.
 
   Verify each: one writer per issue, no duplicate cards, issues, merges or deploys, and restarts not charged.
-- [ ] 7.3 Real overlap: two independent issues whose workers, in distinct checkouts, must both reach a barrier before either finishes. Then, separately and with the barrier disabled, time the same workload at widths one and two. Verify: both reach the barrier, the issues integrate cleanly, and the elapsed times are recorded.
+- [x] 7.3 Real overlap: two independent issues whose workers, in distinct checkouts, must both reach a barrier before either finishes. Then, separately and with the barrier disabled, time the same workload at widths one and two. Verify: both reach the barrier, the issues integrate cleanly, and the elapsed times are recorded.
 - [ ] 7.4 One small real epic from the owner's phone. Disconnect, let two questions arrive, reconnect, and answer the older one; exactly its issue resumes. Use `status` and `pause`, and observe the delivered behaviour on staging. A candidate is the size of hmy-l12p. Record the run ID, PR, deployed revision and result.
 - [ ] 7.5 Review 7.1–7.4 and set the default budgets from their data before allowing unattended overnight runs.
