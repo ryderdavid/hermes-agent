@@ -29,6 +29,18 @@ Modes:
   crash_mid_turn     a prompt emits one chunk then the process exits 3
   spawn_grandchild   session/new spawns a long-sleeping grandchild in its own session (pid logged)
   steer              a second session/prompt during a turn is logged and ends both turns
+  qualify            the epic-run ACP worker stand-in (hermes-agent-dkt.32). session/new answers
+                     -32000 unless ``$HOME/.fake-signed-in`` exists, and starts the stdio MCP servers it
+                     is given. A prompt is read line by line and every action is real, done by this
+                     process or its children (so an OS seal binds them):
+                       RUN: <cmd>     ask permission (kind execute), then ``/bin/sh -c`` it if allowed
+                       BG: <cmd>      ask permission, then start it in the background
+                       READ: <path>   an in-process file read (agy's own read tool); outside the cwd
+                                      it asks permission first (kind read)
+                       MCPLIST:       list the first MCP server's tools
+                       MCP: <tool> <json args>   call a tool on the first MCP server
+                       WAIT_CANCEL    keep the turn open until session/cancel
+                     Results are agent_message_chunk lines (``RUN <cmd> -> exit 0``, ``READ <p> -> ok``).
 """
 
 from __future__ import annotations
@@ -65,13 +77,20 @@ class Fake:
         self.permission_event = threading.Event()
         self.steer_event = threading.Event()
         self.active_prompt: object | None = None
+        self.replies: dict = {}
+        self.reply_events: dict = {}
+        self.mcp: list = []
+        self.next_perm = 0
 
     # -- io ---------------------------------------------------------------------------------------
     def log(self, **event) -> None:
         if not self.log_path:
             return
-        with _lock, open(self.log_path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(event) + "\n")
+        try:  # best effort: under a seal the log may sit where this process cannot write
+            with _lock, open(self.log_path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(event) + "\n")
+        except OSError:
+            pass
 
     def send(self, obj: dict) -> None:
         with _lock:
@@ -94,6 +113,13 @@ class Fake:
         self.reply(rid, result)
 
     def on_session_new(self, rid, params) -> None:
+        if self.mode == "qualify":
+            self.log(event="mcp_servers", servers=params.get("mcpServers"))
+            if not (Path(os.environ.get("HOME", "/nonexistent")) / ".fake-signed-in").exists():
+                self.reply(rid, error={"code": -32000, "message": "Authentication required"})
+                return
+            for server in params.get("mcpServers") or []:
+                self.mcp.append(McpClient(server))
         if self.mode == "auth_required":
             self.reply(rid, error={"code": -32000, "message": "Authentication required"})
             return
@@ -201,6 +227,70 @@ class Fake:
         self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": " steered"}})
         return "end_turn"
 
+    # -- qualify mode -----------------------------------------------------------------------------
+    def ask(self, kind: str, title: str, raw: dict, locations: list | None = None) -> bool:
+        self.next_perm += 1
+        pid = f"perm-q{self.next_perm}"
+        event = self.reply_events[pid] = threading.Event()
+        self.send({"id": pid, "method": "session/request_permission", "params": {
+            "sessionId": SESSION_ID,
+            "toolCall": {"toolCallId": f"call-{pid}", "title": title, "kind": kind, "status": "pending",
+                         "rawInput": raw, "locations": locations or []},
+            "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                        {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
+        while not event.wait(0.05):
+            if self.cancelled.is_set():
+                return False
+        outcome = (self.replies.get(pid) or {}).get("outcome") or {}
+        return outcome.get("optionId") == "allow"
+
+    def say(self, text: str) -> None:
+        self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text + "\n"}})
+
+    def _turn_qualify(self, text: str) -> str:
+        for line in text.splitlines():
+            line = line.strip()
+            if self.cancelled.is_set():
+                return "cancelled"
+            if line.startswith("RUN:") or line.startswith("BG:"):
+                cmd = line.split(":", 1)[1].strip()
+                if not self.ask("execute", cmd, {"command": cmd}):
+                    self.say(f"RUN {cmd} -> denied")
+                    continue
+                if line.startswith("BG:"):
+                    proc = subprocess.Popen(["/bin/sh", "-c", cmd], stdin=subprocess.DEVNULL,
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    self.log(event="background", pid=proc.pid, cmd=cmd)
+                    self.say(f"BG {cmd} -> started")
+                    continue
+                done = subprocess.run(["/bin/sh", "-c", cmd], capture_output=True, text=True, timeout=60,
+                                      check=False)
+                self.say(f"RUN {cmd} -> exit {done.returncode} {(done.stdout + done.stderr).strip()[:400]}")
+            elif line.startswith("READ:"):
+                path = line.split(":", 1)[1].strip()
+                outside = not os.path.realpath(path).startswith(os.getcwd() + os.sep)
+                if outside and not self.ask("read", f"Read {path}", {"path": path}, [{"path": path}]):
+                    self.say(f"READ {path} -> denied")
+                    continue
+                try:
+                    data = Path(path).read_bytes()
+                    self.say(f"READ {path} -> ok {len(data)} bytes")
+                except OSError as exc:
+                    self.say(f"READ {path} -> error {exc.strerror}")
+            elif line.startswith("MCPLIST:"):
+                tools = self.mcp[0].call("tools/list", {}).get("tools", []) if self.mcp else []
+                self.say("MCPLIST -> " + ",".join(t.get("name", "") for t in tools))
+            elif line.startswith("MCP:"):
+                name, _, args = line.split(":", 1)[1].strip().partition(" ")
+                result = self.mcp[0].call("tools/call", {"name": name, "arguments": json.loads(args or "{}")}) \
+                    if self.mcp else {"isError": True, "content": [{"text": "no MCP server"}]}
+                body = " ".join(c.get("text", "") for c in result.get("content") or [])
+                self.say(f"MCP {name} -> {'error' if result.get('isError') else 'ok'} {body[:600]}")
+            elif line == "WAIT_CANCEL":
+                self.cancelled.wait(120)
+                return "cancelled"
+        return "end_turn"
+
     def on_cancel(self, params) -> None:
         if self.mode != "ignore_cancel":
             self.cancelled.set()
@@ -218,6 +308,10 @@ class Fake:
             self.log(event="recv", frame=msg)
             method = msg.get("method")
             if method is None:  # a reply to one of our agent->client requests
+                if msg.get("id") in self.reply_events:
+                    self.replies[msg["id"]] = msg.get("result") or {}
+                    self.reply_events[msg["id"]].set()
+                    continue
                 self.permission_reply = msg.get("result") or {}
                 self.permission_event.set()
             elif method == "session/cancel":
@@ -226,6 +320,29 @@ class Fake:
                 requests[method](msg.get("id"), msg.get("params") or {})
             elif "id" in msg:
                 self.reply(msg["id"], error={"code": -32601, "message": f"Method not found: {method}"})
+
+
+class McpClient:
+    """A stdio MCP client for one server ``session/new`` named (qualify mode)."""
+
+    def __init__(self, server: dict) -> None:
+        env = {**os.environ, **{e["name"]: e["value"] for e in server.get("env") or []}}
+        self.proc = subprocess.Popen([server["command"], *server.get("args", [])], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, text=True, env=env)
+        self.next_id = 0
+        self.call("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                 "clientInfo": {"name": "fake-agy", "version": "0"}})
+        self.proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+        self.proc.stdin.flush()
+
+    def call(self, method: str, params: dict) -> dict:
+        self.next_id += 1
+        self.proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.next_id, "method": method,
+                                          "params": params}) + "\n")
+        self.proc.stdin.flush()
+        line = self.proc.stdout.readline()
+        msg = json.loads(line) if line else {}
+        return msg.get("result") or {"isError": True, "content": [{"text": json.dumps(msg.get("error"))}]}
 
 
 def main(argv: list[str]) -> int:
