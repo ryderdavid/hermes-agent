@@ -1884,6 +1884,16 @@ DEFAULT_CONFIG = {
         # Auto-block after this many consecutive non-success attempts (spawn_failed, timed_out,
         # crashed) for the same task/profile. Reassignment resets the streak.
         "failure_limit": 2,
+        # Explicit per-card budget carried in every card's policy (hermes_cli/kanban_budget.py).
+        # A card's own --goal-max-turns / --max-runtime wins. Placeholders, to be tuned from
+        # epic-run acceptance data; keep in sync with the DEFAULT_* constants there.
+        "card_max_turns": 20,
+        "card_max_runtime_seconds": 2 * 60 * 60,
+        # Epic runs park an issue at this wall-clock time since its first attempt, across retries,
+        # or after this many charged attempts in a row with no newly passing check or newly
+        # reproduced failure. Confirmed restarts are free and never count.
+        "issue_elapsed_cap_seconds": 8 * 60 * 60,
+        "max_attempts_without_progress": 2,
         # Worker stdout/stderr log rotation at spawn time (2 MiB + one backup). Raise to keep more
         # early failure evidence from long-running workers.
         "worker_log_rotate_bytes": 2 * 1024 * 1024,
