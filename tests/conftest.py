@@ -806,6 +806,23 @@ def _state_db_write_guard(request, monkeypatch):
 _TUI_SERVER_MODULE = "tui_gateway.server"
 
 
+def _initialized_tui_server():
+    """``tui_gateway.server`` from ``sys.modules`` once its import has finished, else None.
+
+    A module another thread is still importing is already in ``sys.modules`` but has
+    none of its globals yet (CPython marks it ``__spec__._initializing``; reading a
+    missing global raises "partially initialized module ... circular import"). Seen
+    when a test's leftover agent-build thread re-imports a server module that the
+    test's ``patch.dict("sys.modules")`` import window evicted. Such a copy holds
+    only import-time defaults, so there is nothing of this test's to snapshot or
+    reset; a failed import is removed from ``sys.modules`` and is not hidden here.
+    """
+    mod = sys.modules.get(_TUI_SERVER_MODULE)
+    if mod is None or getattr(getattr(mod, "__spec__", None), "_initializing", False):
+        return None
+    return mod
+
+
 def _teardown_tui_server_sessions(mod) -> None:
     """Close leftover sessions through the production teardown boundary.
 
@@ -821,7 +838,7 @@ def _teardown_tui_server_sessions(mod) -> None:
 
 @pytest.fixture(autouse=True)
 def _reset_tui_gateway_server_state():
-    mod = sys.modules.get(_TUI_SERVER_MODULE)
+    mod = _initialized_tui_server()
     snapshot = None
     if mod is not None:
         snapshot = {
@@ -833,7 +850,7 @@ def _reset_tui_gateway_server_state():
 
     yield
 
-    mod = sys.modules.get(_TUI_SERVER_MODULE)
+    mod = _initialized_tui_server()
     if mod is None:
         return
 
