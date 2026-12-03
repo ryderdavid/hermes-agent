@@ -30,6 +30,7 @@
   "/diff": null,
   "/discard": null,
   "/egress": null,
+  "/epic": null,
   "/exit": "terminal",
   "/export": null,
   "/fast": "advanced",
