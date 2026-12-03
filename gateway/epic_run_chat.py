@@ -8,6 +8,8 @@ Board logic lives in ``hermes_cli/kanban_epic_run_chat.py``; this module only bi
   continues by compression, in this owner's profile home, the same identity the Threads list
   uses; a run started from another chat is invisible here. Pause, resume and answers are
   controls: a local session's owner may use them, a messaging chat only through an explicit admin.
+  An API-server session chat (``POST /api/sessions/<id>/chat``) runs no gateway command, so the API
+  server answers ``/epic`` itself before admitting a turn (:func:`handle_session_epic_command`).
 * ``/epic start <epic> [repo]`` (hermes-agent-dkt.41) is a control too: it records this chat's
   proposal for the epic (``hermes_cli/kanban_epic_run_entry.py``) and replies with it in plain
   words. Nothing starts until the chat agent confirms the person's yes against its digest.
@@ -17,6 +19,10 @@ Board logic lives in ``hermes_cli/kanban_epic_run_chat.py``; this module only bi
   recorded before the publish and the message is marked delivered only after a viewer took it, so
   a restart in between publishes the same key again, and the viewer replaces it in place
   instead of showing it twice.
+* With no viewer attached (hermes-agent-dkt.53) the message is written into the chat's transcript
+  instead: an app or Desktop chat whose viewer left, and an API-server session, which has no viewer
+  at all. It is one assistant row keyed by the message ID, so it lands once across restarts and the
+  person reads it when the chat is opened next. A chat with a viewer gets only the frame.
 * :func:`deliver_platform_run_messages` (hermes-agent-dkt.42) runs on the same tick for a run
   started from a messaging chat (Telegram and others): the origin session's stored route names
   the platform and chat, and the message goes through the adapter that answers that chat. Such a
@@ -30,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from typing import Any, Optional
 
@@ -84,18 +91,49 @@ def _may_control(runner, source) -> bool:
     return bool(runner._resume_caller_is_admin(source))
 
 
+_NOT_OWNER = "Only this chat's owner or an admin can pause, resume or answer an epic run."
+
+
 async def handle_epic_command(runner, event) -> str:
-    import asyncio
-    from hermes_cli import kanban_epic_run_chat as chat
     args = event.get_command_args() or ""
     verb = (args.split() or [""])[0].lower()
     if verb in _WRITE_VERBS and not _may_control(runner, event.source):
-        return "Only this chat's owner or an admin can pause, resume or answer an epic run."
+        return _NOT_OWNER
     entry = await runner.async_session_store.get_or_create_session(event.source)
     session_id = getattr(entry, "session_id", None)
     if not session_id:
         return "This chat has no stored session yet, so it has no epic run."
+    return await _run_epic(runner, args, session_id, reply_key=_reply_key(event))
 
+
+def epic_command_args(text: Any) -> Optional[str]:
+    """The arguments of an ``/epic`` command typed as a chat message (``/epic status`` -> ``status``),
+    else None. ``/epic@bot`` counts; ``/epicure`` and a path such as ``/epic/x`` do not."""
+    if not isinstance(text, str):
+        return None
+    parts = text.strip().split(None, 1)
+    if not parts or parts[0].split("@", 1)[0].lower() != "/epic":
+        return None
+    return parts[1].strip() if len(parts) > 1 else ""
+
+
+async def handle_session_epic_command(runner, session_id: str, text: str, *, may_control: bool) -> str:
+    """``/epic`` typed into an API-server session chat (``POST /api/sessions/<id>/chat``,
+    hermes-agent-dkt.53). That surface never runs gateway commands (its turns enter the FIFO with
+    ``allow_gateway_control`` off), so ``/epic`` would otherwise reach the model as plain text. The
+    chat is the session the request names; the API key that reached it is the owner's, so only a
+    request speaking for someone else (a peer's labelled turn, ``may_control`` false) is refused a
+    control."""
+    args = epic_command_args(text) or ""
+    verb = (args.split() or [""])[0].lower()
+    if verb in _WRITE_VERBS and not may_control:
+        return _NOT_OWNER
+    return await _run_epic(runner, args, session_id, reply_key=None)
+
+
+async def _run_epic(runner, args: str, session_id: str, *, reply_key: Optional[str]) -> str:
+    from hermes_cli import kanban_epic_run_chat as chat
+    verb = (args.split() or [""])[0].lower()
     if verb == "start":
         from agent.runtime_cwd import resolve_context_cwd
         from hermes_cli import kanban_epic_run_entry as entry
@@ -109,7 +147,7 @@ async def handle_epic_command(runner, event) -> str:
 
     def run() -> str:
         return chat.run_command(args, session_ids=_lineage(runner, session_id), home=_home(runner),
-                                boards=_boards(), reply_key=_reply_key(event))
+                                boards=_boards(), reply_key=reply_key)
     return await asyncio.to_thread(run)
 
 
@@ -143,8 +181,43 @@ def _publish(live, session_id: str, message: dict) -> bool:
     }, event_type="notification.show"))
 
 
+def _viewed(live) -> bool:
+    """A viewer (the app, Desktop, a TUI) is attached to the chat's live session now. An API run's
+    request-owned observer is not one: it takes only its own turn's frames."""
+    return live is not None and bool(getattr(live, "subscribers", None))
+
+
+def _into_transcript(authority, message: dict, attempt) -> bool:
+    """Write the message into the originating chat's stored history, once (hermes-agent-dkt.53).
+
+    For a chat nobody is viewing that is not a messaging chat: an app or Desktop chat whose viewer
+    left, or an API-server session. Such a chat has no transport to push to; its history is what the
+    person sees when the chat is opened next, and what the model reads on its next turn. The row is
+    an assistant message (Hermes speaking, not the person) keyed by the stable message ID in its
+    metadata. Check and insert share one write transaction over the compression lineage, so a
+    restart before the acknowledgement finds the row and adds no second one. A turn running in the
+    chat refuses the write; the message waits for the next tick."""
+    db = getattr(authority, "db", None)
+    if db is None:
+        return False
+    session_id = message["session_id"]
+    try:
+        target = db.get_compression_tip(session_id) or session_id
+        if db.get_session(target) is None:
+            return False
+        attempt()
+        db.append_run_message(target, message["message_id"], message["body"],
+                              {"epic_run": {"run_id": message["run_id"], "kind": message["kind"]}})
+    except Exception:
+        logger.info("epic run messages: %s waits; the chat %s refused it for now", message["message_id"],
+                    session_id, exc_info=True)
+        return False
+    return True
+
+
 def deliver_run_messages(runner) -> int:
-    """Publish every undelivered run message to its chat's live viewers; returns how many were delivered."""
+    """Deliver every undelivered run message of an app or API chat: as a keyed frame to the chat's
+    live viewers, else into the chat's transcript. Returns how many were delivered."""
     from gateway.session_authorities import owner_scope, serving_authorities
     delivered = 0
     for authority in serving_authorities(runner):
@@ -169,11 +242,13 @@ def _deliver_for(authority) -> int:
                     if _messaging_source(authority, message["session_id"]) is not None:
                         continue  # a messaging chat: deliver_platform_run_messages sends it
                     live_id, live = _live_session(authority, message["session_id"], cache)
-                    if live is None:
-                        continue  # nobody can see it now: it stays pending for a later tick
-                    chat.note_attempt(conn, message["message_id"])
-                    if not _publish(live, live_id, message):
-                        continue
+                    attempt = partial(chat.note_attempt, conn, message["message_id"])
+                    if _viewed(live):
+                        attempt()
+                        if not _publish(live, live_id, message):
+                            continue  # the viewer left in between: a later tick tries again
+                    elif not _into_transcript(authority, message, attempt):
+                        continue  # the chat is mid-turn or unknown here: it stays pending
                     if chat.mark_delivered(conn, message["message_id"]):
                         delivered += 1
         except Exception:
@@ -206,8 +281,8 @@ def _messaging_source(authority, session_id: str):
     if entry is None:
         return None
     from gateway.config import Platform
-    if entry.origin.platform == Platform.LOCAL:
-        return None
+    if entry.origin.platform in (Platform.LOCAL, Platform.API_SERVER):
+        return None  # an app or API chat: no platform message to send (its adapter cannot push)
     from gateway.session_identity import replace_source
     restore = getattr(runner, "_restored_source", None)
     return replace_source(restore(entry) if restore is not None else entry.origin)

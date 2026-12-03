@@ -277,8 +277,8 @@ def test_restart_between_delivery_and_acknowledgement_shows_the_message_once(con
     frames: list = []
 
     def gateway_process():
-        live = SimpleNamespace(event_stream=SessionEvents())
-        live.event_stream.observers.add(frames.append)  # the chat's viewer
+        live = SimpleNamespace(event_stream=SessionEvents(), subscribers={"viewer": object()})
+        live.event_stream.observers.add(frames.append)  # what the chat's viewer is shown
         authority = SimpleNamespace(profile_id=str(kanban_home), sessions={CHAT: live}, db=None, runner=None)
         return SimpleNamespace(session_authority=authority)
 
@@ -303,17 +303,163 @@ def test_restart_between_delivery_and_acknowledgement_shows_the_message_once(con
     assert runs.list_questions(conn, run_id)[0]["delivered_at"]
 
 
-def test_a_message_waits_while_no_viewer_is_connected(conn, kanban_home, monkeypatch):
+def test_a_message_waits_while_no_viewer_is_connected_and_the_chat_is_unknown_here(conn, kanban_home, monkeypatch):
     from gateway import epic_run_chat as delivery
     from gateway.session_events import SessionEvents
 
     _run_id, cards = _run(conn, kanban_home)
     _park_with_question(conn, cards["bd-1"], "needs the staging password")
     monkeypatch.setattr(delivery, "_boards", lambda: [("default", kb.kanban_db_path())])
-    nobody = SimpleNamespace(event_stream=SessionEvents())
+    nobody = SimpleNamespace(event_stream=SessionEvents(), subscribers={})
     authority = SimpleNamespace(profile_id=str(kanban_home), sessions={CHAT: nobody}, db=None, runner=None)
     assert delivery.deliver_run_messages(SimpleNamespace(session_authority=authority)) == 0
     assert len(chat.undelivered_messages(conn, str(kanban_home))) == 1
+
+
+# --------------------------------------------------------------------------
+# A chat nobody is viewing gets the message in its transcript (hermes-agent-dkt.53)
+# --------------------------------------------------------------------------
+
+@pytest.fixture
+def state_db(kanban_home):
+    from hermes_state import SessionDB
+    db = SessionDB(db_path=kanban_home / "state.db")
+    db.create_session(CHAT, source="api_server")
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def _app_gateway(kanban_home, db, *, sessions=None, origin=None):
+    """A gateway process for this profile with the chat's stored history in ``db``: no live viewer
+    unless ``sessions`` names one, and the session store routing ``CHAT`` to ``origin``."""
+    entry = SimpleNamespace(session_id=CHAT, origin=origin, transport_profile=None)
+    store = SimpleNamespace(lookup_by_session_id=lambda sid: entry if sid == CHAT and origin else None)
+    runner = SimpleNamespace(session_store=store, _delivery_adapter_for=lambda source: _FakeAdapter([]))
+    runner.session_authority = SimpleNamespace(profile_id=str(kanban_home), sessions=sessions or {}, db=db,
+                                               runner=runner)
+    return runner
+
+
+def _transcript_rows(db, message_id):
+    return [m for m in db.get_messages(CHAT)
+            if (m.get("display_metadata") or {}).get("epic_run_message") == message_id]
+
+
+def test_a_receipt_reaches_a_chat_with_no_viewer_once_across_a_restart(conn, kanban_home, monkeypatch, state_db):
+    """API-server session, nobody viewing (7.1). The receipt lands in the chat's transcript as one
+    assistant row; a gateway that dies after writing it but before the acknowledgement leaves the
+    message pending, and the next process acknowledges it without writing a second row."""
+    from gateway import epic_run_chat as delivery
+    from gateway.config import Platform
+    from gateway.session import SessionSource
+    run_id, _cards = _run(conn, kanban_home)
+    monkeypatch.setattr(delivery, "_boards", lambda: [("default", kb.kanban_db_path())])
+    with kb.write_txn(conn):
+        message_id, _ = runs.record_message(conn, run_id, "receipt", "Delivered: PR #7, staging rev abc123.",
+                                            kind="receipt")
+    api = SessionSource(platform=Platform.API_SERVER, chat_id=CHAT, chat_type="dm")
+
+    real_ack = chat.mark_delivered
+    monkeypatch.setattr(chat, "mark_delivered", lambda conn, message_id: False)  # dies before the ack
+    assert _deliver_all(_app_gateway(kanban_home, state_db, origin=api)) == (0, 0)
+    assert len(_transcript_rows(state_db, message_id)) == 1
+    assert chat.undelivered_messages(conn, str(kanban_home))  # not acknowledged
+
+    monkeypatch.setattr(chat, "mark_delivered", real_ack)
+    after_restart = _app_gateway(kanban_home, state_db, origin=api)
+    assert _deliver_all(after_restart) == (1, 0)
+    assert _deliver_all(after_restart) == (0, 0)  # acknowledged: never again
+    (row,) = _transcript_rows(state_db, message_id)
+    assert row["role"] == "assistant" and row["content"] == "Delivered: PR #7, staging rev abc123."
+    assert row["display_metadata"]["epic_run"] == {"run_id": run_id, "kind": "receipt"}
+    assert _send_row(conn, message_id) is None  # never offered to the API adapter as a platform send
+    msg = conn.execute("SELECT status, attempts, delivered_at FROM epic_run_messages WHERE message_id = ?",
+                       (message_id,)).fetchone()
+    assert (msg["status"], msg["attempts"]) == ("delivered", 2) and msg["delivered_at"]
+
+
+def test_an_app_chat_whose_viewer_left_gets_the_question_in_its_transcript(conn, kanban_home, monkeypatch,
+                                                                            state_db):
+    """The live session is still mounted but nobody is attached: no frame, one transcript row."""
+    from gateway import epic_run_chat as delivery
+    from gateway.session_events import SessionEvents
+    _run_id, q, message_id = _question_message(conn, kanban_home, monkeypatch)
+    frames = []
+    left = SimpleNamespace(event_stream=SessionEvents(), subscribers={})
+    left.event_stream.observers.add(frames.append)  # an API run projection: not a viewer
+    assert _deliver_all(_app_gateway(kanban_home, state_db, sessions={CHAT: left})) == (1, 0)
+    assert frames == []
+    (row,) = _transcript_rows(state_db, message_id)
+    assert f"/epic answer {q['id']}" in row["content"]
+
+
+def test_a_live_viewer_gets_the_frame_and_the_transcript_stays_untouched(conn, kanban_home, monkeypatch, state_db):
+    from gateway import epic_run_chat as delivery
+    from gateway.session_events import SessionEvents
+    _run_id, _q, message_id = _question_message(conn, kanban_home, monkeypatch)
+    frames = []
+    viewed = SimpleNamespace(event_stream=SessionEvents(), subscribers={"viewer": object()})
+    viewed.event_stream.observers.add(frames.append)
+    runner = _app_gateway(kanban_home, state_db, sessions={CHAT: viewed})
+    assert _deliver_all(runner) == (1, 0)
+    assert _deliver_all(runner) == (0, 0)
+    shown = [f["params"]["payload"] for f in frames if f["params"]["type"] == "notification.show"]
+    assert [p["key"] for p in shown] == [message_id]
+    assert _transcript_rows(state_db, message_id) == []
+
+
+def test_a_chat_mid_turn_refuses_the_row_and_the_message_waits(conn, kanban_home, monkeypatch, state_db):
+    from gateway import epic_run_chat as delivery
+    _run_id, _q, message_id = _question_message(conn, kanban_home, monkeypatch)
+    holder = "pid=1:other-turn"
+    assert state_db.try_acquire_session_turn_lease(CHAT, holder)
+    runner = _app_gateway(kanban_home, state_db)
+    assert _deliver_all(runner) == (0, 0)
+    assert _transcript_rows(state_db, message_id) == []
+    assert chat.undelivered_messages(conn, str(kanban_home))
+    state_db.release_session_turn_lease(CHAT, holder)
+    assert _deliver_all(runner) == (1, 0)
+    assert len(_transcript_rows(state_db, message_id)) == 1
+
+
+def test_a_compressed_chat_gets_the_row_on_its_newest_segment(conn, kanban_home, monkeypatch, state_db):
+    from gateway import epic_run_chat as delivery
+    _run_id, _q, message_id = _question_message(conn, kanban_home, monkeypatch)
+    state_db.create_session("chat-a-2", source="api_server", parent_session_id=CHAT)
+    state_db.end_session(CHAT, "compression")
+    assert state_db.get_compression_tip(CHAT) == "chat-a-2"
+    assert _deliver_all(_app_gateway(kanban_home, state_db)) == (1, 0)
+    rows = [m for m in state_db.get_messages("chat-a-2")
+            if (m.get("display_metadata") or {}).get("epic_run_message") == message_id]
+    assert len(rows) == 1 and _transcript_rows(state_db, message_id) == []
+
+
+def test_epic_command_args_reads_only_an_epic_command():
+    from gateway.epic_run_chat import epic_command_args
+    assert epic_command_args("/epic status") == "status"
+    assert epic_command_args("  /EPIC   answer 2 yes\nplease ") == "answer 2 yes\nplease"
+    assert epic_command_args("/epic@hermes pause") == "pause"
+    assert epic_command_args("/epic") == ""
+    for other in ("/epicure", "/epic/status", "epic status", "what is /epic status?", None, [{"type": "text"}]):
+        assert epic_command_args(other) is None
+
+
+def test_a_peer_turn_in_an_api_chat_may_read_but_not_control(conn, kanban_home, monkeypatch):
+    import asyncio
+    from gateway import epic_run_chat as delivery
+    run_id, _cards = _run(conn, kanban_home)
+    monkeypatch.setattr(delivery, "_boards", lambda: [("default", kb.kanban_db_path())])
+    runner = SimpleNamespace(session_authority=None)
+
+    def epic(text, may_control):
+        return asyncio.run(delivery.handle_session_epic_command(runner, CHAT, text, may_control=may_control))
+    assert f"Run {run_id} (epic bd-epic) is active." in epic("/epic status", False)
+    assert epic("/epic pause", False).startswith("Only this chat's owner")
+    assert runs.get_run(conn, run_id)["status"] == "active"
+    assert "is paused" in epic("/epic pause", True)
+    assert runs.get_run(conn, run_id)["status"] == "paused"
 
 
 # --------------------------------------------------------------------------
@@ -346,7 +492,7 @@ def _gateway(kanban_home, origin, adapter, viewer_frames=None):
     from gateway.session_events import SessionEvents
     sessions = {}
     if viewer_frames is not None:  # an app viewer of the same session
-        live = SimpleNamespace(event_stream=SessionEvents())
+        live = SimpleNamespace(event_stream=SessionEvents(), subscribers={"viewer": object()})
         live.event_stream.observers.add(viewer_frames.append)
         sessions[CHAT] = live
     entry = SimpleNamespace(session_id=CHAT, origin=origin, transport_profile=None)
