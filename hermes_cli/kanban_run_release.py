@@ -260,6 +260,9 @@ def reserve_close(ctx: runs.RunStepContext, issue_id: str, *, lineage: Optional[
     rounds = close_rounds(ctx.conn, ctx.run_id, issue_id)
     if not _due(ctx, rounds):
         return None
+    from hermes_cli.kanban_run_store_outage import beads_writes_blocked
+    if beads_writes_blocked(ctx.conn, ctx.run_id):
+        return None  # a Beads outage, or an unknown Beads write: reconcile first (bead 1.8)
     lineage = head_lineage(ctx.conn, ctx.run) if lineage is None else lineage
     if row["integrated_sha"] not in lineage:
         return None

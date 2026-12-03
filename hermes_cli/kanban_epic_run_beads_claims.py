@@ -19,6 +19,10 @@ writer is admitted only after the claim is confirmed.
   that reason in :func:`hermes_cli.kanban_run_admission.parallelism_status`;
   ``beads_claim`` (reason ``claim_unconfirmed``) refuses any card whose claim
   is not yet confirmed.
+* A claim confirms one attempt (bead 1.8): once an attempt under the issue
+  has ended, the next one waits for a new round, which reads the issue by ID
+  (no second claim in Beads). So every admission follows a fresh Beads read,
+  and an unreadable Beads is noticed before a retry starts.
 
 The run's actor is ``terms["beads"]["actor"]`` (or ``terms["actor"]``),
 else ``hermes-epic-run/<run id>``.
@@ -72,9 +76,19 @@ def claim_rounds(conn: sqlite3.Connection, run_id: str, issue_id: str) -> list[s
     return [r for r in rows if runs.action_inputs(r).get("issue_id") == issue_id]
 
 
+def _last_attempt_end(conn: sqlite3.Connection, run_id: str, issue_id: str) -> int:
+    """When the last attempt of a card working under ``issue_id`` ended (0: none has)."""
+    row = conn.execute(
+        "SELECT MAX(tr.ended_at) FROM task_runs tr JOIN epic_run_requirements r ON r.task_id = tr.task_id "
+        "WHERE r.run_id = ? AND COALESCE(r.repair_of, r.issue_id) = ?", (run_id, issue_id),
+    ).fetchone()
+    return int(row[0] or 0) if row else 0
+
+
 def claim_state(conn: sqlite3.Connection, run_id: str, issue_id: str) -> dict:
     """``state`` is ``confirmed``, ``owned`` (``owner`` names who holds it),
-    ``claiming``, ``unclaimed`` or ``error``; ``message`` is plain words."""
+    ``claiming``, ``unclaimed``, ``reconfirm`` (confirmed before an attempt
+    that has since ended) or ``error``; ``message`` is plain words."""
     rounds = claim_rounds(conn, run_id, issue_id)
     if not rounds:
         return {"state": "unclaimed", "owner": None,
@@ -87,6 +101,9 @@ def claim_state(conn: sqlite3.Connection, run_id: str, issue_id: str) -> dict:
     observed = result.get("observation") if isinstance(result.get("observation"), dict) else {}
     owner = result.get("owner") or observed.get("owner")
     if latest["status"] == "accepted" and latest["outcome"] == "succeeded":
+        if _last_attempt_end(conn, run_id, issue_id) > int(latest["settled_at"] or 0):
+            return {"state": "reconfirm", "owner": None,
+                    "message": f"the Beads claim of {issue_id} is read again before the next attempt"}
         return {"state": "confirmed", "owner": None,
                 "message": f"{issue_id} is claimed by {runs.action_inputs(latest).get('actor')}"}
     if owner:
@@ -98,9 +115,11 @@ def claim_state(conn: sqlite3.Connection, run_id: str, issue_id: str) -> dict:
 
 
 def _beads_ready(conn: sqlite3.Connection, run_id: str) -> bool:
-    """Claims are written only while the run's Beads health check passes."""
+    """Claims are written only while the run's Beads health check passes, with no Beads outage
+    open and no Beads write unknown (bead 1.8)."""
     from hermes_cli.kanban_epic_run_beads_health import beads_admission_refusal
-    return beads_admission_refusal(conn, run_id) is None
+    from hermes_cli.kanban_run_store_outage import beads_writes_blocked
+    return beads_admission_refusal(conn, run_id) is None and beads_writes_blocked(conn, run_id) is None
 
 
 def _record_settled(ctx: runs.RunStepContext, issue_id: str, rounds: list[sqlite3.Row]) -> None:
@@ -155,7 +174,10 @@ def _phase(ctx: runs.RunStepContext) -> None:
     ).fetchall():
         rounds = claim_rounds(ctx.conn, ctx.run_id, req["issue_id"])
         _record_settled(ctx, req["issue_id"], rounds)
-        if not beads_ready or req["status"] != "ready" or not _due(ctx, rounds):
+        if not beads_ready or req["status"] != "ready":
+            continue
+        reconfirm = bool(rounds) and claim_state(ctx.conn, ctx.run_id, req["issue_id"])["state"] == "reconfirm"
+        if not (reconfirm or _due(ctx, rounds)):
             continue
         round_ = len(rounds) + 1
         ctx.reserve(

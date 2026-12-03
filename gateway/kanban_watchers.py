@@ -302,6 +302,8 @@ class GatewayKanbanWatchersMixin:
             skip_board=lambda slug: slug in dispatcher.disabled_corrupt_boards,
             is_corrupt_board_error=dispatcher.is_corrupt_board_db_error,
         )
+        # A board outage's recovery reconciles only actions the executor is no longer running.
+        dispatcher.inflight_actions = run_executor.inflight
 
         logger.info("kanban dispatcher: embedded in gateway (interval=%.1fs)", interval)
         while self._running:

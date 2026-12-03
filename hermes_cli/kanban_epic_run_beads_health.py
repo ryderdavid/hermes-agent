@@ -11,6 +11,9 @@ decides when to ask for one and what admission may conclude from the answer:
   gateway startup (``recovery``) and for an active run that has never been
   checked (``initial``). It is not repeated on every tick: during normal
   operation confirmed claims and closes are fresh evidence that writes work.
+  A Beads write that could not read Beads asks for one (``outage``), and
+  while a Beads outage is open the run re-checks with a back-off
+  (:mod:`hermes_cli.kanban_run_store_outage`, bead 1.8).
 * :func:`beads_admission_refusal` is the admission hook. It returns a reason
   in plain words unless the run's latest check finished and found Beads
   healthy. A check still running, one that could not finish, and an
@@ -34,7 +37,7 @@ from hermes_cli import kanban_epic_runs as runs
 
 TARGET = "beads_health"
 PHASE_NAME = "beads_health"
-TRIGGERS = ("confirmation", "config_change", "recovery", "initial")
+TRIGGERS = ("confirmation", "config_change", "recovery", "initial", "outage")
 _OUTSTANDING = ("reserved", "running", "finished")
 
 
@@ -124,7 +127,22 @@ def note_beads_config_change(conn: sqlite3.Connection, *, repo: Optional[str] = 
 
 def beads_health_status(conn: sqlite3.Connection, run_id: str) -> dict:
     """``state`` is ``healthy``, ``unhealthy``, ``checking``, ``unchecked`` or
-    ``error``; ``message`` is plain words; ``fixes`` are the offered fixes."""
+    ``error``; ``message`` is plain words; ``fixes`` are the offered fixes.
+    During a Beads outage (bead 1.8) ``outage`` names it and the message says
+    Beads is unavailable."""
+    status = _health_status(conn, run_id)
+    from hermes_cli.kanban_run_store_outage import open_outage
+    outage = open_outage(conn, run_id)
+    status["outage"] = None
+    if outage is not None and status["state"] != "healthy":
+        status["outage"] = {"outage_id": outage.get("outage_id"), "started_at": outage.get("started_at")}
+        status["message"] = (f"Beads is unavailable (outage {outage.get('outage_id')}): running cards "
+                             f"continue, and no new run card is admitted until Beads answers again. "
+                             f"{status['message']}")
+    return status
+
+
+def _health_status(conn: sqlite3.Connection, run_id: str) -> dict:
     check = latest_check(conn, run_id)
     if check is None:
         return {"state": "unchecked", "message": "Beads health has not been checked for this run yet.",

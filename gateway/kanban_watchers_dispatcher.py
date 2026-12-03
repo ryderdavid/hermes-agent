@@ -129,12 +129,19 @@ class _KanbanDispatcher:
 
     CORRUPT_BOARD_RETRY_AFTER_SECONDS = 300
 
-    def __init__(self, kb: Any, settings: _DispatcherSettings) -> None:
+    def __init__(self, kb: Any, settings: _DispatcherSettings, *, board_health: Any = None) -> None:
         self.kb = kb
         self.settings = settings
         self.disabled_corrupt_boards: dict[str, tuple[tuple[str, int | None, int | None], float]] = {}
         # Boards whose startup epic run step has run in this process.
         self.epic_run_startup_done: set[str] = set()
+        # Board outages in gateway health (hermes-agent-dkt.9). The watcher points
+        # ``inflight_actions`` at the epic-run executor, so recovery leaves its live actions alone.
+        if board_health is None:
+            from gateway.kanban_board_health import BoardHealth
+            board_health = BoardHealth()
+        self.board_health = board_health
+        self.inflight_actions: Any = lambda: ()
 
     def _board_slugs(self) -> list:
         return _board_slugs(self.kb)
@@ -184,7 +191,7 @@ class _KanbanDispatcher:
         conn = None
         fingerprint = self.board_db_fingerprint(slug)
         if not self._quarantine_lifted(slug, fingerprint):
-            return None
+            return None  # a quarantined board stays in its open outage
         kwargs = {k: v for k, v in asdict(self.settings).items() if k != "interval"}
         try:
             # No explicit init_db(): connect() runs the migration once per
@@ -195,6 +202,8 @@ class _KanbanDispatcher:
             from hermes_cli import kanban_db as _kb
             with _kb.pin_first_board_resolution():
                 conn = _kbc().connect(board=slug)
+                # The board reads again: record any outage and reconcile before the run step acts.
+                self.board_health.readable(slug, conn, inflight=self.inflight_actions)
                 result = _kbd().dispatch_once(
                     conn, board=slug, epic_run_startup=slug not in self.epic_run_startup_done, **kwargs,
                 )
@@ -202,6 +211,9 @@ class _KanbanDispatcher:
                     self.epic_run_startup_done.add(slug)
                 return result
         except Exception as exc:
+            from gateway.kanban_board_health import is_board_unreadable_error
+            if self.is_corrupt_board_db_error(exc) or is_board_unreadable_error(exc):
+                self.board_health.unreadable(slug, f"{type(exc).__name__}: {exc}"[:300])
             if self.is_corrupt_board_db_error(exc):
                 self.disabled_corrupt_boards[slug] = (fingerprint, time.monotonic())
                 logger.error(
