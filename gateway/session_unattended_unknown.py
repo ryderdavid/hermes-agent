@@ -62,7 +62,7 @@ def _captured_restart() -> tuple[str, str]:
 
 
 def _record_card_restart(db, row, restart) -> None:
-    """A Kanban card attempt this owner admitted was lost across its restart and has just settled
+    """A Kanban card attempt this owner admitted was lost across its restart and is about to settle
     ``interrupted``: record the captured restart cause on that attempt's run (beads-epic-runner
     durability decision 1). Best effort: without it the attempt is charged, never freed."""
     card = (row.get('payload') or {}).get('kanban_card_v1')
@@ -93,7 +93,7 @@ def settle_recovered_unattended(db, epoch) -> int:
     """Boot recovery, right after ``recover_session_inputs`` fenced lost turns ``unknown`` and before
     any FIFO is scheduled: settle every unattended one. Synchronous; runs off the owner loop.
 
-    A Kanban card attempt settled here was lost across THIS owner's restart, so the owner also
+    A Kanban card attempt settled here was lost across THIS owner's restart, so the owner first
     records the captured restart cause on its run (``_record_card_restart``)."""
     from agent.turn_failure_copy import AUTOMATION_INTERRUPTED_NOTICE
     from gateway.session_ingress_media import release_admission_media
@@ -105,6 +105,17 @@ def settle_recovered_unattended(db, epoch) -> int:
     settled = 0
     restart = None
     for row in _unattended_unknown(rows):
+        if 'kanban_card_v1' in (row.get('payload') or {}):
+            # Captured BEFORE the admission settles, so no sweep can book the attempt in between
+            # (settled but uncaptured reads as a charged failure; captured but unsettled is held).
+            if restart is None:
+                try:
+                    restart = _captured_restart()
+                except Exception:
+                    logger.warning('Owner restart identity unavailable; card restarts not recorded', exc_info=True)
+                    restart = False
+            if restart:
+                _record_card_restart(db, row, restart)
         try:
             resolve_unknown_session_input(
                 db, epoch=epoch, admission_id=row['admission_id'], generation=row['generation'],
@@ -116,15 +127,6 @@ def settle_recovered_unattended(db, epoch) -> int:
         settled += 1
         logger.info('Lost automation admission %s on session %s settled interrupted (not replayed)',
                     row['admission_id'], row['target_session_id'])
-        if 'kanban_card_v1' in (row.get('payload') or {}):
-            if restart is None:
-                try:
-                    restart = _captured_restart()
-                except Exception:
-                    logger.warning('Owner restart identity unavailable; card restarts not recorded', exc_info=True)
-                    restart = False
-            if restart:
-                _record_card_restart(db, row, restart)
     return settled
 
 

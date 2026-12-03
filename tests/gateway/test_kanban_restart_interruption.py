@@ -46,6 +46,13 @@ def _prepare_dead_attempt(params):
             conn.execute('UPDATE task_runs SET started_at = ? WHERE id = ?', (old, params['run_id']))
 
 
+def _sweep_events(params):
+    from hermes_cli.kanban_db_connect import connect
+    with closing(connect(board='owned')) as conn:
+        return conn.execute("SELECT payload FROM task_events WHERE task_id = ? AND run_id = ? "
+                            "AND kind = 'restart_interrupted'", (params['task_id'], params['run_id'])).fetchall()
+
+
 def _sweep(params, monkeypatch):
     from hermes_cli import kanban_db as kb
     from hermes_cli import kanban_db_dispatch as kbd
@@ -63,7 +70,18 @@ def _sweep(params, monkeypatch):
 def test_captured_owner_restart_keeps_the_prior_failure_count(request, monkeypatch):
     from gateway.session_kanban import run_task
 
+    import hermes_state_runtime
+
     owner = request.getfixturevalue(kanban_owner.__name__)(_CONFIG)
+    real_resolve, captured_first = hermes_state_runtime.resolve_unknown_session_input, []
+
+    def resolve_after_capture(*args, **kwargs):
+        # The capture is on the board before the admission settles: no sweep can book the
+        # attempt as settled-but-uncaptured (charged) in between.
+        captured_first.append(bool(_sweep_events(owner.params)))
+        return real_resolve(*args, **kwargs)
+
+    monkeypatch.setattr(hermes_state_runtime, 'resolve_unknown_session_input', resolve_after_capture)
 
     async def scenario():
         try:
@@ -75,6 +93,7 @@ def test_captured_owner_restart_keeps_the_prior_failure_count(request, monkeypat
             await owner.close()
 
     asyncio.run(scenario())
+    assert captured_first == [True]
     crashed, task, end, restarts = _sweep(owner.params, monkeypatch)
     assert crashed == [owner.params['task_id']]
     assert task.consecutive_failures == 1 and task.status == 'ready'
