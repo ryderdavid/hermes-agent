@@ -20,10 +20,14 @@ from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_epic_run_chat as chat
 from hermes_cli import kanban_epic_runs as runs
 from hermes_cli import kanban_epic_snapshot as snap
+from hermes_cli import kanban_run_admission as adm
+from hermes_cli import kanban_run_checkouts as rco
 from hermes_cli import kanban_run_delivery as rd
 from hermes_cli import kanban_run_handoff as handoff
 from hermes_cli import kanban_run_integrate as ri
+from hermes_cli import kanban_run_release as release
 from hermes_cli import kanban_run_verify as rv
+from hermes_cli.kanban_run_cards import create_run_card
 from tests.hermes_cli.test_kanban_run_integrate import BRANCH, FEATURE, REF, IntegrateWorld
 from tests.hermes_cli.test_kanban_run_verify import CHECK, LocalContext
 from tests.hermes_cli import test_kanban_run_verify as _verify_tests
@@ -453,6 +457,109 @@ def test_a_requirement_closed_elsewhere_triggers_a_question(world, adapters, del
         assert runs.action_result(world.final_checks()[0])["issues"] == ["ep-1.1", "ep-1.2"]
     else:
         assert (payload["required"], payload["dropped"]) == (["ep-1.1"], ["ep-1.2"])
+
+
+# --------------------------------------------------------------------------
+# A verify-elsewhere prerequisite releases its dependants (hermes-agent-dkt.50)
+# --------------------------------------------------------------------------
+
+def _closed_elsewhere_prerequisite(world) -> tuple[str, int]:
+    """ep-1.0 is a prerequisite of the world's issue ep-1.1, and the run's claim found it closed in
+    Beads by someone else. Returns ep-1.0's card and the closed-elsewhere question. The verification
+    image is configured: the early check runs before any handoff names one."""
+    world.monkeypatch.setattr(handoff, "_kanban_config", lambda: {"run_verify": {"image": "img"}})
+    world.set_terms()
+    terms = json.loads(world.run()["terms"])
+    terms["required"] = [{"issue_id": "ep-1.0", "criteria": []},
+                         {"issue_id": "ep-1.1", "criteria": [CHECKOUT], "depends_on": ["ep-1.0"]}]
+    with kb.write_txn(world.conn):
+        world.conn.execute("UPDATE epic_runs SET terms = ? WHERE id = ?", (json.dumps(terms), world.run_id))
+    world.add_requirement("ep-1.0")
+    prerequisite = create_run_card(world.conn, run_id=world.run_id, issue_id="ep-1.0", title="ep-1.0",
+                                   assignee="worker")
+    kb.link_tasks(world.conn, prerequisite, world.task_id)  # the board carries the Beads dependency
+    with kb.write_txn(world.conn):
+        world.conn.execute(
+            "INSERT INTO epic_run_actions (run_id, action_key, kind, status, inputs, outcome, result, reserved_at, "
+            "settled_at) VALUES (?, 'claim:issue:1:ep-1.0', 'claim', 'accepted', ?, 'failed', ?, 0, 0)",
+            (world.run_id, json.dumps({"issue_id": "ep-1.0"}),
+             json.dumps({"outcome": "failed", "issue_id": "ep-1.0", "status": "closed"})))
+    world.drive(2)
+    (question,) = world.question("closed_elsewhere:ep-1.0:")
+    assert release.readiness(world.conn, world.run_id)["ep-1.1"]["waiting_on"] == ["ep-1.0 is not integrated yet"]
+    assert adm.check_claim(world.conn, world.task_id).reason == adm.DEPENDENCY
+    return prerequisite, question["id"]
+
+
+def _early_checks(world, issue="ep-1.0"):
+    return [a for a in world.final_checks() if a["action_key"].startswith(f"{rd.ELSEWHERE_CHECK_PREFIX}{issue}:")]
+
+
+def test_a_dependant_of_a_verify_elsewhere_prerequisite_is_ready_once_its_verification_passes(
+        world, adapters, delivered):
+    prerequisite, question_id = _closed_elsewhere_prerequisite(world)
+    head = world.head()
+
+    # The owner answers "verify": the answer is consumed, and the early check is reserved, not run yet.
+    chat.answer_question(world.conn, world.run_id, "verify", question_id=question_id)
+    runs.run_step(world.conn)
+    runs.run_step(world.conn)
+    assert world.conn.execute("SELECT status FROM epic_run_requirements WHERE run_id = ? AND issue_id = 'ep-1.0'",
+                              (world.run_id,)).fetchone()[0] == rd.VERIFY_ELSEWHERE
+    assert kb.get_task(world.conn, prerequisite).status == "archived"
+    (early,) = _early_checks(world)
+    assert early["status"] == "reserved" and early["action_key"] == f"{rd.ELSEWHERE_CHECK_PREFIX}ep-1.0:{head}:1"
+    # Not before its verification passes: the dependant still waits, by every path.
+    assert release.readiness(world.conn, world.run_id)["ep-1.1"]["waiting_on"] == [
+        "ep-1.0 was closed outside the run and its verification has not passed yet"]
+    kb.recompute_ready(world.conn)
+    assert world.task().status == "todo"
+    assert adm.check_claim(world.conn, world.task_id).reason == adm.DEPENDENCY
+    assert rco.prerequisites(world.conn, world.task_id, world.run_id) == [
+        {"issue_id": "ep-1.0", "task_id": prerequisite, "integrated_sha": None}]
+
+    # The early check runs the checks and ep-1.0's probes on the head, and passes: ep-1.1 is released.
+    world.drive(1)
+    (early,) = _early_checks(world)
+    verdict = runs.action_result(early)
+    assert (early["status"], verdict["passed"], verdict["sha"], verdict["issues"]) == ("accepted", True, head,
+                                                                                       ["ep-1.0"])
+    assert rd.verified_elsewhere(world.conn, world.run(), "ep-1.0") == [head]
+    assert release.readiness(world.conn, world.run_id)["ep-1.1"] == {"ready": True, "waiting_on": []}
+    kb.recompute_ready(world.conn)
+    assert world.task().status == "ready"
+    assert adm.check_claim(world.conn, world.task_id) is None
+    assert rco.prerequisites(world.conn, world.task_id, world.run_id) == [
+        {"issue_id": "ep-1.0", "task_id": prerequisite, "integrated_sha": head}]
+    assert world.actions("publish") == []  # the early check authorises nothing
+
+    # The released dependant runs and integrates; the full final check covers both, and the run delivers.
+    world.hand_off(FEATURE, rounds=5)
+    final = [a for a in world.final_checks() if a not in _early_checks(world)]
+    assert final and sorted(runs.action_result(final[-1])["issues"]) == ["ep-1.0", "ep-1.1"]
+    assert world.run()["status"] == rd.DELIVERED
+    ((_, payload),) = delivered
+    assert sorted(payload["required"]) == ["ep-1.0", "ep-1.1"]
+
+
+def test_a_failing_verification_keeps_the_dependant_waiting_and_asks_once(world, adapters):
+    _, question_id = _closed_elsewhere_prerequisite(world)
+    broken = world.advance_branch({"tests/test_broken.sh": "exit 3\n"})  # the head now fails the checks
+
+    chat.answer_question(world.conn, world.run_id, "verify it", question_id=question_id)
+    world.drive(3)
+    (early,) = _early_checks(world)
+    assert runs.action_result(early)["passed"] is False and runs.action_inputs(early)["sha"] == broken
+    (asked,) = world.question("verify_elsewhere_failed:")
+    assert asked["question_key"] == f"verify_elsewhere_failed:ep-1.0:{broken}" and asked["issue_id"] == "ep-1.0"
+    assert rd.verified_elsewhere(world.conn, world.run(), "ep-1.0") == []
+    assert release.readiness(world.conn, world.run_id)["ep-1.1"]["ready"] is False
+    kb.recompute_ready(world.conn)
+    assert world.task().status == "todo"
+    assert adm.check_claim(world.conn, world.task_id).reason == adm.DEPENDENCY
+
+    world.drive(2)
+    assert len(_early_checks(world)) == 1 and len(world.question("verify_elsewhere_failed:")) == 1
 
 
 # --------------------------------------------------------------------------
