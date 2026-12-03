@@ -13,14 +13,16 @@ Only two causes are free:
   by :func:`record_owner_restart`). A bare interrupted row, a dead PID or a restart that touched
   some other attempt is not enough.
 * ``confirmed_provider_outage``: a run-scoped ``provider_outage`` event carrying an outage ID and
-  evidence (:func:`record_provider_outage`). Mapping route errors to it is a later bead (6.3).
+  evidence (:func:`record_provider_outage`). A run card's worker maps its route's recognisable
+  quota, sign-in and vendor errors to it (:mod:`hermes_cli.kanban_provider_outages`).
 
 One outage carries one outage ID, which counts once against the scope's free-interruption
 ceiling (the epic run's ``free_interruption_ceiling`` term, default 5; an ordinary card is its
 own scope). Past the ceiling a new outage is charged.
 
 An outcome that cannot be read (a captured restart whose owner admission is now unreadable or
-disagrees) is ``ambiguous``: held for reconciliation, with no retry, charge or fallback.
+disagrees, or a run card's provider error that matches no known quota, sign-in or vendor error)
+is ``ambiguous``: held for reconciliation, with no retry, charge or fallback.
 Everything else is ``worker_failure`` and is charged as before.
 
 Cancelling a run card (durability decision 2) writes a durable stop on the attempt's run
@@ -43,6 +45,7 @@ _log = logging.getLogger(__name__)
 
 RESTART_EVENT = "restart_interrupted"
 PROVIDER_OUTAGE_EVENT = "provider_outage"
+UNRECOGNISED_PROVIDER_ERROR_EVENT = "provider_error_unrecognised"
 DEFAULT_FREE_INTERRUPTION_CEILING = 5
 
 CONFIRMED_RESTART = "confirmed_restart"
@@ -145,6 +148,15 @@ def _provider_outage_cause(conn, task_id: str, run_id: int) -> Optional[EndCause
     return EndCause(CONFIRMED_PROVIDER_OUTAGE, str(outage["outage_id"]), str(outage.get("route") or ""))
 
 
+def _unrecognised_provider_error(conn, task_id: str, run_id: int) -> Optional[EndCause]:
+    """A run card's attempt that failed on a provider error matching no known one: held."""
+    errors = _run_events(conn, task_id, run_id, UNRECOGNISED_PROVIDER_ERROR_EVENT)
+    if not errors:
+        return None
+    evidence = errors[-1].get("evidence") or errors[-1].get("reason") or "unknown"
+    return EndCause(AMBIGUOUS, detail=f"unrecognised provider error: {evidence}"[:300])
+
+
 def _scope(conn: sqlite3.Connection, task_id: str) -> tuple[list[str], int]:
     """Cards sharing one free-interruption ceiling, and that ceiling: the epic run's cards when
     ``task_id`` is a run card, else the card alone."""
@@ -194,7 +206,8 @@ def classify_attempt_end(conn: sqlite3.Connection, task_id: str, run_id: Optiona
             return EndCause(CANCELLED, detail=str(stops[-1].get("reason") or "cancelled"))
         restart = _restart_cause(conn, task_id, run_id)
         cause = restart if restart is not None and restart.free else (
-            _provider_outage_cause(conn, task_id, run_id) or restart)
+            _provider_outage_cause(conn, task_id, run_id) or restart
+            or _unrecognised_provider_error(conn, task_id, run_id))
     except sqlite3.Error:
         _log.warning("kanban: could not read end evidence for task %s run %s", task_id, run_id, exc_info=True)
         return WORKER_FAILURE_END
@@ -267,14 +280,23 @@ def stop_released_attempt(conn: sqlite3.Connection, task_id: str, attempt, reaso
 def record_provider_outage(
     conn: sqlite3.Connection, task_id: str, run_id: int, *, outage_id: str, route: str, evidence: str,
 ) -> None:
-    """Record a confirmed provider outage on one attempt (the seam bead 6.3 maps route errors to).
+    """Record a confirmed provider outage on one attempt, in its own write transaction.
     Every card held on that route carries the same ``outage_id``."""
+    from hermes_cli import kanban_db as kb
+    with kb.write_txn(conn):
+        append_provider_outage(conn, task_id, run_id, outage_id=outage_id, route=route, evidence=evidence)
+
+
+def append_provider_outage(
+    conn: sqlite3.Connection, task_id: str, run_id: int, *, outage_id: str, route: str, evidence: str,
+) -> None:
+    """:func:`record_provider_outage` inside the caller's write transaction
+    (:func:`hermes_cli.kanban_provider_outages.record_attempt_error`)."""
     if not (outage_id and evidence):
         raise ValueError("a provider outage needs an outage_id and evidence")
     from hermes_cli import kanban_db as kb
-    with kb.write_txn(conn):
-        kb._append_event(conn, task_id, PROVIDER_OUTAGE_EVENT,
-                         {"outage_id": outage_id, "route": route, "evidence": evidence[:500]}, run_id=int(run_id))
+    kb._append_event(conn, task_id, PROVIDER_OUTAGE_EVENT,
+                     {"outage_id": outage_id, "route": route, "evidence": evidence[:500]}, run_id=int(run_id))
 
 
 def record_owner_restart(

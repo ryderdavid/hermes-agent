@@ -20,10 +20,23 @@ def construct_inputs(authority, policy, chat_id):
                 'prefill_messages': session_prefill(authority, policy, chat_id)}
 
 
+def _run_worker(kanban_json):
+    """True for an epic-run card's worker (its frozen Kanban context carries the run-worker boundary)."""
+    try:
+        context = json.loads(kanban_json or 'null')
+    except ValueError:
+        return False
+    return isinstance(context, dict) and bool(context.get('run_worker'))
+
+
 def _fallback_chain(authority, policy):
     """The chain ``_build_fresh_agent`` gives an in-process turn. Ordinary sessions keep the
     profile refresh semantics (re-read per turn, last-known-good per home); a config-only session
-    takes its frozen explicit snapshot (never the profile); safe mode carries none."""
+    takes its frozen explicit snapshot (never the profile); safe mode carries none. An epic-run
+    worker gets an explicitly empty chain: ``fallback_providers`` never applies to it, so a
+    provider outage ends the attempt on its own route (beads-epic-runner Decision 15)."""
+    if _run_worker(getattr(policy, 'kanban_json', None)):
+        return []
     if policy.safe_mode:
         return None
     if policy.ignore_user_config:
@@ -140,7 +153,11 @@ def construct_kwargs(frame):
             or not _dict_list(inputs['fallback_model']) or not _dict_list(inputs['prefill_messages'])
             or not isinstance(inputs['ephemeral_system_prompt'], (str, type(None)))):
         raise ValueError('invalid_managed_worker_bootstrap')
-    return dict(inputs)
+    inputs = dict(inputs)
+    if _run_worker(frame['policy'].get('kanban_json')):
+        # The child enforces it too: a run worker never walks a fallback chain, whatever the owner sent.
+        inputs['fallback_model'] = []
+    return inputs
 
 
 def _dict_list(value):

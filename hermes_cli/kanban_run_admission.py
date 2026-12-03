@@ -183,6 +183,9 @@ def _install_default_checks() -> None:
     # A run card's worker route must be approved, in the plan, qualified and resolve as approved (bead 6.1).
     from hermes_cli.kanban_epic_run_routes import install_admission_check as install_route_check
     install_route_check()
+    # A confirmed provider outage holds its route's cards until the route is back or moved (bead 6.3).
+    from hermes_cli.kanban_provider_outages import install_admission_check as install_outage_check
+    install_outage_check()
 
 
 def _registered_checks() -> list[tuple[str, str, AdmissionCheck]]:
