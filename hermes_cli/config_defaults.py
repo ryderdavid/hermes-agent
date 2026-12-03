@@ -1894,6 +1894,10 @@ DEFAULT_CONFIG = {
         # reproduced failure. Confirmed restarts are free and never count.
         "issue_elapsed_cap_seconds": 8 * 60 * 60,
         "max_attempts_without_progress": 2,
+        # Epic-run worker routes: the allowlist of approved subscription and local routes, keyed by
+        # a route name (hermes_cli/kanban_epic_routes.py documents an entry). Empty = no route is
+        # offered at kickoff. A route also needs a passing qualification record.
+        "run_routes": {},
         # Worker stdout/stderr log rotation at spawn time (2 MiB + one backup). Raise to keep more
         # early failure evidence from long-running workers.
         "worker_log_rotate_bytes": 2 * 1024 * 1024,

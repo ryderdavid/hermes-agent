@@ -7,9 +7,12 @@ This is the run's creation path; the conversational agent (bead 5.1) sits on top
    :func:`build_proposal` reads the epic's open child issues from Beads (read only, through
    :class:`RepoReader`) and the fork branch's head, and builds one proposal: repository, fork
    branch, staging target, required issues with each criterion's probe, the deploy grant, the
-   default worker route and per-issue overrides, every issue's scope, the expected width with
-   its limit and why it is lower, and the unresolved choices. Probes, routes and extra scopes
-   come from the chat agent as input; their shape is validated here.
+   default worker route and per-issue overrides (with the routes offered and why others are
+   not), every issue's scope, the expected width with its limit and why it is lower, and the
+   unresolved choices. A chosen route that is not approved, in the plan and qualified
+   (:mod:`hermes_cli.kanban_epic_routes`) is a blocking unresolved choice. Probes, routes and
+   extra scopes come from the chat agent as input; their shape is validated here. A route
+   change after confirmation is :mod:`hermes_cli.kanban_epic_run_routes`.
 2. The proposal carries a ``digest`` over every material term (everything but the digest).
    A person confirms that digest. :func:`confirm_start` re-reads Beads and the branch and
    rebuilds the proposal before applying a confirmation, so a term that changed since the
@@ -151,7 +154,7 @@ def validate_probe(probe: Any, *, what: str = "probe") -> dict:
 
 
 def validate_route(route: Any, *, what: str = "route") -> dict:
-    """A worker route: a provider plus a model (the registry itself is bead 6.1)."""
+    """A worker route: a provider plus a model (the registry is :mod:`hermes_cli.kanban_epic_routes`)."""
     if not isinstance(route, Mapping) or set(route) - {"provider", "model"}:
         raise ProposalError(f"{what} must be an object with provider and model")
     return {"provider": _text(route.get("provider"), f"{what}.provider"),
@@ -308,7 +311,7 @@ def _scope_for(issue: Mapping, given: Optional[Iterable[str]]) -> tuple[list[str
 
 def _questions(epic_id: str, reqs: Sequence[Mapping], dep_status: Mapping[str, str], *,
                route: Optional[dict], deploy_grant: bool, staging_target: Optional[str],
-               extra: Iterable[Mapping]) -> list[dict]:
+               extra: Iterable[Mapping], catalog=None, overrides: Optional[Mapping] = None) -> list[dict]:
     """The proposal's unresolved choices. ``blocking`` ones refuse the confirmation."""
     questions: list[dict] = []
 
@@ -317,6 +320,15 @@ def _questions(epic_id: str, reqs: Sequence[Mapping], dep_status: Mapping[str, s
 
     if route is None:
         ask("no_default_route", "No default worker route is chosen.", blocking=True)
+    # Only approved, in-plan, qualified routes are offered (Decision 15); say why one is not.
+    chosen = ([("default", None, route)] if route is not None else []) + [
+        (f"override:{iid}", iid, r) for iid, r in sorted((overrides or {}).items())]
+    for where, iid, r in chosen:
+        status = catalog.status(r["provider"], r["model"])
+        if not status.offered:
+            whose = f"the route for {iid}" if iid else "the default route"
+            ask(f"route_not_offered:{where}", f"Route {r['provider']}/{r['model']} ({whose}) is not "
+                f"offered: {status.detail}.", blocking=True, issue_id=iid)
     if not reqs:
         ask("no_required_issues", f"Epic {epic_id} has no open child issues to run.", blocking=True)
     if deploy_grant and not staging_target:
@@ -370,6 +382,7 @@ def build_proposal(
     unresolved: Iterable[Mapping] = (),
     kanban_config: Optional[Mapping] = None,
     reader: Optional[RepoReader] = None,
+    route_catalog=None,
 ) -> dict:
     """Build the proposal for one epic. Reads Beads and Git only; writes nothing.
 
@@ -378,7 +391,9 @@ def build_proposal(
     choice). ``scopes`` maps an issue ID to repository paths; without one, a ``Scope:`` line in
     the issue's description, design or notes is used. ``required`` narrows the required set to
     some of the open child issues (default: all). ``unresolved`` adds the chat agent's own
-    questions (``{"key", "question", "blocking"=True}``).
+    questions (``{"key", "question", "blocking"=True}``). ``route_catalog`` is the route registry
+    (:func:`hermes_cli.kanban_epic_routes.load_catalog`); without one, no route is qualified, so
+    none is offered. :func:`propose_run` and :func:`confirm_start` load it from the board.
     """
     epic_id = _text(epic_id, "epic_id")
     repo_path = str(Path(_text(repo_path, "repo_path")).expanduser().resolve())
@@ -412,8 +427,15 @@ def build_proposal(
     required_ids = {r["issue_id"] for r in reqs}
     outside = sorted({d for r in reqs for d in r["depends_on"] if d not in required_ids})
     dep_status = reader.statuses(outside) if outside else {}
+    from hermes_cli import kanban_epic_routes as route_registry
+    if kanban_config is None:
+        kanban_config = _kanban_config()
+    if route_catalog is None:
+        route_catalog = route_registry.load_catalog(None, kanban_config)
+    route_overrides = {k: validate_route(v, what=f"route for {k}") for k, v in sorted(overrides.items())}
     questions = _questions(epic_id, reqs, dep_status, route=route, deploy_grant=deploy_grant,
-                           staging_target=staging_target, extra=unresolved)
+                           staging_target=staging_target, extra=unresolved, catalog=route_catalog,
+                           overrides=route_overrides)
 
     if width_limit is None:
         width_limit = default_width_limit(len(reqs))
@@ -421,8 +443,6 @@ def build_proposal(
         raise ProposalError("width_limit must be a positive integer")
 
     from hermes_cli.kanban_budget import card_limits
-    if kanban_config is None:
-        kanban_config = _kanban_config()
 
     proposal = {
         "version": PROPOSAL_VERSION,
@@ -431,8 +451,8 @@ def build_proposal(
         "repo": {"path": repo_path, "identity": reader.identity(), "fork_branch": fork_branch,
                  "base_sha": reader.head(fork_branch), "staging_target": staging_target},
         "deploy_grant": deploy_grant,
-        "routes": {"default": route, "overrides": {k: validate_route(v, what=f"route for {k}")
-                                                   for k, v in sorted(overrides.items())}},
+        "routes": {"default": route, "overrides": route_overrides},
+        "route_offers": route_catalog.offers([r for r in [route, *route_overrides.values()] if r]),
         "required": reqs,
         "outside_dependencies": dep_status,
         "width": expected_width(reqs, dep_status, width_limit),
@@ -473,7 +493,16 @@ def propose_run(conn: sqlite3.Connection, **kwargs: Any) -> dict:
     run = unfinished_run(conn, str(kwargs.get("epic_id") or ""))
     if run is not None:
         raise _refuse_unfinished(run)
-    return build_proposal(**kwargs)
+    return build_proposal(**_with_route_catalog(conn, kwargs))
+
+
+def _with_route_catalog(conn: sqlite3.Connection, kwargs: Mapping[str, Any]) -> dict:
+    """The build inputs, with the board's route registry unless the caller gave one."""
+    out = dict(kwargs)
+    if out.get("route_catalog") is None:
+        from hermes_cli import kanban_epic_routes as route_registry
+        out["route_catalog"] = route_registry.load_catalog(conn, out.get("kanban_config"))
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -589,7 +618,7 @@ def confirm_start(
     run = unfinished_run(conn, str(build_kwargs.get("epic_id") or ""))
     if run is not None:
         raise _refuse_unfinished(run)
-    fresh = build_proposal(**build_kwargs)
+    fresh = build_proposal(**_with_route_catalog(conn, build_kwargs))
     return confirm_proposal(conn, fresh, confirmed_digest=confirmed_digest, origin=origin,
                             board_root=board_root)
 

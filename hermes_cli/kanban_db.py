@@ -1083,6 +1083,39 @@ CREATE TABLE IF NOT EXISTS epic_run_handoffs (
     UNIQUE (task_id, attempt_run_id)
 );
 
+-- Worker route qualification records (``hermes_cli.kanban_epic_routes``), append-only: the
+-- newest row for (provider, model, lane) is the route's current record. Written by the
+-- qualification suite (bead 6.2). result: passed | failed.
+CREATE TABLE IF NOT EXISTS epic_run_route_qualifications (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider           TEXT NOT NULL,
+    model              TEXT NOT NULL,
+    lane               TEXT NOT NULL,
+    adapter            TEXT NOT NULL,
+    adapter_version    TEXT NOT NULL,
+    vendor_cli         TEXT,
+    vendor_cli_version TEXT,
+    result             TEXT NOT NULL,
+    evidence           TEXT,
+    recorded_at        INTEGER NOT NULL
+);
+
+-- The route each run-card attempt was spawned on (``hermes_cli.kanban_epic_run_routes``),
+-- keyed by the attempt (``task_runs.id``).
+CREATE TABLE IF NOT EXISTS epic_run_attempt_routes (
+    attempt_run_id INTEGER PRIMARY KEY,
+    run_id         TEXT NOT NULL,
+    issue_id       TEXT NOT NULL,
+    task_id        TEXT NOT NULL,
+    provider       TEXT NOT NULL,
+    model          TEXT NOT NULL,
+    lane           TEXT,
+    adapter        TEXT,
+    recorded_at    INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_epic_route_quals       ON epic_run_route_qualifications(provider, model, lane, id);
+CREATE INDEX IF NOT EXISTS idx_epic_attempt_routes    ON epic_run_attempt_routes(run_id, issue_id);
 CREATE INDEX IF NOT EXISTS idx_epic_runs_status      ON epic_runs(status);
 CREATE INDEX IF NOT EXISTS idx_epic_run_handoffs     ON epic_run_handoffs(task_id, status);
 CREATE INDEX IF NOT EXISTS idx_epic_run_reqs_run     ON epic_run_requirements(run_id);
@@ -2298,6 +2331,9 @@ def _claim_and_open_run(
         {"lock": lock, "expires": expires, "run_id": run_id, **(event_extra or {})}, run_id=run_id,
     )
     _admission.record_admission(conn, task_id, run_id, lane=source_status)
+    # A run card's attempt spawns on its confirmed worker route (hermes-agent-dkt.27).
+    from hermes_cli.kanban_epic_run_routes import apply_attempt_route
+    apply_attempt_route(conn, task_id, run_id)
     return run_id
 
 
