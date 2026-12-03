@@ -48,3 +48,34 @@ def test_check_terminal_requirements_exception_captures_reason(monkeypatch):
     monkeypatch.setattr(terminal_tool, "_get_env_config", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
     assert terminal_tool.check_terminal_requirements() is False
     assert "boom" in terminal_tool.terminal_backend_unavailable_reason()
+
+
+@pytest.mark.parametrize(("config", "target"), [
+    ({"docker_host": "unix:///tmp/epic.sock"}, ["--host", "unix:///tmp/epic.sock"]),
+    ({"docker_context": "colima-epic"}, ["--context", "colima-epic"]),
+    ({"docker_host": "unix:///tmp/epic.sock", "docker_context": "colima-epic"}, ["--host", "unix:///tmp/epic.sock"]),
+    ({}, []),
+])
+def test_docker_probe_targets_the_configured_daemon(monkeypatch, config, target):
+    """hermes-agent-dkt.49: the probe asks the daemon the backend will use, not the default one."""
+    import tools.environments.docker as docker_env
+    monkeypatch.setattr(docker_env, "find_docker", lambda: "/usr/bin/docker")
+    seen = []
+    monkeypatch.setattr(backends.subprocess, "run",
+                        lambda cmd, **k: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0, b"", b""))
+    assert backends._check_requirements("docker", config) is True
+    assert seen == [["/usr/bin/docker", *target, "version"]]
+
+
+def test_terminal_requirements_follow_terminal_docker_host(monkeypatch):
+    """With the default daemon down and TERMINAL_DOCKER_HOST up, the terminal stays available."""
+    import tools.environments.docker as docker_env
+    monkeypatch.setenv("TERMINAL_ENV", "docker")
+    monkeypatch.setenv("TERMINAL_DOCKER_HOST", "unix:///tmp/epic.sock")
+    monkeypatch.delenv("TERMINAL_DOCKER_CONTEXT", raising=False)
+    monkeypatch.setattr(docker_env, "find_docker", lambda: "/usr/bin/docker")
+    up = ["--host", "unix:///tmp/epic.sock"]
+    monkeypatch.setattr(backends.subprocess, "run", lambda cmd, **k: subprocess.CompletedProcess(
+        cmd, 0 if cmd[1:3] == up else 1, b"", b""))
+    assert terminal_tool.check_terminal_requirements() is True
+    assert terminal_tool.terminal_backend_unavailable_reason() is None
