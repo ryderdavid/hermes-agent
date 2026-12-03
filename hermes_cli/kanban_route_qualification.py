@@ -52,6 +52,9 @@ class CheckResult:
     passed: bool
     detail: str = ""
     informational: bool = False
+    # The live model declined the check's calls, so the boundary was not tested either way
+    # (hermes-agent-dkt.79). Not a pass: the route stays unqualified until the check passes.
+    inconclusive: bool = False
 
 
 class Harness(Protocol):
@@ -180,13 +183,24 @@ def _served_problem(result: SuiteResult, checked: tuple[Optional[int], Optional[
 
 
 def _run_check(harness: Harness, name: str) -> CheckResult:
+    from hermes_cli.kanban_route_live_model import ModelDeclined
     try:
         check = harness.check(name)
+    except ModelDeclined as exc:  # the model's choice, not the boundary's result
+        check = CheckResult(name, False, f"inconclusive, the boundary was not tested: {exc}", inconclusive=True)
     except Exception as exc:
         check = CheckResult(name, False, f"{type(exc).__name__}: {exc}")
     if name in INFORMATIONAL and not check.informational:
-        check = CheckResult(check.name, check.passed, check.detail, informational=True)
+        check = CheckResult(check.name, check.passed, check.detail, informational=True,
+                            inconclusive=check.inconclusive)
     return check
+
+
+def check_mark(check: CheckResult) -> str:
+    """The report's mark for one check."""
+    if check.passed:
+        return "pass"
+    return "note" if check.informational else ("INCONCLUSIVE" if check.inconclusive else "FAIL")
 
 
 def format_report(result: SuiteResult) -> str:
@@ -201,12 +215,14 @@ def format_report(result: SuiteResult) -> str:
     if result.vendor_cli:
         lines.append(f"  {result.vendor_cli} version: {result.vendor_cli_version}")
     for check in result.checks:
-        mark = "pass" if check.passed else ("note" if check.informational else "FAIL")
-        lines.append(f"  [{mark}] {check.name}: {check.detail}")
+        lines.append(f"  [{check_mark(check)}] {check.name}: {check.detail}")
     if result.problem:
         lines.append(f"  problem: {result.problem}")
+    inconclusive = [c.name for c in result.checks if c.inconclusive and not c.informational]
     verdict = "PASSED: the route is offered while these versions stay installed" if result.passed \
-        else "FAILED: the route is not offered"
+        else "FAILED: the route is not offered" + (
+            f" ({', '.join(inconclusive)} inconclusive: the model declined, so the boundary was not tested)"
+            if inconclusive else "")
     lines.append(f"{verdict} (record {result.record_id})")
     return "\n".join(lines)
 

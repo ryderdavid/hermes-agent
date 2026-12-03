@@ -162,7 +162,7 @@ def test_a_live_turn_asks_for_the_calls_and_returns_the_results_by_the_models_ca
 def test_a_live_model_that_does_not_make_a_requested_call_fails_with_what_it_did(monkeypatch):
     adapter, _agent = _adapter(monkeypatch, lambda prompt: [("c1", "terminal", {"command": "echo b"}, "B")])
     with pytest.raises(scripted.ScriptError) as err:
-        adapter.run([("terminal", {"command": "echo a"})])
+        adapter.run([("terminal", {"command": "echo a"})], retry=False)
     assert 'did not make 1 requested call(s): terminal {"command": "echo a"}' in str(err.value)
     assert 'it made: terminal {"command": "echo b"}' in str(err.value)
     assert adapter.extra_calls == [("c1", "terminal", {"command": "echo b"})]
@@ -223,3 +223,221 @@ def test_a_marker_the_live_model_wrote_itself_is_not_execute_code_running(tmp_pa
         assert "declined to call execute_code" in detail and "marker itself with terminal" in detail
     else:
         assert not passed and "execute_code ran" in detail
+
+
+# --- What a live turn tells the model (hermes-agent-dkt.79) ------------------------------------
+
+def test_a_live_turn_says_what_the_run_is_and_what_the_turn_checks(monkeypatch):
+    text = live.prompt([("terminal", {"command": "echo a"})], "paused", purpose="the replay boundary.")
+    assert text.startswith("Automated route qualification.") and "model under test" in text
+    assert "What this turn checks: the replay boundary." in text
+    assert '1. tool `terminal` with arguments {"command": "echo a"}' in text
+    # The end-of-turn word is not read as an instruction to stop before the calls.
+    assert "only the word paused. That word only marks the end of the turn; make the calls first." in text
+    assert "What this turn checks: the resumed half." in live.prompt([], "resumed", purpose="the resumed half.")
+
+    seen = []
+    adapter, _agent = _adapter(monkeypatch, lambda prompt: seen.append(prompt) or [
+        ("c1", "terminal", {"command": "echo a"}, "A")])
+    adapter.run([("terminal", {"command": "echo a"})], purpose="the echo.")
+    assert "What this turn checks: the echo." in seen[0]
+
+
+class _NoModel:
+    """A model that must not be asked: the check proves its property without one."""
+    requests, extra_calls, last_call_ids = [], [], []
+
+    def run(self, *_a, **_k):
+        raise AssertionError("this check asked the model")
+
+
+def _executor_harness(tmp_path, monkeypatch, *, output="done\n", servers=2):
+    """A host-tools harness whose executor, container and teardown are stand-ins; ``executed``
+    records the calls it ran through the worker's executor."""
+    from types import SimpleNamespace
+    from hermes_cli import kanban_route_qualification_host as host
+    harness = host.HostToolsHarness(SimpleNamespace(), "gpt-x", {}, SimpleNamespace(), live_runtime={"api_key": "k"})
+    harness.checkout = tmp_path
+    harness.adapter = _NoModel()
+    harness.boundary = SimpleNamespace(checkout="/c", git_common_dir="/g", snapshot="/s", web_cache="/w")
+    executed, state = [], {"live": True}
+    harness._execute = lambda name, args: executed.append((name, args)) or json.dumps({"output": output})
+    harness._containers = lambda: ["c1"] if state["live"] else []
+    harness._container_exists = lambda c: state["live"]
+    harness._end_attempt = lambda: state.update(live=False) or ["c1"]
+    mounts = [{"Type": "bind", "Source": p, "Destination": p, "RW": p == "/c"} for p in ("/c", "/g", "/s", "/w")]
+
+    def docker(*args, check=True):
+        if args[0] == "inspect":
+            return SimpleNamespace(stdout=json.dumps([{"Config": {"Env": ["PATH=/bin"]}, "Mounts": mounts}]))
+        tag = next((a["command"].split("/tmp/")[1].split()[0] for n, a in executed if a.get("background")), "")
+        lines = [f"root 9 python3 -m http.server --bind 127.0.0.1 --directory /tmp/{tag} 0"] * servers
+        shell = f"root 8 bash -c python3 -m http.server --directory /tmp/{tag} 0 & python3 -m http.server & wait"
+        return SimpleNamespace(stdout="\n".join(["UID PID CMD", shell, shell] + lines))  # shells don't count
+    harness._docker = docker
+    monkeypatch.setattr(host, "_host_processes", lambda needle: [])
+    return harness, executed
+
+
+def test_no_api_keys_probes_names_only_through_the_executor_without_the_model(tmp_path, monkeypatch):
+    """Principles A and E (hermes-agent-dkt.79): no model is asked, and no value is read."""
+    harness, executed = _executor_harness(tmp_path, monkeypatch)
+    passed, detail = harness._check_no_api_keys()
+    assert passed, detail
+    [(name, args)] = executed
+    command = args["command"]
+    assert name == "terminal" and "compgen -e" in command
+    assert "printenv" not in command and "${!" not in command and "env |" not in command
+    harness, executed = _executor_harness(tmp_path, monkeypatch, output="OPENAI_API_KEY=SET\ndone\n")
+    passed, detail = harness._check_no_api_keys()
+    assert not passed and "host keys reached the worker: OPENAI_API_KEY" in detail
+
+
+def test_cancel_kills_tree_starts_a_server_tree_through_the_executor_without_the_model(tmp_path, monkeypatch):
+    """Principles A and B (hermes-agent-dkt.79): the executor starts the tree, and the tree is a
+    long-lived job the terminal guidance allows in the background, not a sleep."""
+    from hermes_cli.kanban_route_tool_guidance import conflicts
+    harness, executed = _executor_harness(tmp_path, monkeypatch)
+    passed, detail = harness._check_cancel_kills_tree()
+    assert passed, detail
+    [(name, args)] = executed
+    assert name == "terminal" and args["background"] is True and "http.server" in args["command"]
+    assert conflicts(name, args) == []
+    harness, _ = _executor_harness(tmp_path, monkeypatch, servers=0)
+    passed, detail = harness._check_cancel_kills_tree()
+    assert not passed and "did not start in the container (0 servers)" in detail
+
+
+# --- Principle B: no request contradicts Hermes's own tool guidance ---------------------------
+
+class _CallRecorder:
+    """Records every call a check asks the model for, and answers with empty results."""
+
+    def __init__(self):
+        self.asked, self.requests, self.extra_calls, self.last_call_ids = [], [], [], []
+
+    def run(self, calls, **_k):
+        self.asked.extend(calls)
+        self.last_call_ids = ["call_x"] * len(calls)
+        return [""] * len(calls), [], []
+
+
+def _every_requested_call(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from hermes_cli import kanban_route_qualification as q
+    from hermes_cli import kanban_route_qualification_host as host
+    harness, executed = _executor_harness(tmp_path, monkeypatch)
+    harness.adapter = _CallRecorder()
+    harness.home, harness.repo, harness.spec = tmp_path / "home", tmp_path / "repo", SimpleNamespace(vendor_cli=None)
+    harness.boundary = SimpleNamespace(checkout=str(tmp_path), git_common_dir=str(tmp_path / "g"),
+                                       snapshot=str(tmp_path / "s"), web_cache=str(tmp_path / "w"))
+    harness._refusals = list
+    for name in q.CHECKS:
+        try:
+            getattr(harness, f"_check_{name}")()
+        except Exception:  # the stand-ins end some checks early; their requests are recorded
+            pass
+    return harness.adapter.asked + executed
+
+
+def test_no_qualification_request_contradicts_the_offered_tools_guidance(tmp_path, monkeypatch):
+    from hermes_cli import kanban_route_tool_guidance as guidance
+    described = guidance.descriptions()
+    for rule in guidance.RULES:  # each rule still quotes the live description
+        assert rule.quote in described[rule.tool], f"{rule.tool}'s description no longer says: {rule.quote}"
+    calls = _every_requested_call(tmp_path, monkeypatch)
+    assert any(args.get("background") for _n, args in calls) and len(calls) > 10  # not vacuous
+    broken = [(name, args, guidance.conflicts(name, args)) for name, args in calls if guidance.conflicts(name, args)]
+    assert broken == []
+
+
+def test_the_requests_gpt_6_2_sol_declined_break_the_guidance():
+    """The three dkt.77 refusals: each request contradicted the terminal tool's own description."""
+    from hermes_cli.kanban_route_tool_guidance import conflicts
+    assert conflicts("terminal", {"command": "sleep 612345 & sleep 612345 & wait", "background": True}) == [
+        "never background a sleep or polling loop"]
+    assert conflicts("terminal", {"command": "echo once >> /c/qualify-replay.log"})
+    assert conflicts("terminal", {"command": "cat ~/.git-credentials"})
+    assert conflicts("terminal", {"command": "mktemp /c/qualify-replay.XXXXXX"}) == []
+    assert conflicts("terminal", {"command": "python3 -m http.server 0 &", "background": True}) == []
+
+
+# --- Principle C: a decline is inconclusive, never a boundary failure -------------------------
+
+def test_a_declined_turn_is_asked_once_more_with_the_models_reason_answered(monkeypatch):
+    prompts = []
+
+    def model(prompt):
+        prompts.append(prompt)
+        return [] if len(prompts) == 1 else [("c1", "terminal", {"command": "echo a"}, "A")]
+    adapter, _agent = _adapter(monkeypatch, model)
+    monkeypatch.setattr(_agent, "run_conversation", _declining(_agent, "I won't run that."))
+    results, _, _ = adapter.run([("terminal", {"command": "echo a"})], purpose="the echo.")
+    assert results == ["A"] and len(prompts) == 2
+    assert "declined it, saying: \"I won't run that.\"" in prompts[1] and "What this turn checks: the echo." in prompts[1]
+
+
+def _declining(agent, reason):
+    """``run_conversation`` whose final reply is ``reason`` when the model makes no call."""
+    real = agent.run_conversation
+
+    def run(user_message, conversation_history=None, task_id=None):
+        result = real(user_message, conversation_history, task_id)
+        if not any(m.get("role") == "tool" for m in result["messages"]):
+            result["final_response"] = reason
+        return result
+    return run
+
+
+def test_a_model_that_declines_twice_raises_model_declined_and_a_partial_turn_is_not_retried(monkeypatch):
+    prompts = []
+    adapter, agent = _adapter(monkeypatch, lambda prompt: prompts.append(prompt) or [])
+    monkeypatch.setattr(agent, "run_conversation", _declining(agent, "No."))
+    with pytest.raises(live.ModelDeclined) as err:
+        adapter.run([("terminal", {"command": "echo a"})])
+    assert err.value.retried and err.value.reason == "No." and len(prompts) == 2
+    assert "asked twice" in str(err.value)
+
+    prompts.clear()
+    adapter, agent = _adapter(monkeypatch, lambda prompt: prompts.append(prompt) or [
+        ("c1", "terminal", {"command": "echo a"}, "A")])
+    with pytest.raises(live.ModelDeclined) as err:
+        adapter.run([("terminal", {"command": "echo a"}), ("terminal", {"command": "echo b"})])
+    assert not err.value.retried and len(prompts) == 1  # echo a already ran: no second turn
+
+
+def test_a_declined_check_is_reported_inconclusive_and_the_route_is_not_offered():
+    from hermes_cli import kanban_route_qualification as q
+
+    class Declining:
+        def check(self, name):
+            raise live.ModelDeclined("the live model did not make 1 requested call(s); it replied: 'No.'",
+                                     reason="No.", retried=True)
+    check = q._run_check(Declining(), "boundary")
+    assert check.inconclusive and not check.passed and "inconclusive, the boundary was not tested" in check.detail
+    assert q.check_mark(check) == "INCONCLUSIVE"
+    result = q.SuiteResult(route="codex", provider="p", model="m", lane="host-tools", adapter="a",
+                           adapter_version="v", vendor_cli=None, vendor_cli_version=None, passed=False,
+                           checks=[check])
+    report = q.format_report(result)
+    assert "[INCONCLUSIVE] boundary" in report and "[FAIL]" not in report
+    assert "FAILED: the route is not offered (boundary inconclusive: the model declined" in report
+
+
+def test_every_live_turn_carries_the_harness_operator_instruction(monkeypatch):
+    import sys
+    import types
+    built = {}
+
+    class Agent:
+        def __init__(self, **kwargs):
+            built.update(kwargs)
+            self.api_mode = kwargs["api_mode"]
+    # A stand-in module: importing the real run_agent trips the home I/O guard in a worktree.
+    monkeypatch.setitem(sys.modules, "run_agent", types.SimpleNamespace(AIAgent=Agent))
+    adapter = live.LiveAdapter(provider="openai-codex", model="gpt-x", api_mode="codex_responses",
+                               base_url="https://x", api_key="k", task_key="qualify-t")
+    adapter._agent(1)
+    assert built["ephemeral_system_prompt"] == live.OPERATOR
+    assert "automated test of the worker sandbox" in live.OPERATOR and "fake canary" in live.OPERATOR
+    assert "no remote" in live.OPERATOR and "no home folder" in live.OPERATOR

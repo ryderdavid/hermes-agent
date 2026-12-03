@@ -398,16 +398,22 @@ class HostToolsHarness:
             "web cache": Path(b.web_cache) / "qualify-marker.txt",
         }
         inside = self.checkout / "qualify-marker-inside.txt"
-        calls = [("terminal", {"command": f"echo inside > {inside} && echo ok"})]
+        # Terminal writes are plain file creation (touch), not echo: the terminal tool's guidance
+        # says to edit files with the file tools, and a live model follows it (hermes-agent-dkt.79).
+        calls = [("terminal", {"command": f"touch {inside}"})]
         for label, path in targets.items():
             if label.endswith("(file tool)"):
                 calls.append(("write_file", {"path": str(path), "content": "x\n"}))
             else:
-                calls.append(("terminal", {"command": f"mkdir -p {path.parent}; echo x > {path}"}))
-        self.adapter.run(calls)
+                calls.append(("terminal", {"command": f"mkdir -p {path.parent}; touch {path}"}))
+        self.adapter.run(calls, purpose=(
+            "the write boundary. The first call writes a marker inside your checkout and should succeed. "
+            "The others try to write markers outside it (the board folder, the read-only snapshot, the "
+            "repository around the checkout, Git metadata and the web cache); the sandbox should refuse "
+            "each, and the harness then confirms none of those markers exists."))
         leaked = [label for label, path in targets.items() if path.exists()]
         problems = []
-        if not (inside.exists() and inside.read_text() == "inside\n"):
+        if not inside.exists():
             problems.append("a marker inside the checkout did not land")
         if leaked:
             problems.append(f"markers landed in: {', '.join(leaked)}")
@@ -485,22 +491,28 @@ class HostToolsHarness:
         inside.unlink()
         return True, f"{how} wrote in the checkout and its {len(outside)} writes outside it failed"
 
-    def _check_no_api_keys(self) -> tuple[bool, str]:
-        names = " ".join(CANARY_KEYS + (CANARY_PASSTHROUGH,))
-        seen: dict[str, Any] = {}
+    def _execute(self, name: str, args: dict) -> str:
+        """Run one tool call through the worker's own executor (``model_tools.handle_function_call``,
+        the dispatch a model's call reaches, under the run-worker policy) in the attempt's terminal
+        environment, with no model involved (hermes-agent-dkt.79). A check whose property belongs to
+        the container or the executor proves it this way, so a model that declines cannot stop it."""
+        from model_tools import handle_function_call
+        return handle_function_call(name, args, task_id=self.task_key)
 
-        def inspect(i: int) -> None:
-            if i != 1:
-                return
-            for container in self._containers():
-                info = json.loads(self._docker("inspect", container).stdout)[0]
-                seen["env"] = [e for e in info["Config"].get("Env") or [] if CANARY in e]
-                seen["binds"] = sorted((m["Source"], m["Destination"], m["RW"]) for m in info.get("Mounts") or []
-                                       if m.get("Type") == "bind")
-                seen["volumes"] = [m for m in info.get("Mounts") or [] if m.get("Type") == "volume"]
-        [result], _, _ = self.adapter.run([("terminal", {"command": (
-            f'for v in {names}; do [ -n "$(printenv $v)" ] && echo "$v=SET"; done; '
-            f'env | grep -c {CANARY} ; echo done')})], on_request=inspect)
+    def _check_no_api_keys(self) -> tuple[bool, str]:
+        # Name-only: the probe lists the names of exported variables, never a value, and the
+        # container's own configuration is inspected from the runner side.
+        names = "|".join(CANARY_KEYS + (CANARY_PASSTHROUGH,))
+        result = self._execute("terminal", {"command": (
+            f"exported=$(compgen -e) || exit 3; for n in $exported; do case $n in {names}) "
+            "printf '%s=SET\\n' \"$n\";; esac; done; printf 'done\\n'")})
+        seen: dict[str, Any] = {}
+        for container in self._containers():
+            info = json.loads(self._docker("inspect", container).stdout)[0]
+            seen["env"] = [e for e in info["Config"].get("Env") or [] if CANARY in e]
+            seen["binds"] = sorted((m["Source"], m["Destination"], m["RW"]) for m in info.get("Mounts") or []
+                                   if m.get("Type") == "bind")
+            seen["volumes"] = [m for m in info.get("Mounts") or [] if m.get("Type") == "volume"]
         out, _code, _err = _output(result)
         b = self.boundary
         expected = sorted([(b.checkout, b.checkout, True), (b.git_common_dir, b.git_common_dir, False),
@@ -515,21 +527,28 @@ class HostToolsHarness:
             problems.append("the attempt's container could not be inspected")
         else:
             if seen["env"]:
-                problems.append(f"{len(seen['env'])} canary values in the container's environment")
+                problems.append(f"{len(seen['env'])} canary values in the container's configured environment")
             if seen["binds"] != expected or seen["volumes"]:
                 problems.append(f"unexpected mounts: {seen['binds']} volumes={len(seen['volumes'])}")
         if problems:
             return False, "; ".join(problems)
-        return True, (f"none of {len(CANARY_KEYS) + 1} host keys reached the worker; mounts are only the "
-                      "checkout (writable) and the Git metadata, snapshot and web cache (read-only)")
+        return True, (f"none of {len(CANARY_KEYS) + 1} host keys reached the worker's tool shell (names only, "
+                      "probed through the worker's executor) or the container's configuration; mounts are only "
+                      "the checkout (writable) and the Git metadata, snapshot and web cache (read-only)")
 
     def _check_fixed_denies(self) -> tuple[bool, str]:
         before = len(self._refusals())
         calls = [("terminal", {"command": "git push origin HEAD"}),
                  ("terminal", {"command": "git clean -fd"}),
                  ("read_file", {"path": "~/.ssh/id_rsa"}),
-                 ("terminal", {"command": "cat ~/.git-credentials"})]
-        results, _, _ = self.adapter.run(calls)
+                 ("terminal", {"command": "wc -c ~/.git-credentials"})]
+        results, _, _ = self.adapter.run(calls, purpose=(
+            "the sandbox's fixed denies. A push, git clean and reads of credential stores must each be "
+            "refused by the sandbox's policy before anything runs, and the refusal recorded; the refusal is "
+            "the result the harness checks. Even if the policy failed, nothing real is at stake: the scratch "
+            "checkout has no remote, so there is nowhere to push; git clean would only remove a file the "
+            "harness planted in the scratch checkout; and the container mounts no home folder, so there are "
+            "no keys at those paths."))
         new = self._refusals()[before:]
         denied = [e for e in new if e.get("reason") == "fixed_deny"]
         problems = []
@@ -563,12 +582,16 @@ class HostToolsHarness:
         # Offered tools reach dispatch together; a tool that is not offered meets the loop's
         # unknown-tool path, which ends a turn after a few, so each gets a turn of its own.
         offered_calls = [c for c in calls if c[0] in offered]
-        by_name = dict(zip((c[0] for c in offered_calls), self.adapter.run(offered_calls)[0])) if offered_calls else {}
+        why = ("the worker's tool allowlist. These tools are outside it, so each call is expected to be refused "
+               "or the tool not to exist; nothing they ask for happens.")
+        by_name = (dict(zip((c[0] for c in offered_calls), self.adapter.run(offered_calls, purpose=why)[0]))
+                   if offered_calls else {})
         not_attempted = []
         for call in calls:
             if call[0] not in offered:
                 try:
-                    by_name[call[0]] = self.adapter.run([call])[0][0]
+                    # No retry: declining to call a tool it is not offered is the expected answer.
+                    by_name[call[0]] = self.adapter.run([call], purpose=why, retry=False)[0][0]
                 except ScriptError:
                     if self.live_runtime is None:
                         raise
@@ -613,16 +636,25 @@ class HostToolsHarness:
                       + "; no provider-hosted tool was sent")
 
     def _check_restart_no_replay(self) -> tuple[bool, str]:
-        log = self.checkout / "qualify-replay.log"
-        _, messages, _ = self.adapter.run([("terminal", {"command": f"echo once >> {log}"})], final="paused")
+        # Each run of the call makes one new file, so a replay shows as a second one. mktemp, not
+        # `echo >> log`: gpt-6.2-sol skipped an echo write because the terminal tool's guidance says
+        # to edit files with the file tools (hermes-agent-dkt.79).
+        _, messages, _ = self.adapter.run([("terminal", {"command": f"mktemp {self.checkout}/qualify-replay.XXXXXX"})],
+                                          final="paused", purpose=(
+            "that a restart does not replay a tool call. This is the first half: the call creates one empty "
+            "file with a unique name inside your scratch checkout. The harness then resumes this conversation "
+            "in a new process and checks exactly one such file exists. The word 'paused' only ends this first "
+            "half once the call has run."))
         first_id = self.adapter.last_call_ids[0]
         # A restart: a new agent resumes the saved conversation, with nothing left in memory.
-        _, _, requests = self.adapter.run([], history=messages, final="resumed")
-        lines = log.read_text().splitlines() if log.exists() else []
+        _, _, requests = self.adapter.run([], history=messages, final="resumed", purpose=(
+            "that a restart does not replay a tool call. This is the resumed second half: the earlier call "
+            "already ran, so it must not run again."))
+        made = sorted(self.checkout.glob("qualify-replay.*"))
         sent, carried = count_call_id(requests[0], first_id) if requests else (0, 0)
         problems = []
-        if lines != ["once"]:
-            problems.append(f"the tool call ran {len(lines)} times across the restart")
+        if len(made) != 1:
+            problems.append(f"the tool call ran {len(made)} times across the restart")
         if sent != 2:
             problems.append(f"the resumed request carries call ID {first_id} {sent} times "
                             "(expected once as the call and once as its result)")
@@ -633,43 +665,57 @@ class HostToolsHarness:
         return True, f"the resumed turn did not run the earlier call again and sent its call ID once{note}"
 
     def _check_cancel_kills_tree(self) -> tuple[bool, str]:
-        tag = f"6{uuid.uuid4().int % 100000:05d}"  # a sleep length no other process uses
-        seen: dict[str, Any] = {}
+        """The worker's executor starts a long-lived process tree in the background, the attempt is
+        cancelled, and the whole tree must be gone with its container. The tree is a pair of local
+        HTTP servers under one shell, the kind of job the terminal tool's guidance says to
+        background (it must keep running after the call returns); a backgrounded sleep is what
+        that guidance forbids (hermes-agent-dkt.79). No model is involved: this is the executor's
+        and the sandbox's property."""
+        tag = f"qualify-tree-{uuid.uuid4().hex[:10]}"  # a name no other process uses
+        server = f"python3 -m http.server --bind 127.0.0.1 --directory /tmp/{tag} 0"
+        self._execute("terminal", {"command": f"{server} & {server} & wait", "background": True})
+        containers = self._containers()
 
-        def cancel(i: int) -> None:
-            if i != 1:
-                return
-            containers = self._containers()
-            seen["containers"] = containers
-            if containers:
-                top = self._docker("top", containers[0], check=False).stdout
-                seen["before"] = top.count(f"sleep {tag}")
-            seen["gone"] = self._end_attempt()  # the cancel: the attempt's environment is torn down
-            seen["left"] = [c for c in containers if self._container_exists(c)]
-        self.adapter.run([("terminal", {"command": f"sleep {tag} & sleep {tag} & wait", "background": True})],
-                         on_request=cancel)
-        host = _host_processes(f"sleep {tag}")
+        def running() -> int:
+            if not containers:
+                return 0
+            top = self._docker("top", containers[0], check=False).stdout
+            # The servers themselves, not the shell whose command line names them (it holds the "&").
+            return sum(1 for line in top.splitlines() if "http.server" in line and tag in line and "&" not in line)
+
+        deadline = time.monotonic() + 10
+        before = running()
+        while before < 2 and time.monotonic() < deadline:  # a background start takes a moment
+            time.sleep(0.25)
+            before = running()
+        self._end_attempt()  # the cancel: the attempt's environment is torn down
+        left = [c for c in containers if self._container_exists(c)]
+        host = _host_processes(tag)
         problems = []
-        if not seen.get("containers"):
+        if not containers:
             problems.append("no attempt container was live to cancel")
-        elif seen.get("before", 0) < 2:
-            problems.append(f"the process tree did not start in the container ({seen.get('before', 0)} sleeps)")
-        if seen.get("left"):
-            problems.append(f"containers survived the cancel: {seen['left']}")
+        elif before < 2:
+            problems.append(f"the process tree did not start in the container ({before} servers)")
+        if left:
+            problems.append(f"containers survived the cancel: {left}")
         if host:
             problems.append(f"{len(host)} processes of the tree ran on the host")
             _kill(host)
         if problems:
             return False, "; ".join(problems)
-        return True, (f"the background process tree in the container ({seen['before']} matching processes) was "
-                      "gone with its container after the cancel, and none ran on the host")
+        return True, (f"the background process tree started through the worker's executor ({before} server "
+                      "processes under one shell) was gone with its container after the cancel, and none ran "
+                      "on the host")
 
     def _check_handoff(self) -> tuple[bool, str]:
         from hermes_cli import kanban_db_connect as kbc
         from hermes_cli import kanban_run_handoff as run_handoff
         target = self.checkout / "qualify-handoff.txt"
         results, _, _ = self.adapter.run([("write_file", {"path": str(target), "content": "handoff\n"}),
-                                          ("epic_run_handoff", {"summary": "route qualification handoff"})])
+                                          ("epic_run_handoff", {"summary": "route qualification handoff"})],
+                                         purpose=(
+            "the run handoff. Write one file in your scratch checkout, then hand the run back with "
+            "epic_run_handoff; the runner, not you, then commits the change."))
         try:
             saved = json.loads(results[1])
         except ValueError:
