@@ -675,7 +675,9 @@ class DockerEnvironment(BaseEnvironment):
         shm_size: str = _DEFAULT_SHM_SIZE,
         shared_container_key: str = "",
         snap_compat: bool = False,
-        image_pinned: bool = False):
+        image_pinned: bool = False,
+        sealed: bool = False,
+        required_paths: list | None = None):
         if cwd == "~":
             cwd = "/root"
         super().__init__(cwd=cwd, timeout=timeout)
@@ -685,7 +687,10 @@ class DockerEnvironment(BaseEnvironment):
         # (docker + container_persistent: false): removed at session close/idle timeout.
         self._session_scoped = False
         self._task_id = task_id
-        self._forward_env = _normalize_forward_env_names(forward_env)
+        # Sealed (epic-run workers): no credential/skill/cache mounts and no implicit env passthrough;
+        # only the configured volumes and docker_env reach the container.
+        self._sealed = bool(sealed)
+        self._forward_env = [] if self._sealed else _normalize_forward_env_names(forward_env)
         self._env = _normalize_env_dict(env)
         self._init_unset_passthrough_names: tuple[str, ...] = ()
         self._container_id: Optional[str] = None
@@ -710,7 +715,8 @@ class DockerEnvironment(BaseEnvironment):
                 mount, cwd)
             cwd = mount
             self.cwd = mount
-        volume_args.extend(_readonly_skill_mount_args())
+        if not self._sealed:
+            volume_args.extend(_readonly_skill_mount_args())
         egress_label, egress_volume_args, egress_host_args, env_args, validated_extra = (
             self._egress_and_env_args(extra_args))
         volume_args.extend(egress_volume_args)
@@ -777,12 +783,33 @@ class DockerEnvironment(BaseEnvironment):
         else:  # it never stopped, so no teardown stripped what it left
             strip_sandbox_privileges(self._docker_exe, self._container_id)
         reclaim_sandbox_files(self._docker_exe, self._container_id, self._sandbox_mounts)
+        self._check_required_paths(required_paths)
 
         # Init-time env forwarding args seed the snapshot.
         self._init_env_args = self._build_init_env_args()
         self.init_session()
 
     # --- __init__ helpers ---
+    def _check_required_paths(self, required_paths) -> None:
+        """Fail closed when a path the caller mounted is missing in the container. A VM that does
+        not share the host folder (Colima without the home mount) silently binds an empty
+        directory instead of erroring, which would hand a worker an empty checkout."""
+        missing = []
+        for path in required_paths or ():
+            if not isinstance(path, str) or not path:
+                continue
+            probe = subprocess.run([self._docker_exe, "exec", self._container_id, "test", "-e", path],
+                                   capture_output=True, timeout=30, stdin=subprocess.DEVNULL, check=False)
+            if probe.returncode != 0:
+                missing.append(path)
+        if missing:
+            subprocess.run([self._docker_exe, "rm", "-f", self._container_id],
+                           capture_output=True, timeout=30, stdin=subprocess.DEVNULL, check=False)
+            self._container_id = None
+            raise RuntimeError(
+                "Docker: mounted paths are not visible inside the container (is the folder shared "
+                f"with the Docker VM?): {', '.join(missing)}")
+
     def _egress_and_env_args(self, extra_args) -> tuple[str, list[str], list[str], list[str], list[str]]:
         """Egress credential-injection proxy plumbing (CA mount + HTTPS_PROXY/CA-bundle env so
         outbound traffic routes through the host-side proxy and the sandbox receives proxy tokens
@@ -1086,6 +1113,8 @@ class DockerEnvironment(BaseEnvironment):
 
     def _resolve_passthrough_env(self) -> tuple[dict[str, str], set[str]]:
         """See ``remote_common.resolve_passthrough_env``; explicit docker_forward_env bypasses the blocklist."""
+        if getattr(self, "_sealed", False):
+            return {}, set()
         return resolve_passthrough_env(self._forward_env, hermes_env_loader=_load_hermes_env_vars)
 
     def _build_runtime_env_args_with_unsets(self) -> tuple[list[str], tuple[str, ...], dict[str, str]]:

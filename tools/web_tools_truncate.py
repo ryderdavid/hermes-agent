@@ -56,6 +56,21 @@ def convert_base64_images_to_links(text: str) -> str:
     return re.sub(r"data:image/[^;]+;base64,[A-Za-z0-9+/=]+", "[IMAGE]", out)
 
 
+def _attempt_cache_dir():
+    """An epic-run worker's own page cache (beads-epic-runner Decision 15), else None. It is mounted
+    read-only into that attempt's container at the same path, never the shared host cache/web."""
+    from tools.run_worker_policy import RUN_WORKER_WEB_CACHE_ENV, run_worker_active
+    if not run_worker_active():
+        return None
+    import os
+    from pathlib import Path
+    folder = os.environ.get(RUN_WORKER_WEB_CACHE_ENV)
+    if not folder or not os.path.isabs(folder):
+        # A run worker without its attempt folder must not fall back to the shared cache.
+        raise RuntimeError("epic-run worker has no per-attempt web cache folder")
+    return Path(folder)
+
+
 def _store_full_text(url: str, content: str) -> Optional[str]:
     """Write the full page to cache/web; absolute path or None (best-effort: the truncated content is still
     returned). cache/web is mounted read-only into remote backends (credential_files _CACHE_DIRS) so
@@ -64,7 +79,7 @@ def _store_full_text(url: str, content: str) -> Optional[str]:
         import hashlib
         from hermes_constants import get_hermes_dir
         from tools.web_result_cache import _host_slug
-        cache_dir = get_hermes_dir("cache/web", "web_cache")
+        cache_dir = _attempt_cache_dir() or get_hermes_dir("cache/web", "web_cache")
         cache_dir.mkdir(parents=True, exist_ok=True)
         path = cache_dir / f"{_host_slug(url)}-{hashlib.sha256(url.encode('utf-8')).hexdigest()[:10]}.md"
         if len(content) > MAX_STORED_TEXT_CHARS:
@@ -102,8 +117,9 @@ def _truncate_with_footer(content: str, url: str, char_limit: int) -> tuple[str,
     if stored_path:
         # The footer is read by the AGENT, whose read_file runs inside the active backend: render the
         # path where docker/modal/ssh/... see the mounted cache, not the host path (#72389, #81984).
-        from tools.credential_files import to_agent_visible_cache_path
-        stored_path = to_agent_visible_cache_path(stored_path)
+        if _attempt_cache_dir() is None:  # an attempt cache is mounted at its host path
+            from tools.credential_files import to_agent_visible_cache_path
+            stored_path = to_agent_visible_cache_path(stored_path)
     footer_lines = [
         "", "─" * 8 + " [TRUNCATED] " + "─" * 8,
         f"Showing {len(head):,} chars (head) + {len(tail):,} chars (tail) "
