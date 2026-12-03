@@ -515,6 +515,8 @@ def test_install_from_config_registers_the_real_adapters(tmp_path):
 
 
 def test_the_gateway_installs_the_adapters_from_config():
-    source = Path(adapters_mod.__file__).with_name("kanban_watchers.py").read_text()
+    watchers = Path(adapters_mod.__file__).with_name("kanban_watchers.py").read_text()
+    assert "install_epic_runs(kanban_cfg)" in watchers  # gateway.epic_run_install.install_all (dkt.51)
+    source = Path(adapters_mod.__file__).with_name("epic_run_install.py").read_text()
     assert "epic_run_adapters.install_from_config(kanban_cfg)" in source
     assert "epic_run_delivery.install()" not in source

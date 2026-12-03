@@ -15,9 +15,11 @@ tables (see ``SCHEMA_SQL`` in :mod:`hermes_cli.kanban_db`). Two parts touch it:
 
 Extension points for later phases:
 
-* :func:`register_run_phase` adds a decision phase. Phases run in
-  registration order for each *active* run, inside the run's transaction,
-  and reserve actions and record events through :class:`RunStepContext`.
+* :func:`register_run_phase` adds a decision phase. Phases run in their
+  ``order`` (then registration order) for each *active* run, inside the
+  run's transaction, and reserve actions and record events through
+  :class:`RunStepContext`. The built-in phases, their order and their one
+  installer are in :mod:`hermes_cli.kanban_run_phases`.
 * :func:`register_action_rules` adds, per action kind, an extra match check
   (on top of the expected-head check) and an ``on_accept`` callback that
   applies an accepted result in the same transaction.
@@ -321,6 +323,10 @@ _PHASES: dict[str, RunPhase] = {}
 # Run statuses each phase runs for; a phase registered without any runs only for active runs.
 _PHASE_STATUSES: dict[str, frozenset] = {}
 _ACTIVE_ONLY = frozenset({"active"})
+# Each phase's explicit place in a run step (hermes-agent-dkt.51); a phase without one runs after
+# every ordered phase, in registration order.
+_PHASE_ORDER: dict[str, int] = {}
+_UNORDERED = float("inf")
 
 
 @dataclass
@@ -332,19 +338,37 @@ class _ActionRules:
 _ACTION_RULES: dict[str, _ActionRules] = {}
 
 
-def register_run_phase(name: str, phase: RunPhase, *, statuses: Iterable[str] = ("active",)) -> None:
-    """Add (or replace, keeping its place) a decision phase. Phases run in
-    registration order for every unended run whose status is in ``statuses``
-    (active only, by default), inside that run's write transaction, after
-    finished actions are settled. A phase must only read and write the board
-    database; external work is reserved as an action."""
+def register_run_phase(
+    name: str, phase: RunPhase, *, statuses: Iterable[str] = ("active",), order: Optional[int] = None,
+) -> None:
+    """Add (or replace) a decision phase. Phases run in ascending ``order``
+    for every unended run whose status is in ``statuses`` (active only, by
+    default), inside that run's write transaction, after finished actions are
+    settled. Phases without an order run after the ordered ones, in
+    registration order. A phase must only read and write the board database;
+    external work is reserved as an action."""
     _PHASES[name] = phase
     _PHASE_STATUSES[name] = frozenset(statuses)
+    if order is None:
+        _PHASE_ORDER.pop(name, None)
+    else:
+        _PHASE_ORDER[name] = int(order)
 
 
 def unregister_run_phase(name: str) -> None:
     _PHASES.pop(name, None)
     _PHASE_STATUSES.pop(name, None)
+    _PHASE_ORDER.pop(name, None)
+
+
+def phase_names() -> list[str]:
+    """The registered phases' names, in the order a run step runs them."""
+    return [name for name, _ in _ordered_phases()]
+
+
+def _ordered_phases() -> list[tuple[str, RunPhase]]:
+    # sorted() is stable: phases with the same (or no) order keep registration order.
+    return sorted(_PHASES.items(), key=lambda item: _PHASE_ORDER.get(item[0], _UNORDERED))
 
 
 def register_action_rules(
@@ -482,7 +506,7 @@ def run_step(
                 _settle_finished_actions(ctx)
                 _request_observations(ctx)
                 if run["ended_at"] is None:
-                    for name, phase in list(_PHASES.items()):
+                    for name, phase in _ordered_phases():
                         if run["status"] in _PHASE_STATUSES.get(name, _ACTIVE_ONLY):
                             phase(ctx)
         except Exception as exc:
@@ -802,6 +826,7 @@ __all__ = [
     "list_events",
     "mismatch_reason",
     "operation_id",
+    "phase_names",
     "record_action_result",
     "record_message",
     "register_action_rules",

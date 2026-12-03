@@ -189,7 +189,9 @@ def install() -> None:
     for active and incomplete runs (idempotent)."""
     from hermes_cli.kanban_run_elapsed import install as install_elapsed
     install_elapsed()
-    runs.register_run_phase(PHASE_NAME, incomplete_phase, statuses=("active", INCOMPLETE))
+    from hermes_cli.kanban_run_phases import PHASE_ORDER
+    runs.register_run_phase(PHASE_NAME, incomplete_phase, statuses=("active", INCOMPLETE),
+                            order=PHASE_ORDER[PHASE_NAME])
 
 
 __all__ = [

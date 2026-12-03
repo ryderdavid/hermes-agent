@@ -556,7 +556,8 @@ def _repair(ctx, action: sqlite3.Row, inputs: dict, result: dict, status: str) -
 def install() -> None:
     """Register the run phase and the ``integrate`` result rule (idempotent)."""
     from hermes_cli import kanban_epic_runs as runs
-    runs.register_run_phase("run_integrate", integrate_phase)
+    from hermes_cli.kanban_run_phases import PHASE_ORDER
+    runs.register_run_phase("run_integrate", integrate_phase, order=PHASE_ORDER["run_integrate"])
     runs.register_action_rules(INTEGRATE_KIND, on_accept=on_integrate_accepted)
 
 

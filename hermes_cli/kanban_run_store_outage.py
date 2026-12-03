@@ -215,7 +215,9 @@ def _phase(ctx: runs.RunStepContext) -> None:
 def install() -> None:
     """Register the run phase (idempotent), for active and paused runs: an outage is tracked while
     the run waits too. The gateway calls this when it starts the executor."""
-    runs.register_run_phase(PHASE_NAME, _phase, statuses=runs.OPEN_RUN_STATUSES)
+    from hermes_cli.kanban_run_phases import PHASE_ORDER
+    runs.register_run_phase(PHASE_NAME, _phase, statuses=runs.OPEN_RUN_STATUSES,
+                            order=PHASE_ORDER[PHASE_NAME])
 
 
 # --------------------------------------------------------------------------

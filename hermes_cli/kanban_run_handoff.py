@@ -679,7 +679,8 @@ def budget_history(conn: sqlite3.Connection, task_id: str) -> list:
 def install() -> None:
     """Register the run phase and the ``commit`` result rule (idempotent)."""
     from hermes_cli import kanban_epic_runs as runs
-    runs.register_run_phase("run_handoff", handoff_phase)
+    from hermes_cli.kanban_run_phases import PHASE_ORDER
+    runs.register_run_phase("run_handoff", handoff_phase, order=PHASE_ORDER["run_handoff"])
     runs.register_action_rules(COMMIT_KIND, on_accept=on_commit_accepted)
 
 

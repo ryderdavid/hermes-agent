@@ -428,7 +428,9 @@ def install() -> None:
     """Register the answer phase and the built-in consumers (idempotent)."""
     register_answer_consumer("block_loop:", _resume_blocked_card)
     # An incomplete run still takes answers: an answer can resolve the parked issue.
-    runs.register_run_phase("chat_answers", consume_answers, statuses=("active", runs.INCOMPLETE))
+    from hermes_cli.kanban_run_phases import PHASE_ORDER
+    runs.register_run_phase("chat_answers", consume_answers, statuses=("active", runs.INCOMPLETE),
+                            order=PHASE_ORDER["chat_answers"])
 
 
 # --------------------------------------------------------------------------
