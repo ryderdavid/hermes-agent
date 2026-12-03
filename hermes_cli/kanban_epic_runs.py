@@ -74,6 +74,12 @@ OBSERVE_RETRY_MAX_SECONDS = 600
 # Settle observations still outstanding for their target.
 _OBSERVE_OUTSTANDING = ("reserved", "running", "finished")
 
+# Beads health checks (hermes-agent-y2n): observe actions keyed
+# ``observe:beads_health:<n>:<trigger>``, claimable whatever the run's status
+# so a run awaiting confirmation can be checked. See
+# :mod:`hermes_cli.kanban_epic_run_beads_health`.
+BEADS_HEALTH_OBSERVE_PREFIX = "observe:beads_health:"
+
 # One identity per process. Startup recovery treats ``running`` actions held
 # by any other identity as interrupted; this process's own are never touched.
 EXECUTOR_INSTANCE_ID = f"exec-{uuid.uuid4().hex[:12]}"
@@ -125,6 +131,16 @@ def operation_id(run_id: str, key: str) -> str:
 def settle_observe_key(target_id: int, round_: int) -> str:
     """Key of the ``round_``-th observation that settles action ``target_id``."""
     return f"{SETTLE_OBSERVE_PREFIX}{int(target_id)}:{int(round_)}"
+
+
+def beads_health_observe_key(seq: int, trigger: str) -> str:
+    """Key of a run's ``seq``-th Beads health check."""
+    return f"{BEADS_HEALTH_OBSERVE_PREFIX}{int(seq)}:{trigger}"
+
+
+def is_beads_health_observation(kind: str, key: str) -> bool:
+    """True for an ``observe`` action that checks Beads health."""
+    return kind == "observe" and str(key or "").startswith(BEADS_HEALTH_OBSERVE_PREFIX)
 
 
 def is_settle_observation(kind: str, key: str) -> bool:
@@ -612,6 +628,8 @@ def claim_actions(
 
     Settle observations are claimed only with ``settle_observations``, and
     then whatever the run's state (they are reads that record real effects).
+    Beads health checks are claimed whatever the run's status while the run
+    has not ended, so a run awaiting confirmation can be checked.
     """
     if limit is not None and limit <= 0:
         return []
@@ -622,8 +640,9 @@ def claim_actions(
         candidates = conn.execute(
             "SELECT a.* FROM epic_run_actions a JOIN epic_runs r ON r.id = a.run_id "
             "WHERE a.status = 'reserved' AND ((r.status = 'active' AND r.ended_at IS NULL) "
-            "OR (a.kind = 'observe' AND a.action_key LIKE ?)) ORDER BY a.id",
-            (SETTLE_OBSERVE_PREFIX + "%",),
+            "OR (a.kind = 'observe' AND a.action_key LIKE ?) "
+            "OR (a.kind = 'observe' AND a.action_key LIKE ? AND r.ended_at IS NULL)) ORDER BY a.id",
+            (SETTLE_OBSERVE_PREFIX + "%", BEADS_HEALTH_OBSERVE_PREFIX + "%"),
         ).fetchall()
         busy_exclusive: dict[str, int] = {}
         running_verify: dict[str, int] = {}
@@ -698,6 +717,7 @@ def action_result(action: sqlite3.Row) -> dict:
 
 __all__ = [
     "ACTION_KINDS",
+    "BEADS_HEALTH_OBSERVE_PREFIX",
     "EXCLUSIVE_KINDS",
     "EXECUTOR_INSTANCE_ID",
     "MAX_VERIFY_PER_RUN",
@@ -711,9 +731,11 @@ __all__ = [
     "action_inputs",
     "action_key",
     "action_result",
+    "beads_health_observe_key",
     "claim_actions",
     "create_run",
     "get_run",
+    "is_beads_health_observation",
     "is_settle_observation",
     "list_actions",
     "list_events",

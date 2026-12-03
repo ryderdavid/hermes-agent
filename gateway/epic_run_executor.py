@@ -21,6 +21,11 @@ revision for a deploy, the branch ref for an integrate) and returns an
 :class:`Observation` whose verdict is ``succeeded``, ``failed`` or
 ``pending``. With no observer, or an observer that raises, the action stays
 pending.
+
+Other ``observe`` actions read one named target (``inputs["target"]``, for
+example ``beads_health``). :func:`register_observe_target` plugs in a reader
+for a target; an observe action naming no registered target fails with that
+reason instead of running.
 """
 
 from __future__ import annotations
@@ -135,8 +140,33 @@ class ObserverRegistry(ActionKindRegistry):
     """Maps each action kind to the observer that settles its unknown outcomes."""
 
 
+class ObserveTargets:
+    """Maps an ``observe`` action's ``inputs["target"]`` to its reader. It is
+    itself the ``observe`` handler: it dispatches on the target."""
+
+    def __init__(self) -> None:
+        self._targets: dict[str, ActionHandler] = {}
+        self._lock = threading.Lock()
+
+    def register(self, target: str, handler: ActionHandler) -> None:
+        with self._lock:
+            self._targets[target] = handler
+
+    def get(self, target: str) -> Optional[ActionHandler]:
+        with self._lock:
+            return self._targets.get(target)
+
+    def __call__(self, action: ExecutorAction) -> ActionOutcome:
+        target = str(action.inputs.get("target") or "")
+        handler = self.get(target)
+        if handler is None:
+            return ActionOutcome("failed", reason=f"no reader for observe target {target!r}")
+        return handler(action)
+
+
 DEFAULT_REGISTRY = ActionKindRegistry()
 DEFAULT_OBSERVERS = ObserverRegistry()
+DEFAULT_OBSERVE_TARGETS = ObserveTargets()
 
 
 def register_action_kind(kind: str, handler: ActionHandler) -> None:
@@ -148,6 +178,18 @@ def register_observer(kind: str, observer: Observer) -> None:
     """Plug in how the gateway executor reads the truth about one kind's
     unknown outcomes."""
     DEFAULT_OBSERVERS.register(kind, observer)
+
+
+def register_observe_target(
+    target: str, handler: ActionHandler, *,
+    registry: Optional[ActionKindRegistry] = None, targets: Optional[ObserveTargets] = None,
+) -> None:
+    """Plug in the reader for one ``observe`` target, and make the registry
+    run ``observe`` actions through the target dispatcher."""
+    targets = DEFAULT_OBSERVE_TARGETS if targets is None else targets
+    registry = DEFAULT_REGISTRY if registry is None else registry
+    targets.register(target, handler)
+    registry.register("observe", targets)
 
 
 def _default_connect(board: str) -> sqlite3.Connection:
