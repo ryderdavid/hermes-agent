@@ -21,7 +21,7 @@
   - with `failure_limit` 4 and no override, a second crash, timeout or exhaustion retries;
   - `max_retries` 1 blocks on the first crash.
 - [x] 1.5 Explicit limits through `build_kanban_policy` (`gateway/session_kanban.py`), the elapsed-time cap, and the progress test. Verify: commits without a newly passing check or reproduced failure count as no progress, and confirmed restarts do not count.
-- [ ] 1.6 Worker policy with fixed denies, runtime-recorded `capability` blocks (including goal mode), preserved failed checkouts and fresh retry checkouts. Verify through Codex, including terminal and file tools and the refusal of tools outside the allowlist, with an ordinary card as a control.
+- [x] 1.6 Worker policy with fixed denies, runtime-recorded `capability` blocks (including goal mode), preserved failed checkouts and fresh retry checkouts. Verify through Codex, including terminal and file tools and the refusal of tools outside the allowlist, with an ordinary card as a control.
 - [ ] 1.7 One writer per worktree. Verify: SIGSTOP a worker and its child past the claim TTL. No new attempt starts until both are gone, and status shows the heartbeat age and last checkpoint.
 - [ ] 1.8 Store outage handling, and board outage detection from gateway health. Verify: with Beads unreadable, no run card is admitted, running cards continue, and restoring Beads resumes the run without duplicates.
 
