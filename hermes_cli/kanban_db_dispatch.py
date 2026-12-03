@@ -2831,10 +2831,13 @@ def _retag_legacy_worker_sessions(workspaces_root_path: str) -> None:
         _kb._log.debug("kanban worker: legacy session retag skipped (%s)", exc)
 
 
-def _worker_argv(task: Task, profile_arg: str, hermes_home: Optional[str]) -> list[str]:
-    """The profile owner executes; this subprocess only waits for its receipt."""
+def _worker_argv(task: Task, profile_arg: str, hermes_home: Optional[str], board: Optional[str] = None) -> list[str]:
+    """The profile owner executes; this subprocess only waits for its receipt. A run card whose
+    attempt's confirmed route is in the external-agent lane runs the Antigravity ACP adapter in its
+    checkout instead (``hermes_cli.kanban_acp_worker``, hermes-agent-dkt.52)."""
     import sys
-    return [sys.executable, "-m", "hermes_cli.kanban_worker_client"]
+    from hermes_cli.kanban_acp_worker import worker_module
+    return [sys.executable, "-m", worker_module(task, board)]
 
 
 def _open_worker_log(task: Task, board: Optional[str]):
@@ -2996,7 +2999,7 @@ def _default_spawn(task: Task, workspace: str, *, board: Optional[str] = None) -
     # older hermes builds on PATH that predate the flag's precedence.
     env.pop("HERMES_TUI", None)
 
-    cmd = _worker_argv(task, profile_arg, env.get("HERMES_HOME"))
+    cmd = _worker_argv(task, profile_arg, env.get("HERMES_HOME"), board)
     # The worker is `-m hermes_cli.kanban_worker_client`: Hermes itself, with no console-script
     # bootstrap. The routed-profile scrub above strips Hermes-owned PYTHONPATH entries (user
     # children must not see our tree), so a PYTHONPATH-launched dispatcher spawned a child that

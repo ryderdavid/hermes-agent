@@ -178,6 +178,17 @@ class AcpRunAttempt:
         if self.bridge is not None:
             self.bridge.close()
 
+    def kill(self, grace: float = 1.0) -> None:
+        """Kill the whole tree now, without waiting for ``agy`` to end the turn: the runner stopped
+        the attempt (a cancel, a lost claim). Safe from another thread while :meth:`run` pumps; the
+        turn then ends on its own."""
+        session = self.session
+        client = session.client if session is not None else None
+        if client is not None:
+            client.terminate(grace=grace)
+        if self.bridge is not None:
+            self.bridge.close()
+
     # ------------------------------------------------------------------ permissions
     def decide(self, params: dict) -> str:
         """``once`` or ``deny`` for one ``session/request_permission``; a deny is recorded on the card."""
