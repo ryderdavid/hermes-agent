@@ -206,13 +206,19 @@ def set_run_status(conn: sqlite3.Connection, run_id: str, status: str) -> None:
         _insert_event(conn, run_id, "run_status", {"status": status})
 
 
-def set_expected_head(conn: sqlite3.Connection, run_id: str, head: str) -> None:
-    """Move the head every pending result must match (integration does this)."""
+def set_expected_head(conn: sqlite3.Connection, run_id: str, head: str, *, contains_from: bool = False) -> None:
+    """Move the head every pending result must match, by any path other than an integration (which
+    records its own move). The ``head_moved`` event records the head it moved ``from`` on every
+    move. Pass ``contains_from=True`` only when the caller knows the new head contains the old one;
+    otherwise readiness does not follow that link and asks Git instead (hermes-agent-dkt.47)."""
     with _write_txn(conn):
+        row = conn.execute("SELECT expected_head FROM epic_runs WHERE id = ?", (run_id,)).fetchone()
         conn.execute(
             "UPDATE epic_runs SET expected_head = ?, updated_at = ? WHERE id = ?", (head, _now(), run_id),
         )
-        _insert_event(conn, run_id, "head_moved", {"expected_head": head})
+        _insert_event(conn, run_id, "head_moved", {
+            "expected_head": head, "from": row["expected_head"] if row is not None else None,
+            "contains_from": bool(contains_from)})
 
 
 def _insert_event(

@@ -3,7 +3,8 @@
 **Parked.** A required issue is parked when its run card (or a repair card of it) is ``blocked``
 and the issue is neither integrated nor taken out of the required set. The budget (1.5) and the
 breaker park a card when its charged attempts run out without progress (``gave_up``); a card blocked
-twice for the same reason stays ``blocked`` behind a question (3.5); a cancellation parks it
+twice for the same reason stays ``blocked`` behind a question (3.5); an issue past its elapsed-time
+cap is parked behind a question (:mod:`hermes_cli.kanban_run_elapsed`); a cancellation parks it
 ``stopped``. Independent issues keep running meanwhile, and a dependant shows
 "waiting on parked <id>" (:func:`~hermes_cli.kanban_run_release.unmet`).
 
@@ -182,7 +183,10 @@ def incomplete_phase(ctx: runs.RunStepContext) -> None:
 
 
 def install() -> None:
-    """Register the phase (idempotent); it runs for active and incomplete runs."""
+    """Register the elapsed-time cap (hermes-agent-dkt.48), which parks, then this phase, which runs
+    for active and incomplete runs (idempotent)."""
+    from hermes_cli.kanban_run_elapsed import install as install_elapsed
+    install_elapsed()
     runs.register_run_phase(PHASE_NAME, incomplete_phase, statuses=("active", INCOMPLETE))
 
 
