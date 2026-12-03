@@ -9,7 +9,7 @@ work, only when all of these hold:
    names the route's ``lane`` (``host-tools`` or ``external-agent``), its ``adapter``, the
    ``endpoint`` the provider must resolve to, the ``credential_sources`` it may resolve from
    (``fnmatch`` patterns over the resolved runtime's ``source``), an optional ``api_mode`` and
-   ``vendor_cli``, and ``plan_models``.
+   ``vendor_cli``, an optional ``context_length``, and ``plan_models``.
 2. **Included in the plan.** The model is in the entry's ``plan_models``: the models the
    subscription covers without paid extra usage. That list is the definition of "included in
    the plan"; anything else is not offered.
@@ -21,6 +21,14 @@ work, only when all of these hold:
    version where the route invokes one (``claude``, ``agy``), equal the record's
    (:mod:`hermes_cli.kanban_route_versions`). A mismatch withdraws the route
    (``version_mismatch``) until it is requalified, and status says which version changed.
+
+**Context window.** A route's ``context_length`` caps the window its worker's agent uses: the
+Ollama ``num_ctx`` it requests, the LM Studio preload, and the compressor's budget
+(:mod:`agent.route_context_cap`). ``model.context_length`` describes only the default model, so it
+never reaches a route. A route on a local ``http(s)`` endpoint defaults to
+:data:`DEFAULT_LOCAL_CONTEXT_LENGTH` when it sets none; otherwise a local server is asked for the
+model's full window (262144 tokens for ``ornith:9b`` on Ollama, about 15 GB). A hosted route is
+uncapped unless it sets one. Qualification runs under the same cap and records it.
 
 The resolved endpoint and credential source are checked before admitting work
 (:func:`check_runtime`, used by :mod:`hermes_cli.kanban_epic_run_routes`), since they depend on
@@ -61,6 +69,13 @@ INVALID_CONFIG = "invalid_config"
 
 QUALIFICATION_RESULTS = ("passed", "failed")
 
+# The window a local route's worker uses when its entry sets no ``context_length``. Hermes refuses
+# anything under ``agent.model_metadata.MINIMUM_CONTEXT_LENGTH`` (64000) for tool use, and the
+# 6.7 local routes were qualified at 65536 (LM Studio loaded with ``-c 65536``), so this is the
+# smallest power-of-two window that clears the floor and matches what was qualified.
+DEFAULT_LOCAL_CONTEXT_LENGTH = 65536
+MINIMUM_ROUTE_CONTEXT_LENGTH = 64000  # agent.model_metadata.MINIMUM_CONTEXT_LENGTH
+
 
 @dataclass(frozen=True)
 class RouteSpec:
@@ -76,6 +91,24 @@ class RouteSpec:
     plan_models: tuple[str, ...]
     api_mode: Optional[str] = None
     vendor_cli: Optional[str] = None
+    context_length: Optional[int] = None  # as configured; see effective_context_length()
+
+    def effective_context_length(self) -> Optional[int]:
+        """The window this route's worker runs with: its ``context_length``, else
+        :data:`DEFAULT_LOCAL_CONTEXT_LENGTH` for a local ``http(s)`` endpoint, else None
+        (uncapped)."""
+        if self.context_length is not None:
+            return self.context_length
+        return DEFAULT_LOCAL_CONTEXT_LENGTH if _is_local_http(self.endpoint) else None
+
+
+def _is_local_http(endpoint: str) -> bool:
+    # ``is_local_endpoint`` counts any dotless host as local, which would include a plugin's
+    # ``process://<name>`` endpoint; only an HTTP server can be asked for a window.
+    if not endpoint.lower().startswith(("http://", "https://")):
+        return False
+    from agent.model_metadata import is_local_endpoint
+    return is_local_endpoint(endpoint)
 
 
 @dataclass(frozen=True)
@@ -126,6 +159,16 @@ def _strs(entry: Mapping, key: str, name: str) -> tuple[str, ...]:
     return out
 
 
+def _context_length(entry: Mapping, name: str) -> Optional[int]:
+    value = entry.get("context_length")
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < MINIMUM_ROUTE_CONTEXT_LENGTH:
+        raise RouteConfigError(f"run route {name!r}: context_length must be a whole number of tokens, "
+                               f"at least {MINIMUM_ROUTE_CONTEXT_LENGTH} (e.g. 65536, not '64K')")
+    return value
+
+
 def parse_route(name: str, entry: Any) -> RouteSpec:
     if not isinstance(entry, Mapping):
         raise RouteConfigError(f"run route {name!r} must be a mapping")
@@ -143,6 +186,7 @@ def parse_route(name: str, entry: Any) -> RouteSpec:
         plan_models=_strs(entry, "plan_models", name),
         api_mode=_str(entry, "api_mode", name, required=False),
         vendor_cli=_str(entry, "vendor_cli", name, required=False),
+        context_length=_context_length(entry, name),
     )
 
 
@@ -394,7 +438,23 @@ def check_runtime(spec: RouteSpec, model: str) -> Optional[str]:
     return None
 
 
+def route_context(kanban_config: Optional[Mapping], provider: Optional[str],
+                  model: Optional[str]) -> Optional[dict]:
+    """The context cap a worker on ``provider``/``model`` runs with, as ``{"endpoint", "model",
+    "context_length"}`` for :func:`agent.route_context_cap.bind_route_context`, or None (no route
+    entry for the provider, or an uncapped route)."""
+    if not provider or not model:
+        return None
+    specs, _errors = parse_allowlist(kanban_config)
+    spec = next((s for s in specs if s.provider == provider), None)
+    cap = spec.effective_context_length() if spec is not None else None
+    if cap is None:
+        return None
+    return {"endpoint": spec.endpoint, "model": model, "context_length": cap}
+
+
 __all__ = [
+    "DEFAULT_LOCAL_CONTEXT_LENGTH",
     "INVALID_CONFIG",
     "LANES",
     "NOT_APPROVED",
@@ -411,6 +471,7 @@ __all__ = [
     "parse_allowlist",
     "parse_route",
     "record_qualification",
+    "route_context",
     "set_runtime_resolver",
     "version_mismatch",
 ]
