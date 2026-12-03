@@ -986,6 +986,8 @@ class TerminateRunBody(BaseModel):
 def terminate_run_endpoint(run_id: int, payload: TerminateRunBody, board: Optional[str] = _BOARD_Q):
     """Terminate an in-flight run via ``reclaim_task`` (same SIGTERM->SIGKILL flow, bookkeeping
     and events as ``POST /tasks/{id}/reclaim``); 409 if already ended / not reclaimable.
+    The reclaim is bound to THIS run's attempt (run id + claim): once a later attempt holds the
+    card, a Terminate aimed at this run is refused and the later attempt keeps running.
 
     Closes the gap left by PR #28432, which shipped the read-only sibling endpoints (``/workers/active``,
     ``/runs/{run_id}``, ``/runs/{run_id}/inspect``) but no termination control surface.
@@ -994,7 +996,8 @@ def terminate_run_endpoint(run_id: int, payload: TerminateRunBody, board: Option
         r = _require_run(conn, run_id)
         if r.ended_at is not None:
             raise _conflict(f"run {run_id} already ended")
-        if not kanban_db.reclaim_task(conn, r.task_id, reason=payload.reason):
+        attempt = kanban_db.AttemptBinding(int(r.id), r.claim_lock)
+        if not kanban_db.reclaim_task(conn, r.task_id, reason=payload.reason, attempt=attempt):
             raise _conflict(f"cannot terminate run {run_id}: task {r.task_id} is no longer in a reclaimable state")
         return {"ok": True, "run_id": run_id, "task_id": r.task_id}
 
