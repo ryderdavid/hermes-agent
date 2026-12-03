@@ -358,10 +358,13 @@ def _run_handoff_commit_observer(target: ObservedAction) -> Observation:
 
 
 def _run_handoff_verify(action: ExecutorAction) -> ActionOutcome:
-    """Verification of a stamped run handoff in a sealed context (hermes-agent-dkt.18). A read:
-    an interrupted one simply runs again."""
+    """Verification of a stamped run handoff in a sealed context (hermes-agent-dkt.18), or delivery's
+    final combined check of the integrated revision (hermes-agent-dkt.23). A read: an interrupted
+    one simply runs again."""
+    from hermes_cli.kanban_run_delivery import is_final_check, run_final_check
     from hermes_cli.kanban_run_verify import run_verification
-    outcome, result, reason = run_verification(action.inputs, run_id=action.run_id, attempt=action.attempt)
+    run = run_final_check if is_final_check(action.kind, action.key) else run_verification
+    outcome, result, reason = run(action.inputs, run_id=action.run_id, attempt=action.attempt)
     return ActionOutcome(outcome, result, reason)
 
 

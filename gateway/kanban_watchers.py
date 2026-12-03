@@ -291,11 +291,12 @@ class GatewayKanbanWatchersMixin:
         # runs reserved run actions outside the board lock after each tick.
         from gateway.epic_run_executor import EpicRunExecutor
         from gateway import (epic_run_beads_claims, epic_run_beads_close, epic_run_beads_health,
-                             epic_run_discoveries)
+                             epic_run_delivery, epic_run_discoveries)
         epic_run_beads_health.install()
         epic_run_beads_claims.install()
         epic_run_beads_close.install()
         epic_run_discoveries.install()
+        epic_run_delivery.install()  # the delivery phase; bead 4.4 passes the real adapters
         run_executor = EpicRunExecutor(
             dispatcher._board_slugs,
             skip_board=lambda slug: slug in dispatcher.disabled_corrupt_boards,

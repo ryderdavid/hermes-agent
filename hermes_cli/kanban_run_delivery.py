@@ -1,0 +1,667 @@
+"""Delivery: publication authorised by checkout evidence, delivery confirmed on staging
+(beads-epic-runner Decision 9; hermes-agent-dkt.23, task 4.2a).
+
+Permission to publish and deploy is separate from proof of delivery. The ``run_delivery`` run phase
+(:func:`delivery_phase`) is the run-level state machine. Every step is keyed to the run's integrated
+SHA (its ``expected_head``), so a moved head makes every earlier step stale.
+
+1. **Ready to publish** (:func:`publish_blockers` is empty) once:
+
+   * every required issue (the confirmed set, not repair rows and not dropped) is integrated, and
+     no card, handoff, commit, verification or integration of the run is outstanding;
+   * no handoff of the run has unsettled discoveries
+     (:func:`~hermes_cli.kanban_run_discoveries.unsettled_discoveries`). A filed follow-up or an
+     asked obligation is settled: follow-ups never block;
+   * no question blocks a required issue (one naming the issue, an integration hold, or a
+     requirement closed elsewhere);
+   * every checkout criterion has accepted evidence on the integrated SHA: the issue's own
+     ``integrate`` action passed the checks and its checkout probes on exactly that SHA with the
+     snapshot's probe digest. When any issue's evidence is on an older SHA (a sibling integrated
+     after it) or missing, a **final combined check** runs first: a ``verify`` action under the key
+     ``verify:final:<sha>:<round>`` that runs the check commands and every required issue's
+     checkout probes on the integrated SHA (:func:`run_final_check`). Only a passing one authorises.
+
+2. **Publish**: one ``publish`` action, key ``publish:<sha>:<round>``, from the run's integration
+   ref (:func:`delivery_ref`) to the fork branch, opening or updating the PR.
+3. **Deploy**, with a grant: once publication is accepted, one ``deploy`` of that SHA to the staging
+   target (the executor passes the action's operation ID), then one ``smoke`` running the staging
+   probes against it. A run holds its staging target from its first deploy until the run ends
+   (delivered or abandoned), so through every owner observation; another run waits.
+4. **Named observations**: after the smoke passes (or after publication without a grant), each
+   criterion whose probe is an ``observation`` becomes one durable question for the owner, keyed
+   ``observation:<sha>:<criterion>``. An affirmative answer confirms it for that SHA only.
+5. **Delivered** once the staging probes and every named observation confirm that SHA: the run's
+   status becomes ``delivered``, it ends, one ``run_delivered`` event records the PR, the deployed
+   revision, the probe results, the observations and the follow-ups, and every hook registered with
+   :func:`register_delivered_hook` runs in the same transaction (bead 4.4 sends the receipt).
+
+A failed smoke, or an observation the owner does not confirm, leaves delivery open and tells the
+chat which revision staging is running. A step that could not run is tried again after a back-off,
+and after :data:`MAX_ROUNDS` the run asks.
+
+**A requirement closed elsewhere.** A Beads claim that finds a required issue closed, while the run
+has not integrated it, does not count. The run asks whether to verify it, re-run it, or drop it
+(question key ``closed_elsewhere:<issue>:<claim action id>``), and does not deliver meanwhile.
+``drop`` takes it out of the required set; ``verify`` counts it once the final combined check passes
+its checkout probes on the integrated SHA; anything else waits for the issue to be reopened.
+
+The executor side (the handler contract and result shapes for ``publish``, ``deploy`` and
+``smoke``) is :mod:`gateway.epic_run_delivery`; bead 4.4 plugs the real adapters in there.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import shutil
+import sqlite3
+import uuid
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from hermes_cli import kanban_epic_runs as runs
+from hermes_cli.kanban_epic_snapshot import Snapshot, get_snapshot, run_dir, verify_snapshot
+from hermes_cli.kanban_run_verify_context import (SealedContainer, VerifyContextError, host_git,
+                                                  load_context_config, make_clone)
+
+_log = logging.getLogger(__name__)
+
+PHASE_NAME = "run_delivery"
+PUBLISH_KIND = "publish"
+DEPLOY_KIND = "deploy"
+SMOKE_KIND = "smoke"
+FINAL_CHECK_PREFIX = "verify:final:"
+OBSERVATION_PREFIX = "observation:"
+CLOSED_ELSEWHERE_PREFIX = "closed_elsewhere:"
+OBSERVATION_KIND = "observation"
+DELIVERED = "delivered"
+DELIVERED_EVENT = "run_delivered"
+# Requirement statuses set by the answer to a closed-elsewhere question.
+DROPPED = "dropped"
+VERIFY_ELSEWHERE = "verify_elsewhere"
+# Rounds of one step on one SHA that ended without a result before the run asks.
+MAX_ROUNDS = 3
+RETRY_SECONDS = 60
+RETRY_MAX_SECONDS = 600
+
+_OUTSTANDING = ("reserved", "running", "finished", "unknown")
+_OPEN_QUESTION = ("pending", "answered")
+_ANSWERED = ("answered", "consumed")
+_DONE_CARD = ("done", "archived")
+_OPEN_HANDOFF = ("requested", "stamped", "accepted")
+_PROCESSED_HANDOFF = ("stamped", "accepted", "rejected", "integrated")
+_BEADS_CLOSED = ("closed", "tombstone")
+# Questions that block a required issue whatever issue they name.
+_BLOCKING_PREFIXES = ("integration_held:", "integrate_blocked:", CLOSED_ELSEWHERE_PREFIX)
+_AFFIRMATIVE = re.compile(
+    r"^\s*(yes|y|yep|yeah|confirm|confirmed|ok|okay|pass|passed|passes|lgtm|looks good|works|good|done)\b",
+    re.IGNORECASE)
+
+# The sealed context for the final combined check; tests substitute a local one.
+open_context = SealedContainer
+
+DeliveredHook = Callable[[runs.RunStepContext, dict], None]
+_DELIVERED_HOOKS: dict[str, DeliveredHook] = {}
+
+
+def register_delivered_hook(name: str, hook: DeliveredHook) -> None:
+    """Add (or replace) a hook run once when a run is delivered: ``hook(ctx, delivery)``, inside the
+    run step's transaction, with the ``run_delivered`` payload. Bead 4.4 sends the receipt here."""
+    _DELIVERED_HOOKS[name] = hook
+
+
+def unregister_delivered_hook(name: str) -> None:
+    _DELIVERED_HOOKS.pop(name, None)
+
+
+def step_key(kind: str, sha: str, round_: int) -> str:
+    """``publish:<sha>:<n>``, ``deploy:<sha>:<n>``, ``smoke:<sha>:<n>``, ``verify:final:<sha>:<n>``."""
+    prefix = FINAL_CHECK_PREFIX if kind == "final" else f"{kind}:"
+    return f"{prefix}{sha}:{int(round_)}"
+
+
+def is_final_check(kind: str, key: str) -> bool:
+    return kind == "verify" and str(key or "").startswith(FINAL_CHECK_PREFIX)
+
+
+def _terms(run: sqlite3.Row) -> dict:
+    terms = runs._loads(run["terms"]) or {}
+    return terms if isinstance(terms, dict) else {}
+
+
+def _repo_terms(run: sqlite3.Row) -> dict:
+    repo = _terms(run).get("repo")
+    return repo if isinstance(repo, dict) else {}
+
+
+def delivery_ref(run: sqlite3.Row) -> Optional[str]:
+    """The ref publication pushes from: the run's integration ref. The one place delivery reads it,
+    so a dedicated per-run integration branch (hermes-agent-dkt.43) changes only this helper."""
+    from hermes_cli.kanban_run_integrate import integration_ref
+    return integration_ref(run)
+
+
+def staging_target(run: sqlite3.Row) -> Optional[str]:
+    target = _repo_terms(run).get("staging_target") or _terms(run).get("staging_target")
+    return (str(target).strip() or None) if target else None
+
+
+def deploy_granted(run: sqlite3.Row) -> bool:
+    return _terms(run).get("deploy_grant") is True
+
+
+def _repo_path(run: sqlite3.Row) -> Optional[str]:
+    return _repo_terms(run).get("path") or run["repo"]
+
+
+# --------------------------------------------------------------------------
+# The confirmed required set
+# --------------------------------------------------------------------------
+
+def _requirement_rows(conn: sqlite3.Connection, run_id: str) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT r.*, t.status AS card FROM epic_run_requirements r LEFT JOIN tasks t ON t.id = r.task_id "
+        "WHERE r.run_id = ? ORDER BY r.id", (run_id,)).fetchall()
+
+
+def required_issues(conn: sqlite3.Connection, run_id: str) -> list[sqlite3.Row]:
+    """The confirmed required set still in force: no repair rows, nothing dropped."""
+    return [r for r in _requirement_rows(conn, run_id) if r["repair_of"] is None and r["status"] != DROPPED]
+
+
+def criteria(run: sqlite3.Row, where: str, issue_ids) -> list[dict]:
+    """The confirmed criteria of ``issue_ids`` whose probe runs ``where`` (``staging`` or
+    ``observation``), as ``{criterion_id, issue_id, text, check, expected, command, observer}``."""
+    wanted, out = set(issue_ids), []
+    for req in _terms(run).get("required") or []:
+        if not isinstance(req, dict) or req.get("issue_id") not in wanted:
+            continue
+        for crit in req.get("criteria") or []:
+            probe = crit.get("probe") if isinstance(crit, dict) else None
+            if isinstance(probe, dict) and probe.get("where") == where:
+                out.append({"criterion_id": str(crit.get("id") or ""), "issue_id": str(req["issue_id"]),
+                            "text": str(crit.get("text") or ""), "check": probe.get("check"),
+                            "expected": probe.get("expected"), "command": probe.get("command"),
+                            "observer": probe.get("observer")})
+    return out
+
+
+# --------------------------------------------------------------------------
+# Ready to publish
+# --------------------------------------------------------------------------
+
+def _blocking_questions(conn: sqlite3.Connection, run_id: str, issues: set[str]) -> list[sqlite3.Row]:
+    rows = conn.execute(
+        f"SELECT * FROM epic_run_questions WHERE run_id = ? AND status IN ({','.join('?' * len(_OPEN_QUESTION))}) "
+        "ORDER BY id", (run_id, *_OPEN_QUESTION)).fetchall()
+    return [q for q in rows if q["kind"] != OBSERVATION_KIND and (
+        q["issue_id"] in issues or str(q["question_key"]).startswith(_BLOCKING_PREFIXES))]
+
+
+def publish_blockers(conn: sqlite3.Connection, run: sqlite3.Row) -> list[str]:
+    """Why the run may not publish yet, in plain words (empty: everything but the checkout evidence
+    on the integrated SHA holds; :func:`missing_evidence` is that last part)."""
+    from hermes_cli.kanban_run_discoveries import unsettled_discoveries
+    run_id, out = run["id"], []
+    rows = _requirement_rows(conn, run_id)
+    required = [r for r in rows if r["repair_of"] is None and r["status"] != DROPPED]
+    if not required:
+        out.append("the run has no required issue left")
+    for r in rows:
+        if r["status"] in (DROPPED, VERIFY_ELSEWHERE):
+            if r["card"] == "running":
+                out.append(f"card {r['task_id']} ({r['issue_id']}) is still running")
+            continue
+        if r["repair_of"] is None and not r["integrated_sha"]:
+            out.append(f"{r['issue_id']} is not integrated")
+        elif r["task_id"] and r["card"] not in _DONE_CARD:
+            out.append(f"card {r['task_id']} ({r['issue_id']}) is {r['card'] or 'missing'}")
+    for h in conn.execute(
+        f"SELECT handoff_id, task_id, status FROM epic_run_handoffs WHERE run_id = ? AND status IN "
+        f"({','.join('?' * len(_OPEN_HANDOFF))}) ORDER BY requested_at", (run_id, *_OPEN_HANDOFF)):
+        out.append(f"handoff {h['handoff_id']} of card {h['task_id']} is still {h['status']}")
+    for a in conn.execute(
+        f"SELECT kind, action_key, status FROM epic_run_actions WHERE run_id = ? AND kind IN "
+        f"('integrate', 'commit', 'verify') AND status IN ({','.join('?' * len(_OUTSTANDING))}) ORDER BY id",
+        (run_id, *_OUTSTANDING)):
+        if not is_final_check(a["kind"], a["action_key"]):
+            out.append(f"a {a['kind']} action is still {a['status']}")
+    for h in conn.execute(
+        f"SELECT handoff_id FROM epic_run_handoffs WHERE run_id = ? AND status IN "
+        f"({','.join('?' * len(_PROCESSED_HANDOFF))}) ORDER BY requested_at", (run_id, *_PROCESSED_HANDOFF)):
+        unsettled = unsettled_discoveries(conn, h["handoff_id"])
+        if unsettled:
+            out.append(f"discoveries {', '.join(unsettled)} of handoff {h['handoff_id']} are not yet filed or asked")
+    issues = {r["issue_id"] for r in required}
+    for q in _blocking_questions(conn, run_id, issues):
+        about = f" about {q['issue_id']}" if q["issue_id"] else ""
+        out.append(f"question #{q['id']}{about} is unanswered")
+    return out
+
+
+def _integrate_evidence(conn: sqlite3.Connection, run_id: str, issue_id: str, sha: str, digest: str) -> bool:
+    """True when an accepted ``integrate`` of ``issue_id`` passed its checks and checkout probes on
+    exactly ``sha`` with the snapshot's probe digest (a recovered one proved it by its proposal ref,
+    which is written only after the checks pass)."""
+    from hermes_cli.kanban_run_integrate import INTEGRATED, _result
+    for action in conn.execute(
+        "SELECT * FROM epic_run_actions WHERE run_id = ? AND kind = 'integrate' AND status = 'accepted' "
+        "AND outcome = 'succeeded' ORDER BY id DESC", (run_id,)):
+        inputs, result = runs.action_inputs(action), _result(action)
+        if (inputs.get("issue_id") == issue_id and result.get("status") == INTEGRATED
+                and result.get("new_sha") == sha and inputs.get("probe_digest") == digest):
+            return True
+    return False
+
+
+def missing_evidence(conn: sqlite3.Connection, run: sqlite3.Row, digest: str) -> list[str]:
+    """Required issues without their own accepted checkout evidence on the integrated SHA."""
+    sha = run["expected_head"]
+    return [r["issue_id"] for r in required_issues(conn, run["id"])
+            if r["status"] == VERIFY_ELSEWHERE or r["integrated_sha"] != sha
+            or not _integrate_evidence(conn, run["id"], r["issue_id"], sha, digest)]
+
+
+# --------------------------------------------------------------------------
+# Steps keyed to the SHA
+# --------------------------------------------------------------------------
+
+def _rounds(conn: sqlite3.Connection, run_id: str, kind: str, sha: str) -> list[sqlite3.Row]:
+    action_kind = "verify" if kind == "final" else kind
+    prefix = step_key(kind, sha, 0)[:-1]
+    return conn.execute(
+        "SELECT * FROM epic_run_actions WHERE run_id = ? AND kind = ? AND action_key LIKE ? ORDER BY id",
+        (run_id, action_kind, f"{prefix}%")).fetchall()
+
+
+def _valid(ctx: runs.RunStepContext, kind: str, action: sqlite3.Row, sha: str, digest: str) -> Optional[str]:
+    """Why an accepted, succeeded result of ``kind`` does not confirm ``sha``, or None."""
+    result = runs.action_result(action)
+    if isinstance(result.get("observation"), dict):
+        result = {**result, **result["observation"]}
+    if kind == PUBLISH_KIND:
+        if result.get("published_sha") != sha:
+            return f"the fork branch was published at {result.get('published_sha')}, not {sha}"
+        if not result.get("pr_url"):
+            return "publication named no pull request"
+    elif kind == DEPLOY_KIND:
+        if result.get("deployed_revision") != sha:
+            return f"staging was deployed at {result.get('deployed_revision')}, not {sha}"
+        if result.get("operation_id") != runs.operation_id(ctx.run_id, action["action_key"]):
+            return "the deploy reported another operation ID"
+    elif kind == "final":
+        if result.get("sha") != sha or result.get("probe_digest") != digest:
+            return "the final check is for another revision or probe digest"
+    return None
+
+
+def _ask_blocked(ctx: runs.RunStepContext, kind: str, sha: str, rounds: list[sqlite3.Row]) -> None:
+    what = {"final": "The final combined check", PUBLISH_KIND: "Publication", DEPLOY_KIND: "The staging deploy",
+            SMOKE_KIND: "The staging smoke"}[kind]
+    last = rounds[-1]["reason"] if rounds else None
+    runs.record_question(ctx.conn, ctx.run_id, f"delivery_blocked:{kind}:{sha}", (
+        f"{what} of {sha[:12]} could not run after {len(rounds)} tries"
+        f"{': ' + last if last else ''}. Delivery is waiting; nothing further runs until you say how."))
+
+
+def _has_event(ctx: runs.RunStepContext, kind: str, action_id: int) -> bool:
+    return ctx.conn.execute("SELECT 1 FROM epic_run_events WHERE run_id = ? AND kind = ? AND action_id = ? LIMIT 1",
+                            (ctx.run_id, kind, action_id)).fetchone() is not None
+
+
+def _step(ctx: runs.RunStepContext, kind: str, sha: str, digest: str,
+          inputs: Callable[[], dict]) -> Optional[sqlite3.Row]:
+    """Advance one step on ``sha``: the accepted action whose result confirms it, else None after
+    reserving the next round when one is due (or asking, once the rounds are spent)."""
+    rounds = _rounds(ctx.conn, ctx.run_id, kind, sha)
+    if any(r["status"] in _OUTSTANDING for r in rounds):
+        return None
+    for r in rounds:
+        if r["status"] == "accepted" and r["outcome"] == "succeeded":
+            problem = _valid(ctx, kind, r, sha, digest)
+            if problem is None:
+                return r
+            if not _has_event(ctx, "delivery_result_mismatch", r["id"]):
+                ctx.event("delivery_result_mismatch", {"kind": kind, "sha": sha, "reason": problem}, action_id=r["id"])
+    if len(rounds) >= MAX_ROUNDS:
+        _ask_blocked(ctx, kind, sha, rounds)
+        return None
+    if rounds:
+        wait = min(RETRY_SECONDS * 2 ** (len(rounds) - 1), RETRY_MAX_SECONDS)
+        if ctx.now < (rounds[-1]["settled_at"] or 0) + wait:
+            return None
+    round_ = len(rounds) + 1
+    ctx.reserve("verify" if kind == "final" else kind, inputs={**inputs(), "sha": sha, "round": round_},
+                expected_head=sha, key=step_key(kind, sha, round_))
+    return None
+
+
+def _image(conn: sqlite3.Connection, run_id: str) -> Optional[str]:
+    for h in conn.execute("SELECT boundary FROM epic_run_handoffs WHERE run_id = ? ORDER BY requested_at DESC",
+                          (run_id,)):
+        image = (runs._loads(h["boundary"]) or {}).get("image")
+        if image:
+            return str(image)
+    return None
+
+
+def _final_check(ctx: runs.RunStepContext, sha: str, snapshot: Snapshot) -> bool:
+    """True once a final combined check passed on ``sha``; else advance it (and ask on failure)."""
+    from hermes_cli.kanban_run_verify import _board_root
+    issues = [r["issue_id"] for r in required_issues(ctx.conn, ctx.run_id)]
+    rounds = _rounds(ctx.conn, ctx.run_id, "final", sha)
+    ran = [r for r in rounds if r["status"] == "accepted" and r["outcome"] == "succeeded"
+           and _valid(ctx, "final", r, sha, snapshot.digest) is None]
+    if ran:
+        verdict = runs.action_result(ran[-1])
+        if verdict.get("passed") is True:
+            return True
+        _, created = runs.record_question(ctx.conn, ctx.run_id, f"final_check_failed:{sha}", (
+            f"The integrated revision {sha[:12]} fails the final combined check: "
+            f"{verdict.get('reason') or verdict.get('failed') or 'a check failed'}. Nothing is published."))
+        if created:
+            ctx.event("final_check_failed", {"sha": sha, "failed": verdict.get("failed")}, action_id=ran[-1]["id"])
+        return False
+    _step(ctx, "final", sha, snapshot.digest, lambda: {
+        "repo": _repo_path(ctx.run), "issues": issues, "snapshot": str(snapshot.path),
+        "probe_digest": snapshot.digest, "image": _image(ctx.conn, ctx.run_id),
+        "board_root": _board_root(ctx.conn)})
+    return False
+
+
+def staging_holder(conn: sqlite3.Connection, target: str, run_id: str) -> Optional[str]:
+    """Another unfinished run that holds ``target``: it has deployed (or is deploying) to it."""
+    for other in conn.execute(
+        "SELECT DISTINCT r.* FROM epic_runs r JOIN epic_run_actions a ON a.run_id = r.id "
+        "WHERE r.ended_at IS NULL AND r.id != ? AND a.kind = 'deploy' ORDER BY r.created_at", (run_id,)):
+        if staging_target(other) == target:
+            return str(other["id"])
+    return None
+
+
+def _once(ctx: runs.RunStepContext, kind: str, payload: dict) -> None:
+    """Record ``kind`` unless the run's latest event of that kind has the same payload."""
+    last = ctx.conn.execute("SELECT payload FROM epic_run_events WHERE run_id = ? AND kind = ? ORDER BY id DESC LIMIT 1",
+                            (ctx.run_id, kind)).fetchone()
+    if last is None or runs._loads(last["payload"]) != payload:
+        ctx.event(kind, payload)
+
+
+def _observations(ctx: runs.RunStepContext, sha: str, issues: list[str]) -> Optional[list[dict]]:
+    """Ask each named observation for ``sha`` once; the confirmations once all are affirmative."""
+    confirmed = []
+    for obs in criteria(ctx.run, "observation", issues):
+        key = f"{OBSERVATION_PREFIX}{sha}:{obs['criterion_id']}"
+        observer = obs["observer"] or "owner"
+        question_id, _ = runs.record_question(ctx.conn, ctx.run_id, key, (
+            f"Named observation for {obs['issue_id']} ({obs['criterion_id']}: {obs['text']}), by {observer}: "
+            f"{obs['check']}. Expected: {obs['expected']}. Please check revision {sha} "
+            f"and answer yes if it holds, or say what you saw."),
+            kind=OBSERVATION_KIND, issue_id=obs["issue_id"])
+        q = ctx.conn.execute("SELECT * FROM epic_run_questions WHERE id = ?", (question_id,)).fetchone()
+        if q["status"] not in _ANSWERED:
+            return None
+        if not _AFFIRMATIVE.match(q["answer"] or ""):
+            if runs.record_message(ctx.conn, ctx.run_id, f"observation_not_confirmed:{question_id}", (
+                    f"Run {ctx.run_id}: the observation {obs['criterion_id']} was not confirmed for {sha[:12]} "
+                    f"(\"{q['answer']}\"). Delivery stays open; staging runs {sha}."), kind="blocker")[1]:
+                ctx.event("observation_not_confirmed", {"sha": sha, "criterion_id": obs["criterion_id"],
+                                                        "question_id": question_id})
+            return None
+        confirmed.append({**obs, "question_id": question_id, "answer": q["answer"]})
+    return confirmed
+
+
+def _smoke_passed(ctx: runs.RunStepContext, sha: str, action: sqlite3.Row) -> bool:
+    result = runs.action_result(action)
+    probes = result.get("probes") if isinstance(result.get("probes"), list) else []
+    expected = {p["criterion_id"] for p in criteria(ctx.run, "staging", [r["issue_id"] for r in
+                                                                      required_issues(ctx.conn, ctx.run_id)])}
+    seen = {p.get("criterion_id") for p in probes if isinstance(p, dict) and p.get("passed") is True}
+    if result.get("revision") == sha and expected <= seen:
+        return True
+    revision = result.get("revision") or "an unknown revision"
+    failed = sorted(expected - seen)
+    if runs.record_message(ctx.conn, ctx.run_id, f"smoke_failed:{action['id']}", (
+            f"Run {ctx.run_id}: the staging smoke for {sha[:12]} did not pass"
+            f"{' (' + ', '.join(failed) + ')' if failed else ''}. Delivery stays open; staging is running "
+            f"{revision}."), kind="blocker")[1]:
+        ctx.event("smoke_failed", {"sha": sha, "revision": result.get("revision"), "failed": failed},
+                  action_id=action["id"])
+    return False
+
+
+def _follow_ups(conn: sqlite3.Connection, run_id: str) -> list[dict]:
+    return [{"discovery_id": r["discovery_id"], "beads_id": r["beads_id"], "text": r["text"]}
+            for r in conn.execute("SELECT * FROM epic_run_discoveries WHERE run_id = ? AND kind = 'follow_up' "
+                                  "ORDER BY created_at, rowid", (run_id,))]
+
+
+def _deliver(ctx: runs.RunStepContext, sha: str, published: sqlite3.Row, deployed: Optional[sqlite3.Row],
+             smoked: Optional[sqlite3.Row], observations: list[dict]) -> None:
+    pub = runs.action_result(published)
+    dep = runs.action_result(deployed) if deployed is not None else {}
+    if deployed is not None and isinstance(dep.get("observation"), dict):
+        dep = {**dep, **dep["observation"]}
+    payload = {
+        "sha": sha, "ref": runs.action_inputs(published).get("ref"),
+        "published_ref": pub.get("published_ref"), "pr_url": pub.get("pr_url"), "pr_number": pub.get("pr_number"),
+        "deployed": deployed is not None, "staging_target": staging_target(ctx.run) if deployed is not None else None,
+        "deployed_revision": dep.get("deployed_revision"), "operation_id": dep.get("operation_id"),
+        "staging_probes": runs.action_result(smoked).get("probes", []) if smoked is not None else [],
+        "observations": [{"criterion_id": o["criterion_id"], "issue_id": o["issue_id"],
+                          "question_id": o["question_id"], "answer": o["answer"]} for o in observations],
+        "follow_ups": _follow_ups(ctx.conn, ctx.run_id),
+        "required": [r["issue_id"] for r in required_issues(ctx.conn, ctx.run_id)],
+        "dropped": [r["issue_id"] for r in _requirement_rows(ctx.conn, ctx.run_id) if r["status"] == DROPPED],
+    }
+    if ctx.conn.execute("UPDATE epic_runs SET status = ?, ended_at = ?, updated_at = ? WHERE id = ? AND ended_at IS NULL",
+                        (DELIVERED, ctx.now, ctx.now, ctx.run_id)).rowcount != 1:
+        return
+    ctx.event(DELIVERED_EVENT, payload)
+    ctx.run = runs.get_run(ctx.conn, ctx.run_id)
+    for hook in list(_DELIVERED_HOOKS.values()):
+        hook(ctx, payload)
+
+
+# --------------------------------------------------------------------------
+# A requirement closed elsewhere
+# --------------------------------------------------------------------------
+
+def _ask_closed_elsewhere(ctx: runs.RunStepContext) -> None:
+    for r in required_issues(ctx.conn, ctx.run_id):
+        if r["integrated_sha"] or r["status"] == VERIFY_ELSEWHERE:
+            continue
+        closing = [a for a in ctx.conn.execute(
+            "SELECT * FROM epic_run_actions WHERE run_id = ? AND kind = 'claim' AND status = 'accepted' ORDER BY id",
+            (ctx.run_id,)) if runs.action_inputs(a).get("issue_id") == r["issue_id"]
+            and runs.action_result(a).get("status") in _BEADS_CLOSED]
+        if not closing:
+            continue
+        prior = ctx.conn.execute("SELECT * FROM epic_run_questions WHERE run_id = ? AND question_key LIKE ? ORDER BY id",
+                                 (ctx.run_id, f"{CLOSED_ELSEWHERE_PREFIX}{r['issue_id']}:%")).fetchall()
+        if any(q["status"] in _OPEN_QUESTION for q in prior):
+            continue
+        asked = max((int(str(q["question_key"]).rsplit(":", 1)[1]) for q in prior), default=0)
+        claim = closing[-1]
+        if int(claim["id"]) <= asked:
+            continue
+        runs.record_question(ctx.conn, ctx.run_id, f"{CLOSED_ELSEWHERE_PREFIX}{r['issue_id']}:{claim['id']}", (
+            f"Required issue {r['issue_id']} is {runs.action_result(claim).get('status')} in Beads, but this run "
+            "has not integrated it, so it does not count. Should the run verify it (its checks run on the "
+            "integrated revision), re-run it (reopen it in Beads first), or drop it from the required set? "
+            "Answer verify, re-run or drop."), task_id=r["task_id"], issue_id=r["issue_id"])
+        ctx.event("requirement_closed_elsewhere", {"issue_id": r["issue_id"], "claim_action": claim["id"]})
+
+
+def _retire_card(conn: sqlite3.Connection, task_id: Optional[str]) -> None:
+    from hermes_cli import kanban_db as kb
+    if task_id and conn.execute(
+            "UPDATE tasks SET status = 'archived', claim_lock = NULL, claim_expires = NULL "
+            "WHERE id = ? AND status IN ('triage', 'todo', 'ready', 'blocked')", (task_id,)).rowcount == 1:
+        kb._append_event(conn, task_id, "archived", {"reason": "requirement settled outside the run"})
+
+
+def consume_closed_elsewhere(ctx: runs.RunStepContext, question: sqlite3.Row) -> None:
+    """Answer consumer for ``closed_elsewhere:`` questions: verify, re-run or drop."""
+    issue, answer = question["issue_id"], (question["answer"] or "").strip().lower()
+    row = ctx.conn.execute("SELECT * FROM epic_run_requirements WHERE run_id = ? AND issue_id = ?",
+                           (ctx.run_id, issue)).fetchone()
+    if row is None:
+        return
+    if answer.startswith("drop"):
+        choice, status = "drop", DROPPED
+    elif answer.startswith("verif"):
+        choice, status = "verify", VERIFY_ELSEWHERE
+    else:
+        choice, status = "re-run", None
+    if status is not None:
+        ctx.conn.execute("UPDATE epic_run_requirements SET status = ?, updated_at = ? WHERE id = ?",
+                         (status, ctx.now, row["id"]))
+        _retire_card(ctx.conn, row["task_id"])
+    else:
+        runs.record_message(ctx.conn, ctx.run_id, f"closed_elsewhere_rerun:{question['id']}", (
+            f"Run {ctx.run_id}: reopen {issue} in Beads and the run claims it again on its next round."),
+            kind="notice")
+    ctx.event("requirement_closed_elsewhere_answered", {"issue_id": issue, "choice": choice,
+                                                        "question_id": int(question["id"])})
+
+
+# --------------------------------------------------------------------------
+# The run phase
+# --------------------------------------------------------------------------
+
+def _withdraw_stale(ctx: runs.RunStepContext, sha: Optional[str]) -> None:
+    """A delivery step reserved for an older SHA and not yet claimed never runs: publishing or
+    deploying a revision the run has moved past is an external effect nobody wants."""
+    for action in ctx.conn.execute(
+            "SELECT * FROM epic_run_actions WHERE run_id = ? AND status = 'reserved' AND kind IN "
+            "('publish', 'deploy', 'smoke', 'verify') AND expected_head IS NOT ? ORDER BY id", (ctx.run_id, sha)):
+        if action["kind"] == "verify" and not is_final_check(action["kind"], action["action_key"]):
+            continue
+        reason = f"stale: reserved for {action['expected_head']} but the run is at {sha}"
+        if ctx.conn.execute("UPDATE epic_run_actions SET status = 'rejected', reason = ?, settled_at = ? "
+                            "WHERE id = ? AND status = 'reserved'", (reason, ctx.now, action["id"])).rowcount:
+            ctx.event("action_rejected", {"kind": action["kind"], "reason": reason, "withdrawn": True},
+                      action_id=action["id"])
+            ctx.result.rejected.append(action["id"])
+
+
+def delivery_phase(ctx: runs.RunStepContext) -> None:
+    """The run-level delivery state machine (see the module doc)."""
+    _ask_closed_elsewhere(ctx)
+    _withdraw_stale(ctx, ctx.run["expected_head"])
+    sha, snapshot = ctx.run["expected_head"], get_snapshot(ctx.conn, ctx.run_id)
+    if not sha or snapshot is None or publish_blockers(ctx.conn, ctx.run):
+        return
+    if missing_evidence(ctx.conn, ctx.run, snapshot.digest) and not _final_check(ctx, sha, snapshot):
+        return
+    issues = [r["issue_id"] for r in required_issues(ctx.conn, ctx.run_id)]
+    terms, repo = _terms(ctx.run), _repo_terms(ctx.run)
+    published = _step(ctx, PUBLISH_KIND, sha, snapshot.digest, lambda: {
+        "ref": delivery_ref(ctx.run), "fork_branch": repo.get("fork_branch"), "repo": _repo_path(ctx.run),
+        "fork_identity": repo.get("identity") or (terms.get("beads") or {}).get("fork_url"),
+        "epic_id": ctx.run["epic_id"], "title": f"{ctx.run['epic_id']}: {terms.get('epic_title') or 'epic run'}",
+        "issues": issues, "follow_ups": [f["beads_id"] or f["discovery_id"] for f in _follow_ups(ctx.conn, ctx.run_id)]})
+    if published is None:
+        return
+    if not _has_event(ctx, "run_published", published["id"]):
+        result = runs.action_result(published)
+        ctx.event("run_published", {"sha": sha, "published_ref": result.get("published_ref"),
+                                    "pr_url": result.get("pr_url")}, action_id=published["id"])
+    deployed = smoked = None
+    if deploy_granted(ctx.run):
+        target = staging_target(ctx.run)
+        if not target:
+            return  # confirmation refuses a grant without a target; nothing to deploy to
+        holder = staging_holder(ctx.conn, target, ctx.run_id)
+        if holder is not None and not _rounds(ctx.conn, ctx.run_id, DEPLOY_KIND, sha):
+            _once(ctx, "staging_target_held", {"target": target, "holder": holder})
+            return
+        deployed = _step(ctx, DEPLOY_KIND, sha, snapshot.digest,
+                            lambda: {"staging_target": target, "repo": _repo_path(ctx.run)})
+        if deployed is None:
+            return
+        if not _has_event(ctx, "run_deployed", deployed["id"]):
+            ctx.event("run_deployed", {"sha": sha, "staging_target": target,
+                                       "operation_id": runs.operation_id(ctx.run_id, deployed["action_key"])},
+                      action_id=deployed["id"])
+        probes = criteria(ctx.run, "staging", issues)
+        if probes:
+            smoked = _step(ctx, SMOKE_KIND, sha, snapshot.digest,
+                              lambda: {"staging_target": target, "probes": probes})
+            if smoked is None or not _smoke_passed(ctx, sha, smoked):
+                return
+    observations = _observations(ctx, sha, issues)
+    if observations is None:
+        return
+    if ctx.conn.execute(
+            f"SELECT 1 FROM epic_run_actions WHERE run_id = ? AND kind != 'observe' AND status IN "
+            f"({','.join('?' * len(_OUTSTANDING))}) LIMIT 1", (ctx.run_id, *_OUTSTANDING)).fetchone():
+        return  # e.g. a Beads close still running: the run ends only once nothing is outstanding
+    _deliver(ctx, sha, published, deployed, smoked, observations)
+
+
+# --------------------------------------------------------------------------
+# The final combined check (executor side, outside the board lock)
+# --------------------------------------------------------------------------
+
+def _final_check_verdict(inputs: dict, run_id: str, attempt: int) -> dict:
+    from hermes_cli.kanban_run_integrate import _git_dir
+    from hermes_cli.kanban_run_verify import _changed_frozen_file, _plan, _run_checks
+    sha, snapshot_path = str(inputs.get("sha") or ""), inputs.get("snapshot")
+    if not (sha and snapshot_path and inputs.get("probe_digest")):
+        raise VerifyContextError("the final check is missing its revision or snapshot")
+    snapshot = Snapshot(Path(snapshot_path), str(inputs["probe_digest"]))
+    if not verify_snapshot(snapshot):
+        raise VerifyContextError("the run's snapshot no longer matches its digest")
+    commands, frozen, _ = _plan(snapshot.path, None)
+    probes: list[dict] = []
+    for issue in inputs.get("issues") or []:
+        probes.extend(p for p in _plan(snapshot.path, issue)[2] if p not in probes)
+    if not commands and not probes:
+        raise VerifyContextError("the snapshot names no check commands and no checkout probe")
+    git_dir = _git_dir(inputs)
+    default_root = run_dir(inputs.get("board_root") or ".", run_id) / "final-check"
+    config = load_context_config(default_image=inputs.get("image"), default_root=default_root)
+    work = config.root / f"final-{sha[:12]}-{attempt}-{uuid.uuid4().hex[:6]}"
+    verdict = {"sha": sha, "candidate_sha": sha, "probe_digest": snapshot.digest,
+               "issues": list(inputs.get("issues") or []), "checks": {}, "outputs": {}, "probes": []}
+    try:
+        clone = make_clone(git_dir, work / "clone", (sha,))
+        host_git(clone, "checkout", "-q", "--detach", sha)
+        changed = _changed_frozen_file(clone, snapshot.path, frozen)
+        if changed is not None:
+            return {**verdict, "passed": False, "failed": f"frozen check file {changed}",
+                    "reason": f"the integrated revision changed {changed}, a check file frozen from the base"}
+        with open_context(config, clone, label=f"final-{sha[:12]}") as context:
+            context.preflight()
+            return _run_checks(clone, verdict, run_id, commands, probes, context)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def run_final_check(inputs: dict, *, run_id: str, attempt: int = 1) -> tuple[str, dict, Optional[str]]:
+    """The check commands and every required issue's checkout probes on the integrated SHA:
+    ``(outcome, verdict, reason)``. ``failed`` means the check could not run."""
+    try:
+        verdict = _final_check_verdict(inputs, run_id, attempt)
+    except VerifyContextError as exc:
+        return "failed", {"error": str(exc)}, f"the final check could not run: {exc}"
+    return "succeeded", verdict, None if verdict["passed"] else verdict["reason"]
+
+
+def install() -> None:
+    """Register the run phase and the closed-elsewhere answer consumer (idempotent)."""
+    from hermes_cli.kanban_epic_run_chat import register_answer_consumer
+    runs.register_run_phase(PHASE_NAME, delivery_phase)
+    register_answer_consumer(CLOSED_ELSEWHERE_PREFIX, consume_closed_elsewhere)
+
+
+__all__ = [
+    "DELIVERED", "DELIVERED_EVENT", "DEPLOY_KIND", "DROPPED", "FINAL_CHECK_PREFIX", "MAX_ROUNDS",
+    "OBSERVATION_KIND", "PUBLISH_KIND", "SMOKE_KIND", "VERIFY_ELSEWHERE", "consume_closed_elsewhere",
+    "criteria", "delivery_phase", "delivery_ref", "deploy_granted", "install", "is_final_check",
+    "missing_evidence", "publish_blockers", "register_delivered_hook", "required_issues", "run_final_check",
+    "staging_holder", "staging_target", "step_key", "unregister_delivered_hook",
+]
