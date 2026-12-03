@@ -403,10 +403,12 @@ def record_admission(conn: sqlite3.Connection, task_id: str, attempt: int, *, la
     if member is None:
         return
     from hermes_cli import kanban_epic_runs as runs
+    from hermes_cli.kanban_run_cards import card_attempt
     writers = len(_writers(conn, member["run_id"]))
     runs._insert_event(conn, member["run_id"], ADMITTED_EVENT, {
         "task_id": str(task_id), "issue_id": member["issue_id"], "lane": lane,
-        "attempt": int(attempt), "writers": writers,
+        "attempt": int(attempt), "card_attempt": card_attempt(conn, str(task_id), int(attempt)),
+        "writers": writers,
     })
 
 
@@ -427,16 +429,20 @@ def peak_overlap(conn: sqlite3.Connection, run_id: str) -> int:
 
 
 def _waiting_cards(conn: sqlite3.Connection, run_id: str) -> list[sqlite3.Row]:
-    """The run's unclaimed cards that could run next, in dispatch order."""
+    """The run's unclaimed cards that could run next, in dispatch order. A stamped run handoff in
+    review is the runner's (verification and integration), not a card waiting for a worker
+    (hermes-agent-dkt.54)."""
     from hermes_cli import kanban_db_dispatch as kbd
+    from hermes_cli.kanban_run_handoff import stamped_task_ids
     lanes = ["ready", "review"] if kbd.review_dispatch_enabled() else ["ready"]
-    return conn.execute(
+    stamped = stamped_task_ids(conn)
+    return [row for row in conn.execute(
         "SELECT t.id AS task_id, t.status AS status, t.assignee AS assignee, r.issue_id AS issue_id "
         "FROM epic_run_requirements r JOIN tasks t ON t.id = r.task_id "
         f"WHERE r.run_id = ? AND t.claim_lock IS NULL AND t.status IN ({','.join('?' * len(lanes))}) "
         "ORDER BY CASE t.status WHEN 'ready' THEN 0 ELSE 1 END, t.priority DESC, t.created_at ASC",
         (run_id, *lanes),
-    ).fetchall()
+    ).fetchall() if row["task_id"] not in stamped]
 
 
 def _dispatcher_gate(conn: sqlite3.Connection, card: sqlite3.Row, memory_pressure: Optional[str]) -> Optional[tuple[str, str]]:
@@ -456,6 +462,20 @@ def _dispatcher_gate(conn: sqlite3.Connection, card: sqlite3.Row, memory_pressur
     return None
 
 
+def waiting_reason(
+    conn: sqlite3.Connection, card: sqlite3.Row, *, capacity: Optional[Capacity] = None,
+    memory_pressure: Optional[str] = None,
+) -> tuple[str, str]:
+    """``(reason, detail)`` an unclaimed ready (or review-lane) run card waits on: the admission
+    check's refusal, else the dispatcher's gate, else :data:`NO_REASON`. ``card`` has ``task_id``,
+    ``status`` and ``assignee``. Read-only."""
+    refusal = check_claim(conn, card["task_id"], capacity=capacity)
+    if refusal is not None:
+        return refusal.reason, refusal.detail
+    gate = _dispatcher_gate(conn, card, memory_pressure)
+    return gate if gate else (NO_REASON, "a lane is free and nothing holds this issue back")
+
+
 def parallelism_status(
     conn: sqlite3.Connection, run_id: str, *, capacity: Optional[Capacity] = None,
     memory_pressure: Optional[str] = None,
@@ -464,7 +484,6 @@ def parallelism_status(
     attempt runs on), the actual reason the next issue waits, the width limit and the peak
     observed overlap. ``fault`` is True when a lane is free, work is ready and nothing names a
     reason. Read-only."""
-    from hermes_cli import kanban_db as kb
     from hermes_cli import kanban_epic_runs as runs
     run = runs.get_run(conn, run_id)
     if run is None:
@@ -472,11 +491,13 @@ def parallelism_status(
     writers = _writers(conn, run_id)
     width = width_limit(run["terms"])
     from hermes_cli.kanban_epic_run_routes import attempt_route
+    from hermes_cli.kanban_run_cards import card_attempt
     status: dict[str, Any] = {
         "run_id": run_id,
         "run_status": run["status"],
         "writers": [{"issue_id": w["issue_id"], "task_id": w["task_id"], "assignee": w["assignee"],
                      "started_at": w["started_at"], "attempt": w["attempt"],
+                     "card_attempt": card_attempt(conn, w["task_id"], w["attempt"]),
                      "route": attempt_route(conn, w["attempt"])} for w in writers],
         "width_limit": width,
         "next_waiting": None,
@@ -486,12 +507,7 @@ def parallelism_status(
     waiting = _waiting_cards(conn, run_id)
     if waiting:
         card = waiting[0]
-        refusal = check_claim(conn, card["task_id"], capacity=capacity)
-        if refusal is not None:
-            reason, detail = refusal.reason, refusal.detail
-        else:
-            gate = _dispatcher_gate(conn, card, memory_pressure)
-            reason, detail = gate if gate else (NO_REASON, "a lane is free and nothing holds this issue back")
+        reason, detail = waiting_reason(conn, card, capacity=capacity, memory_pressure=memory_pressure)
         status["next_waiting"] = {"issue_id": card["issue_id"], "task_id": card["task_id"],
                                   "reason": reason, "detail": detail}
         status["fault"] = reason == NO_REASON
@@ -502,13 +518,18 @@ def parallelism_status(
         "ORDER BY t.priority DESC, t.created_at ASC LIMIT 1", (run_id,),
     ).fetchone()
     if held is not None:
-        from hermes_cli.kanban_run_release import unmet_for_task
-        parents = ", ".join(f"{pid} ({st})" for pid, st in kb.unsatisfied_parents(conn, held["task_id"]))
-        unintegrated = "; ".join(unmet_for_task(conn, held["task_id"]))
         status["next_waiting"] = {"issue_id": held["issue_id"], "task_id": held["task_id"], "reason": DEPENDENCY,
-                                  "detail": f"waiting on {parents or unintegrated}" if parents or unintegrated
-                                  else "waiting on a dependency"}
+                                  "detail": dependency_detail(conn, held["task_id"])}
     return status
+
+
+def dependency_detail(conn: sqlite3.Connection, task_id: str) -> str:
+    """What a ``todo`` run card waits on: its open parents, else its unintegrated prerequisites."""
+    from hermes_cli import kanban_db as kb
+    from hermes_cli.kanban_run_release import unmet_for_task
+    parents = ", ".join(f"{pid} ({st})" for pid, st in kb.unsatisfied_parents(conn, task_id))
+    unintegrated = "; ".join(unmet_for_task(conn, task_id))
+    return f"waiting on {parents or unintegrated}" if parents or unintegrated else "waiting on a dependency"
 
 
 def log_parallelism_faults(

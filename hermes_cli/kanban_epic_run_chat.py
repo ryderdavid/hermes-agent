@@ -5,9 +5,12 @@ Design Decision 14 of ``beads-epic-runner``: the chat is the control surface. Bo
 
 * **Which run.** A chat controls the unfinished runs whose ``origin`` (written at kickoff,
   ``kanban_epic_run_start``) names one of its stored session ids in its profile home.
-* **status** shows the current writers with their heartbeat age and last verified checkpoint
+* **status** shows each issue's current phase (``kanban_run_issue_status``, hermes-agent-dkt.54):
+  waiting to start and why, running with its route, heartbeat age and last verified checkpoint
   (and whether a silent writer's claim is held until its processes are gone, hermes-agent-dkt.8),
-  the next issue's waiting reason, peak overlap and the width limit
+  handed off, verifying, accepted and waiting to integrate, integrating, integrated, parked or
+  blocked and why, or done. Attempt numbers are the card's own, from 1. Then the next issue's
+  waiting reason, peak overlap and the width limit
   (``kanban_run_admission.parallelism_status``), done and parked issues ("waiting on parked <id>"
   with why, ``kanban_run_incomplete``), issues dropped from scope and the dependants that no longer
   wait on them (hermes-agent-dkt.48), open questions, Beads health and the last receipt.
@@ -149,7 +152,9 @@ def _last_checkpoint(conn: sqlite3.Connection, task_id: str, now: int) -> Option
     what, field = _CHECKPOINT_EVENTS[row["kind"]]
     payload = runs._loads(row["payload"])
     sha = payload.get(field) if isinstance(payload, dict) else None
+    from hermes_cli.kanban_run_cards import card_attempt
     return {"kind": what, "sha": sha, "attempt": row["run_id"],
+            "card_attempt": card_attempt(conn, task_id, row["run_id"]),
             "age": max(0, now - int(row["created_at"])) if row["created_at"] else None}
 
 
@@ -175,6 +180,7 @@ def chat_status(conn: sqlite3.Connection, run_id: str, *, now: Optional[int] = N
     from hermes_cli.kanban_run_admission import parallelism_status
     from hermes_cli.kanban_run_delivery import DROPPED
     from hermes_cli.kanban_run_incomplete import parked_issues
+    from hermes_cli.kanban_run_issue_status import issue_phases
 
     now = _now() if now is None else now
     run = runs.get_run(conn, run_id)
@@ -196,7 +202,8 @@ def chat_status(conn: sqlite3.Connection, run_id: str, *, now: Optional[int] = N
     ).fetchone()
     return {
         "run_id": run_id, "epic_id": run["epic_id"], "run_status": run["status"],
-        "writers": parallel["writers"], "next_waiting": parallel["next_waiting"],
+        "writers": parallel["writers"], "issues": issue_phases(conn, run_id),
+        "next_waiting": parallel["next_waiting"],
         "peak_overlap": parallel["peak_overlap"], "width_limit": parallel["width_limit"],
         "done": [i["issue_id"] for i in issues
                  if i["status"] in ("done", "archived") and i["requirement"] != DROPPED],
@@ -236,17 +243,36 @@ def _checkpoint(checkpoint: Optional[dict[str, Any]]) -> str:
     sha = (checkpoint["sha"] or "?")[:12]
     age = checkpoint["age"]
     when = "" if age is None else (f" {age}s ago" if age < 120 else f" {age // 60}m ago")
-    return f"last checkpoint {checkpoint['kind']} {sha} (attempt {checkpoint['attempt']}){when}"
+    number = checkpoint.get("card_attempt") or checkpoint["attempt"]
+    return f"last checkpoint {checkpoint['kind']} {sha} (attempt {number}){when}"
 
 
-def _writer_line(w: dict[str, Any]) -> str:
-    line = (f"  {w['issue_id']} (card {w['task_id']}, attempt {w['attempt']}): {_age(w['heartbeat_age'])}; "
-            f"{_checkpoint(w.get('last_checkpoint'))}")
+def _writer_detail(w: dict[str, Any]) -> str:
+    line = f"{_age(w['heartbeat_age'])}; {_checkpoint(w.get('last_checkpoint'))}"
     held = w.get("held")
     if held is not None:
         line += ("; held until its worker and processes " + (f"{', '.join(map(str, held))} " if held else "")
                  + "are gone")
     return line
+
+
+def _issue_line(issue: dict[str, Any], writers: dict[str, dict[str, Any]]) -> str:
+    """``  <issue> (card <task>, attempt <n>): <phase>[ <detail>]``; a running issue adds its
+    writer's heartbeat, last checkpoint and any hold."""
+    from hermes_cli.kanban_run_issue_status import RUNNING
+    card = []
+    if issue["task_id"]:
+        card.append(f"card {issue['task_id']}")
+    if issue["attempt"]:
+        card.append(f"attempt {issue['attempt']}")
+    head = f"  {issue['issue_id']}" + (f" ({', '.join(card)})" if card else "") + f": {issue['phase']}"
+    details = [issue["detail"]] if issue["detail"] else []
+    writer = writers.get(issue["task_id"]) if issue["phase"] == RUNNING else None
+    if writer is not None:
+        details.append(_writer_detail(writer))
+    if not details:
+        return head
+    return head + (" " if issue["phase"] == RUNNING and issue["detail"] else ": ") + "; ".join(details)
 
 
 def format_status(status: dict[str, Any]) -> str:
@@ -264,7 +290,11 @@ def format_status(status: dict[str, Any]) -> str:
     width = status["width_limit"]
     lines.append(f"Writers: {len(writers)}" + (f" of {width}" if width else "")
                  + f"; peak overlap {status['peak_overlap']}.")
-    lines.extend(_writer_line(w) for w in writers)
+    by_card = {w["task_id"]: w for w in writers}
+    issues = status.get("issues") or []
+    if issues:
+        lines.append("Issues:")
+        lines.extend(_issue_line(i, by_card) for i in issues)
     waiting = status["next_waiting"]
     if waiting:
         lines.append(f"Next: {waiting['issue_id']} waits on {waiting['reason']}: {waiting['detail']}")
