@@ -33,7 +33,7 @@ EXPECTED_ORDER = [
 ]
 
 _DICTS = (runs._PHASES, runs._PHASE_STATUSES, runs._PHASE_ORDER, runs._ACTION_RULES, chat._CONSUMERS,
-          rd._DELIVERED_HOOKS, ri._INTEGRATED_HOOKS, executor.DEFAULT_REGISTRY._handlers,
+          chat._NON_BLOCKING, rd._DELIVERED_HOOKS, ri._INTEGRATED_HOOKS, executor.DEFAULT_REGISTRY._handlers,
           executor.DEFAULT_OBSERVERS._handlers, executor.DEFAULT_OBSERVE_TARGETS._targets)
 
 
@@ -62,6 +62,7 @@ def _board_side() -> dict:
                    for name in runs.phase_names()],
         "rules": dict(runs._ACTION_RULES),
         "consumers": dict(chat._CONSUMERS),
+        "non_blocking": dict(chat._NON_BLOCKING),
         "delivered_hooks": dict(rd._DELIVERED_HOOKS),
         "integrated_hooks": dict(ri._INTEGRATED_HOOKS),
     }

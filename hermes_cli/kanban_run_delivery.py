@@ -41,7 +41,14 @@ SHA (its ``expected_head``), so a moved head makes every earlier step stale.
 
 A failed smoke, or an observation the owner does not confirm, leaves delivery open and tells the
 chat which revision staging is running. A step that could not run is tried again after a back-off,
-and after :data:`MAX_ROUNDS` the run asks.
+and after :data:`MAX_ROUNDS` the run asks (``delivery_blocked:<step>:<sha>``).
+
+**Answers that unblock delivery** (hermes-agent-dkt.58). Any answer to ``delivery_blocked:`` or
+``final_check_failed:`` is a retry (:mod:`hermes_cli.kanban_run_question_retry`): the step gets a
+fresh budget of rounds, or the final check runs again and only its new verdict counts. An answer to
+``verify_elsewhere_failed:`` drops the issue from the required set when it says ``drop``
+(:func:`consume_verify_elsewhere_failed`), and otherwise runs its early check again. A named
+observation needs no consumer: this phase reads its answer, and it never blocks publication.
 
 **A requirement closed elsewhere.** A Beads claim that finds a required issue closed, while the run
 has not integrated it, does not count. The run asks whether to verify it, re-run it, or drop it
@@ -73,6 +80,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from hermes_cli import kanban_epic_runs as runs
+from hermes_cli import kanban_run_question_retry as retry
 from hermes_cli.kanban_epic_snapshot import Snapshot, get_snapshot, run_dir, verify_snapshot
 from hermes_cli.kanban_run_verify_context import (SealedContainer, VerifyContextError, host_git,
                                                   load_context_config, make_clone)
@@ -88,6 +96,9 @@ FINAL_CHECK_PREFIX = "verify:final:"
 ELSEWHERE_CHECK_PREFIX = FINAL_CHECK_PREFIX + "elsewhere:"
 OBSERVATION_PREFIX = "observation:"
 CLOSED_ELSEWHERE_PREFIX = "closed_elsewhere:"
+DELIVERY_BLOCKED_PREFIX = "delivery_blocked:"
+FINAL_CHECK_FAILED_PREFIX = "final_check_failed:"
+VERIFY_ELSEWHERE_FAILED_PREFIX = "verify_elsewhere_failed:"
 OBSERVATION_KIND = "observation"
 DELIVERED = "delivered"
 DELIVERED_EVENT = "run_delivered"
@@ -332,14 +343,15 @@ def _valid(ctx: runs.RunStepContext, kind: str, action: sqlite3.Row, sha: str, d
     return None
 
 
-def _ask_blocked(ctx: runs.RunStepContext, kind: str, sha: str, rounds: list[sqlite3.Row]) -> None:
+def _ask_blocked(ctx: runs.RunStepContext, kind: str, sha: str, rounds: list[sqlite3.Row], retried: int) -> None:
     what = (f"The early check of {kind[len(_ELSEWHERE):]}" if _is_elsewhere(kind) else
             {"final": "The final combined check", PUBLISH_KIND: "Publication", DEPLOY_KIND: "The staging deploy",
              SMOKE_KIND: "The staging smoke"}[kind])
     last = rounds[-1]["reason"] if rounds else None
-    runs.record_question(ctx.conn, ctx.run_id, f"delivery_blocked:{kind}:{sha}", (
+    runs.record_question(ctx.conn, ctx.run_id, retry.ask_key(f"{DELIVERY_BLOCKED_PREFIX}{kind}:{sha}", retried), (
         f"{what} of {sha[:12]} could not run after {len(rounds)} tries"
-        f"{': ' + last if last else ''}. Delivery is waiting; nothing further runs until you say how."))
+        f"{': ' + last if last else ''}. Delivery is waiting; answer once the cause is fixed and it is "
+        "tried again."))
 
 
 def _has_event(ctx: runs.RunStepContext, kind: str, action_id: int) -> bool:
@@ -348,12 +360,15 @@ def _has_event(ctx: runs.RunStepContext, kind: str, action_id: int) -> bool:
 
 
 def _step(ctx: runs.RunStepContext, kind: str, sha: str, digest: str,
-          inputs: Callable[[], dict]) -> Optional[sqlite3.Row]:
+          inputs: Callable[[], dict], after: int = 0) -> Optional[sqlite3.Row]:
     """Advance one step on ``sha``: the accepted action whose result confirms it, else None after
-    reserving the next round when one is due (or asking, once the rounds are spent)."""
-    rounds = _rounds(ctx.conn, ctx.run_id, kind, sha)
-    if any(r["status"] in _OUTSTANDING for r in rounds):
+    reserving the next round when one is due (or asking, once the rounds are spent). Only rounds
+    after action ``after``, and after the last retry granted by an answer, count."""
+    every = _rounds(ctx.conn, ctx.run_id, kind, sha)
+    if any(r["status"] in _OUTSTANDING for r in every):
         return None
+    retried, granted_after = retry.retries(ctx.conn, ctx.run_id, f"{DELIVERY_BLOCKED_PREFIX}{kind}:{sha}")
+    rounds = retry.since(every, max(after, granted_after))
     for r in rounds:
         if r["status"] == "accepted" and r["outcome"] == "succeeded":
             problem = _valid(ctx, kind, r, sha, digest)
@@ -362,13 +377,13 @@ def _step(ctx: runs.RunStepContext, kind: str, sha: str, digest: str,
             if not _has_event(ctx, "delivery_result_mismatch", r["id"]):
                 ctx.event("delivery_result_mismatch", {"kind": kind, "sha": sha, "reason": problem}, action_id=r["id"])
     if len(rounds) >= MAX_ROUNDS:
-        _ask_blocked(ctx, kind, sha, rounds)
+        _ask_blocked(ctx, kind, sha, rounds, retried)
         return None
     if rounds:
         wait = min(RETRY_SECONDS * 2 ** (len(rounds) - 1), RETRY_MAX_SECONDS)
         if ctx.now < (rounds[-1]["settled_at"] or 0) + wait:
             return None
-    round_ = len(rounds) + 1
+    round_ = len(every) + 1
     ctx.reserve("verify" if _is_check(kind) else kind, inputs={**inputs(), "sha": sha, "round": round_},
                 expected_head=sha, key=step_key(kind, sha, round_))
     return None
@@ -386,20 +401,25 @@ def _image(conn: sqlite3.Connection, run_id: str) -> Optional[str]:
 def _final_check(ctx: runs.RunStepContext, sha: str, snapshot: Snapshot) -> bool:
     """True once a final combined check passed on ``sha``; else advance it (and ask on failure)."""
     issues = [r["issue_id"] for r in required_issues(ctx.conn, ctx.run_id)]
-    rounds = _rounds(ctx.conn, ctx.run_id, "final", sha)
+    # An answer to the question below runs the check again; only verdicts after it count.
+    base = f"{FINAL_CHECK_FAILED_PREFIX}{sha}"
+    retried, after = retry.retries(ctx.conn, ctx.run_id, base)
+    rounds = retry.since(_rounds(ctx.conn, ctx.run_id, "final", sha), after)
     ran = [r for r in rounds if r["status"] == "accepted" and r["outcome"] == "succeeded"
            and _valid(ctx, "final", r, sha, snapshot.digest) is None]
     if ran:
         verdict = runs.action_result(ran[-1])
         if verdict.get("passed") is True:
             return True
-        _, created = runs.record_question(ctx.conn, ctx.run_id, f"final_check_failed:{sha}", (
+        _, created = runs.record_question(ctx.conn, ctx.run_id, retry.ask_key(base, retried), (
             f"The integrated revision {sha[:12]} fails the final combined check: "
-            f"{verdict.get('reason') or verdict.get('failed') or 'a check failed'}. Nothing is published."))
+            f"{verdict.get('reason') or verdict.get('failed') or 'a check failed'}. Nothing is published. "
+            "A repair that moves the head is checked again by itself; answer to run this check again "
+            "on the same revision."))
         if created:
             ctx.event("final_check_failed", {"sha": sha, "failed": verdict.get("failed")}, action_id=ran[-1]["id"])
         return False
-    _step(ctx, "final", sha, snapshot.digest, lambda: _check_inputs(ctx, issues, snapshot))
+    _step(ctx, "final", sha, snapshot.digest, lambda: _check_inputs(ctx, issues, snapshot), after=after)
     return False
 
 
@@ -448,19 +468,22 @@ def _check_elsewhere(ctx: runs.RunStepContext, sha: str, snapshot: Snapshot) -> 
         if any(release.in_head(ctx.run, s, lineage) for s in verified_elsewhere(ctx.conn, ctx.run, issue)):
             continue
         kind = f"{_ELSEWHERE}{issue}"
-        ran = [r for r in _rounds(ctx.conn, ctx.run_id, kind, sha) if r["status"] == "accepted"
+        base = f"{VERIFY_ELSEWHERE_FAILED_PREFIX}{issue}:{sha}"
+        retried, after = retry.retries(ctx.conn, ctx.run_id, base)
+        ran = [r for r in retry.since(_rounds(ctx.conn, ctx.run_id, kind, sha), after) if r["status"] == "accepted"
                and r["outcome"] == "succeeded" and _valid(ctx, kind, r, sha, snapshot.digest) is None]
         if ran:  # it ran on this SHA and did not pass
             verdict = runs.action_result(ran[-1])
-            _, created = runs.record_question(ctx.conn, ctx.run_id, f"verify_elsewhere_failed:{issue}:{sha}", (
+            _, created = runs.record_question(ctx.conn, ctx.run_id, retry.ask_key(base, retried), (
                 f"Required issue {issue}, closed outside the run, fails its checks on the integrated revision "
                 f"{sha[:12]}: {verdict.get('reason') or verdict.get('failed') or 'a check failed'}. "
-                "The issues that depend on it keep waiting."), task_id=rows[issue]["task_id"], issue_id=issue)
+                "The issues that depend on it keep waiting. Answer drop to take it out of the required set, "
+                "or anything else to run its check again."), task_id=rows[issue]["task_id"], issue_id=issue)
             if created:
                 ctx.event("verify_elsewhere_failed", {"issue_id": issue, "sha": sha, "failed": verdict.get("failed")},
                           action_id=ran[-1]["id"])
             continue
-        _step(ctx, kind, sha, snapshot.digest, lambda: _check_inputs(ctx, [issue], snapshot))
+        _step(ctx, kind, sha, snapshot.digest, lambda: _check_inputs(ctx, [issue], snapshot), after=after)
 
 
 def staging_holder(conn: sqlite3.Connection, target: str, run_id: str) -> Optional[str]:
@@ -624,6 +647,26 @@ def consume_closed_elsewhere(ctx: runs.RunStepContext, question: sqlite3.Row) ->
                                                         "question_id": int(question["id"])})
 
 
+def consume_verify_elsewhere_failed(ctx: runs.RunStepContext, question: sqlite3.Row) -> None:
+    """Answer consumer for ``verify_elsewhere_failed:`` questions: ``drop`` takes the issue out of
+    the required set (its dependants stop waiting on it); anything else runs its early check again."""
+    if not (question["answer"] or "").strip().lower().startswith("drop"):
+        retry.grant_retry(ctx, question)
+        return
+    issue = question["issue_id"]
+    row = ctx.conn.execute("SELECT * FROM epic_run_requirements WHERE run_id = ? AND issue_id = ?",
+                           (ctx.run_id, issue)).fetchone()
+    if row is None:
+        return
+    ctx.conn.execute("UPDATE epic_run_requirements SET status = ?, updated_at = ? WHERE id = ?",
+                     (DROPPED, ctx.now, row["id"]))
+    _retire_card(ctx.conn, row["task_id"])
+    ctx.event("requirement_dropped", {"issue_id": issue, "question_id": int(question["id"])})
+    runs.record_message(ctx.conn, ctx.run_id, f"verify_elsewhere_dropped:{question['id']}", (
+        f"Run {ctx.run_id}: {issue} is dropped from the required set; the issues that depended on it "
+        "no longer wait on it."), kind="notice")
+
+
 # --------------------------------------------------------------------------
 # The run phase
 # --------------------------------------------------------------------------
@@ -751,21 +794,28 @@ def run_final_check(inputs: dict, *, run_id: str, attempt: int = 1) -> tuple[str
 
 
 def install() -> None:
-    """Register the run phase, the incomplete-run phase (hermes-agent-dkt.24), the
-    closed-elsewhere answer consumer and the receipt (idempotent)."""
+    """Register the run phase, the incomplete-run phase (hermes-agent-dkt.24), the answer consumers
+    for delivery's questions and the receipt (idempotent)."""
     from hermes_cli import kanban_run_receipt
-    from hermes_cli.kanban_epic_run_chat import register_answer_consumer
+    from hermes_cli.kanban_epic_run_chat import register_answer_consumer, register_non_blocking
     from hermes_cli.kanban_run_incomplete import install as install_incomplete
     install_incomplete()
     from hermes_cli.kanban_run_phases import PHASE_ORDER
     runs.register_run_phase(PHASE_NAME, delivery_phase, order=PHASE_ORDER[PHASE_NAME])
     register_answer_consumer(CLOSED_ELSEWHERE_PREFIX, consume_closed_elsewhere)
+    register_answer_consumer(DELIVERY_BLOCKED_PREFIX, retry.grant_retry)
+    register_answer_consumer(FINAL_CHECK_FAILED_PREFIX, retry.grant_retry)
+    register_answer_consumer(VERIFY_ELSEWHERE_FAILED_PREFIX, consume_verify_elsewhere_failed)
+    register_non_blocking(OBSERVATION_PREFIX, "run_delivery reads the answer: yes confirms the observation for "
+                                              "that SHA; anything else leaves delivery open. Its kind never "
+                                              "blocks publication.")
     kanban_run_receipt.install()
 
 
 __all__ = [
     "DELIVERED", "DELIVERED_EVENT", "DEPLOY_KIND", "DROPPED", "ELSEWHERE_CHECK_PREFIX", "FINAL_CHECK_PREFIX",
     "MAX_ROUNDS", "OBSERVATION_KIND", "PUBLISH_KIND", "SMOKE_KIND", "VERIFY_ELSEWHERE", "consume_closed_elsewhere",
+    "consume_verify_elsewhere_failed",
     "criteria", "delivery_phase", "delivery_ref", "deploy_granted", "install", "is_final_check",
     "missing_evidence", "publish_blockers", "register_delivered_hook", "required_issues", "run_final_check",
     "staging_holder", "staging_target", "step_key", "unregister_delivered_hook", "verified_elsewhere",
