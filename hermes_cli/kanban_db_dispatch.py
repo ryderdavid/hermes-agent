@@ -656,6 +656,7 @@ def enforce_max_runtime(
     only (same reasoning as ``detect_crashed_workers``). ``signal_fn`` is a test hook.
     ``failure_limit`` is the dispatcher's limit; None reads ``kanban.failure_limit``.
     """
+    from hermes_cli.kanban_db_dispatch_accounting import book_attempt_end
     if failure_limit is None:
         failure_limit = configured_failure_limit()
     timed_out: list[str] = []
@@ -748,7 +749,7 @@ def enforce_max_runtime(
         # own. If the breaker trips this flips the task to ``blocked`` and emits
         # ``gave_up`` on top of the ``timed_out`` already emitted.
         if cur.rowcount == 1:
-            _book_attempt_end(
+            book_attempt_end(
                 conn, tid, error, end_cause,
                 outcome="timed_out",
                 failure_limit=failure_limit,
@@ -1141,7 +1142,7 @@ def _classify_dead_worker_exit(
     if kind == "terminal_provider":
         # The worker classified its own provider failure as unhealable (credential
         # revoked, model gone): every further spawn would hit the same wall, so
-        # ``_account_crashes`` trips the breaker now instead of after ``failure_limit``.
+        # ``account_crashes`` trips the breaker now instead of after ``failure_limit``.
         return _DeadWorker(
             kind, code,
             f"pid {pid} exited on a terminal provider error (exit {code}): the provider rejected "
@@ -1263,99 +1264,6 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
     return sweep
 
 
-def _account_crashes(
-    conn: sqlite3.Connection, crash_details: list, failure_limit: Optional[int] = None,
-) -> list[str]:
-    """Count each crash against the breaker; returns the task ids it tripped.
-
-    Protocol violations get a BOUNDED violation-only budget independent of
-    ``consecutive_failures`` (per-task ``max_retries`` takes precedence);
-    systemic same-error crashes (>= 3 identical fingerprints this tick) and
-    terminal provider errors (credential revoked, model gone — a retry cannot
-    heal them) trip immediately.
-    """
-    auto_blocked: list[str] = []
-    fp_counts: dict[str, int] = {}
-    # Only charged crashes form a systemic wave: one restart interrupting three cards is one
-    # free outage, not three identical worker failures.
-    for _, _, _, dead, _, end_cause in crash_details:
-        if end_cause.charged:
-            fp = _error_fingerprint(dead.error_text)
-            fp_counts[fp] = fp_counts.get(fp, 0) + 1
-    for tid, pid, claimer, dead, attempt, end_cause in crash_details:
-        error_text = dead.error_text
-        if not end_cause.charged:
-            # Free: stamp the error, leave the count. Held: the release already parked it.
-            _book_attempt_end(conn, tid, error_text, end_cause, outcome="crashed", attempt=attempt,
-                              event_payload_extra={"pid": pid, "claimer": claimer})
-            continue
-        if dead.protocol_violation:
-            streak = _protocol_violation_streak(conn, tid)
-            trow = conn.execute("SELECT max_retries FROM tasks WHERE id = ?", (tid,)).fetchone()
-            if trow is None:
-                continue  # task deleted mid-loop
-            task_override = _kb._row_get(trow, "max_retries")
-            violation_limit = (
-                int(task_override) if task_override is not None else _PROTOCOL_VIOLATION_FAILURE_LIMIT
-            )
-            if streak < violation_limit:
-                # Below budget: already back at ``ready`` with the error stamped.
-                # No ``_record_task_failure`` — must not consume the unified budget.
-                continue
-            # ``force_trip``: the decision (incl. per-task ``max_retries``) was
-            # already made against the violation streak above.
-            tripped = _record_task_failure(
-                conn, tid,
-                error=error_text,
-                outcome="crashed",
-                failure_limit=violation_limit,
-                force_trip=True,
-                release_claim=False,
-                end_run=False,
-                attempt=attempt,
-                event_payload_extra={
-                    "pid": pid,
-                    "claimer": claimer,
-                    "protocol_violations": streak,
-                    "protocol_violation_limit": violation_limit,
-                },
-            )
-        elif dead.terminal_provider:
-            # A retry cannot heal a revoked credential or a missing model, so
-            # the whole ``failure_limit`` budget would be spent on identical
-            # failures. ``force_trip`` blocks now, sticky: ``recompute_ready``
-            # must not auto-resume it before the operator fixes the provider.
-            tripped = _record_task_failure(
-                conn, tid,
-                error=error_text,
-                outcome="crashed",
-                force_trip=True,
-                release_claim=False,
-                end_run=False,
-                attempt=attempt,
-                event_payload_extra={"pid": pid, "claimer": claimer, "terminal_provider": True},
-            )
-        else:
-            is_systemic = fp_counts.get(_error_fingerprint(error_text), 0) >= 3
-            extra = {"pid": pid, "claimer": claimer}
-            if is_systemic:
-                # Trips at 1, below any ``failure_limit``: hold it for an operator.
-                extra["sticky"] = True
-            tripped = _record_task_failure(
-                conn, tid,
-                error=error_text,
-                outcome="crashed",
-                failure_limit=1 if is_systemic else failure_limit,
-                release_claim=False,
-                end_run=False,
-                attempt=attempt,
-                event_payload_extra=extra,
-            )
-        if tripped:
-            auto_blocked.append(tid)
-    return auto_blocked
-
-
 def detect_crashed_workers(
     conn: sqlite3.Connection, board: Optional[str] = None, *, failure_limit: Optional[int] = None,
 ) -> list[str]:
@@ -1371,9 +1279,10 @@ def detect_crashed_workers(
     """
     sweep = _reclaim_dead_workers(conn, board=board)
     # Outside the main txn: account each crash and maybe trip the breaker.
+    from hermes_cli.kanban_db_dispatch_accounting import account_crashes
     if failure_limit is None and sweep.crash_details:
         failure_limit = configured_failure_limit()
-    auto_blocked = _account_crashes(conn, sweep.crash_details, failure_limit) if sweep.crash_details else []
+    auto_blocked = account_crashes(conn, sweep.crash_details, failure_limit) if sweep.crash_details else []
     # Side-channel attributes keep the public ``list[str]`` return stable;
     # ``dispatch_once`` reads them to populate ``DispatchResult``. Rate-limited
     # requeues did NOT count a failure and are NOT crashes.
@@ -1408,23 +1317,6 @@ def detect_crashed_workers(
                 **hook_fields,
             )
     return sweep.crashed
-
-
-def _book_attempt_end(
-    conn: sqlite3.Connection, task_id: str, error: str, end_cause: EndCause, *, outcome: str,
-    attempt: Optional[AttemptBinding], failure_limit: Optional[int] = None,
-    event_payload_extra: Optional[dict] = None,
-) -> bool:
-    """Account an attempt the caller already released, by its end cause: charged against the
-    breaker, free (``infrastructure``: error stamped, count untouched), or held (nothing here:
-    the release parked the card for reconciliation). True when the breaker tripped."""
-    if end_cause.held:
-        return False
-    return _record_task_failure(
-        conn, task_id, error, outcome=outcome, failure_limit=failure_limit,
-        release_claim=False, end_run=False, event_payload_extra=event_payload_extra,
-        infrastructure=end_cause.free, attempt=attempt,
-    )
 
 
 def _record_task_failure(
@@ -1975,11 +1867,15 @@ def configured_failure_limit() -> int:
     limit (a direct sweep call, the worker's iteration-exhaustion finalizer). A card's own
     ``max_retries`` still wins inside ``_record_task_failure``.
     """
+    from hermes_cli.config import load_config_readonly
+    from hermes_cli.config_backend import ConfigBackendUnavailable
     try:
-        from hermes_cli.config import load_config_readonly
-        raw = (load_config_readonly() or {}).get("kanban", {}).get("failure_limit")
-        value = int(raw)
-    except Exception:
+        kanban = (load_config_readonly() or {}).get("kanban")
+    except ConfigBackendUnavailable:
+        return DEFAULT_FAILURE_LIMIT
+    try:
+        value = int(kanban.get("failure_limit")) if isinstance(kanban, dict) else 0
+    except (TypeError, ValueError):
         return DEFAULT_FAILURE_LIMIT
     return value if value >= 1 else DEFAULT_FAILURE_LIMIT
 

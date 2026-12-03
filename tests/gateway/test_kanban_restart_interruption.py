@@ -14,6 +14,7 @@ from contextlib import closing
 
 import pytest
 
+# ``kanban_owner`` is a fixture: imported so pytest registers it here, requested by name below.
 from tests.gateway.test_kanban_finite_admission import _CONFIG, _lose_across_restart, kanban_owner
 
 
@@ -59,10 +60,10 @@ def _sweep(params, monkeypatch):
     return crashed, task, json.loads(run['metadata'])['end_cause'], [json.loads(r[0]) for r in restarts]
 
 
-def test_captured_owner_restart_keeps_the_prior_failure_count(kanban_owner, monkeypatch):
+def test_captured_owner_restart_keeps_the_prior_failure_count(request, monkeypatch):
     from gateway.session_kanban import run_task
 
-    owner = kanban_owner(_CONFIG)
+    owner = request.getfixturevalue(kanban_owner.__name__)(_CONFIG)
 
     async def scenario():
         try:
@@ -83,12 +84,12 @@ def test_captured_owner_restart_keeps_the_prior_failure_count(kanban_owner, monk
     assert captured['cause'].startswith('owner_restart')
 
 
-def test_owner_restart_without_a_captured_cause_is_charged(kanban_owner, monkeypatch):
+def test_owner_restart_without_a_captured_cause_is_charged(request, monkeypatch):
     """The same loss, but the owner's capture failed: a bare interrupted admission is not enough."""
     from gateway import session_unattended_unknown
     from gateway.session_kanban import run_task
 
-    owner = kanban_owner(_CONFIG)
+    owner = request.getfixturevalue(kanban_owner.__name__)(_CONFIG)
     monkeypatch.setattr(session_unattended_unknown, '_record_card_restart', lambda *a, **k: None)
 
     async def scenario():

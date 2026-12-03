@@ -71,12 +71,13 @@ def _record_card_restart(db, row, restart) -> None:
     import json
 
     from hermes_cli.kanban_interruptions import record_owner_restart
+    from hermes_state_runtime import RuntimeStoreError
     try:
         try:
             from hermes_state_local import local_receipt
             board_db = json.loads((local_receipt(db, row['target_session_id']).get('policy') or {})
                                   .get('kanban_json') or '{}').get('db')
-        except Exception:
+        except (RuntimeStoreError, ValueError, AttributeError):
             board_db = None
         if not board_db:
             from hermes_cli import kanban_db as kb
