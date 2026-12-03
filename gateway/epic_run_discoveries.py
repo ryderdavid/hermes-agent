@@ -4,6 +4,9 @@ Files one run-handoff discovery in Beads outside the board lock
 (:func:`hermes_cli.beads_discoveries.file_discovery`): an issue already carrying the discovery's
 reference is reused, never filed again. A filing whose outcome is unknown (for example one
 interrupted by a restart) is settled by the observer, which looks the issue up by that reference.
+
+Also the ``discovery_child`` observe target: a read-only status read of a criterion discovery's
+Beads child, for a card blocked on that discovery (:mod:`hermes_cli.kanban_run_blocked`).
 """
 
 from __future__ import annotations
@@ -18,9 +21,12 @@ from gateway.epic_run_executor import (
     ExecutorAction,
     Observation,
     ObservedAction,
+    ObserveTargets,
     ObserverRegistry,
+    register_observe_target,
 )
-from hermes_cli import beads_discoveries
+from hermes_cli import beads_close, beads_discoveries
+from hermes_cli import kanban_run_blocked as blocked
 from hermes_cli import kanban_run_discoveries as board_side
 
 
@@ -54,11 +60,28 @@ def make_observer(**bd_options) -> Callable[[ObservedAction], Observation]:
     return observe
 
 
+def make_child_reader(**bd_options) -> Callable[[ExecutorAction], ActionOutcome]:
+    """The ``discovery_child`` observe target: whether a criterion discovery's Beads child is closed,
+    read by ID (a card blocked on that discovery resumes once it is, hermes-agent-dkt.44)."""
+    def read(action: ExecutorAction) -> ActionOutcome:
+        repo, issue_id = action.inputs.get("repo_path"), action.inputs.get("issue_id")
+        if not (repo and issue_id):
+            return ActionOutcome("failed", reason="the read names no repository or Beads child")
+        seen = beads_close.read_close(str(repo), str(issue_id), **bd_options)
+        if seen.outcome == "unknown":
+            return ActionOutcome("failed", seen.to_dict(), reason=seen.summary)
+        return ActionOutcome("succeeded", seen.to_dict())
+    return read
+
+
 def install(
     *, registry: Optional[ActionKindRegistry] = None, observers: Optional[ObserverRegistry] = None,
-    **bd_options,
+    targets: Optional[ObserveTargets] = None, **bd_options,
 ) -> None:
-    """Register the ``file`` handler, its observer and the run phase that records and files discoveries."""
+    """Register the ``file`` handler, its observer, the ``discovery_child`` observe target, the run
+    phase that records and files discoveries and the one that resumes cards blocked on them."""
     (DEFAULT_REGISTRY if registry is None else registry).register("file", make_handler(**bd_options))
     (DEFAULT_OBSERVERS if observers is None else observers).register("file", make_observer(**bd_options))
+    register_observe_target(blocked.TARGET, make_child_reader(**bd_options), registry=registry, targets=targets)
     board_side.install()
+    blocked.install()

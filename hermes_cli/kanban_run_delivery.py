@@ -93,7 +93,7 @@ _OPEN_QUESTION = ("pending", "answered")
 _ANSWERED = ("answered", "consumed")
 _DONE_CARD = ("done", "archived")
 _OPEN_HANDOFF = ("requested", "stamped", "accepted")
-_PROCESSED_HANDOFF = ("stamped", "accepted", "rejected", "integrated")
+_PROCESSED_HANDOFF = ("stamped", "accepted", "rejected", "integrated", "blocked", "resumed")
 _BEADS_CLOSED = ("closed", "tombstone")
 # Questions that block a required issue whatever issue they name.
 _BLOCKING_PREFIXES = ("integration_held:", "integrate_blocked:", CLOSED_ELSEWHERE_PREFIX)

@@ -30,6 +30,10 @@ One row of ``epic_run_handoffs`` per attempt that asked for a handoff:
 
    A request whose attempt lost the card first (cancelled or reclaimed) is **superseded**.
 
+A worker can instead end **blocked on a discovery** (``blocked_on`` on the request): no commit is
+made, and :mod:`hermes_cli.kanban_run_blocked` parks the card uncharged until that discovery
+settles, then resumes it (hermes-agent-dkt.44).
+
 A stamped card (``stamped`` or ``accepted``) is the runner's alone: ordinary review selection,
 slot reservation, direct review claims, approval, reopen and review notifications skip it
 (:func:`stamped_task_ids`, :func:`is_stamped`). The stamp writes ``run_handoff_stamped``, which is
@@ -246,14 +250,22 @@ def _normalize_discoveries(handoff_id: str, value: Any) -> list[dict]:
     return out
 
 
+def blocking_item(req: sqlite3.Row) -> Optional[dict]:
+    """The discovery a request's worker is blocked on, or None for an ordinary handoff."""
+    return next((d for d in _loads(req["discoveries"], []) if isinstance(d, dict) and d.get("blocking")), None)
+
+
 def save_request(
     conn: sqlite3.Connection, *, task_id: str, attempt: AttemptBinding, boundary: dict,
     summary: Any, evidence: Any = None, discoveries: Any = None,
-    changed_paths: Iterable[str] = (),
+    changed_paths: Iterable[str] = (), blocked_on: Any = None,
 ) -> dict:
     """Save the attempt's handoff request on the board; return ``handoff_id`` and whether it was
     already saved (one request per attempt: a repeated call returns the first). Refused unless
-    the attempt still holds a card of an open epic run and ``boundary`` is that attempt's."""
+    the attempt still holds a card of an open epic run and ``boundary`` is that attempt's.
+
+    ``blocked_on`` (a discovery item) ends the attempt blocked on that discovery instead: it is
+    saved as the request's last discovery, marked ``blocking``."""
     from hermes_cli import kanban_db as kb
     from hermes_cli.kanban_epic_runs import OPEN_RUN_STATUSES, _insert_event
     from hermes_cli.kanban_run_cards import run_membership
@@ -279,6 +291,11 @@ def save_request(
         handoff_id = f"rh_{uuid.uuid4().hex[:12]}"
         evidence_list = _normalize_evidence(evidence)
         found = _normalize_discoveries(handoff_id, discoveries)
+        if blocked_on is not None:
+            item = _normalize_discoveries(handoff_id, [blocked_on])
+            if not item:
+                raise HandoffError("a blocked ending needs the discovery it is blocked on, with its text")
+            found.append({**item[0], "item_id": f"{handoff_id}.d{len(found) + 1}", "blocking": True})
         paths = sorted({str(p) for p in changed_paths if p})[:1000]
         now = _now()
         conn.execute(
@@ -290,6 +307,8 @@ def save_request(
         )
         payload = {"handoff_id": handoff_id, "changed_paths": paths, "evidence": len(evidence_list),
                    "discoveries": [d["item_id"] for d in found]}
+        if blocked_on is not None:
+            payload["blocked_on"] = found[-1]["item_id"]
         kb._append_event(conn, task_id, "run_handoff_requested", payload, run_id=int(attempt.run_id))
         _insert_event(conn, member["run_id"], "run_handoff_requested", {"task_id": task_id, **payload})
     return {"handoff_id": handoff_id, "already_requested": False, "status": REQUESTED}
@@ -333,8 +352,9 @@ def _supersede_in_txn(conn: sqlite3.Connection, req: sqlite3.Row, reason: str) -
 
 def handoff_phase(ctx) -> None:
     """Run phase: for each requested handoff of the run whose worker has exited, reserve the
-    runner's commit (one outstanding round at a time). A request whose attempt lost the card,
-    or was cancelled, is superseded."""
+    runner's commit (one outstanding round at a time), or park the card when its worker ended
+    blocked on a discovery. A request whose attempt lost the card, or was cancelled, is
+    superseded."""
     from hermes_cli.kanban_interruptions import stop_requested
     for req in ctx.conn.execute(
         "SELECT * FROM epic_run_handoffs WHERE run_id = ? AND status = ? ORDER BY requested_at",
@@ -348,6 +368,11 @@ def handoff_phase(ctx) -> None:
             _supersede_in_txn(ctx.conn, req, "the attempt no longer holds the card")
             continue
         if not _worker_exited(ctx.conn, task_id):
+            continue
+        blocking = blocking_item(req)
+        if blocking is not None:
+            from hermes_cli.kanban_run_blocked import park_in_txn
+            park_in_txn(ctx, req, blocking)
             continue
         rounds = _commit_rounds(ctx.conn, ctx.run_id, req["handoff_id"])
         if any(r["status"] in ("reserved", "running", "finished", "unknown") for r in rounds):
@@ -670,6 +695,7 @@ __all__ = [
     "HandoffError",
     "accept_handoff",
     "accept_in_txn",
+    "blocking_item",
     "budget_history",
     "commit_handoff",
     "get_handoff",
