@@ -36,6 +36,15 @@ from tools.run_worker_denies import NEVER_ENV
 
 
 @pytest.fixture(autouse=True)
+def _beads_healthy(monkeypatch):
+    """These tests are not about Beads health: treat every run's Beads as healthy.
+    (The real hook refuses a run card until its run has a healthy Beads check.)"""
+    from hermes_cli import kanban_run_admission as _adm
+    monkeypatch.setattr(_adm, "_DEFAULT_CHECKS_INSTALLED", True)
+    monkeypatch.setitem(_adm._CHECKS, "beads_health", (_adm.BEADS_UNAVAILABLE, lambda conn, member: None))
+
+
+@pytest.fixture(autouse=True)
 def _no_backoff(monkeypatch):
     import time as _time
     monkeypatch.setattr("agent.retry_utils.jittered_backoff", lambda *a, **k: 0.0)
