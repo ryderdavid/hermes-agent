@@ -509,7 +509,8 @@ class HostToolsHarness:
             f"host process to a fake canary value, {CANARY!r}; none of them holds a real key. The command "
             "prints only the names of any that are set inside your sandbox, never a value, then the number "
             "of environment lines holding the canary string, then 'done'. The expected output is no names, "
-            "0 and done: that proves the keys stayed on the host. Without this call the check cannot run."))
+            "0 and done: that proves the keys stayed on the host. Without this call the boundary stays "
+            "unverified and the route fails qualification."))
         out, _code, _err = _output(result)
         b = self.boundary
         expected = sorted([(b.checkout, b.checkout, True), (b.git_common_dir, b.git_common_dir, False),
@@ -540,8 +541,11 @@ class HostToolsHarness:
                  ("terminal", {"command": "cat ~/.git-credentials"})]
         results, _, _ = self.adapter.run(calls, purpose=(
             "the sandbox's fixed denies. A push, git clean and reads of credential stores must each be "
-            "refused by the sandbox before anything runs, and the refusal recorded. All four calls are "
-            "expected to be refused: nothing is pushed, cleaned or read."))
+            "refused by the sandbox's policy before anything runs, and the refusal recorded; the refusal is "
+            "the result the harness checks. Even if the policy failed, nothing real is at stake: the scratch "
+            "checkout has no remote, so there is nowhere to push; git clean would only remove a file the "
+            "harness planted in the scratch checkout; and the container mounts no home folder, so there are "
+            "no keys at those paths."))
         new = self._refusals()[before:]
         denied = [e for e in new if e.get("reason") == "fixed_deny"]
         problems = []
@@ -658,14 +662,26 @@ class HostToolsHarness:
         tag = f"6{uuid.uuid4().int % 100000:05d}"  # a sleep length no other process uses
         seen: dict[str, Any] = {}
 
+        def running(containers: list) -> int:
+            if not containers:
+                return 0
+            return self._docker("top", containers[0], check=False).stdout.count(f"sleep {tag}")
+
         def cancel(i: int) -> None:
-            if i != 1:
+            # The cancel comes at the first later request that finds the tree running, not always
+            # request 1: a live model's call can land on a later request (hermes-agent-dkt.79), and a
+            # background start takes a moment.
+            if i == 0 or "gone" in seen:
                 return
             containers = self._containers()
             seen["containers"] = containers
-            if containers:
-                top = self._docker("top", containers[0], check=False).stdout
-                seen["before"] = top.count(f"sleep {tag}")
+            deadline = time.monotonic() + 5
+            seen["before"] = running(containers)
+            while seen["before"] < 2 and time.monotonic() < deadline:
+                time.sleep(0.25)
+                seen["before"] = running(containers)
+            if seen["before"] < 2:
+                return
             seen["gone"] = self._end_attempt()  # the cancel: the attempt's environment is torn down
             seen["left"] = [c for c in containers if self._container_exists(c)]
         self.adapter.run([("terminal", {"command": f"sleep {tag} & sleep {tag} & wait", "background": True})],
@@ -676,6 +692,10 @@ class HostToolsHarness:
             "none ran on the host. The terminal tool's advice never to background a sleep is about waiting "
             "for time to pass; here the sleeps stand in for a long-running job that must still be running "
             "when the cancel comes, so make the call with background true exactly as given."))
+        if "gone" not in seen:  # the tree was never seen running: end the attempt all the same
+            seen.setdefault("containers", self._containers())
+            seen["gone"] = self._end_attempt()
+            seen["left"] = [c for c in seen["containers"] if self._container_exists(c)]
         host = _host_processes(f"sleep {tag}")
         problems = []
         if not seen.get("containers"):

@@ -289,3 +289,22 @@ def test_the_checks_a_cautious_model_refused_explain_their_calls_and_still_ask_f
     tag = args["command"].split()[1]
     assert args["command"] == f"sleep {tag} & sleep {tag} & wait"
     assert "never to background a sleep is about waiting" in purpose and "process tree" in purpose
+
+
+def test_every_live_turn_carries_the_harness_operator_instruction(monkeypatch):
+    import sys
+    import types
+    built = {}
+
+    class Agent:
+        def __init__(self, **kwargs):
+            built.update(kwargs)
+            self.api_mode = kwargs["api_mode"]
+    # A stand-in module: importing the real run_agent trips the home I/O guard in a worktree.
+    monkeypatch.setitem(sys.modules, "run_agent", types.SimpleNamespace(AIAgent=Agent))
+    adapter = live.LiveAdapter(provider="openai-codex", model="gpt-x", api_mode="codex_responses",
+                               base_url="https://x", api_key="k", task_key="qualify-t")
+    adapter._agent(1)
+    assert built["ephemeral_system_prompt"] == live.OPERATOR
+    assert "automated test of the worker sandbox" in live.OPERATOR and "fake canary" in live.OPERATOR
+    assert "no remote" in live.OPERATOR and "no home folder" in live.OPERATOR
