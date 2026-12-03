@@ -5,7 +5,8 @@ snapshot under the board's root, and records its digest as a run event:
 
 * the OpenSpec change folder (copied from disk, so untracked files count);
 * the referenced visuals;
-* the required set with probes (``required-set.json``);
+* the required set with probes and each issue's Beads description, design and notes
+  (``required-set.json``);
 * the check commands, read from the base SHA (``checks/``).
 
 ``MANIFEST.json`` lists every file with its SHA-256; the digest is the SHA-256
@@ -150,7 +151,7 @@ def freeze_snapshot(
 
     ``visuals`` and ``check_paths`` are repository-relative. Visuals and the change folder are
     copied from disk; check files are read from the run's ``base_sha``. ``required_set`` (issue
-    IDs, criteria and probes) defaults to the run's requirement rows. Idempotent: a run whose
+    IDs, Beads text, criteria and probes) defaults to the run's requirement rows. Idempotent: a run whose
     snapshot is already recorded gets that one back, unchanged.
     """
     from hermes_cli import kanban_epic_runs as runs

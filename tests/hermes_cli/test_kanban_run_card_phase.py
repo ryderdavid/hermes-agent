@@ -16,6 +16,7 @@ from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_db_dispatch as kbd
 from hermes_cli import kanban_epic_run_beads_health as beads_health
 from hermes_cli import kanban_epic_runs as runs
+from hermes_cli import kanban_epic_snapshot as snapshot
 from hermes_cli import kanban_run_card_phase as phase
 from hermes_cli import kanban_run_release as rel
 from hermes_cli.kanban_run_cards import create_run_card
@@ -163,6 +164,86 @@ def test_the_run_worker_assignee_honours_kanban_default_assignee(monkeypatch):
     monkeypatch.setattr(kbd, "_profile_exists_fn", lambda: (lambda name: False))
     from hermes_cli.profiles import get_active_profile_name
     assert phase.run_worker_assignee() == (get_active_profile_name() or "default")
+
+
+# --- The card body carries the Beads issue text (hermes-agent-dkt.62) ---------------------
+
+def _start_with(conn, tmp_path, *issues):
+    reader = FakeReader(list(issues))
+    return _confirm(conn, _kwargs(tmp_path, reader)), reader
+
+
+def _body_of(conn, run_id, issue_id):
+    return kb.get_task(conn, _cards(conn, run_id)[issue_id]).body or ""
+
+
+def test_the_card_body_carries_the_issues_description_design_and_notes(conn, tmp_path):
+    run_id, _ = _start_with(conn, tmp_path, _issue(A, description="Run the barrier step before handing off.",
+                                                   design="Poll every 5 s.", notes="The folder exists."),
+                            _issue(B, deps=[A]))
+    _settle_beads(conn, run_id)
+    _step(conn)
+
+    body = _body_of(conn, run_id, A)
+    assert "Issue description (from Beads, frozen when the run was confirmed):\n" \
+           "Run the barrier step before handing off." in body
+    assert "Design (from Beads, frozen when the run was confirmed):\nPoll every 5 s." in body
+    assert "Notes (from Beads, frozen when the run was confirmed):\nThe folder exists." in body
+    assert body.index("Issue description") < body.index("Acceptance criteria:\n- it works")
+    # B has no Beads text: no empty sections.
+    b_body = _body_of(conn, run_id, B)
+    assert "Acceptance criteria:" in b_body
+    assert not any(label in b_body for label in ("Issue description", "Design (", "Notes ("))
+
+
+def test_a_description_changed_after_confirmation_does_not_change_the_card(conn, tmp_path):
+    run_id, reader = _start_with(conn, tmp_path, _issue(A, description="the confirmed instructions"))
+    reader.issues[A]["description"] = "edited in Beads after the confirmation"
+    _settle_beads(conn, run_id)
+    _step(conn)
+    body = _body_of(conn, run_id, A)
+    assert "the confirmed instructions" in body and "edited in Beads" not in body
+
+
+def test_a_long_description_is_truncated_with_an_explicit_marker(conn, tmp_path):
+    cap = phase.ISSUE_TEXT_CAP
+    long_text = "a" * cap + "TAIL" + "b" * 500
+    run_id, _ = _start_with(conn, tmp_path, _issue(A, description=long_text, notes="short notes"))
+    _settle_beads(conn, run_id)
+    _step(conn)
+
+    body = _body_of(conn, run_id, A)
+    snap = snapshot.get_snapshot(conn, run_id)
+    marker = (f"[truncated: showing the first {cap} of {len(long_text)} characters; "
+              f"the full text is in {snap.path}/required-set.json]")
+    assert "a" * cap + "\n" + marker in body and "TAIL" not in body
+    assert "Notes (from Beads, frozen when the run was confirmed):\nshort notes" in body
+    frozen = json.loads((snap.path / "required-set.json").read_text())
+    assert frozen[0]["description"] == long_text  # the snapshot keeps the whole text
+
+
+def test_terms_from_before_issue_text_still_make_cards(conn, tmp_path):
+    """A run confirmed before hermes-agent-dkt.62 has no description, design or notes in its terms
+    (and an old snapshot none in required-set.json): its cards are made, without those sections."""
+    run_id, _ = _start_with(conn, tmp_path, _issue(A, description="A's steps"), _issue(B, description="B's steps"))
+    terms = json.loads(runs.get_run(conn, run_id)["terms"])
+    for req in terms["required"]:
+        if req["issue_id"] == A:
+            for field in ("description", "design", "notes"):
+                req.pop(field)
+    with kb.write_txn(conn):
+        conn.execute("UPDATE epic_runs SET terms = ? WHERE id = ?", (json.dumps(terms), run_id))
+    _settle_beads(conn, run_id)
+    _step(conn)
+
+    a_body, b_body = _body_of(conn, run_id, A), _body_of(conn, run_id, B)
+    assert "Acceptance criteria:\n- it works" in a_body and "Issue description" not in a_body
+    assert "Issue description (from Beads, frozen when the run was confirmed):\nB's steps" in b_body
+    old_row = {"issue_id": A, "title": "t", "criteria": [{"id": f"{A}#c1", "text": "it works", "probe": None}],
+               "scope": ["src/a"], "depends_on": []}
+    run = runs.get_run(conn, run_id)
+    assert phase._body(run, A, old_row) == (f"Beads issue {A} of epic {run['epic_id']}, in epic run {run_id}.\n\n"
+                                            "Acceptance criteria:\n- it works\n\nScope: src/a")
 
 
 @pytest.mark.usefixtures("epic_beads_healthy")

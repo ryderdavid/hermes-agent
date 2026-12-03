@@ -12,6 +12,10 @@ requirement link and ``chat_origin`` in one transaction). Every card gets:
   the card's own value) and ``max_turns`` as the card's turn override (``goal_max_turns``, which
   :func:`hermes_cli.kanban_budget.card_limits` reads first);
 * its confirmed route as the card's model and provider (bead 6.1 re-applies it on every attempt);
+* a body holding the issue's Beads description, design and notes as the run froze them (terms and
+  snapshot, never re-read from Beads), each capped at :data:`ISSUE_TEXT_CAP` characters with an
+  explicit truncation marker pointing at the snapshot's ``required-set.json`` (hermes-agent-dkt.62),
+  then its acceptance criteria, scope and prerequisites;
 * a parent link from each recorded ``depends_on`` card in the run, so it starts in ``todo``. That is
   4.2's readiness rule: :mod:`hermes_cli.kanban_run_release` links the same pairs and holds a
   dependant until its prerequisites are integrated.
@@ -30,6 +34,11 @@ from typing import Mapping, Optional
 from hermes_cli import kanban_epic_runs as runs
 
 PHASE_NAME = "run_cards"
+# Per field. Over three times the longest description on Hermes's own Beads board (about 1,800
+# characters) and about 1,500 tokens, so real instructions arrive whole while a pasted log cannot crowd out the
+# worker's context. The snapshot (mounted read-only in the worker) always holds the full text.
+ISSUE_TEXT_CAP = 6000
+_ISSUE_TEXT_LABELS = (("description", "Issue description"), ("design", "Design"), ("notes", "Notes"))
 
 
 def run_worker_assignee() -> str:
@@ -69,8 +78,24 @@ def _required_terms(terms: Mapping) -> dict[str, Mapping]:
             if isinstance(r, Mapping) and r.get("issue_id")}
 
 
-def _body(run: sqlite3.Row, issue_id: str, req: Mapping) -> str:
+def _capped(text: str, full_text_at: Optional[str]) -> str:
+    if len(text) <= ISSUE_TEXT_CAP:
+        return text
+    where = f"in {full_text_at}" if full_text_at else "in the run snapshot's required-set.json"
+    return (text[:ISSUE_TEXT_CAP].rstrip() + f"\n[truncated: showing the first {ISSUE_TEXT_CAP} of "
+            f"{len(text)} characters; the full text is {where}]")
+
+
+def _body(run: sqlite3.Row, issue_id: str, req: Mapping, *, snapshot_path: Optional[str] = None) -> str:
+    """The card's body: what the run worker is told. Terms written before hermes-agent-dkt.62 carry
+    no Beads text, and their cards get none."""
     lines = [f"Beads issue {issue_id} of epic {run['epic_id']}, in epic run {run['id']}."]
+    full_text_at = f"{snapshot_path}/required-set.json" if snapshot_path else None
+    for field, label in _ISSUE_TEXT_LABELS:
+        text = req.get(field)
+        if isinstance(text, str) and text.strip():
+            lines += ["", f"{label} (from Beads, frozen when the run was confirmed):",
+                      _capped(text.strip(), full_text_at)]
     criteria = [c.get("text") for c in req.get("criteria") or () if isinstance(c, Mapping) and c.get("text")]
     if criteria:
         lines += ["", "Acceptance criteria:", *(f"- {c}" for c in criteria)]
@@ -104,6 +129,7 @@ def create_run_cards(ctx: runs.RunStepContext, *, assignee: Optional[str] = None
     """Create the missing cards of the run's required issues; return the new task IDs. Inside the
     run step's transaction."""
     from hermes_cli.kanban_epic_run_beads_health import beads_admission_refusal
+    from hermes_cli.kanban_epic_snapshot import get_snapshot
     from hermes_cli.kanban_run_cards import create_run_card
     from hermes_cli.kanban_run_release import recorded_depends_on
 
@@ -118,6 +144,8 @@ def create_run_cards(ctx: runs.RunStepContext, *, assignee: Optional[str] = None
     cards = {r["issue_id"]: r["task_id"] for r in rows if r["task_id"]}
     repo = ctx.run["repo"] or (terms.get("repo") or {}).get("path")
     assignee = assignee or run_worker_assignee()
+    frozen = get_snapshot(ctx.conn, ctx.run_id)
+    snapshot_path = str(frozen.path) if frozen is not None else None
     created = []
     for row in _creation_order(rows, deps):
         issue_id = row["issue_id"]
@@ -127,7 +155,7 @@ def create_run_cards(ctx: runs.RunStepContext, *, assignee: Optional[str] = None
         parents = [cards[d] for d in deps.get(issue_id, []) if cards.get(d)]
         cards[issue_id] = create_run_card(
             ctx.conn, run_id=ctx.run_id, issue_id=issue_id,
-            title=row["title"] or str(req.get("title") or issue_id), body=_body(ctx.run, issue_id, req),
+            title=row["title"] or str(req.get("title") or issue_id), body=_body(ctx.run, issue_id, req, snapshot_path=snapshot_path),
             assignee=assignee, workspace_kind="worktree", workspace_path=repo, parents=parents,
             **_limits(terms), **_route(terms, issue_id),
         )
@@ -146,4 +174,4 @@ def install() -> None:
     runs.register_run_phase(PHASE_NAME, _phase, order=PHASE_ORDER[PHASE_NAME])
 
 
-__all__ = ["PHASE_NAME", "create_run_cards", "install", "run_worker_assignee"]
+__all__ = ["ISSUE_TEXT_CAP", "PHASE_NAME", "create_run_cards", "install", "run_worker_assignee"]

@@ -6,7 +6,8 @@ This is the run's creation path; the conversational agent (bead 5.1) sits on top
 1. :func:`propose_run` refuses while the epic has an unfinished run (pointing to it), then
    :func:`build_proposal` reads the epic's open child issues from Beads (read only, through
    :class:`RepoReader`) and the fork branch's head, and builds one proposal: repository, fork
-   branch, staging target, required issues with each criterion's probe, the deploy grant, the
+   branch, staging target, required issues with each criterion's probe and each issue's Beads
+   description, design and notes (what its run worker is told), the deploy grant, the
    default worker route and per-issue overrides (with the routes offered and why others are
    not), every issue's scope, the expected width with its limit and why it is lower, and the
    unresolved choices. A chosen route that is not approved, in the plan and qualified
@@ -16,7 +17,8 @@ This is the run's creation path; the conversational agent (bead 5.1) sits on top
 2. The proposal carries a ``digest`` over every material term (everything but the digest).
    A person confirms that digest. :func:`confirm_start` re-reads Beads and the branch and
    rebuilds the proposal before applying a confirmation, so a term that changed since the
-   person saw it (an issue, a criterion, a probe, a scope, a route, the base SHA...) refuses
+   person saw it (an issue, its description, a criterion, a probe, a scope, a route, the base
+   SHA...) refuses
    the earlier confirmation with ``proposal_changed`` and hands back the new proposal to ask
    again. A blocking unresolved choice also refuses (``unresolved``).
 3. :func:`confirm_proposal` applies a confirmation in one write transaction: the run (origin
@@ -54,6 +56,8 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 PROPOSAL_VERSION = 1
 PROBE_WHERE = ("checkout", "staging", "observation")
 OPEN_STATUSES = ("open", "in_progress", "blocked")
+# The Beads text a run worker is given (hermes-agent-dkt.62): material terms, frozen in the snapshot.
+ISSUE_TEXT_FIELDS = ("description", "design", "notes")
 CONFIRMED_EVENT = "run_confirmed"
 _PROBE_KEYS = frozenset({"check", "expected", "where", "command", "observer"})
 _SCOPE_LINE = re.compile(r"^\s*[-*]?\s*\**\s*(?:scope|paths)\s*\**\s*:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
@@ -304,6 +308,12 @@ def _criteria_for(issue: Mapping, given: Optional[Sequence]) -> list[dict]:
     return out
 
 
+def _issue_text(issue: Mapping) -> dict[str, str]:
+    """The issue's description, design and notes as Beads holds them ("" when absent). They are
+    material terms: a changed description refuses an earlier confirmation like a changed criterion."""
+    return {field: str(issue.get(field) or "").strip() for field in ISSUE_TEXT_FIELDS}
+
+
 def _scope_for(issue: Mapping, given: Optional[Iterable[str]]) -> tuple[list[str], Optional[str]]:
     from hermes_cli.kanban_run_admission import normalise_scope
     if given is not None:
@@ -430,7 +440,8 @@ def build_proposal(
     for iid in ids:
         issue = children[iid]
         scope, source = _scope_for(issue, scopes.get(iid))
-        reqs.append({"issue_id": iid, "title": str(issue.get("title") or ""), "priority": _priority(issue),
+        reqs.append({"issue_id": iid, "title": str(issue.get("title") or ""), **_issue_text(issue),
+                     "priority": _priority(issue),
                      "depends_on": _blocking_deps(issue), "scope": scope, "scope_source": source,
                      "route": validate_route(overrides[iid], what=f"route for {iid}") if iid in overrides else route,
                      "route_override": iid in overrides, "criteria": _criteria_for(issue, criteria.get(iid))})
@@ -541,7 +552,8 @@ def _check_origin(origin: Any) -> dict:
 
 def _required_set(proposal: Mapping) -> list[dict]:
     return [{"issue_id": r["issue_id"], "title": r["title"], "criteria": r["criteria"],
-             "scope": r["scope"], "route": r["route"], "depends_on": r["depends_on"]}
+             "scope": r["scope"], "route": r["route"], "depends_on": r["depends_on"],
+             **{f: r.get(f) or "" for f in ISSUE_TEXT_FIELDS}}
             for r in proposal["required"]]
 
 
@@ -666,7 +678,7 @@ def confirm_start(
 
 
 __all__ = [
-    "CONFIRMED_EVENT", "PROBE_WHERE", "ProposalError", "RepoReader", "StartRefused",
+    "CONFIRMED_EVENT", "ISSUE_TEXT_FIELDS", "PROBE_WHERE", "ProposalError", "RepoReader", "StartRefused",
     "build_proposal", "confirm_proposal", "confirm_start", "criteria_from_text", "expected_width",
     "proposal_digest", "propose_run", "scope_from_text", "unfinished_run", "validate_probe",
     "validate_route",
