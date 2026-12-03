@@ -202,7 +202,9 @@ def test_pause_from_the_chat_refuses_every_claim_path_until_resume(conn, kanban_
     assert kb.get_task(conn, review).status == "review"
     assert "paused" in chat.format_status(chat.chat_status(conn, run_id))
 
-    assert "active again" in _epic(kanban_home, "resume")
+    resumed = _epic(kanban_home, "resume")
+    # Resume wakes the run step itself (hermes-agent-dkt.61), so it does not promise a tick.
+    assert "active again" in resumed and "within seconds" in resumed and "tick" not in resumed
     assert kb.claim_task(conn, ready) is not None
 
 
