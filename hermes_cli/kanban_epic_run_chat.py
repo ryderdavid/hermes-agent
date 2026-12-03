@@ -90,7 +90,10 @@ HELP = (
 _RUN_ID = re.compile(r"^er_[0-9a-f]+$")
 _QUESTION_NO = re.compile(r"^#?(\d+)$")
 
-AnswerConsumer = Callable[[runs.RunStepContext, sqlite3.Row], None]
+# A consumer returns DEFER to leave the answer unconsumed: the next run step offers it again
+# (hermes-agent-dkt.73: a drop waits for an integration of its issue that is already running).
+DEFER = "defer"
+AnswerConsumer = Callable[[runs.RunStepContext, sqlite3.Row], Optional[str]]
 _CONSUMERS: dict[str, AnswerConsumer] = {}
 # Question kinds whose already-answered question the owner may ask to have asked again
 # (``/epic answer <n> recheck``, hermes-agent-dkt.60): ``(conn, run_id, question, text)`` returns
@@ -506,14 +509,16 @@ def _resume_blocked_card(ctx: runs.RunStepContext, question: sqlite3.Row) -> Non
 
 
 def consume_answers(ctx: runs.RunStepContext) -> None:
-    """Run phase: consume each answered question of the run exactly once."""
+    """Run phase: consume each answered question of the run exactly once (a consumer that returns
+    :data:`DEFER` leaves it answered for a later step)."""
     for question in ctx.conn.execute(
         "SELECT * FROM epic_run_questions WHERE run_id = ? AND status = ? ORDER BY id", (ctx.run_id, ANSWERED),
     ).fetchall():
         key = str(question["question_key"])
         consumer = next((fn for prefix, fn in _CONSUMERS.items() if key.startswith(prefix)), None)
         if consumer is not None:
-            consumer(ctx, question)
+            if consumer(ctx, question) == DEFER:
+                continue  # still answered: it blocks what it blocked, and is offered again next step
         elif answer_handling(key) is None:
             _log.warning("epic run %s: question %s (%s) has no answer consumer; consumed as it is",
                          ctx.run_id, question["id"], key)
@@ -729,7 +734,7 @@ def run_command(
 
 
 __all__ = [
-    "answer_handling", "answer_question", "chat_runs", "chat_status", "claim_send", "consume_answers",
+    "DEFER", "answer_handling", "answer_question", "chat_runs", "chat_status", "claim_send", "consume_answers",
     "format_answer", "format_status", "install", "mark_delivered", "note_attempt", "note_sent",
     "pending_questions", "register_answer_consumer", "register_non_blocking", "register_reask", "release_send",
     "run_command",

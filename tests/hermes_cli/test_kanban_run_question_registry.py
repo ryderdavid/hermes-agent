@@ -29,7 +29,8 @@ SOURCES = ("hermes_cli", "gateway", "tools", "plugins", "agent")
 # The kinds the run raises today: a reviewed list, so a change to it is a visible decision.
 EXPECTED_KINDS = {
     "block_loop:", "closed_elsewhere:", "delivery_blocked:", "discovery:", "elapsed_cap:",
-    "final_check_failed:", "integrate_blocked:", "integration_held:", "observation:", "provider_outage:",
+    "final_check_failed:", "integrate_blocked:", "integrated_before_drop:", "integration_held:", "observation:",
+    "provider_outage:",
     "requirement_add:", "route_change:", "verify_blocked:", "verify_elsewhere_failed:",
 }
 

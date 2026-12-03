@@ -61,7 +61,11 @@ under ``observation:<sha>:<criterion>:recheck<k>`` and only its new answer count
 has not integrated it, does not count. The run asks whether to verify it, re-run it, or drop it
 (question key ``closed_elsewhere:<issue>:<claim action id>``), and does not deliver meanwhile.
 ``drop`` takes it out of the required set; ``verify`` counts it once the final combined check passes
-its checkout probes on the integrated SHA; anything else waits for the issue to be reopened.
+its checkout probes on the integrated SHA; anything else waits for the issue to be reopened. Both
+``drop`` and ``verify`` retire the run's own work for it, stopping a running attempt
+(:func:`hermes_cli.kanban_run_drop.retire_issue`), and both wait while an integration of it is
+already in flight; if that integration lands, the run's evidence counts and a drop is refused with a
+question (hermes-agent-dkt.73).
 
 A verify-elsewhere issue never gets an ``integrated_sha``, so its dependants cannot wait for one. While
 any of them waits on it, the phase runs an **early check** of that issue alone on the run's head: a
@@ -682,53 +686,73 @@ def _ask_closed_elsewhere(ctx: runs.RunStepContext) -> None:
         ctx.event("requirement_closed_elsewhere", {"issue_id": r["issue_id"], "claim_action": claim["id"]})
 
 
-def _retire_card(conn: sqlite3.Connection, task_id: Optional[str]) -> None:
-    from hermes_cli import kanban_db as kb
-    if task_id and conn.execute(
-            "UPDATE tasks SET status = 'archived', claim_lock = NULL, claim_expires = NULL "
-            "WHERE id = ? AND status IN ('triage', 'todo', 'ready', 'blocked')", (task_id,)).rowcount == 1:
-        kb._append_event(conn, task_id, "archived", {"reason": "requirement settled outside the run"})
+VERIFY_ELSEWHERE_REASON = "its issue was closed outside the run, which verifies it there"
 
 
-def consume_closed_elsewhere(ctx: runs.RunStepContext, question: sqlite3.Row) -> None:
-    """Answer consumer for ``closed_elsewhere:`` questions: verify, re-run or drop."""
+def consume_closed_elsewhere(ctx: runs.RunStepContext, question: sqlite3.Row) -> Optional[str]:
+    """Answer consumer for ``closed_elsewhere:`` questions: verify, re-run or drop. A drop or verify
+    waits for an integration of the issue already in flight (hermes-agent-dkt.73)."""
+    from hermes_cli.kanban_epic_run_chat import DEFER
     issue, answer = question["issue_id"], (question["answer"] or "").strip().lower()
     row = ctx.conn.execute("SELECT * FROM epic_run_requirements WHERE run_id = ? AND issue_id = ?",
                            (ctx.run_id, issue)).fetchone()
     if row is None:
-        return
+        return None
     if answer.startswith("drop"):
         choice, status = "drop", DROPPED
     elif answer.startswith("verif"):
         choice, status = "verify", VERIFY_ELSEWHERE
     else:
         choice, status = "re-run", None
-    if status is not None:
+    if status is not None and drop.answer_waits(ctx, issue, question, choice):
+        return DEFER
+    if status is not None and row["integrated_sha"]:
+        # Integrated while the answer waited: the run's own evidence counts, and a drop cannot apply.
+        if status == DROPPED:
+            drop.ask_integrated(ctx, issue, question, row["integrated_sha"])
+        else:
+            runs.record_message(ctx.conn, ctx.run_id, f"closed_elsewhere_integrated:{question['id']}", (
+                f"Run {ctx.run_id}: {issue} was integrated by the run while your answer waited; it counts with "
+                "the run's own evidence, so nothing else changes."), kind="notice")
+        choice = f"{choice} (refused: integrated)"
+    elif status is not None:
         ctx.conn.execute("UPDATE epic_run_requirements SET status = ?, updated_at = ? WHERE id = ?",
                          (status, ctx.now, row["id"]))
         if status == DROPPED:
             drop.retire_issue(ctx, issue)  # a running attempt is stopped too (hermes-agent-dkt.72)
-        else:
-            _retire_card(ctx.conn, row["task_id"])
+        else:  # verified there: the run's own attempt is stopped the same way (hermes-agent-dkt.73)
+            drop.retire_issue(ctx, issue, reason=VERIFY_ELSEWHERE_REASON,
+                              note=f"{issue} was closed outside the run, which verifies it there")
     else:
         runs.record_message(ctx.conn, ctx.run_id, f"closed_elsewhere_rerun:{question['id']}", (
             f"Run {ctx.run_id}: reopen {issue} in Beads and the run claims it again on its next round."),
             kind="notice")
     ctx.event("requirement_closed_elsewhere_answered", {"issue_id": issue, "choice": choice,
                                                         "question_id": int(question["id"])})
+    return None
 
 
-def drop_requirement(ctx: runs.RunStepContext, issue_id: str, question: sqlite3.Row, *, why: str) -> bool:
+def drop_requirement(ctx: runs.RunStepContext, issue_id: str, question: sqlite3.Row, *,
+                     why: str) -> bool | str:
     """Take ``issue_id`` out of the required set on the owner's answer to ``question``, the way a
     closed-elsewhere ``drop`` does: its row becomes ``dropped`` (it no longer blocks publication, and
     its dependants stop waiting on it, :mod:`hermes_cli.kanban_run_release`), and everything of it is
     retired (:func:`hermes_cli.kanban_run_drop.retire_issue`): a running attempt is stopped and its
     handoff superseded uncommitted, every card of it (its own and its repair cards') is archived, so
     no writer is admitted for it again, and the questions still pending about it are closed.
-    False when the run has no such required issue or it is already out of scope."""
+    False when the run has no such required issue or it is already out of scope. While an
+    integration of it is in flight the drop waits: :data:`~hermes_cli.kanban_epic_run_chat.DEFER`,
+    for the answer consumer to return. An integrated issue is not dropped: the owner is asked
+    (:func:`hermes_cli.kanban_run_drop.ask_integrated`, hermes-agent-dkt.73)."""
+    from hermes_cli.kanban_epic_run_chat import DEFER
     row = ctx.conn.execute("SELECT * FROM epic_run_requirements WHERE run_id = ? AND issue_id = ? "
                            "AND repair_of IS NULL", (ctx.run_id, issue_id)).fetchone()
-    if row is None or row["status"] in (DROPPED, VERIFY_ELSEWHERE) or row["integrated_sha"]:
+    if row is None or row["status"] in (DROPPED, VERIFY_ELSEWHERE):
+        return False
+    if drop.answer_waits(ctx, issue_id, question, "drop"):
+        return DEFER
+    if row["integrated_sha"]:
+        drop.ask_integrated(ctx, issue_id, question, row["integrated_sha"])
         return False
     ctx.conn.execute("UPDATE epic_run_requirements SET status = ?, updated_at = ? WHERE id = ?",
                      (DROPPED, ctx.now, row["id"]))
@@ -750,17 +774,20 @@ def _retired_text(retired: dict) -> str:
     return text
 
 
-def consume_verify_elsewhere_failed(ctx: runs.RunStepContext, question: sqlite3.Row) -> None:
+def consume_verify_elsewhere_failed(ctx: runs.RunStepContext, question: sqlite3.Row) -> Optional[str]:
     """Answer consumer for ``verify_elsewhere_failed:`` questions: ``drop`` takes the issue out of
     the required set (its dependants stop waiting on it); anything else runs its early check again."""
+    from hermes_cli.kanban_epic_run_chat import DEFER
     if not (question["answer"] or "").strip().lower().startswith("drop"):
         retry.grant_retry(ctx, question)
-        return
+        return None
     issue = question["issue_id"]
     row = ctx.conn.execute("SELECT * FROM epic_run_requirements WHERE run_id = ? AND issue_id = ?",
                            (ctx.run_id, issue)).fetchone()
     if row is None:
-        return
+        return None
+    if drop.answer_waits(ctx, issue, question, "drop"):
+        return DEFER
     ctx.conn.execute("UPDATE epic_run_requirements SET status = ?, updated_at = ? WHERE id = ?",
                      (DROPPED, ctx.now, row["id"]))
     retired = drop.retire_issue(ctx, issue)
@@ -768,6 +795,7 @@ def consume_verify_elsewhere_failed(ctx: runs.RunStepContext, question: sqlite3.
     runs.record_message(ctx.conn, ctx.run_id, f"verify_elsewhere_dropped:{question['id']}", (
         f"Run {ctx.run_id}: {issue} is dropped from the required set; the issues that depended on it "
         f"no longer wait on it.{_retired_text(retired)}"), kind="notice")
+    return None
 
 
 # --------------------------------------------------------------------------
@@ -914,6 +942,7 @@ def install() -> None:
     register_answer_consumer(DELIVERY_BLOCKED_PREFIX, retry.grant_retry)
     register_answer_consumer(FINAL_CHECK_FAILED_PREFIX, retry.grant_retry)
     register_answer_consumer(VERIFY_ELSEWHERE_FAILED_PREFIX, consume_verify_elsewhere_failed)
+    register_answer_consumer(drop.INTEGRATED_BEFORE_DROP_PREFIX, drop.consume_integrated_before_drop)
     register_non_blocking(OBSERVATION_PREFIX, "run_delivery reads the answer: yes confirms the observation for "
                                               "that SHA; anything else leaves delivery open. Its kind never "
                                               "blocks publication.")
