@@ -5,9 +5,11 @@ Design Decision 14 of ``beads-epic-runner``: the chat is the control surface. Bo
 
 * **Which run.** A chat controls the unfinished runs whose ``origin`` (written at kickoff,
   ``kanban_epic_run_start``) names one of its stored session ids in its profile home.
-* **status** shows the current writers with their heartbeat age, the next issue's waiting
-  reason, peak overlap and the width limit (``kanban_run_admission.parallelism_status``), done
-  and parked issues, open questions, Beads health and the last receipt.
+* **status** shows the current writers with their heartbeat age and last verified checkpoint
+  (and whether a silent writer's claim is held until its processes are gone, hermes-agent-dkt.8),
+  the next issue's waiting reason, peak overlap and the width limit
+  (``kanban_run_admission.parallelism_status``), done and parked issues, open questions, Beads
+  health and the last receipt.
 * **pause / resume** set the run's status. Admission refuses every claim path while the run is
   paused (``kanban_run_admission.check_claim``); running writers finish their attempt.
 * **Answers.** Each question has a durable ID tied to its run, its card and issue, and the
@@ -119,6 +121,43 @@ def _heartbeat_age(conn: sqlite3.Connection, task_id: str, now: int) -> Optional
     return max(0, now - int(seen)) if seen else None
 
 
+# Verified checkpoints of a run card: an attempt's checkout verified at its expected base, and a
+# handoff whose candidate commit passed verification.
+_CHECKPOINT_EVENTS = {"run_checkout": ("base", "base"), "run_handoff_accepted": ("handoff", "candidate_commit")}
+
+
+def _last_checkpoint(conn: sqlite3.Connection, task_id: str, now: int) -> Optional[dict[str, Any]]:
+    """The card's newest verified checkpoint: what it is, its commit, its attempt and its age."""
+    kinds = tuple(_CHECKPOINT_EVENTS)
+    row = conn.execute(
+        f"SELECT kind, payload, run_id, created_at FROM task_events WHERE task_id = ? "
+        f"AND kind IN ({','.join('?' * len(kinds))}) ORDER BY id DESC LIMIT 1", (task_id, *kinds),
+    ).fetchone()
+    if row is None:
+        return None
+    what, field = _CHECKPOINT_EVENTS[row["kind"]]
+    payload = runs._loads(row["payload"])
+    sha = payload.get(field) if isinstance(payload, dict) else None
+    return {"kind": what, "sha": sha, "attempt": row["run_id"],
+            "age": max(0, now - int(row["created_at"])) if row["created_at"] else None}
+
+
+def _held(conn: sqlite3.Connection, task_id: str, attempt: Optional[int]) -> Optional[list]:
+    """When the attempt's release was deferred because its worker, or a process it started, is
+    still alive: the PIDs the newest deferral named ([] when it named the worker only)."""
+    if attempt is None:
+        return None
+    row = conn.execute(
+        "SELECT payload FROM task_events WHERE task_id = ? AND run_id = ? AND kind = 'reclaim_deferred' "
+        "ORDER BY id DESC LIMIT 1", (task_id, int(attempt)),
+    ).fetchone()
+    if row is None:
+        return None
+    payload = runs._loads(row["payload"])
+    payload = payload if isinstance(payload, dict) else {}
+    return list(payload.get("processes_alive") or [])
+
+
 def chat_status(conn: sqlite3.Connection, run_id: str, *, now: Optional[int] = None) -> dict[str, Any]:
     """Everything ``/epic status`` shows, as data. Read-only."""
     from hermes_cli.kanban_epic_run_beads_health import beads_health_status
@@ -131,6 +170,8 @@ def chat_status(conn: sqlite3.Connection, run_id: str, *, now: Optional[int] = N
     parallel = parallelism_status(conn, run_id)
     for writer in parallel["writers"]:
         writer["heartbeat_age"] = _heartbeat_age(conn, writer["task_id"], now)
+        writer["last_checkpoint"] = _last_checkpoint(conn, writer["task_id"], now)
+        writer["held"] = _held(conn, writer["task_id"], writer["attempt"])
     issues = conn.execute(
         "SELECT r.issue_id AS issue_id, r.task_id AS task_id, t.status AS status FROM epic_run_requirements r "
         "LEFT JOIN tasks t ON t.id = r.task_id WHERE r.run_id = ? ORDER BY r.id", (run_id,),
@@ -160,6 +201,25 @@ def _age(seconds: Optional[int]) -> str:
     return f"heartbeat {seconds // 60}m ago"
 
 
+def _checkpoint(checkpoint: Optional[dict[str, Any]]) -> str:
+    if not checkpoint:
+        return "no verified checkpoint yet"
+    sha = (checkpoint["sha"] or "?")[:12]
+    age = checkpoint["age"]
+    when = "" if age is None else (f" {age}s ago" if age < 120 else f" {age // 60}m ago")
+    return f"last checkpoint {checkpoint['kind']} {sha} (attempt {checkpoint['attempt']}){when}"
+
+
+def _writer_line(w: dict[str, Any]) -> str:
+    line = (f"  {w['issue_id']} (card {w['task_id']}, attempt {w['attempt']}): {_age(w['heartbeat_age'])}; "
+            f"{_checkpoint(w.get('last_checkpoint'))}")
+    held = w.get("held")
+    if held is not None:
+        line += ("; held until its worker and processes " + (f"{', '.join(map(str, held))} " if held else "")
+                 + "are gone")
+    return line
+
+
 def format_status(status: dict[str, Any]) -> str:
     lines = [f"Run {status['run_id']} (epic {status['epic_id']}) is {status['run_status']}."]
     if status["run_status"] == "paused":
@@ -168,8 +228,7 @@ def format_status(status: dict[str, Any]) -> str:
     width = status["width_limit"]
     lines.append(f"Writers: {len(writers)}" + (f" of {width}" if width else "")
                  + f"; peak overlap {status['peak_overlap']}.")
-    for w in writers:
-        lines.append(f"  {w['issue_id']} (card {w['task_id']}, attempt {w['attempt']}): {_age(w['heartbeat_age'])}")
+    lines.extend(_writer_line(w) for w in writers)
     waiting = status["next_waiting"]
     if waiting:
         lines.append(f"Next: {waiting['issue_id']} waits on {waiting['reason']}: {waiting['detail']}")

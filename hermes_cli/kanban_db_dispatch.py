@@ -585,21 +585,25 @@ def _defer_reclaim_for_live_worker(
     termination: dict,
     *,
     reason: str,
+    run_id: Optional[int] = None,
 ) -> None:
     """Hold a claim whose worker survived termination instead of releasing it.
 
     Extends ``claim_expires`` by ``RECLAIM_DEFER_GRACE_SECONDS`` so the task
     stays ``running`` (no duplicate spawn) and records ``reclaim_deferred``.
     The next tick retries the kill; not spawning a duplicate is what lets the
-    throttled worker finally die.
+    throttled worker finally die. The same hold covers an attempt whose worker
+    is gone while a process it started still runs (``kanban_attempt_tree``).
+    ``run_id`` binds the hold to that attempt as well as its claim.
     """
     grace = now + _kb.RECLAIM_DEFER_GRACE_SECONDS
     with _kb.write_txn(conn):
-        cur = conn.execute(
-            "UPDATE tasks SET claim_expires = ? "
-            "WHERE id = ? AND status = 'running' AND claim_lock IS ?",
-            (grace, task_id, claim_lock),
-        )
+        sql = "UPDATE tasks SET claim_expires = ? WHERE id = ? AND status = 'running' AND claim_lock IS ?"
+        params: tuple = (grace, task_id, claim_lock)
+        if run_id is not None:
+            sql += " AND current_run_id = ?"
+            params += (int(run_id),)
+        cur = conn.execute(sql, params)
         if cur.rowcount != 1:
             return
         run_id = _kb._current_run_id(conn, task_id)
@@ -608,6 +612,21 @@ def _defer_reclaim_for_live_worker(
         payload = {"reason": reason, "claim_lock": claim_lock, "claim_expires_now": grace}
         payload.update(termination)
         _kb._append_event(conn, task_id, "reclaim_deferred", payload, run_id=run_id)
+
+
+def _hold_for_attempt_tree(
+    conn: sqlite3.Connection, row, now: int, termination: dict, *, reason: str,
+) -> bool:
+    """After the worker is gone: end the processes it started (``kanban_attempt_tree``) and, if
+    any still runs, hold the claim instead of releasing it. True when the claim was held."""
+    left = _attempt_tree.end(conn, row["current_run_id"])
+    if not left:
+        return False
+    _defer_reclaim_for_live_worker(
+        conn, row["id"], row["claim_lock"], now, {**termination, "processes_alive": left},
+        reason=reason, run_id=row["current_run_id"],
+    )
+    return True
 
 
 def heartbeat_worker(
@@ -702,6 +721,7 @@ def enforce_max_runtime(
         # SIGTERM then SIGKILL after 5 s grace; workers wanting a cleaner
         # shutdown install their own SIGTERM handler. A recycled PID (fingerprint
         # mismatch) is never signalled: the worker is already gone.
+        _attempt_tree.record(conn, tid, row["current_run_id"], pid, started_at)
         killed = False
         kill = _kill_fn(signal_fn)
         if kill is not None and not (_kb._pid_alive(pid) and _pid_recycled(pid, started_at)):
@@ -711,6 +731,10 @@ def enforce_max_runtime(
             _poll_worker_exit(pid, started_at)
             if _worker_alive(pid, started_at):
                 killed = _sigkill(kill, pid)
+        # The claim is kept while a process the worker started still runs (one writer per worktree).
+        if _hold_for_attempt_tree(conn, row, now, {"prev_pid": pid, "sigkill": killed},
+                                  reason="max_runtime_processes_alive"):
+            continue
 
         error = f"elapsed {int(elapsed)}s > limit {limit}s"
         # The attempt this timeout is for: the release below and the charge after it both bind to it.
@@ -818,17 +842,22 @@ def detect_stale_running(
         pid = row["worker_pid"]
         tid = row["id"]
         lock = row["claim_lock"] or ""
+        started_at = _kb._row_get(row, "worker_started_at")
+        if lock.startswith(_kb._host_prefix()):
+            _attempt_tree.record(conn, tid, row["current_run_id"], pid, started_at)
 
-        termination = _kb._terminate_reclaimed_worker(
-            pid, lock, signal_fn=signal_fn, started_at=_kb._row_get(row, "worker_started_at"))
+        termination = _kb._terminate_reclaimed_worker(pid, lock, signal_fn=signal_fn, started_at=started_at)
 
         # Never release a claim while our own worker is still alive: that would
         # spawn a duplicate beside it. Hold the claim and retry next tick.
         if _worker_survived_termination(termination):
             _defer_reclaim_for_live_worker(
                 conn, tid, lock, now, termination,
-                reason="heartbeat_stale_worker_alive",
+                reason="heartbeat_stale_worker_alive", run_id=row["current_run_id"],
             )
+            continue
+        # Nor while a process the worker started still runs (one writer per worktree).
+        if _hold_for_attempt_tree(conn, row, now, termination, reason="heartbeat_stale_processes_alive"):
             continue
 
         with _kb.write_txn(conn):
@@ -898,8 +927,9 @@ def reconcile_orphaned_running(conn: sqlite3.Connection) -> list[str]:
             continue
         tid = row["id"]
         pid = row["worker_pid"]
-        if pid and _worker_alive(pid, _kb._row_get(row, "worker_started_at")):
-            # Never requeue beside a live process. Retry next tick.
+        if (pid and _worker_alive(pid, _kb._row_get(row, "worker_started_at"))) or _attempt_tree.survivors(
+                conn, row["current_run_id"]):
+            # Never requeue beside a live process, the worker's or one it started. Retry next tick.
             _kb._log.debug(
                 "kanban reconcile: task %s has broken claim bookkeeping but "
                 "pid %s is alive on this host — deferring", tid, pid,
@@ -1211,6 +1241,12 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
                 continue
             if _worker_alive(row["worker_pid"], _kb._row_get(row, "worker_started_at")):
                 continue
+            # The worker is gone but a process it started still runs: hold the claim (one writer
+            # per worktree). The tick's ``kanban_attempt_tree.tend`` ends those processes.
+            left = _attempt_tree.survivors(conn, row["current_run_id"])
+            if left:
+                _note_tree_hold(conn, row, left)
+                continue
             # An ambiguous receipt holds the card while the attempt may still run; once nothing
             # can be executing it (a dead bound interpreter, or a run that never bound one): crash.
             if owner_reclaim_blocked(conn, row["id"], crash_sweep=True):
@@ -1276,6 +1312,21 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
                 sweep.crash_details.append(
                     (row["id"], pid, row["claim_lock"], dead, AttemptBinding.from_task_row(row), end_cause))
     return sweep
+
+
+def _note_tree_hold(conn: sqlite3.Connection, row, left: list[int]) -> None:
+    """``reclaim_deferred`` for a dead worker whose processes still run, once per attempt and
+    set of PIDs. Caller holds the txn."""
+    last = conn.execute(
+        "SELECT payload FROM task_events WHERE task_id = ? AND run_id IS ? AND kind = 'reclaim_deferred' "
+        "ORDER BY id DESC LIMIT 1", (row["id"], row["current_run_id"]),
+    ).fetchone()
+    if last is not None and _kb._json_dict(last["payload"]).get("processes_alive") == left:
+        return
+    _kb._append_event(conn, row["id"], "reclaim_deferred", {
+        "reason": "worker_gone_processes_alive", "claim_lock": row["claim_lock"],
+        "prev_pid": int(row["worker_pid"]), "processes_alive": left,
+    }, run_id=row["current_run_id"])
 
 
 def detect_crashed_workers(
@@ -2305,6 +2356,8 @@ def _run_reclaim_phase(
     """Reclaim stale/orphaned/crashed/timed-out running tasks, then promote."""
     reap_worker_zombies()
     result.reaped_terminal_workers = reap_terminal_workers(conn)
+    # Record what each live worker started, and end what a dead worker left (one writer per worktree).
+    _attempt_tree.tend(conn)
     result.reclaimed = _kb.release_stale_claims(conn, failure_limit=failure_limit)
     if reconcile_orphans:
         result.reconciled_orphans = reconcile_orphaned_running(conn)
@@ -3053,6 +3106,7 @@ def run_daemon(
 
 # Late-bound origin namespace (see module docstring); imported LAST so this
 # module is fully populated before ``kanban_db`` imports from it.
+from hermes_cli import kanban_attempt_tree as _attempt_tree
 from hermes_cli import kanban_db as _kb
 from hermes_cli import kanban_db_connect as _kbc
 from hermes_cli import kanban_db_workspace as _kbw
