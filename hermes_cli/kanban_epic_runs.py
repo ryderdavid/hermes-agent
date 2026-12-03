@@ -70,6 +70,9 @@ MAX_VERIFY_PER_RUN = 2
 RERUNNABLE_KINDS = frozenset({"observe", "verify", "smoke"})
 
 OPEN_RUN_STATUSES = ("active", "paused")
+# Nothing outstanding and a required issue parked (hermes_cli.kanban_run_incomplete): the run keeps
+# its identity, admits nothing and delivers nothing until it returns to ``active``.
+INCOMPLETE = "incomplete"
 OUTCOMES = ("succeeded", "failed", "unknown")
 # Action statuses that still occupy an exclusive slot.
 _EXCLUSIVE_BUSY = ("running", "finished", "unknown")
@@ -309,6 +312,9 @@ ActionMatcher = Callable[[sqlite3.Row, sqlite3.Row], Optional[str]]
 ActionAcceptor = Callable[["RunStepContext", sqlite3.Row], None]
 
 _PHASES: dict[str, RunPhase] = {}
+# Run statuses each phase runs for; a phase registered without any runs only for active runs.
+_PHASE_STATUSES: dict[str, frozenset] = {}
+_ACTIVE_ONLY = frozenset({"active"})
 
 
 @dataclass
@@ -320,16 +326,19 @@ class _ActionRules:
 _ACTION_RULES: dict[str, _ActionRules] = {}
 
 
-def register_run_phase(name: str, phase: RunPhase) -> None:
+def register_run_phase(name: str, phase: RunPhase, *, statuses: Iterable[str] = ("active",)) -> None:
     """Add (or replace, keeping its place) a decision phase. Phases run in
-    registration order for every active run, inside that run's write
-    transaction, after finished actions are settled. A phase must only read
-    and write the board database; external work is reserved as an action."""
+    registration order for every unended run whose status is in ``statuses``
+    (active only, by default), inside that run's write transaction, after
+    finished actions are settled. A phase must only read and write the board
+    database; external work is reserved as an action."""
     _PHASES[name] = phase
+    _PHASE_STATUSES[name] = frozenset(statuses)
 
 
 def unregister_run_phase(name: str) -> None:
     _PHASES.pop(name, None)
+    _PHASE_STATUSES.pop(name, None)
 
 
 def register_action_rules(
@@ -466,9 +475,10 @@ def run_step(
                     _recover_interrupted_actions(ctx)
                 _settle_finished_actions(ctx)
                 _request_observations(ctx)
-                if run["status"] == "active" and run["ended_at"] is None:
-                    for phase in list(_PHASES.values()):
-                        phase(ctx)
+                if run["ended_at"] is None:
+                    for name, phase in list(_PHASES.items()):
+                        if run["status"] in _PHASE_STATUSES.get(name, _ACTIVE_ONLY):
+                            phase(ctx)
         except Exception as exc:
             _log.exception("epic run step failed for run %s", run_id)
             result.errors.append(f"{run_id}: {exc}")
@@ -764,6 +774,7 @@ __all__ = [
     "BEADS_HEALTH_OBSERVE_PREFIX",
     "EXCLUSIVE_KINDS",
     "EXECUTOR_INSTANCE_ID",
+    "INCOMPLETE",
     "MAX_VERIFY_PER_RUN",
     "OBSERVE_RETRY_MAX_SECONDS",
     "OBSERVE_RETRY_SECONDS",

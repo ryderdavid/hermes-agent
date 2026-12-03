@@ -122,16 +122,25 @@ def prerequisites(conn: sqlite3.Connection, run: sqlite3.Row, issue_id: str,
     return sorted(d for d in deps if d in rows)
 
 
+def _parked(conn: sqlite3.Connection, run_id: str, issue_id: str) -> bool:
+    """The issue's card, or a repair card of it, is parked ``blocked`` (hermes-agent-dkt.24)."""
+    return conn.execute(
+        "SELECT 1 FROM epic_run_requirements r JOIN tasks t ON t.id = r.task_id WHERE r.run_id = ? "
+        "AND COALESCE(r.repair_of, r.issue_id) = ? AND t.status = 'blocked' LIMIT 1", (run_id, issue_id),
+    ).fetchone() is not None
+
+
 def unmet(conn: sqlite3.Connection, run: sqlite3.Row, issue_id: str, *,
           rows: Optional[dict[str, sqlite3.Row]] = None, lineage: Optional[list[str]] = None) -> list[str]:
-    """Why ``issue_id`` is not ready, one line per unmet prerequisite; empty when it is ready."""
+    """Why ``issue_id`` is not ready, one line per unmet prerequisite; empty when it is ready. A
+    parked prerequisite reads ``parked <id>``, so callers show "waiting on parked <id>"."""
     rows = _required_rows(conn, run["id"]) if rows is None else rows
     lineage = head_lineage(conn, run) if lineage is None else lineage
     waiting = []
     for dep in prerequisites(conn, run, issue_id, rows):
         sha = rows[dep]["integrated_sha"]
         if not sha:
-            waiting.append(f"{dep} is not integrated yet")
+            waiting.append(f"parked {dep}" if _parked(conn, run["id"], dep) else f"{dep} is not integrated yet")
         elif sha not in lineage:
             waiting.append(f"the run's head {str(run['expected_head'])[:12]} does not contain "
                            f"{dep}'s integration {sha[:12]}")
