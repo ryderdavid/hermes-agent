@@ -25,6 +25,8 @@ _TERMINAL_KANBAN_TOOLS = frozenset({
     "kanban_schedule",
     "kanban_request_review",
     "kanban_request_changes",
+    # A run card's worker ends its attempt with the run handoff (hermes-agent-dkt.17).
+    "epic_run_handoff",
 })
 
 _DEFAULT_MAX_ATTEMPTS = 2
@@ -61,6 +63,14 @@ def session_called_kanban_terminal(messages: Iterable[dict] | None) -> bool:
     return False
 
 
+def _is_run_card(task_id: str) -> bool:
+    from tools.run_worker_policy import run_worker_active
+    if run_worker_active():
+        return True
+    from hermes_cli.kanban_run_cards import is_run_card
+    return is_run_card(task_id, db_path=os.environ.get("HERMES_KANBAN_DB") or None)
+
+
 def build_kanban_stop_nudge(
     *,
     messages: Iterable[dict] | None = None,
@@ -78,6 +88,20 @@ def build_kanban_stop_nudge(
         return None
 
     tid = (task_id or os.environ.get("HERMES_KANBAN_TASK") or "").strip() or "this task"
+    if _is_run_card(tid):
+        # Run cards never call kanban_complete (refused): they end with the run handoff.
+        from hermes_cli.kanban_run_cards import RUN_HANDOFF_TOOL
+        return (
+            "[System: You are a Hermes kanban worker on an epic-run card. A plain-text reply "
+            "does not end the attempt.\n\n"
+            f"Task `{tid}` has not been handed off: this session has not requested the run "
+            f"handoff (`{RUN_HANDOFF_TOOL}`).\n\n"
+            "Do this immediately in your next response — do not narrate intent:\n"
+            "1. Finish any remaining deliverable (write the required file(s) now). Do not commit; "
+            "the runner commits your changes after you exit.\n"
+            f"2. Call `{RUN_HANDOFF_TOOL}(summary=..., evidence=[...], discoveries=[...])`, then "
+            "stop. `kanban_complete` and `kanban_create` are refused for run cards.]"
+        )
     # The transcript is the status source: this text is only reached when the session made no
     # handoff call, so it never tells a worker to close a card it already sent to review.
     return (

@@ -138,3 +138,17 @@ def test_ordinary_card_is_unaffected(board, monkeypatch):
     completed = _complete(created_cards=[created["task_id"]])
     assert completed.get("ok"), completed
     assert _state(board)[1][tid] == "done"
+
+
+def test_scope_refusal_points_a_run_card_to_the_handoff_not_kanban_create(board, monkeypatch):
+    """hermes-agent-dkt.17: the cross-task refusal no longer suggests kanban_create to a run card."""
+    from tools import kanban_tools as kt
+    for run_card in (True, False):
+        tid = _claimed_card(board, monkeypatch, run_card=run_card)
+        with pytest.raises(kt._Reject) as refused:
+            kt._enforce_worker_task_ownership("t_someone_else")
+        message = str(refused.value)
+        if run_card:
+            assert "kanban_create" not in message and RUN_HANDOFF_TOOL in message and tid in message
+        else:
+            assert "kanban_create to spawn follow-up work" in message

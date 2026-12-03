@@ -160,3 +160,22 @@ def test_nudge_still_fires_for_non_terminal_kanban_tool(clear_kanban_env):
     # The nudge offers every worker exit, not just close-out; a card that must go
     # through review must never be steered to ``kanban_complete`` alone.
     assert "kanban_request_review" in nudge and "kanban_block" in nudge
+
+
+def test_run_card_nudge_points_to_the_run_handoff(clear_kanban_env):
+    """hermes-agent-dkt.17: a run card's worker is never told to call kanban_complete."""
+    clear_kanban_env.setenv("HERMES_KANBAN_TASK", "t_run")
+    clear_kanban_env.setenv("HERMES_EPIC_RUN_WORKER", "1")
+    nudge = build_kanban_stop_nudge(messages=[])
+    assert "epic_run_handoff" in nudge and "kanban_complete(" not in nudge
+    handed_off = [{"role": "assistant", "tool_calls": [{"function": {"name": "epic_run_handoff"}}]}]
+    assert session_called_kanban_terminal(handed_off)
+    assert build_kanban_stop_nudge(messages=handed_off) is None
+
+
+def test_ordinary_card_nudge_is_unchanged(clear_kanban_env):
+    clear_kanban_env.setenv("HERMES_KANBAN_TASK", "t_plain")
+    clear_kanban_env.delenv("HERMES_EPIC_RUN_WORKER", raising=False)
+    clear_kanban_env.setenv("HERMES_KANBAN_DB", "/nonexistent/kanban.db")
+    nudge = build_kanban_stop_nudge(messages=[])
+    assert "kanban_complete(summary=" in nudge and "epic_run_handoff" not in nudge
