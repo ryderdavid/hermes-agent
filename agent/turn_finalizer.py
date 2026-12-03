@@ -82,6 +82,8 @@ def _record_kanban_budget_exhausted(
                     "task could not complete within the allowed iterations"
                 ),
                 outcome="timed_out",
+                # The configured ``kanban.failure_limit``; the card's own ``max_retries`` still wins.
+                failure_limit=_kbd.configured_failure_limit(),
                 release_claim=True,
                 end_run=True,
                 event_payload_extra={"budget_used": api_call_count, "budget_max": max_iterations},
