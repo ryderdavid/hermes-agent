@@ -24,6 +24,11 @@ Design Decision 14 of ``beads-epic-runner``: the chat is the control surface. Bo
   ``message_id``, recorded before delivery is tried (questions record theirs in the same
   transaction). Delivery notes each attempt and marks the message delivered only after the chat
   took it; a restart in between redelivers the same ID, which the chat replaces in place.
+* **Messaging chats** (hermes-agent-dkt.42). A Telegram or other messaging chat cannot remove
+  duplicates by ID, so a send to one is first claimed in ``epic_run_message_sends``
+  (:func:`claim_send`). A send that failed releases its claim and is tried again; a claim that
+  is still there after a restart may have reached the chat, so its message is acknowledged
+  without being sent again.
 """
 
 from __future__ import annotations
@@ -42,6 +47,11 @@ CONSUMED = "consumed"
 
 MESSAGE_PENDING = "pending"
 MESSAGE_DELIVERED = "delivered"
+
+SEND_SENDING = "sending"
+SEND_SENT = "sent"
+SEND_UNCONFIRMED = "unconfirmed"
+CLAIMED, SETTLE, SETTLED = "claimed", "settle", "settled"
 
 COMMAND = "epic"
 VERBS = ("status", "pause", "resume", "answer")
@@ -469,6 +479,53 @@ def mark_delivered(conn: sqlite3.Connection, message_id: str) -> bool:
     return True
 
 
+def claim_send(conn: sqlite3.Connection, message_id: str, route: dict[str, Any]) -> str:
+    """Claim the one platform send of a pending message to a messaging chat, before it is tried.
+
+    ``claimed``: this process holds the claim and sends now. ``settle``: an earlier attempt
+    already claimed it and may have reached the chat (a platform cannot remove duplicates), so the
+    message is only acknowledged. ``settled``: the message is no longer pending."""
+    from hermes_cli.kanban_db import write_txn
+    now = _now()
+    with write_txn(conn):
+        if conn.execute("SELECT 1 FROM epic_run_messages WHERE message_id = ? AND status = ?",
+                        (message_id, MESSAGE_PENDING)).fetchone() is None:
+            return SETTLED
+        inserted = conn.execute(
+            "INSERT OR IGNORE INTO epic_run_message_sends (message_id, platform, chat_id, thread_id, state, "
+            "claimed_by, claimed_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (message_id, str(route["platform"]), str(route["chat_id"]),
+             None if route.get("thread_id") is None else str(route["thread_id"]),
+             SEND_SENDING, runs.EXECUTOR_INSTANCE_ID, now),
+        ).rowcount == 1
+        if inserted:
+            conn.execute("UPDATE epic_run_messages SET attempts = attempts + 1, attempted_at = ? "
+                         "WHERE message_id = ?", (now, message_id))
+            return CLAIMED
+        # Found after the process that claimed it stopped: whether it arrived is unknown.
+        conn.execute("UPDATE epic_run_message_sends SET state = ? WHERE message_id = ? AND state = ?",
+                     (SEND_UNCONFIRMED, message_id, SEND_SENDING))
+    return SETTLE
+
+
+def note_sent(conn: sqlite3.Connection, message_id: str, platform_message_id: Optional[str] = None) -> None:
+    """The platform took the claimed send."""
+    from hermes_cli.kanban_db import write_txn
+    with write_txn(conn):
+        conn.execute("UPDATE epic_run_message_sends SET state = ?, sent_at = ?, platform_message_id = ? "
+                     "WHERE message_id = ? AND state = ?",
+                     (SEND_SENT, _now(), platform_message_id, message_id, SEND_SENDING))
+
+
+def release_send(conn: sqlite3.Connection, message_id: str) -> None:
+    """The platform refused this process's claimed send: nothing reached the chat, so a later
+    tick may try again."""
+    from hermes_cli.kanban_db import write_txn
+    with write_txn(conn):
+        conn.execute("DELETE FROM epic_run_message_sends WHERE message_id = ? AND state = ? AND claimed_by = ?",
+                     (message_id, SEND_SENDING, runs.EXECUTOR_INSTANCE_ID))
+
+
 # --------------------------------------------------------------------------
 # The /epic command
 # --------------------------------------------------------------------------
@@ -540,7 +597,8 @@ def run_command(
 
 
 __all__ = [
-    "answer_question", "chat_runs", "chat_status", "consume_answers", "format_answer", "format_status",
-    "install", "mark_delivered", "note_attempt", "pending_questions", "register_answer_consumer",
-    "run_command", "set_status_from_chat", "undelivered_messages",
+    "answer_question", "chat_runs", "chat_status", "claim_send", "consume_answers", "format_answer",
+    "format_status", "install", "mark_delivered", "note_attempt", "note_sent", "pending_questions",
+    "register_answer_consumer", "release_send", "run_command", "set_status_from_chat",
+    "undelivered_messages",
 ]
