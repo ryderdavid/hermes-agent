@@ -325,6 +325,78 @@ def test_the_host_tools_harness_needs_a_configured_sandbox():
     assert factory.driver == "scripted-model"
 
 
+def test_the_private_world_home_gets_the_routes_provider_plugin_and_its_settings(tmp_path):
+    """Provider plugins are found per home: a plugin route qualified inside the world's private
+    home must find its plugin there, or it falls back to a generic client (hermes-agent-dkt.30)."""
+    from types import SimpleNamespace
+    from hermes_cli.kanban_route_qualification_host import HostToolsHarness, carry_provider_plugin
+    source, private = tmp_path / "home", tmp_path / "world"
+    plugin = source / "plugins" / PLUGIN
+    (plugin / "__pycache__").mkdir(parents=True)
+    (plugin / "__init__.py").write_text("# provider\n")
+    (plugin / "plugin.yaml").write_text(f"name: {PLUGIN}\nkind: model-provider\nversion: 0.3.4\n")
+    (plugin / "__pycache__" / "x.pyc").write_text("stale")
+    private.mkdir()
+    copied = carry_provider_plugin(source, private, PLUGIN)
+    assert copied == private / "plugins" / PLUGIN
+    assert (copied / "__init__.py").read_text() == "# provider\n" and (copied / "plugin.yaml").is_file()
+    assert not (copied / "__pycache__").exists()
+    assert carry_provider_plugin(source, private, "chat_completions") is None  # built-in: nothing
+    config = {"tools": {"tool_search": {"enabled": "auto"}},
+              "plugins": {"enabled": [PLUGIN], "entries": {PLUGIN: {"settings": {"claude_config_dir": "~/c"}}}},
+              "model": {"default": "elsewhere"}}
+    harness = HostToolsHarness(SimpleNamespace(), "m", config, SimpleNamespace())
+    harness.home = private
+    harness._write_private_config()
+    import yaml
+    written = yaml.safe_load((private / "config.yaml").read_text())
+    assert written == {"tools": config["tools"], "plugins": config["plugins"]}
+
+
+def _replay_request(call_id, *, carrier=True, duplicate=False):
+    call = {"id": call_id, "type": "function", "function": {"name": "terminal", "arguments": "{}"}}
+    assistant = {"role": "assistant", "content": "", "tool_calls": [call] * (2 if duplicate else 1)}
+    if carrier:  # the Claude plugin's native-assistant carrier: the projection and the native message
+        assistant["reasoning_details"] = [{
+            "type": f"{PLUGIN}.native_assistant", "version": 1,
+            "projection": {"content": "", "tool_calls": [{"id": call_id, "name": "terminal", "input": {}}]},
+            "messages": [{"role": "assistant", "content": [{"type": "tool_use", "id": call_id, "name": "terminal"}]}]}]
+    return {"model": "m", "messages": [{"role": "user", "content": "go"}, assistant,
+                                       {"role": "tool", "tool_call_id": call_id, "content": "once"},
+                                       {"role": "user", "content": "resume"}]}
+
+
+def test_restart_no_replay_counts_a_call_outside_its_own_provider_replay_data(tmp_path):
+    """A plugin's native replay copy of a call is not a second call (hermes-agent-dkt.30: the live
+    Claude route carried its call ID 4 times, 2 of them in the plugin's carrier)."""
+    from types import SimpleNamespace
+    from hermes_cli.kanban_route_qualification_host import HostToolsHarness, count_call_id
+    assert count_call_id(_replay_request("toolu_1"), "toolu_1") == (2, 2)
+    assert count_call_id(_replay_request("toolu_1", carrier=False), "toolu_1") == (2, 0)
+    assert count_call_id(_replay_request("toolu_1", duplicate=True), "toolu_1") == (3, 2)
+
+    class Resumed:
+        def __init__(self, request):
+            self.request, self.last_call_ids = request, []
+
+        def run(self, calls, history=None, final="done"):
+            if calls:
+                (tmp_path / "qualify-replay.log").write_text("once\n")
+                self.last_call_ids = ["toolu_1"]
+                return ["once"], [], []
+            return [], [], [self.request]
+
+    harness = HostToolsHarness(SimpleNamespace(), "m", {}, SimpleNamespace())
+    harness.checkout = tmp_path
+    harness.adapter = Resumed(_replay_request("toolu_1"))
+    passed, detail = harness._check_restart_no_replay()
+    assert passed, detail
+    assert "plus 2 in the call's own provider replay data" in detail
+    harness.adapter = Resumed(_replay_request("toolu_1", duplicate=True))
+    passed, detail = harness._check_restart_no_replay()
+    assert not passed and "3 times" in detail
+
+
 # --- The scripted model's wire formats ------------------------------------------------------
 
 def test_scripted_responses_follow_the_routes_wire_format():
