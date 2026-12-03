@@ -26,7 +26,8 @@ The checks (:data:`CHECKS`):
 
 A harness implements ``check(name) -> CheckResult`` for one route and is a context manager that
 builds and removes its own throwaway world. :mod:`hermes_cli.kanban_route_qualification_host`
-is the host-tools lane's harness. The external-agent lane has none yet (bead 6.6).
+is the host-tools lane's harness; :mod:`hermes_cli.kanban_route_qualification_acp` is the
+external-agent lane's (Antigravity through ``agy acp``, bead 6.6).
 """
 
 from __future__ import annotations
@@ -185,7 +186,10 @@ def harness_for(spec: registry.RouteSpec, config: Any) -> Callable[[registry.Rou
     if spec.lane == "host-tools":
         from hermes_cli.kanban_route_qualification_host import host_tools_factory
         return host_tools_factory(config)
-    raise QualificationError(f"no qualification harness for the {spec.lane} lane yet (bead 6.6)")
+    if spec.lane == "external-agent":
+        from hermes_cli.kanban_route_qualification_acp import external_agent_factory
+        return external_agent_factory(config)
+    raise QualificationError(f"no qualification harness for the {spec.lane} lane")
 
 
 __all__ = ["CHECKS", "INFORMATIONAL", "CheckResult", "Harness", "QualificationError", "SuiteResult",
