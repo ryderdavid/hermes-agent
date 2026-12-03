@@ -9,7 +9,8 @@ board-enumerating machine flows (gateway notifier/watcher/dispatcher, ``pin_firs
 always resolve through the pin, so workers physically cannot see other boards.
 Concurrency: WAL + ``BEGIN IMMEDIATE`` + compare-and-swap on ``tasks.status``/``claim_lock`` —
 SQLite serializes writers so one claimer wins, losers see zero rows (no retries, no distributed
-locks). Schema: tasks, task_links, task_comments, task_events, task_runs, attachments, notify subs.
+locks). Schema: tasks, task_links, task_comments, task_events, task_runs, attachments, notify subs,
+and the epic-run tables (``hermes_cli.kanban_epic_runs``).
 """
 
 from __future__ import annotations
@@ -970,6 +971,94 @@ CREATE TABLE IF NOT EXISTS kanban_notify_subs (
     last_ping_event_id INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (task_id, platform, chat_id, thread_id)
 );
+
+-- Epic runs (``hermes_cli.kanban_epic_runs``). One kind of fact per table;
+-- the run step reads and writes them only under the board's dispatch lock,
+-- except the executor's own reserved->running->finished action transitions.
+-- One run of an epic: its confirmed terms and the head every result must match.
+CREATE TABLE IF NOT EXISTS epic_runs (
+    id            TEXT PRIMARY KEY,
+    epic_id       TEXT NOT NULL,
+    status        TEXT NOT NULL,
+    -- status: active | paused | (terminal states added by later phases)
+    repo          TEXT,
+    base_sha      TEXT,
+    expected_head TEXT,
+    terms         TEXT,
+    origin        TEXT,
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL,
+    ended_at      INTEGER
+);
+
+-- The confirmed required set: one row per Beads issue the run must deliver.
+CREATE TABLE IF NOT EXISTS epic_run_requirements (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id         TEXT NOT NULL,
+    issue_id       TEXT NOT NULL,
+    title          TEXT,
+    status         TEXT NOT NULL DEFAULT 'pending',
+    task_id        TEXT,
+    integrated_sha TEXT,
+    created_at     INTEGER NOT NULL,
+    updated_at     INTEGER NOT NULL,
+    UNIQUE (run_id, issue_id)
+);
+
+-- Reserved external actions. ``action_key`` is stable: reserving the same
+-- intent twice is one row. status: reserved | running | finished | unknown |
+-- accepted | rejected. ``outcome`` is the executor's report.
+CREATE TABLE IF NOT EXISTS epic_run_actions (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id        TEXT NOT NULL,
+    action_key    TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    status        TEXT NOT NULL,
+    expected_head TEXT,
+    inputs        TEXT,
+    outcome       TEXT,
+    result        TEXT,
+    reason        TEXT,
+    executor_id   TEXT,
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    reserved_at   INTEGER NOT NULL,
+    started_at    INTEGER,
+    finished_at   INTEGER,
+    settled_at    INTEGER,
+    UNIQUE (run_id, action_key)
+);
+
+-- Durable questions and messages for the originating chat, consumed once.
+CREATE TABLE IF NOT EXISTS epic_run_questions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id       TEXT NOT NULL,
+    question_key TEXT NOT NULL,
+    kind         TEXT NOT NULL DEFAULT 'question',
+    body         TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'pending',
+    answer       TEXT,
+    created_at   INTEGER NOT NULL,
+    delivered_at INTEGER,
+    answered_at  INTEGER,
+    consumed_at  INTEGER,
+    UNIQUE (run_id, question_key)
+);
+
+-- Run-level history (card-attempt history stays in task_events).
+CREATE TABLE IF NOT EXISTS epic_run_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id     TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    action_id  INTEGER,
+    payload    TEXT,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_epic_runs_status      ON epic_runs(status);
+CREATE INDEX IF NOT EXISTS idx_epic_run_reqs_run     ON epic_run_requirements(run_id);
+CREATE INDEX IF NOT EXISTS idx_epic_run_actions_st   ON epic_run_actions(status, run_id);
+CREATE INDEX IF NOT EXISTS idx_epic_run_questions    ON epic_run_questions(run_id, status);
+CREATE INDEX IF NOT EXISTS idx_epic_run_events_run   ON epic_run_events(run_id, id);
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status          ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_links_child           ON task_links(child_id);

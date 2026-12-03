@@ -133,6 +133,8 @@ class _KanbanDispatcher:
         self.kb = kb
         self.settings = settings
         self.disabled_corrupt_boards: dict[str, tuple[tuple[str, int | None, int | None], float]] = {}
+        # Boards whose startup epic run step has run in this process.
+        self.epic_run_startup_done: set[str] = set()
 
     def _board_slugs(self) -> list:
         return _board_slugs(self.kb)
@@ -193,7 +195,12 @@ class _KanbanDispatcher:
             from hermes_cli import kanban_db as _kb
             with _kb.pin_first_board_resolution():
                 conn = _kbc().connect(board=slug)
-                return _kbd().dispatch_once(conn, board=slug, **kwargs)
+                result = _kbd().dispatch_once(
+                    conn, board=slug, epic_run_startup=slug not in self.epic_run_startup_done, **kwargs,
+                )
+                if not getattr(result, "skipped_locked", False):
+                    self.epic_run_startup_done.add(slug)
+                return result
         except Exception as exc:
             if self.is_corrupt_board_db_error(exc):
                 self.disabled_corrupt_boards[slug] = (fingerprint, time.monotonic())
