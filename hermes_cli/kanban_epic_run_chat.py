@@ -358,7 +358,7 @@ def set_status_from_chat(conn: sqlite3.Connection, run_id: str, status: str) -> 
                 "cards already running finish their attempt. /epic resume restarts it.")
     from hermes_cli.kanban_run_wake import request_wake
     request_wake("run_resumed")  # admit ready work now, not on the next tick (hermes-agent-dkt.61)
-    return f"Run {run_id} is active again; ready work is admitted on the next dispatcher tick."
+    return f"Run {run_id} is active again; ready work is admitted within seconds."
 
 
 # --------------------------------------------------------------------------
