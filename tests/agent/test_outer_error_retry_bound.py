@@ -25,6 +25,18 @@ The fix adds a small per-turn cap on total outer-loop exceptions
 * a turn that recovers after early escaping failures must complete normally;
 * local-processing errors still exit immediately (#66267 unchanged);
 * a finite ``max_iterations`` still exhausts via the original near-limit path.
+
+hermes-agent-dkt.66: these tests used to inject a plain local exception
+(``_PermanentError``) into ``_build_assistant_message`` and pinned that the
+loop re-sent the paid request up to 8 times, or recovered on the 3rd call.
+That retry guarded nothing real: the "transient assembly hiccup" was a
+synthetic stand-in to prove the cap does not fire early, and the text-reply
+path has no transient local failure a re-sent request could heal (session
+persistence swallows its own SQLite errors). A local, non-provider,
+non-transport exception there now ends the turn after one provider call
+(``tests/agent/test_text_reply_local_error_no_resend.py``). The cap still
+governs the errors that ARE retried from that path, provider-status and
+transport failures, so these tests now inject those.
 """
 
 from __future__ import annotations
@@ -71,6 +83,13 @@ class _PermanentError(Exception):
     """An error type no recovery path classifies as retryable-local."""
 
 
+def _provider_error(status=503):
+    """A provider-status failure: the class the outer loop still retries (dkt.63/.66)."""
+    err = _PermanentError(f"Error code: {status} - upstream unavailable")
+    err.status_code = status
+    return err
+
+
 def _make_local_frame_raiser():
     """Compile a raiser whose frame filename lives in a local-processing
     module, so the production traceback classifier (#66267) sees it as a
@@ -87,10 +106,11 @@ def _make_local_frame_raiser():
 
 class TestOuterErrorRetryBound:
     def test_repeated_escaping_errors_are_bounded(self, loop_agent):
-        """A permanent final-assembly failure that escapes every retry layer
-        must end the turn within the per-turn error cap instead of spinning
-        forever under the unlimited default budget."""
-        boom = _PermanentError("permanent assembly contract violation")
+        """A permanent retryable failure that escapes every retry layer must
+        end the turn within the per-turn error cap instead of spinning
+        forever under the unlimited default budget. (A plain local error no
+        longer gets that far: it ends after one call, dkt.66.)"""
+        boom = _provider_error(503)
 
         with (
             patch.object(
@@ -119,7 +139,9 @@ class TestOuterErrorRetryBound:
 
     def test_recovery_after_failures_completes_normally(self, loop_agent):
         """Early escaping failures followed by success must NOT trip the new
-        bound — the turn completes and the reply is delivered."""
+        bound — the turn completes and the reply is delivered. The early
+        failures are transport-shaped: only those are retried from the
+        text-reply path (dkt.66)."""
         good_msg = {
             "role": "assistant",
             "content": "Recovered fine.",
@@ -131,8 +153,8 @@ class TestOuterErrorRetryBound:
                 loop_agent,
                 "_build_assistant_message",
                 side_effect=[
-                    _PermanentError("transient assembly hiccup"),
-                    _PermanentError("transient assembly hiccup"),
+                    ConnectionResetError("connection reset by peer"),
+                    ConnectionResetError("connection reset by peer"),
                     dict(good_msg),
                 ],
             ),
@@ -185,7 +207,7 @@ class TestOuterErrorRetryBound:
         """With a small explicit max_iterations the ORIGINAL near-limit path
         fires (unchanged reason string), not the new repeated-error path."""
         loop_agent.max_iterations = 3
-        boom = _PermanentError("permanent assembly failure")
+        boom = _provider_error(502)
 
         with (
             patch.object(

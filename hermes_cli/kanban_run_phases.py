@@ -19,6 +19,8 @@ The order, and why:
 * ``run_delivery`` once integration and closes are settled.
 * ``run_elapsed_cap`` (which parks), then ``run_incomplete``.
 * ``chat_answers`` last; what an answer changes is acted on by the next step.
+* ``run_end_cleanup`` runs only for runs that have ended (hermes-agent-dkt.66), so its place among
+  the others is nominal.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ _ORDERED_NAMES = (
     "run_elapsed_cap",
     "run_incomplete",
     "chat_answers",
+    "run_end_cleanup",
 )
 
 # Gaps of ten leave room for a later phase without renumbering.
@@ -60,7 +63,7 @@ def install_run_phases() -> None:
     kanban_run_blocked.install()  # cards blocked on a discovery (dkt.44)
     kanban_run_integrate.install()  # integration of accepted handoffs (dkt.21)
     kanban_run_release.install()  # releasing dependants and the Beads close (dkt.22)
-    kanban_run_delivery.install()  # delivery, the receipt, the elapsed cap and incomplete runs (dkt.23, 24, 25, 48)
+    kanban_run_delivery.install()  # delivery, the receipt, the elapsed cap, incomplete runs, end cleanup (dkt.23, 24, 25, 48, 66)
     kanban_epic_run_chat.install()  # answers from the originating chat (dkt.26)
     kanban_provider_outages.install()  # outage offers: move the waiting issues, or retry (dkt.29)
 
