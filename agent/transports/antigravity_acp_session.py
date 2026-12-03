@@ -2,8 +2,9 @@
 cancel and teardown.
 
 Hermes is an unmodified ACP client here: ``initialize`` advertises no client capabilities (no file
-system, no terminal), ``session/new`` gets the owning workspace and no MCP servers, and a prompt is
-the task text only. The worker's own agent loop, tools, sign-in and billing stay Antigravity's.
+system, no terminal), ``session/new`` gets the owning workspace and no MCP servers (unless a
+:class:`Launch` names them: the epic-run adapter's one Hermes server), and a prompt is the task
+text only. The worker's own agent loop, tools, sign-in and billing stay Antigravity's.
 Every failure raises :class:`AntigravityWorkerError` naming the stage; nothing is retried elsewhere.
 """
 
@@ -39,6 +40,23 @@ GOOGLE_KEY_STRIP_PREFIXES = ("GOOGLE_GENAI_",)
 VERIFIED_STEER_VERSIONS: frozenset[str] = frozenset()
 
 PermissionHandler = Callable[[dict], Optional[str]]  # request params -> "once" | "deny" | None (no answer)
+
+
+@dataclass(frozen=True)
+class Launch:
+    """How a caller other than delegation starts ``agy acp`` (the epic-run ACP adapter): a wrapper
+    around the argv (OS confinement), the child environment, and the MCP servers ``session/new``
+    offers. Delegation passes none: plain argv, the scrubbed env and no MCP servers."""
+
+    wrap: Callable[[list[str]], list[str]]
+    child_env: Callable[[dict[str, str]], dict[str, str]]
+    mcp_servers: tuple[dict, ...] = ()
+
+    def argv(self, argv: list[str]) -> list[str]:
+        return self.wrap(list(argv))
+
+    def env(self, env: dict[str, str]) -> dict[str, str]:
+        return self.child_env(dict(env))
 
 
 def worker_env(owner_home: Optional[str]) -> dict[str, str]:
@@ -149,8 +167,10 @@ class AntigravitySession:
                  owner_home: Optional[str] = None, on_update: Optional[Callable[[dict], None]] = None,
                  on_permission: Optional[PermissionHandler] = None,
                  on_permission_cancel: Optional[Callable[[dict], None]] = None,
-                 on_state: Optional[Callable[[str], None]] = None) -> None:
+                 on_state: Optional[Callable[[str], None]] = None,
+                 launch: Optional[Launch] = None) -> None:
         self.settings = settings
+        self.launch = launch
         self.executable = executable
         self.agent_version = agent_version
         self.cwd = cwd
@@ -206,13 +226,18 @@ class AntigravitySession:
     # -- startup ------------------------------------------------------------------------------
     def start(self) -> None:
         """Spawn ``agy acp``, ``initialize`` and ``session/new`` within the startup timeout."""
-        argv = build_argv(self.executable, self.settings)
+        argv = inner = build_argv(self.executable, self.settings)
+        env = worker_env(self.owner_home)
+        mcp_servers: list[dict] = []
+        if self.launch is not None:
+            argv, env, mcp_servers = self.launch.argv(argv), self.launch.env(env), list(self.launch.mcp_servers)
         deadline = time.monotonic() + float(self.settings.startup_timeout_seconds)
         try:
-            self.client = AntigravityACPClient(argv, env=worker_env(self.owner_home), cwd=self.cwd)
+            self.client = AntigravityACPClient(argv, env=env, cwd=self.cwd)
         except OSError as exc:
             self._fail("startup", f"Could not start Antigravity CLI ({self.executable} acp): {exc}.")
-        self._record = write_orphan_record(self.client.pid, argv, self.owner_home)
+        # A wrapper (``sandbox-exec``) execs agy in place, so the live process's argv is ``inner``.
+        self._record = write_orphan_record(self.client.pid, inner, self.owner_home)
         try:
             init = self._startup_request("initialize", {
                 "protocolVersion": 1, "clientCapabilities": {},
@@ -227,7 +252,7 @@ class AntigravitySession:
             self.agent_capabilities = init.get("agentCapabilities") or {}
             agent_info = init.get("agentInfo") or {}
             self.agent_version = str(agent_info.get("version") or self.agent_version or "") or None
-            new = self._startup_request("session/new", {"cwd": self.cwd, "mcpServers": []}, deadline)
+            new = self._startup_request("session/new", {"cwd": self.cwd, "mcpServers": mcp_servers}, deadline)
         except AntigravityACPError as exc:
             if exc.code == AUTH_REQUIRED_CODE and not isinstance(exc, AntigravityACPTransportError):
                 self._fail("auth", f"Antigravity is not signed in (ACP error -32000: {exc.message}). {AUTH_FIX} "
@@ -435,7 +460,7 @@ class AntigravitySession:
         client = self.client
         if client is not None:
             if client.is_alive() and self.session_id and "close" in (
-                    (self.agent_capabilities.get("sessionCapabilities") or {})):
+                    self.agent_capabilities.get("sessionCapabilities") or {}):
                 with contextlib.suppress(Exception):
                     client.request("session/close", {"sessionId": self.session_id}, timeout=2.0)
             forced = client.terminate(grace=2.0)

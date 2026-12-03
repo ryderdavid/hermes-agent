@@ -201,10 +201,13 @@ def test_the_route_and_model_must_be_on_the_allowlist():
         q.run_suite(None, _spec("claude"), None, FakeHarness())
     with pytest.raises(q.QualificationError, match="not in route codex's plan"):
         q.run_suite(None, _spec("codex"), "gpt-5.5-pro", FakeHarness())
-    with pytest.raises(q.QualificationError, match="external-agent lane"):
-        q.harness_for(registry.parse_route("acp", {
-            "provider": "agy-acp", "lane": "external-agent", "adapter": "antigravity_acp", "approved": True,
-            "endpoint": "acp://agy", "credential_sources": ["process"], "plan_models": ["m"]}), {})
+    # The external-agent lane has a harness now (Antigravity through agy acp, hermes-agent-dkt.32);
+    # it refuses any other adapter (tests/hermes_cli/test_kanban_route_qualification_acp.py).
+    acp = registry.parse_route("acp", {
+        "provider": "agy-acp", "lane": "external-agent", "adapter": "codex_app_server", "approved": True,
+        "endpoint": "acp://agy", "credential_sources": ["process"], "plan_models": ["m"]})
+    with pytest.raises(q.QualificationError, match="only the antigravity_acp adapter|macOS only"):
+        q.harness_for(acp, {})(acp, "m")
 
 
 # --- Acceptance: a route with a mismatched version is withdrawn, and status names the reason --

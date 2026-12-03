@@ -35,6 +35,11 @@ BUILTIN_ADAPTER_SOURCES: dict[str, tuple[str, ...]] = {
     "codex_responses": ("agent/codex_responses_adapter.py", "agent/transports/codex.py"),
     "chat_completions": ("agent/transports/chat_completions.py",),
     "anthropic_messages": ("agent/transports/anthropic.py",),
+    # Antigravity through ``agy acp`` (the external-agent lane, hermes-agent-dkt.32).
+    "antigravity_acp": ("agent/transports/antigravity_acp.py", "agent/transports/antigravity_acp_session.py",
+                        "agent/transports/antigravity_acp_options.py", "agent/transports/antigravity_acp_seal.py",
+                        "agent/transports/antigravity_acp_run_worker.py",
+                        "agent/transports/antigravity_run_worker_mcp.py"),
 }
 
 # Environment variables that name a vendor CLI's command, when not the plain executable.
