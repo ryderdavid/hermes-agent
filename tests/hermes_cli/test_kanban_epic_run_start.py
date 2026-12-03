@@ -104,13 +104,14 @@ class FakeReader:
     """Beads as a dict: what the real RepoReader would read. The branch head is read from the
     disposable repository :func:`_kwargs` makes, unless a test sets ``head_sha``."""
 
-    def __init__(self, issues, *, head=None, outside=None):
+    def __init__(self, issues, *, head=None, outside=None, epic=None):
         self.issues = {i["id"]: i for i in issues}
+        self.epic_issue = {"title": "The epic", "issue_type": "epic", **(epic or {})}
         self.head_sha = head
         self.outside = dict(outside or {})
 
     def epic(self, epic_id):
-        return {"id": epic_id, "title": "The epic", "issue_type": "epic"}
+        return {"id": epic_id, **copy.deepcopy(self.epic_issue)}
 
     def open_children(self, epic_id):
         return [copy.deepcopy(i) for i in self.issues.values()]
@@ -212,10 +213,19 @@ def _notes_added_in_beads(kw, reader):
     reader.issues["bd-2"]["notes"] = "The old helper is deprecated."
 
 
+def _epic_description_changed_in_beads(kw, reader):
+    reader.epic_issue["description"] = "Ship the whole flow behind one flag."
+
+
+def _epic_design_added_in_beads(kw, reader):
+    reader.epic_issue["design"] = "One table per run."
+
+
 @pytest.mark.parametrize("change", [
     _change_probe, _change_scope, _change_route, _change_grant, _change_width,
     _new_issue_in_beads, _issue_retitled_in_beads, _dependency_added_in_beads, _branch_moved,
     _description_changed_in_beads, _design_added_in_beads, _notes_added_in_beads,
+    _epic_description_changed_in_beads, _epic_design_added_in_beads,
 ])
 def test_changing_a_material_term_forces_a_new_confirmation(conn, tmp_path, change):
     reader = FakeReader([_issue("bd-1"), _issue("bd-2")])
@@ -293,6 +303,84 @@ def test_the_snapshot_digest_changes_when_only_a_description_changes(conn, tmp_p
 
     digests = [snapshot.get_snapshot(conn, r).digest for r in (first, second, again)]
     assert digests[0] != digests[1] and digests[1] == digests[2]
+
+
+# --- The epic's own text is frozen and digest-covered (hermes-agent-dkt.65) ----------------
+
+def test_the_epic_text_is_a_term_and_frozen_in_the_snapshot(conn, tmp_path):
+    reader = FakeReader([_issue("bd-1")], epic={"description": "Why the epic exists.", "notes": "Ask Ryder."})
+    kw = _kwargs(tmp_path, reader)
+    proposal = start.build_proposal(**kw)
+    assert proposal["epic_text"] == {"description": "Why the epic exists.", "design": "", "notes": "Ask Ryder."}
+    run_id = _confirm(conn, kw, proposal)
+
+    terms = json.loads(runs.get_run(conn, run_id)["terms"])
+    assert terms["epic_text"] == proposal["epic_text"]
+    snap = snapshot.get_snapshot(conn, run_id)
+    assert json.loads((snap.path / "epic.json").read_text()) == {
+        "epic_id": EPIC, "title": "The epic", "description": "Why the epic exists.", "design": "",
+        "notes": "Ask Ryder."}
+    manifest = json.loads((snap.path / snapshot.MANIFEST_NAME).read_text())
+    assert "epic.json" in json.dumps(manifest["files"])
+    assert snapshot.verify_snapshot(snap)
+
+
+def test_changing_only_the_epic_description_changes_both_digests(conn, tmp_path):
+    reader = FakeReader([_issue("bd-1")], epic={"description": "first wording"})
+    kw = _kwargs(tmp_path, reader)
+    seen = start.build_proposal(**kw)
+    first = _confirm(conn, kw, seen)
+    _finish(conn, first)
+    reader.epic_issue["description"] = "second wording"
+    with pytest.raises(start.StartRefused) as refused:
+        start.confirm_start(conn, confirmed_digest=seen["digest"], origin=ORIGIN, board_root=_board_root(), **kw)
+    assert refused.value.reason == "proposal_changed"
+    second = _confirm(conn, kw)
+
+    assert refused.value.proposal["digest"] != seen["digest"]
+    assert snapshot.get_snapshot(conn, first).digest != snapshot.get_snapshot(conn, second).digest
+
+
+def test_a_proposal_from_before_the_epic_text_freezes_without_epic_json(conn, tmp_path):
+    """A proposal built before hermes-agent-dkt.65 has no ``epic_text``: it still confirms, and its
+    snapshot simply has no epic.json."""
+    reader = FakeReader([_issue("bd-1")])
+    proposal = start.build_proposal(**_kwargs(tmp_path, reader))
+    old = {k: v for k, v in proposal.items() if k not in ("epic_text", "digest")}
+    old["digest"] = start.proposal_digest(old)
+    run_id = start.confirm_proposal(conn, old, confirmed_digest=old["digest"], origin=ORIGIN,
+                                    board_root=_board_root())
+    snap = snapshot.get_snapshot(conn, run_id)
+    assert not (snap.path / "epic.json").exists() and snapshot.verify_snapshot(snap)
+    assert "epic_text" not in json.loads(runs.get_run(conn, run_id)["terms"])
+
+
+def test_the_proposal_shows_the_size_of_each_issues_text_and_the_epics(tmp_path):
+    from hermes_cli import kanban_epic_run_entry as entry
+    reader = FakeReader([_issue("bd-1", description="x" * 1234, notes="y"), _issue("bd-2")],
+                        epic={"description": "e" * 2345})
+    text = entry.format_proposal(start.build_proposal(**_kwargs(tmp_path, reader)))
+    assert "Epic text every worker is given: description 2,345 characters; no design; no notes." in text
+    lines = text.splitlines()
+    one, two = lines.index(next(l for l in lines if l.startswith("  bd-1:"))), \
+        lines.index(next(l for l in lines if l.startswith("  bd-2:")))
+    assert lines[one + 1] == "    Beads text: description 1,234 characters; no design; notes 1 character"
+    assert lines[two + 1] == "    Beads text: no description; no design; no notes"
+    # A pending proposal saved before these were terms still shows.
+    old = start.build_proposal(**_kwargs(tmp_path, reader))
+    old.pop("epic_text")
+    for req in old["required"]:
+        for field in start.ISSUE_TEXT_FIELDS:
+            req.pop(field)
+    old_text = entry.format_proposal(old)
+    assert "Epic text every worker is given: no description; no design; no notes." in old_text
+
+
+def test_a_changed_epic_description_is_named_in_the_refusal():
+    from hermes_cli import kanban_epic_run_entry as entry
+    assert entry.changed_terms({"epic_text": {"description": "a"}, "digest": "1"},
+                               {"epic_text": {"description": "b"}, "digest": "2"}) == [
+        "the epic's description, design or notes"]
 
 
 # --- Acceptance: a request while a run is incomplete points to it --------------------------

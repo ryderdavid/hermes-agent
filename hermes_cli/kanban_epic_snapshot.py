@@ -7,6 +7,8 @@ snapshot under the board's root, and records its digest as a run event:
 * the referenced visuals;
 * the required set with probes and each issue's Beads description, design and notes
   (``required-set.json``);
+* the epic's own Beads title, description, design and notes (``epic.json``, hermes-agent-dkt.65;
+  absent from snapshots frozen before it);
 * the check commands, read from the base SHA (``checks/``).
 
 ``MANIFEST.json`` lists every file with its SHA-256; the digest is the SHA-256
@@ -144,6 +146,7 @@ def freeze_snapshot(
     change_dir: os.PathLike | str,
     visuals: Iterable[str] = (),
     required_set: Optional[list[dict[str, Any]]] = None,
+    epic: Optional[dict[str, Any]] = None,
     check_paths: Iterable[str] = (),
     check_commands: Iterable[str] = (),
 ) -> Snapshot:
@@ -151,7 +154,8 @@ def freeze_snapshot(
 
     ``visuals`` and ``check_paths`` are repository-relative. Visuals and the change folder are
     copied from disk; check files are read from the run's ``base_sha``. ``required_set`` (issue
-    IDs, Beads text, criteria and probes) defaults to the run's requirement rows. Idempotent: a run whose
+    IDs, Beads text, criteria and probes) defaults to the run's requirement rows. ``epic`` (the epic's
+    Beads title, description, design and notes) is written to ``epic.json`` when given. Idempotent: a run whose
     snapshot is already recorded gets that one back, unchanged.
     """
     from hermes_cli import kanban_epic_runs as runs
@@ -198,6 +202,8 @@ def freeze_snapshot(
             target.write_bytes(_git_show(repo, base_sha, rel))
         rows = required_set if required_set is not None else _required_set_rows(conn, run_id)
         (staging / "required-set.json").write_text(json.dumps(rows, indent=2, sort_keys=True) + "\n")
+        if epic is not None:
+            (staging / "epic.json").write_text(json.dumps(dict(epic), indent=2, sort_keys=True) + "\n")
         commands = list(check_commands)
         if commands:
             (staging / "checks").mkdir(exist_ok=True)

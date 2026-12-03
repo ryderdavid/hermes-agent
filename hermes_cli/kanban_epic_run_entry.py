@@ -41,7 +41,8 @@ INPUT_KEYS = ("repo_path", "fork_branch", "staging_target", "deploy_grant", "def
 
 _WHERE = {"checkout": "on a checkout", "staging": "on staging"}
 _TERMS = {
-    "epic_title": "the epic's title", "repo": "the repository, fork branch, branch head or staging target",
+    "epic_title": "the epic's title", "epic_text": "the epic's description, design or notes",
+    "repo": "the repository, fork branch, branch head or staging target",
     "deploy_grant": "the deploy grant", "routes": "the worker routes",
     "required": "the required issues, their descriptions, criteria, probes or scopes",
     "outside_dependencies": "dependencies outside the run", "width": "the expected width",
@@ -175,6 +176,17 @@ def _probe(probe: Optional[Mapping]) -> str:
     return f"probe: {probe['check']}{command}, expects {probe['expected']}, runs {where}"
 
 
+def _text_sizes(source: Any) -> str:
+    """How much Beads text a worker is given, e.g. "description 1,234 characters; no design; no notes".
+    A proposal saved before these were terms shows "no ..." for each."""
+    source = source if isinstance(source, Mapping) else {}
+    parts = []
+    for field in start.ISSUE_TEXT_FIELDS:
+        n = len(str(source.get(field) or "").strip())
+        parts.append(f"{field} {n:,} character{'' if n == 1 else 's'}" if n else f"no {field}")
+    return "; ".join(parts)
+
+
 def format_proposal(proposal: Mapping) -> str:
     """The proposal in plain words, for the chat to show the person as it is."""
     repo = proposal["repo"]
@@ -188,6 +200,7 @@ def format_proposal(proposal: Mapping) -> str:
         + ("granted." if proposal["deploy_grant"] else "not granted."),
         f"Worker route: {_route(proposal['routes']['default'])}.",
         f"OpenSpec change: {proposal['snapshot'].get('change_dir') or 'none named'}.",
+        f"Epic text every worker is given: {_text_sizes(proposal.get('epic_text'))}.",
         f"Required issues ({len(proposal['required'])}):",
     ]
     for req in proposal["required"]:
@@ -197,6 +210,7 @@ def format_proposal(proposal: Mapping) -> str:
         if req["depends_on"]:
             extra.append(f"waits on {', '.join(req['depends_on'])}")
         lines.append(f"  {req['issue_id']}: {req['title']} ({'; '.join(extra)})")
+        lines.append(f"    Beads text: {_text_sizes(req)}")
         lines.extend(f"    - {c['text']}: {_probe(c['probe'])}" for c in req["criteria"])
         if not req["criteria"]:
             lines.append("    - no acceptance criteria")

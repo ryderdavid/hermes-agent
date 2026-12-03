@@ -7,7 +7,8 @@ This is the run's creation path; the conversational agent (bead 5.1) sits on top
    :func:`build_proposal` reads the epic's open child issues from Beads (read only, through
    :class:`RepoReader`) and the fork branch's head, and builds one proposal: repository, fork
    branch, staging target, required issues with each criterion's probe and each issue's Beads
-   description, design and notes (what its run worker is told), the deploy grant, the
+   description, design and notes (what its run worker is told), the epic's own description,
+   design and notes (``epic_text``: context every run worker is given), the deploy grant, the
    default worker route and per-issue overrides (with the routes offered and why others are
    not), every issue's scope, the expected width with its limit and why it is lower, and the
    unresolved choices. A chosen route that is not approved, in the plan and qualified
@@ -17,8 +18,8 @@ This is the run's creation path; the conversational agent (bead 5.1) sits on top
 2. The proposal carries a ``digest`` over every material term (everything but the digest).
    A person confirms that digest. :func:`confirm_start` re-reads Beads and the branch and
    rebuilds the proposal before applying a confirmation, so a term that changed since the
-   person saw it (an issue, its description, a criterion, a probe, a scope, a route, the base
-   SHA...) refuses
+   person saw it (an issue, its description, the epic's description, a criterion, a probe, a
+   scope, a route, the base SHA...) refuses
    the earlier confirmation with ``proposal_changed`` and hands back the new proposal to ask
    again. A blocking unresolved choice also refuses (``unresolved``).
 3. :func:`confirm_proposal` applies a confirmation in one write transaction: the run (origin
@@ -314,6 +315,12 @@ def _issue_text(issue: Mapping) -> dict[str, str]:
     return {field: str(issue.get(field) or "").strip() for field in ISSUE_TEXT_FIELDS}
 
 
+def _epic_text(epic: Mapping) -> dict[str, str]:
+    """The epic's own description, design and notes (hermes-agent-dkt.65): context for every run
+    worker, and material terms like an issue's text."""
+    return _issue_text(epic)
+
+
 def _scope_for(issue: Mapping, given: Optional[Iterable[str]]) -> tuple[list[str], Optional[str]]:
     from hermes_cli.kanban_run_admission import normalise_scope
     if given is not None:
@@ -469,6 +476,7 @@ def build_proposal(
         "version": PROPOSAL_VERSION,
         "epic_id": epic_id,
         "epic_title": str(epic.get("title") or ""),
+        "epic_text": _epic_text(epic),
         "repo": {"path": repo_path, "identity": reader.identity(), "fork_branch": fork_branch,
                  "base_sha": reader.head(fork_branch), "staging_target": staging_target},
         "deploy_grant": deploy_grant,
@@ -557,6 +565,16 @@ def _required_set(proposal: Mapping) -> list[dict]:
             for r in proposal["required"]]
 
 
+def _epic_record(proposal: Mapping) -> Optional[dict]:
+    """The epic's frozen text for the snapshot's ``epic.json``; ``None`` for a proposal made before
+    hermes-agent-dkt.65 (no ``epic_text``), whose snapshot then has no such file."""
+    text = proposal.get("epic_text")
+    if not isinstance(text, Mapping):
+        return None
+    return {"epic_id": proposal["epic_id"], "title": proposal.get("epic_title") or "",
+            **{f: str(text.get(f) or "") for f in ISSUE_TEXT_FIELDS}}
+
+
 def confirm_proposal(
     conn: sqlite3.Connection,
     proposal: Mapping,
@@ -615,7 +633,7 @@ def confirm_proposal(
             frozen = snapshot.freeze_snapshot(
                 conn, run_id, board_root=board_root, repo=proposal["repo"]["path"],
                 change_dir=snap["change_dir"], visuals=snap["visuals"], required_set=_required_set(proposal),
-                check_paths=snap["check_paths"], check_commands=snap["check_commands"])
+                epic=_epic_record(proposal), check_paths=snap["check_paths"], check_commands=snap["check_commands"])
             beads_health.request_beads_health(conn, run_id, "confirmation")
             runs._insert_event(conn, run_id, CONFIRMED_EVENT, {
                 "proposal_digest": digest, "snapshot_digest": frozen.digest, "origin": origin,
