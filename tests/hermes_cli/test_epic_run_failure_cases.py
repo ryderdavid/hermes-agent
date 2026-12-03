@@ -337,6 +337,74 @@ def test_cancellation_during_a_restart(world, adapters, delivered, guard, combin
                       base=world.base, integrations=1, combines=combines, deploys=adapters.deployer.calls)
 
 
+def _assert_stopped_then_deliver(world, adapters, delivered, guard, combines, attempt, end_cause):
+    """Case 8's ending: stopped (a durable stop on ``attempt``, blocked, uncharged, never
+    re-dispatched), and only the owner's resume starts one new attempt that delivers."""
+    _restart_gateway(world, rounds=3)
+    for _ in range(2):
+        result = kbd.DispatchResult()
+        kbd._run_reclaim_phase(world.conn, result, stale_timeout_seconds=0, failure_limit=4, reconcile_orphans=True)
+        kb.recompute_ready(world.conn)
+    t = world.task()
+    assert t.status == "blocked" and t.claim_lock is None and t.current_run_id is None
+    assert t.consecutive_failures == 0
+    assert end_causes(world.conn, world.task_id)[-1]["cause"] == end_cause
+    assert world.conn.execute("SELECT COUNT(*) FROM task_events WHERE task_id = ? AND run_id = ? "
+                              "AND kind = 'stop_requested'", (world.task_id, attempt)).fetchone()[0] == 1
+    assert world.task_id not in [r["id"] for r in kbd._lane_rows(world.conn, "ready")]
+    assert len(guard.claims) == 1 and world.actions() == []
+    assert adm.check_claim(world.conn, world.task_id).reason == adm.STOPPED
+    assert kb.unblock_task(world.conn, world.task_id)
+    _finish_and_deliver(world)
+    assert world.run()["status"] == rd.DELIVERED and len(delivered) == 1
+    assert_invariants(world.conn, world.run_id, guard, {world.task_id: 0}, repo=world.repo, ref=REF,
+                      base=world.base, integrations=1, combines=combines, deploys=adapters.deployer.calls)
+
+
+def test_cancellation_after_the_restart_released_the_attempt(world, adapters, delivered, guard, combines,
+                                                             owner_ledger):
+    """Case 8, other ordering (hermes-agent-dkt.69): the restart sweep books the attempt first
+    (free, back to ``ready``), then the owner's Terminate aimed at that attempt arrives. Nothing is
+    running, so only ``stop_released_attempt`` can stop the card; without it the card would be
+    re-dispatched."""
+    world.set_terms()
+    task = world.start_attempt()
+    attempt = task.current_run_id
+    _lose_attempt_across_restart(world, task, owner_ledger, "restart:host:8:8.0")
+    assert kbd.detect_crashed_workers(world.conn) == [world.task_id]
+    assert world.task().status == "ready"
+
+    _mod, client = _load_dashboard()
+    assert client.post(f"/api/plugins/kanban/runs/{attempt}/terminate", json={"reason": "stop it"}).status_code == 200
+
+    # The attempt's own end stays the free restart; the stop is recorded on that same run.
+    _assert_stopped_then_deliver(world, adapters, delivered, guard, combines, attempt, "confirmed_restart")
+
+
+def test_cancellation_with_the_workers_own_end_between_stop_and_release(world, adapters, delivered, guard,
+                                                                         combines, monkeypatch):
+    """Case 8, other ordering (hermes-agent-dkt.69): the Terminate's durable stop is written, then
+    the attempt's own iteration finalizer (the worker ending as the gateway goes down) releases the
+    claim before the Terminate does. Only the ``stop_requested`` check in ``_record_task_failure``
+    keeps that end from charging the card and putting it back to ``ready``."""
+    world.set_terms()
+    task = world.start_attempt()
+    attempt = task.current_run_id
+    real_terminate = kb._terminate_reclaimed_worker
+
+    def worker_ends_now(*args, **kwargs):
+        # The finalizer runs with the attempt's own identity (start_attempt set it in the env).
+        turn_finalizer._record_kanban_budget_exhausted(world.task_id, 60, 60, logging.getLogger(__name__))
+        return real_terminate(*args, **kwargs)
+
+    monkeypatch.setattr(kb, "_terminate_reclaimed_worker", worker_ends_now)
+    _mod, client = _load_dashboard()
+    assert client.post(f"/api/plugins/kanban/runs/{attempt}/terminate", json={"reason": "stop it"}).status_code == 200
+    monkeypatch.setattr(kb, "_terminate_reclaimed_worker", real_terminate)
+
+    _assert_stopped_then_deliver(world, adapters, delivered, guard, combines, attempt, "cancelled")
+
+
 # --------------------------------------------------------------------------
 # A late finalizer from a previous attempt
 # --------------------------------------------------------------------------
