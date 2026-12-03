@@ -55,22 +55,29 @@ _SAFE_ENV = ["-e", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "-e", "LD_PRELOAD=", "-
 _THROWAWAY_CONFINEMENT = ["--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER",
                           "--security-opt", "no-new-privileges", "--pids-limit", "64", "--label", "hermes-handback=1"]
 
-_remapping_cache: dict[str, bool] = {}
+_remapping_cache: dict[tuple[str, ...], bool] = {}
+
+
+def docker_cli(docker_exe) -> list[str]:
+    """The docker client argv prefix: the executable, plus any global flags that select the
+    daemon (``--host`` / ``--context``) when *docker_exe* is a sequence."""
+    return [docker_exe] if isinstance(docker_exe, str) else list(docker_exe)
 
 
 def _daemon_remaps_users(docker_exe: str) -> bool:
     """True when container uid 0 is not host uid 0 (rootless Docker, userns-remap) or when that
     cannot be told. Chowning to the host uid there maps to a subordinate id and makes the files
     less reachable, so the handback is skipped. Cached per executable for the process."""
-    if docker_exe not in _remapping_cache:
+    key = tuple(docker_cli(docker_exe))
+    if key not in _remapping_cache:
         try:
-            result = run_capture([docker_exe, "info", "--format", "{{.SecurityOptions}}"], timeout=10)
+            result = run_capture([*docker_cli(docker_exe), "info", "--format", "{{.SecurityOptions}}"], timeout=10)
             options = result.stdout.lower() if result.returncode == 0 else ""
         except (subprocess.TimeoutExpired, OSError) as e:
             logger.debug("docker info for ownership handback failed: %s", e)
             options = ""
-        _remapping_cache[docker_exe] = not options.strip() or "rootless" in options or "userns" in options
-    return _remapping_cache[docker_exe]
+        _remapping_cache[key] = not options.strip() or "rootless" in options or "userns" in options
+    return _remapping_cache[key]
 
 
 def _handback_ids(docker_exe: str) -> Optional[tuple[int, int]]:
@@ -92,7 +99,7 @@ def _inspect(docker_exe: str, container_id: str) -> Optional[dict]:
     ``docker_extra_args`` binds and named volumes included), or ``None`` when Docker cannot say
     (then nothing is walked: a same-filesystem bind is invisible to ``find -xdev``)."""
     try:
-        result = run_capture([docker_exe, "inspect", container_id], timeout=10)
+        result = run_capture([*docker_cli(docker_exe), "inspect", container_id], timeout=10)
         if result.returncode == 0:
             return json.loads(result.stdout)[0]
     except (subprocess.TimeoutExpired, OSError, ValueError, IndexError, KeyError) as e:
@@ -159,11 +166,11 @@ def _docker(docker_exe: str, target: list[str], argv: list[str], deadline: float
     instead of running on with the sandbox volumes."""
     try:
         stdin = kwargs.pop("stdin", None if "input" in kwargs else subprocess.DEVNULL)
-        return subprocess.run([docker_exe, *target, *argv], capture_output=True, stdin=stdin,
+        return subprocess.run([*docker_cli(docker_exe), *target, *argv], capture_output=True, stdin=stdin,
                               timeout=max(1.0, deadline - time.monotonic()), check=False, **kwargs)
     except subprocess.TimeoutExpired:
         if "--name" in target:
-            run_capture([docker_exe, "rm", "-f", target[target.index("--name") + 1]], timeout=10)
+            run_capture([*docker_cli(docker_exe), "rm", "-f", target[target.index("--name") + 1]], timeout=10)
         raise
 
 

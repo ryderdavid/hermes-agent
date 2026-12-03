@@ -835,9 +835,10 @@ def _get_env_config() -> dict[str, Any]:
         docker_shm_size = _tenv("TERMINAL_DOCKER_SHM_SIZE", "1g")
         # Env-only knobs set by the epic-run worker boundary (hermes_cli/kanban_run_worker.py).
         docker_required_paths = _parse_env_var("TERMINAL_DOCKER_REQUIRED_PATHS", "[]", json.loads, "valid JSON")
+        docker_labels = _parse_env_var("TERMINAL_DOCKER_LABELS", "{}", json.loads, "valid JSON")
     else:
         docker_forward_env, docker_volumes, docker_env, docker_extra_args, docker_shm_size = [], [], {}, [], "1g"
-        docker_required_paths = []
+        docker_required_paths, docker_labels = [], {}
 
     cwd, host_cwd = _resolve_config_cwd(env_type, mount_docker_cwd)
 
@@ -886,6 +887,10 @@ def _get_env_config() -> dict[str, Any]:
         "docker_orphan_reaper": _tenv_bool("TERMINAL_DOCKER_ORPHAN_REAPER", "true"),
         "docker_sealed": _tenv_bool("TERMINAL_DOCKER_SEALED", "false"),
         "docker_required_paths": docker_required_paths,
+        # The daemon (``docker --host`` / ``--context``); "" = the environment's Docker.
+        "docker_host": _tenv("TERMINAL_DOCKER_HOST", "").strip(),
+        "docker_context": _tenv("TERMINAL_DOCKER_CONTEXT", "").strip(),
+        "docker_labels": docker_labels,
     }
 
 
