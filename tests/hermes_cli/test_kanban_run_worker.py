@@ -315,21 +315,22 @@ def test_runner_commit_ignores_a_rewritten_git_file_and_runs_no_hooks(boundary, 
     assert log == commit.sha
 
 
-def test_finish_run_handoff_names_the_runner_commit_once(boundary, monkeypatch):
-    from tools import epic_run_handoff_tool as tool
-    monkeypatch.setenv("HERMES_EPIC_RUN_WORKER", "1")
-    monkeypatch.setenv("HERMES_EPIC_RUN_ATTEMPT_DIR", boundary.attempt_dir)
+def test_runner_commit_refuses_a_nested_repository(boundary):
+    """A nested Git repository would be committed as a gitlink: the runner refuses it and leaves
+    the index as it was (the run handoff turns this into a rejected handoff)."""
     checkout = Path(boundary.checkout)
-    (checkout / "feature.txt").write_text("done\n")
-    saved = json.loads(tool._handle({"summary": "added feature"}))
-    assert saved["ok"]
+    nested = checkout / "vendor" / "lib"
+    nested.mkdir(parents=True)
+    _git(nested.parent, "init", "-q", str(nested))
+    _git(nested, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "--allow-empty", "-m", "inner")
+    (checkout / "ok.txt").write_text("fine\n")
     before = _count(checkout)
-    handoff = rw.finish_run_handoff(boundary)
-    assert handoff["handoff_id"] == saved["handoff_id"]
-    assert handoff["candidate_commit"] == _git(checkout, "rev-parse", "HEAD").strip()
-    assert handoff["changed_paths"] == ["feature.txt"]
-    assert _count(checkout) == before + 1
-    again = rw.finish_run_handoff(boundary)
-    assert again["candidate_commit"] == handoff["candidate_commit"] and _count(checkout) == before + 1
-    request = json.loads((Path(boundary.attempt_dir) / tool.REQUEST_FILE).read_text())
-    assert request["candidate_commit"] == handoff["candidate_commit"]
+    with pytest.raises(rw.NestedRepositoryError, match="vendor/lib"):
+        rw.runner_commit(boundary, handoff_id="rh_3", message="m")
+    assert _count(checkout) == before
+    assert _git(checkout, "diff", "--cached", "--name-only") == ""
+
+
+def test_worker_env_carries_the_recorded_boundary(boundary):
+    env = rw.worker_env(boundary)
+    assert rw.RunWorkerBoundary.from_dict(json.loads(env["HERMES_EPIC_RUN_BOUNDARY"])) == boundary

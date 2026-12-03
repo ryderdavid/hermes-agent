@@ -17,7 +17,8 @@ attempt's session to it:
   (:mod:`tools.run_worker_policy` refuses everything else at dispatch).
 
 The provider client stays in the host Hermes process. :func:`runner_commit`
-is the runner's commit after the worker exits (workers never commit).
+is the runner's commit after the worker exits (workers never commit); the run
+handoff (:mod:`hermes_cli.kanban_run_handoff`) drives it.
 """
 
 from __future__ import annotations
@@ -43,6 +44,10 @@ _SAFE_GIT_CONFIG = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=fals
 
 class RunWorkerError(RuntimeError):
     pass
+
+
+class NestedRepositoryError(RunWorkerError):
+    """The checkout holds a nested Git repository (a gitlink); the runner never commits one."""
 
 
 @dataclass(frozen=True)
@@ -166,10 +171,13 @@ def terminal_scope(boundary: RunWorkerBoundary, base: Optional[dict[str, str]] =
 
 def worker_env(boundary: RunWorkerBoundary) -> dict[str, str]:
     """Process env the run card's worker interpreter binds (``bind_worker_context``)."""
-    from tools.run_worker_policy import (RUN_WORKER_ATTEMPT_DIR_ENV, RUN_WORKER_ENV,
-                                         RUN_WORKER_WEB_CACHE_ENV)
+    from tools.run_worker_policy import (RUN_WORKER_ATTEMPT_DIR_ENV, RUN_WORKER_BOUNDARY_ENV,
+                                         RUN_WORKER_ENV, RUN_WORKER_WEB_CACHE_ENV)
+    # The boundary rides along so the run handoff can save it on the board with the request:
+    # the runner commits with the Git dirs recorded before the worker ran (hermes-agent-dkt.17).
     return {RUN_WORKER_ENV: "1", RUN_WORKER_ATTEMPT_DIR_ENV: boundary.attempt_dir,
-            RUN_WORKER_WEB_CACHE_ENV: boundary.web_cache}
+            RUN_WORKER_WEB_CACHE_ENV: boundary.web_cache,
+            RUN_WORKER_BOUNDARY_ENV: json.dumps(boundary.as_dict(), sort_keys=True)}
 
 
 def run_worker_image(config: Optional[dict], base_scope: dict[str, str]) -> str:
@@ -221,6 +229,18 @@ def _git_ok(boundary: RunWorkerBoundary, *args: str, env: Optional[dict] = None)
     return result.stdout
 
 
+def _staged_gitlinks(boundary: RunWorkerBoundary) -> list[str]:
+    """Paths the index would commit as a nested repository (mode 160000)."""
+    out = _git_ok(boundary, "diff", "--cached", "--raw", "--no-renames", "-z")
+    fields = [f for f in out.split("\0") if f]
+    nested = []
+    for meta, path in zip(fields[::2], fields[1::2]):
+        modes = meta.lstrip(":").split()[:2]
+        if "160000" in modes:
+            nested.append(path)
+    return nested
+
+
 def _changed_paths(boundary: RunWorkerBoundary, sha: str) -> tuple[str, ...]:
     out = _git_ok(boundary, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", sha)
     return tuple(p for p in out.split("\0") if p)
@@ -245,6 +265,10 @@ def runner_commit(
     if trailer.strip() == handoff_id:
         return RunnerCommit(head, False, _changed_paths(boundary, head))
     _git_ok(boundary, "add", "--all", "--", ".")
+    nested = _staged_gitlinks(boundary)
+    if nested:
+        _git(boundary, "reset", "-q")
+        raise NestedRepositoryError(f"the checkout holds a nested Git repository: {', '.join(nested)}")
     name = _git(boundary, "config", "user.name").stdout.strip() or _RUNNER_NAME
     email = _git(boundary, "config", "user.email").stdout.strip() or _RUNNER_EMAIL
     identity = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email,
@@ -253,24 +277,3 @@ def runner_commit(
             "-m", message, "-m", f"{HANDOFF_TRAILER}: {handoff_id}", env=identity)
     sha = _git_ok(boundary, "rev-parse", "HEAD").strip()
     return RunnerCommit(sha, True, _changed_paths(boundary, sha))
-
-
-def finish_run_handoff(boundary: RunWorkerBoundary) -> dict[str, Any]:
-    """After the worker exits: commit its changes, record the SHA on the saved request, and
-    return the handoff, which names that commit. Placeholder storage (the attempt folder) until
-    bead 3.2 moves the request onto the board; running it twice makes one commit."""
-    from tools.epic_run_handoff_tool import REQUEST_FILE
-    path = Path(boundary.attempt_dir) / REQUEST_FILE
-    if not path.exists():
-        raise RunWorkerError(f"attempt {boundary.task_id}-r{boundary.attempt} requested no run handoff")
-    request = json.loads(path.read_text())
-    commit = runner_commit(
-        boundary, handoff_id=request["handoff_id"], recorded_sha=request.get("candidate_commit"),
-        message=f"{boundary.task_id}: run handoff {request['handoff_id']}\n\n{request.get('summary', '')}".strip())
-    if request.get("candidate_commit") != commit.sha:
-        request["candidate_commit"] = commit.sha
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(request, indent=2, sort_keys=True))
-        os.replace(tmp, path)
-    return {**request, "changed_paths": list(commit.changed_paths), "run_id": boundary.run_id,
-            "task_id": boundary.task_id, "attempt": boundary.attempt}

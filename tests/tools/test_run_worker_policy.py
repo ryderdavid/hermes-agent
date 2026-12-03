@@ -108,10 +108,9 @@ def test_run_handoff_seam_is_replaceable(run_worker, tmp_path, monkeypatch):
         assert calls == [{"summary": "s"}]
     finally:
         tool.set_handoff_handler(None)
-    monkeypatch.setenv(policy.RUN_WORKER_ATTEMPT_DIR_ENV, str(tmp_path))
-    first = json.loads(tool._handle({"summary": "s"}))
-    again = json.loads(tool._handle({"summary": "other"}))
-    assert again["handoff_id"] == first["handoff_id"] and again["already_requested"]
+    # The default saves on the board (hermes-agent-dkt.17); without a bound attempt it refuses.
+    assert tool._handler is tool.save_request_on_board
+    assert "attempt" in json.loads(tool._handle({"summary": "s"}))["error"]
 
 
 # --- Hosted provider tools ---------------------------------------------------

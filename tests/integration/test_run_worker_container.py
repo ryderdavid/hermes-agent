@@ -73,13 +73,15 @@ def world(monkeypatch):
         with kb.write_txn(conn):
             conn.execute("INSERT INTO epic_run_requirements (run_id, issue_id, task_id, created_at, updated_at) "
                          "VALUES (?, 'ep-1.1', ?, 0, 0)", (run_id, task_id))
-        boundary = rw.prepare_boundary(conn, board_root=home, task_id=task_id, attempt=1,
+        claimed = kb.claim_task(conn, task_id)
+        boundary = rw.prepare_boundary(conn, board_root=home, task_id=task_id, attempt=claimed.current_run_id,
                                        checkout=checkout, image=IMAGE)
     for key, value in rw.worker_env(boundary).items():
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("HERMES_KANBAN_DB", str(kb.kanban_db_path()))
     monkeypatch.setenv("HERMES_KANBAN_TASK", task_id)
-    monkeypatch.setenv("HERMES_KANBAN_RUN_ID", "1")
+    monkeypatch.setenv("HERMES_KANBAN_RUN_ID", str(claimed.current_run_id))
+    monkeypatch.setenv("HERMES_KANBAN_CLAIM_LOCK", claimed.claim_lock)
     # A skill-declared passthrough variable an ordinary Docker sandbox would forward.
     try:
         from tools.env_passthrough import register_env_passthrough
@@ -180,13 +182,18 @@ def test_marker_files_untracked_spec_git_status_and_runner_commit(world):
     assert saved.get("ok"), saved
     from tools.terminal_tool_lifecycle import cleanup_vm
     cleanup_vm(world["task_key"])  # the worker exits
-    from hermes_cli import kanban_run_worker as rw
-    handoff = rw.finish_run_handoff(b)
+    from hermes_cli import kanban_db_connect as kbc
+    from hermes_cli import kanban_run_handoff as run_handoff
+    with kbc.connect_closing() as conn:
+        request = run_handoff.get_handoff(conn, saved["handoff_id"])
+    inputs = {"handoff_id": saved["handoff_id"], "boundary": json.loads(request["boundary"]),
+              "message": "runner commit"}
+    outcome, result, _ = run_handoff.commit_handoff(inputs)
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=checkout, capture_output=True, text=True,
                           env={**os.environ, "GIT_DIR": b.git_dir}, check=False).stdout.strip()
-    assert handoff["candidate_commit"] == head
-    assert set(handoff["changed_paths"]) == {"marker-inside.txt", "scripts/check.sh"}
-    assert rw.finish_run_handoff(b)["candidate_commit"] == head  # no second commit
+    assert outcome == "succeeded" and result["sha"] == head
+    assert set(result["changed_paths"]) == {"marker-inside.txt", "scripts/check.sh"}
+    assert run_handoff.commit_handoff(inputs)[1]["sha"] == head  # no second commit
 
 
 def test_refused_tools_are_recorded(world):

@@ -45,3 +45,32 @@ def test_checkpoint_requires_opt_in_or_dispatcher_completion_scope(
             assert agent.iteration_budget.remaining == 1
         finally:
             agent._session_db.close()
+
+
+@pytest.mark.parametrize("run_worker", [True, False])
+def test_run_card_checkpoint_points_to_the_run_handoff(tmp_path, monkeypatch, run_worker):
+    """hermes-agent-dkt.17: a run card's worker (no kanban toolset) gets the run-handoff hint,
+    never kanban_complete; an ordinary card keeps its kanban_complete hint."""
+    from agent.turn_iteration_prep import prepare_iteration
+
+    monkeypatch.setenv("HERMES_KANBAN_TASK", "t_checkpoint")
+    if run_worker:
+        monkeypatch.setenv("HERMES_EPIC_RUN_WORKER", "1")
+    else:
+        monkeypatch.delenv("HERMES_EPIC_RUN_WORKER", raising=False)
+    agent = _agent(tmp_path, monkeypatch, "null")
+    try:
+        if run_worker:
+            agent.valid_tool_names.discard("kanban_complete")
+            agent.valid_tool_names.add("epic_run_handoff")
+        for _ in range(3):
+            agent.iteration_budget.consume()
+        messages = [{"role": "user", "content": "work"},
+                    {"role": "assistant", "tool_calls": [{"id": "t", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
+                    {"role": "tool", "tool_call_id": "t", "content": "verified artifact"}]
+        prepare_iteration(agent, messages=messages, api_call_count=3)
+        content = messages[-1]["content"]
+        assert ("epic_run_handoff" in content) is run_worker
+        assert ("call kanban_complete only if" in content) is (not run_worker)
+    finally:
+        agent._session_db.close()

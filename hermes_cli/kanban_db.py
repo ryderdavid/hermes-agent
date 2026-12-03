@@ -1055,7 +1055,33 @@ CREATE TABLE IF NOT EXISTS epic_run_events (
     created_at INTEGER NOT NULL
 );
 
+-- Run handoffs (``hermes_cli.kanban_run_handoff``): one per attempt that asked
+-- for one, saved by the worker's handoff tool before it exits and bound to the
+-- attempt (task run id + claim). status: requested | stamped | accepted |
+-- rejected | integrated | superseded.
+CREATE TABLE IF NOT EXISTS epic_run_handoffs (
+    handoff_id       TEXT PRIMARY KEY,
+    run_id           TEXT NOT NULL,
+    task_id          TEXT NOT NULL,
+    attempt_run_id   INTEGER NOT NULL,
+    claim_lock       TEXT NOT NULL,
+    status           TEXT NOT NULL,
+    summary          TEXT,
+    evidence         TEXT,
+    discoveries      TEXT,
+    boundary         TEXT,
+    candidate_commit TEXT,
+    changed_paths    TEXT,
+    reason           TEXT,
+    verdict          TEXT,
+    requested_at     INTEGER NOT NULL,
+    stamped_at       INTEGER,
+    settled_at       INTEGER,
+    UNIQUE (task_id, attempt_run_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_epic_runs_status      ON epic_runs(status);
+CREATE INDEX IF NOT EXISTS idx_epic_run_handoffs     ON epic_run_handoffs(task_id, status);
 CREATE INDEX IF NOT EXISTS idx_epic_run_reqs_run     ON epic_run_requirements(run_id);
 CREATE INDEX IF NOT EXISTS idx_epic_run_actions_st   ON epic_run_actions(status, run_id);
 CREATE INDEX IF NOT EXISTS idx_epic_run_questions    ON epic_run_questions(run_id, status);
@@ -2190,6 +2216,12 @@ def recompute_ready(conn: sqlite3.Connection, failure_limit: int | None = None) 
 
 # --- Claim / complete / block ---
 
+def _is_stamped_run_card(conn: sqlite3.Connection, task_id: str) -> bool:
+    """A run card in review stamped with a pending run handoff (hermes-agent-dkt.17)."""
+    from hermes_cli.kanban_run_handoff import is_stamped
+    return is_stamped(conn, task_id)
+
+
 def _parents_satisfied(conn: sqlite3.Connection, task_id: str) -> bool:
     """Return whether every direct parent is terminal for dependency gating."""
     return conn.execute(
@@ -2307,6 +2339,8 @@ def claim_review_task(
     lock = claimer or _claimer_id()
     expires = now + _resolve_claim_ttl_seconds(ttl_seconds)
     with write_txn(conn):
+        if _is_stamped_run_card(conn, task_id):
+            return None  # the epic runner alone moves a stamped run card
         if not _parents_satisfied(conn, task_id):
             demoted = conn.execute(
                 "UPDATE tasks SET status = 'todo' "
@@ -2343,6 +2377,7 @@ def _retry_status_for_run(
 
 # Run outcome -> lifecycle status a goal loop should report for a handed-off run.
 _RUN_OUTCOME_TERMINAL_STATUS = {
+    "run_handoff": "handoff_requested",
     "completed": "done",
     "review_requested": "review",
     "changes_requested": "changes_requested",
@@ -2360,6 +2395,11 @@ def goal_run_status(
     task = get_task(conn, task_id)
     if task is None:
         return None
+    from hermes_cli.kanban_run_handoff import handoff_requested_for_run
+    run_id = int(expected_run_id) if expected_run_id is not None else task.current_run_id
+    if task.status == "running" and task.current_run_id == run_id and handoff_requested_for_run(conn, task_id, run_id):
+        # A run card's worker saved its run handoff: its goal loop is over (hermes-agent-dkt.17).
+        return "handoff_requested"
     if expected_run_id is not None:
         row = conn.execute(
             "SELECT outcome FROM task_runs WHERE id = ? AND task_id = ?",
@@ -2477,6 +2517,9 @@ def release_stale_claims(
             # changes neither claim_lock nor worker_pid, so the CAS below cannot see it.
             if owner_reclaim_blocked_after_kill(conn, row["id"], signalled=bool(termination.get("termination_attempted"))):
                 continue
+            from hermes_cli.kanban_run_handoff import pending_handoff
+            if pending_handoff(conn, row["id"], row["current_run_id"]) is not None:
+                continue  # a saved run handoff: the runner stamps it, nothing is charged or re-queued
             retry_status, error = _retry_status_for_run(conn, row["id"]), reclaim_error(conn, row["id"], row["claim_lock"])
             # Why this attempt ended (a captured restart is free, an unreadable outcome is held).
             end_cause = classify_attempt_end(conn, row["id"], row["current_run_id"])
@@ -2731,6 +2774,10 @@ def complete_task(
     # Cheap pre-check; re-checked inside the txn to close the parent-reopen race.
     if not _parents_satisfied(conn, task_id):
         return False
+    if _is_stamped_run_card(conn, task_id):
+        # A stamped run handoff is not approved here: the card is done only once its commit
+        # is integrated (``kanban_run_handoff.mark_integrated``).
+        return False
     from hermes_cli.kanban_pr_acceptance_store import prepare_acceptance, record_acceptance
     verified_cards = _gate_created_cards(conn, task_id, created_cards, summary or result)
     _gate_empty_completion(conn, task_id, result=result, summary=summary)
@@ -2744,7 +2791,7 @@ def complete_task(
     with write_txn(conn):
         # Hard invariant even for human review approval: a parent may have
         # reopened while this task waited.
-        if not _parents_satisfied(conn, task_id):
+        if not _parents_satisfied(conn, task_id) or _is_stamped_run_card(conn, task_id):
             return False
         if acceptance is not None and not record_acceptance(conn, task_id, acceptance):
             return False
@@ -3707,6 +3754,8 @@ def reopen_review_task(conn: sqlite3.Connection, task_id: str) -> bool:
     not a block; only :func:`complete_task` clears them)."""
     now = int(time.time())
     with write_txn(conn):
+        if _is_stamped_run_card(conn, task_id):
+            return False  # the epic runner alone moves a stamped run card
         _reclaim_dangling_run(
             conn, task_id, statuses=("review",), now=now,
             note="invariant recovery on review reopen",

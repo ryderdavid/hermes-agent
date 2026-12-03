@@ -285,6 +285,13 @@ def _enforce_worker_task_ownership(tid: str) -> None:
     """
     env_tid = os.environ.get("HERMES_KANBAN_TASK")
     if env_tid and tid != env_tid:
+        from hermes_cli.kanban_run_cards import RUN_HANDOFF_TOOL, is_run_card
+        if is_run_card(env_tid, db_path=os.environ.get("HERMES_KANBAN_DB") or None):
+            # Run cards never create cards (kanban_create is refused for them).
+            raise _Reject(
+                f"worker is scoped to run card {env_tid}; refusing to mutate {tid}. Use "
+                f"kanban_comment to hand off information to other tasks, and report follow-up "
+                f"work as discoveries in your run handoff (`{RUN_HANDOFF_TOOL}`).")
         raise _Reject(
             f"worker is scoped to task {env_tid}; refusing to mutate {tid}. Use kanban_comment "
             f"to hand off information to other tasks, or kanban_create to spawn follow-up work.")

@@ -30,6 +30,7 @@ from hermes_cli.kanban_attempt import AttemptBinding, attempt_is_latest_released
 from hermes_cli.kanban_interruptions import (
     EndCause, classify_attempt_end, landing_status, record_hold, stop_requested,
 )
+from hermes_cli.kanban_run_handoff import pending_handoff
 from hermes_cli.quiet_single_query import KANBAN_WORKER_EXIT_TRAILER
 
 if TYPE_CHECKING:
@@ -719,6 +720,9 @@ def enforce_max_runtime(
             # meanwhile is invisible to the pid/claim CAS below. Host-local by the filter above.
             if owner_reclaim_blocked_after_kill(conn, tid, signalled=True):
                 continue
+            if pending_handoff(conn, tid, row["current_run_id"]) is not None:
+                # A saved run handoff: the runner commits and stamps it; nothing is charged or re-queued.
+                continue
             retry_status = _kb._retry_status_for_run(conn, tid)
             # Why this attempt ended (a captured restart is free, an unreadable outcome is held).
             end_cause = classify_attempt_end(conn, tid, row["current_run_id"])
@@ -831,6 +835,8 @@ def detect_stale_running(
             # Again under the write lock, after the termination wait (see enforce_max_runtime).
             if owner_reclaim_blocked_after_kill(conn, tid, signalled=bool(termination.get("termination_attempted"))):
                 continue
+            if pending_handoff(conn, tid, row["current_run_id"]) is not None:
+                continue  # a saved run handoff is the runner's to stamp, not a stale claim
             retry_status = _kb._retry_status_for_run(conn, tid)
             cur = conn.execute(
                 "UPDATE tasks SET status = ?, claim_lock = NULL, "
@@ -902,6 +908,8 @@ def reconcile_orphaned_running(conn: sqlite3.Connection) -> list[str]:
         with _kb.write_txn(conn):
             if owner_reclaim_blocked(conn, tid):
                 continue
+            if pending_handoff(conn, tid, row["current_run_id"]) is not None:
+                continue  # a saved run handoff is the runner's to stamp (or supersede), never re-queued
             cur = conn.execute(
                 "UPDATE tasks SET status = 'ready', claim_lock = NULL, "
                 "claim_expires = NULL, worker_pid = NULL, worker_started_at = NULL, "
@@ -1206,6 +1214,10 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
             # An ambiguous receipt holds the card while the attempt may still run; once nothing
             # can be executing it (a dead bound interpreter, or a run that never bound one): crash.
             if owner_reclaim_blocked(conn, row["id"], crash_sweep=True):
+                continue
+            # A run card whose worker saved its handoff request and exited: a pending handoff,
+            # not a crash. The runner commits and stamps it; no charge and no retry.
+            if pending_handoff(conn, row["id"], row["current_run_id"]) is not None:
                 continue
 
             pid = int(row["worker_pid"])
@@ -1778,10 +1790,12 @@ def dispatch_profile_allowlist_summary() -> str:
 
 def _has_spawnable(conn: sqlite3.Connection, status: str) -> bool:
     rows = conn.execute(
-        "SELECT DISTINCT assignee FROM tasks "
+        "SELECT id, assignee FROM tasks "
         "WHERE status = ? AND assignee IS NOT NULL AND claim_lock IS NULL",
         (status,),
     ).fetchall()
+    if status == "review":
+        rows = _without_stamped_run_cards(conn, rows)
     if not rows:
         return False
     profile_exists = _profile_exists_fn()
@@ -2059,6 +2073,8 @@ def _run_epic_run_step(conn: sqlite3.Connection, *, startup: bool = False):
     costs the tick."""
     try:
         from hermes_cli.kanban_epic_runs import run_step
+        from hermes_cli.kanban_run_handoff import install as install_run_handoff
+        install_run_handoff()  # the run handoff's phase and commit rule (hermes-agent-dkt.17)
         return run_step(conn, startup=startup)
     except Exception:
         _kb._log.exception("kanban dispatcher: epic run step failed")
@@ -2326,12 +2342,20 @@ def _tick_spawn_budget(
 
 
 def _lane_rows(conn: sqlite3.Connection, status: str) -> list[sqlite3.Row]:
-    """Unclaimed rows of one lane in dispatch order."""
-    return conn.execute(
+    """Unclaimed rows of one lane in dispatch order. A stamped run card in review is the epic
+    runner's alone (hermes-agent-dkt.17): never selected, so it never reserves a review slot."""
+    rows = conn.execute(
         "SELECT id, assignee FROM tasks "
         f"WHERE status = '{status}' AND claim_lock IS NULL "
         "ORDER BY priority DESC, created_at ASC"
     ).fetchall()
+    return _without_stamped_run_cards(conn, rows) if status == "review" else rows
+
+
+def _without_stamped_run_cards(conn: sqlite3.Connection, rows: list) -> list:
+    from hermes_cli.kanban_run_handoff import stamped_task_ids
+    stamped = stamped_task_ids(conn) if rows else set()
+    return [row for row in rows if row["id"] not in stamped] if stamped else list(rows)
 
 
 def _any_spawnable_review(
