@@ -75,7 +75,7 @@
   - a dead-worker sweep after the handoff request but before the commit queues no retry;
   - a restart after the commit but before the stamp stamps the existing SHA once.
 - [x] 3.3 Verification in a separate context without board access or credentials, covering ancestry, the changed-path report, checks, checkout probes, and the unreadable-status failure. Evidence bound to candidate SHA, base and probe digest. Verify: a candidate test that looks for credentials or the board finds neither, and a failing handoff returns to ready with the check named.
-- [ ] 3.4 Discovery rules: stay under the existing criterion and budget, ask on a new obligation, file follow-ups, and use idempotent IDs. Verify:
+- [x] 3.4 Discovery rules: stay under the existing criterion and budget, ask on a new obligation, file follow-ups, and use idempotent IDs. Verify:
   - after a kill right after filing, the next tick files nothing new;
   - a regression under an existing criterion creates no new budget;
   - a new obligation produces a question.
@@ -104,7 +104,7 @@
 
 ## 6. Worker providers
 
-- [ ] 6.1 Route registry: lane, adapter and qualified versions. Covers the kickoff default route with per-issue overrides, the allowlist of approved routes with endpoint, credential-source and plan checks, the per-attempt route, status per worker, and a route change as a material term. Verify:
+- [x] 6.1 Route registry: lane, adapter and qualified versions. Covers the kickoff default route with per-issue overrides, the allowlist of approved routes with endpoint, credential-source and plan checks, the per-attempt route, status per worker, and a route change as a material term. Verify:
   - two issues on two providers run on their own providers;
   - an unqualified or unapproved route is not offered;
   - a changed provider forces a new confirmation.
