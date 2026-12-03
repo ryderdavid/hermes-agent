@@ -79,6 +79,19 @@ def conn(kanban_home):
         c.close()
 
 
+@pytest.fixture(autouse=True)
+def installed(monkeypatch):
+    """What is installed now: the versions ``_qualify`` records (bead 6.2 compares them)."""
+    from hermes_cli import kanban_route_versions as versions
+    table = {"adapter_version": "0.21.4", "claude": "2.1.0"}
+
+    def probe(adapter, vendor_cli):
+        return versions.InstalledVersions(table["adapter_version"], vendor_cli,
+                                          table.get(vendor_cli) if vendor_cli else None)
+    monkeypatch.setattr(versions, "_PROBE", probe)
+    return table
+
+
 @pytest.fixture
 def resolved(monkeypatch):
     """Live config = KANBAN_CONFIG, routes resolve as RESOLVED, and the route check is installed

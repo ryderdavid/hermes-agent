@@ -41,9 +41,13 @@ def append_codex_route(config_path: Path) -> None:
 
 
 def qualify_codex(conn, model: str = "gpt-5.5") -> None:
-    """Record passing qualifications for the test routes on this board (Codex, and a Claude route)."""
+    """Record passing qualifications for the test routes on this board (Codex, and a Claude route),
+    pinned to the adapter versions installed now (bead 6.2 withdraws a route on a mismatch)."""
     from hermes_cli import kanban_epic_routes as registry
+    from hermes_cli.kanban_route_versions import installed_versions
     registry.record_qualification(conn, provider="openai-codex", model=model, lane="host-tools",
-                                  adapter="codex_responses", adapter_version="test", passed=True)
+                                  adapter="codex_responses",
+                                  adapter_version=installed_versions("codex_responses").adapter_version, passed=True)
     registry.record_qualification(conn, provider="claude-subscription", model="claude-opus", lane="host-tools",
-                                  adapter="claude-subscription", adapter_version="test", passed=True)
+                                  adapter="claude-subscription",
+                                  adapter_version=installed_versions("claude-subscription").adapter_version, passed=True)

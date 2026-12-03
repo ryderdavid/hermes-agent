@@ -173,6 +173,18 @@ _SPECS = [
          )),
     _cmd("run-worker", children=("run_worker_action", _RUN_WORKER_SPECS),
          help="Set up or clean up the Docker sandbox epic-run workers use (kanban.run_worker)"),
+    _cmd("qualify-route", [
+        _arg("route", help="Route name: a key under kanban.run_routes (e.g. codex)"),
+        _arg("--model", help="The plan model to qualify (required when the route's plan has several)"),
+        _json_flag(help="Emit the result as JSON"),
+    ], help="Run a worker route's qualification suite and record the result (epic runs)",
+       description=(
+           "Runs the boundary, fixed-deny, tool-allowlist, handoff, no-API-key, cancel and restart "
+           "checks through the route's lane and adapter with a scripted model (no subscription quota), "
+           "on the run-worker sandbox (kanban.run_worker). Records the result with the installed "
+           "Hermes adapter version and vendor CLI version (claude, agy) on the current board. A "
+           "passing record makes the route offered until either version changes."
+       )),
     _cmd("create", [
         _arg("title", help="Task title"),
         _arg("--body", help="Optional opening post"),
