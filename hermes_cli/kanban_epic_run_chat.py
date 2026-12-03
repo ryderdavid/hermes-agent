@@ -8,8 +8,8 @@ Design Decision 14 of ``beads-epic-runner``: the chat is the control surface. Bo
 * **status** shows the current writers with their heartbeat age and last verified checkpoint
   (and whether a silent writer's claim is held until its processes are gone, hermes-agent-dkt.8),
   the next issue's waiting reason, peak overlap and the width limit
-  (``kanban_run_admission.parallelism_status``), done and parked issues, open questions, Beads
-  health and the last receipt.
+  (``kanban_run_admission.parallelism_status``), done and parked issues ("waiting on parked <id>"
+  with why, ``kanban_run_incomplete``), open questions, Beads health and the last receipt.
 * **pause / resume** set the run's status. Admission refuses every claim path while the run is
   paused (``kanban_run_admission.check_claim``); running writers finish their attempt.
 * **Answers.** Each question has a durable ID tied to its run, its card and issue, and the
@@ -162,6 +162,7 @@ def chat_status(conn: sqlite3.Connection, run_id: str, *, now: Optional[int] = N
     """Everything ``/epic status`` shows, as data. Read-only."""
     from hermes_cli.kanban_epic_run_beads_health import beads_health_status
     from hermes_cli.kanban_run_admission import parallelism_status
+    from hermes_cli.kanban_run_incomplete import parked_issues
 
     now = _now() if now is None else now
     run = runs.get_run(conn, run_id)
@@ -186,6 +187,7 @@ def chat_status(conn: sqlite3.Connection, run_id: str, *, now: Optional[int] = N
         "peak_overlap": parallel["peak_overlap"], "width_limit": parallel["width_limit"],
         "done": [i["issue_id"] for i in issues if i["status"] in ("done", "archived")],
         "parked": [i["issue_id"] for i in issues if i["status"] == "blocked"],
+        "waiting_on_parked": parked_issues(conn, run_id),
         "questions": [{"id": int(q["id"]), "issue_id": q["issue_id"], "body": q["body"]}
                       for q in pending_questions(conn, run_id)],
         "beads": beads_health_status(conn, run_id),
@@ -224,6 +226,13 @@ def format_status(status: dict[str, Any]) -> str:
     lines = [f"Run {status['run_id']} (epic {status['epic_id']}) is {status['run_status']}."]
     if status["run_status"] == "paused":
         lines.append("Paused: no new work is admitted until /epic resume.")
+    parked = status.get("waiting_on_parked") or []
+    if status["run_status"] == runs.INCOMPLETE:
+        lines.append("Incomplete: nothing is published or deployed until the parked issue is resolved.")
+    if parked:
+        from hermes_cli.kanban_run_incomplete import waiting_on_parked
+        text = waiting_on_parked(parked)
+        lines.append(text[0].upper() + text[1:] + ".")
     writers = status["writers"]
     width = status["width_limit"]
     lines.append(f"Writers: {len(writers)}" + (f" of {width}" if width else "")
@@ -263,6 +272,9 @@ def set_status_from_chat(conn: sqlite3.Connection, run_id: str, status: str) -> 
     want, need = {"paused": ("paused", "active"), "active": ("active", "paused")}[status]
     with write_txn(conn):
         run = runs.get_run(conn, run_id)
+        if run is not None and run["ended_at"] is None and run["status"] == runs.INCOMPLETE:
+            return (f"Run {run_id} is incomplete: it is waiting on a parked issue and admits nothing. "
+                    "Unblock or resolve the parked card and it returns to active by itself.")
         if run is None or run["ended_at"] is not None or run["status"] not in runs.OPEN_RUN_STATUSES:
             return f"Run {run_id} has ended; there is nothing to {'pause' if want == 'paused' else 'resume'}."
         if run["status"] == want:
@@ -383,7 +395,8 @@ def consume_answers(ctx: runs.RunStepContext) -> None:
 def install() -> None:
     """Register the answer phase and the built-in consumers (idempotent)."""
     register_answer_consumer("block_loop:", _resume_blocked_card)
-    runs.register_run_phase("chat_answers", consume_answers)
+    # An incomplete run still takes answers: an answer can resolve the parked issue.
+    runs.register_run_phase("chat_answers", consume_answers, statuses=("active", runs.INCOMPLETE))
 
 
 # --------------------------------------------------------------------------

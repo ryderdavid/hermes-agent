@@ -12,6 +12,8 @@ SHA (its ``expected_head``), so a moved head makes every earlier step stale.
    * no handoff of the run has unsettled discoveries
      (:func:`~hermes_cli.kanban_run_discoveries.unsettled_discoveries`). A filed follow-up or an
      asked obligation is settled: follow-ups never block;
+   * no required issue is parked (:mod:`hermes_cli.kanban_run_incomplete`): a parked issue stays in
+     the required set, blocks publication and is never counted as dropped;
    * no question blocks a required issue (one naming the issue, an integration hold, or a
      requirement closed elsewhere);
    * every checkout criterion has accepted evidence on the integrated SHA: the issue's own
@@ -202,7 +204,9 @@ def publish_blockers(conn: sqlite3.Connection, run: sqlite3.Row) -> list[str]:
     """Why the run may not publish yet, in plain words (empty: everything but the checkout evidence
     on the integrated SHA holds; :func:`missing_evidence` is that last part)."""
     from hermes_cli.kanban_run_discoveries import unsettled_discoveries
+    from hermes_cli.kanban_run_incomplete import parked_issues
     run_id, out = run["id"], []
+    parked = {p["issue_id"]: p for p in parked_issues(conn, run_id)}
     rows = _requirement_rows(conn, run_id)
     required = [r for r in rows if r["repair_of"] is None and r["status"] != DROPPED]
     if not required:
@@ -213,7 +217,9 @@ def publish_blockers(conn: sqlite3.Connection, run: sqlite3.Row) -> list[str]:
                 out.append(f"card {r['task_id']} ({r['issue_id']}) is still running")
             continue
         if r["repair_of"] is None and not r["integrated_sha"]:
-            out.append(f"{r['issue_id']} is not integrated")
+            # A parked requirement is still required: it blocks, and it is never counted as dropped.
+            held = parked.get(r["issue_id"])
+            out.append(f"{r['issue_id']} is parked: {held['why']}" if held else f"{r['issue_id']} is not integrated")
         elif r["task_id"] and r["card"] not in _DONE_CARD:
             out.append(f"card {r['task_id']} ({r['issue_id']}) is {r['card'] or 'missing'}")
     for h in conn.execute(
@@ -652,8 +658,11 @@ def run_final_check(inputs: dict, *, run_id: str, attempt: int = 1) -> tuple[str
 
 
 def install() -> None:
-    """Register the run phase and the closed-elsewhere answer consumer (idempotent)."""
+    """Register the run phase, the incomplete-run phase (hermes-agent-dkt.24) and the
+    closed-elsewhere answer consumer (idempotent)."""
     from hermes_cli.kanban_epic_run_chat import register_answer_consumer
+    from hermes_cli.kanban_run_incomplete import install as install_incomplete
+    install_incomplete()
     runs.register_run_phase(PHASE_NAME, delivery_phase)
     register_answer_consumer(CLOSED_ELSEWHERE_PREFIX, consume_closed_elsewhere)
 
