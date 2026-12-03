@@ -31,6 +31,8 @@ async def probe():
     home = Path(os.environ['HERMES_HOME'])
     repo, epic = os.environ['EPIC_START_REPO'], os.environ['EPIC_START_EPIC']
     (home / 'config.yaml').write_text('gateway:\n  multiplex_profiles: false\nmodel:\n  provider: custom\n  default: no-inference\n  base_url: http://127.0.0.1:1/v1\nauxiliary:\n  title_generation:\n    enabled: false\n')
+    from tests._fixtures.epic_routes import append_codex_route
+    append_codex_route(home / 'config.yaml')  # the default route must be approved and qualified
     runner = GatewayRunner()
     authority = await initialize_session_authority(runner, profile_id=str(home), instance_id='epic-start')
     api = await start_gateway_api(runner)
@@ -51,6 +53,9 @@ async def probe():
             chat = (await rpc(ws, 'session.create', request_id='epic-start', source='gui', toolsets=[]))['result']['session_id']
             target = physical_target(authority, SessionRef(str(home), chat))
             kb.init_db()
+            from tests._fixtures.epic_routes import qualify_codex
+            with kbc.connect_closing() as _qc:
+                qualify_codex(_qc)
             receipt['start'] = await call(ws, 'slash.exec', session_id=chat, command=f'/epic start {epic} {repo}')
             short = re.search(r'Digest: ([0-9a-f]{12})\.', receipt['start']['output']).group(1)
             receipt['target'] = target

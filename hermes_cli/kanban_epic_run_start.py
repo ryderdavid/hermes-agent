@@ -32,9 +32,10 @@ This is the run's creation path; the conversational agent (bead 5.1) sits on top
 proposal shows the branch the run will own, ``<prefix><run id>`` (``kanban.run_integration_prefix``,
 default ``epic/``); the run ID is assigned at confirmation, which creates that branch at the base
 SHA (create-only, so no existing branch moves) and records it as ``terms["integration_ref"]``.
-Publication later publishes from it to the fork branch. A fork branch checked out in any worktree
-is a blocking unresolved choice in the proposal, and :func:`confirm_proposal` re-checks it
-against the repository and refuses with ``branch_checked_out`` and the reason.
+Publication later publishes from it to the fork branch. The run never moves the fork branch
+locally, so a fork branch checked out in the owner's working copy (the usual case) does not block
+a run; the checked-out refusal guards the run's own integration branch before every swap
+(:mod:`hermes_cli.kanban_run_integrate`).
 
 Scopes are mandatory in spirit: admission runs an unscoped issue alone, so a missing scope is
 always surfaced as an unresolved choice ("issue X has no scope, so it will run alone").
@@ -478,17 +479,12 @@ def build_proposal(
 
 
 def _integration_terms(repo_path: str, fork_branch: str, kanban_config: Mapping, questions: list) -> dict:
-    """The run's own integration branch as the proposal shows it, and a blocking choice when the
-    fork branch is checked out in a worktree (the run would never move it)."""
+    """The run's own integration branch as the proposal shows it."""
     from hermes_cli import kanban_run_branches as branches
     prefix = kanban_config.get("run_integration_prefix")
     prefix = branches.DEFAULT_PREFIX if prefix is None else str(prefix).strip()
     if not prefix or not branches.valid_prefix(prefix):
         raise ProposalError(f"kanban.run_integration_prefix {prefix!r} does not make a valid branch name")
-    refusal = _fork_branch_checked_out({"path": repo_path, "fork_branch": fork_branch})
-    if refusal is not None:
-        questions.append({"key": f"branch_checked_out:{fork_branch}", "issue_id": None, "blocking": True,
-                          "question": refusal})
     return {"prefix": prefix, "branch": branches.integration_branch(prefix, branches.RUN_ID_PLACEHOLDER),
             "publishes_to": fork_branch}
 
@@ -576,9 +572,6 @@ def confirm_proposal(
         raise StartRefused("proposal_changed",
                            "The proposal changed after it was confirmed; confirm the new proposal.",
                            proposal=dict(proposal))
-    refusal = _fork_branch_checked_out(proposal["repo"])
-    if refusal is not None:
-        raise StartRefused("branch_checked_out", refusal, proposal=dict(proposal))
     blocking = [q for q in proposal["unresolved"] if q["blocking"]]
     if blocking:
         raise StartRefused("unresolved", "Resolve these before the run can start: "
@@ -633,17 +626,6 @@ def confirm_proposal(
         _remove_run_dir(board_root, run_id)
         raise
     return run_id
-
-
-def _fork_branch_checked_out(repo: Mapping) -> Optional[str]:
-    """The refusal when the fork branch is checked out in a worktree now, read from the repository."""
-    from hermes_cli import kanban_run_branches as branches
-    from hermes_cli.kanban_run_verify_context import VerifyContextError
-    try:
-        return branches.checked_out_reason(branches.git_common_dir(repo["path"]), repo["fork_branch"],
-                                           what="fork branch")
-    except VerifyContextError as exc:
-        raise ProposalError(f"the repository's worktrees cannot be read: {exc}") from exc
 
 
 def _remove_branch(created: Optional[tuple[str, str, str]]) -> None:

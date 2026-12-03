@@ -87,8 +87,12 @@ def chat(beads_repo, tmp_path, monkeypatch):
     for key in ("HOME", "TMPDIR", "GIT_CONFIG_NOSYSTEM", "BD_NON_INTERACTIVE", "PATH"):
         monkeypatch.setenv(key, env[key])
     monkeypatch.setenv("TERMINAL_CWD", str(repo))  # the chat's working directory is the repository
+    from tests._fixtures.epic_routes import append_codex_route, qualify_codex
+    append_codex_route(hermes_home / "config.yaml")  # the default route must be approved and qualified
     kb._INITIALIZED_PATHS.clear()
     kb.init_db()
+    with kbc.connect_closing() as conn:
+        qualify_codex(conn)
     db = SessionDB(db_path=hermes_home / "state.db")
     db.create_session(SESSION, source="cli")
     db.close()

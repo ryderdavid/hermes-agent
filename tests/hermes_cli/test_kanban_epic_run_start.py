@@ -555,47 +555,27 @@ def test_the_integration_prefix_comes_from_config(conn, tmp_path, kanban_home):
         start.build_proposal(**_kwargs(tmp_path, reader, kanban_config={"run_integration_prefix": "bad..name/"}))
 
 
-def test_a_run_whose_fork_branch_is_checked_out_is_refused_with_the_reason(conn, tmp_path):
+def test_a_fork_branch_checked_out_in_the_owners_working_copy_does_not_block_the_run(conn, tmp_path):
+    """The run integrates onto its own branch and never moves the fork branch locally, so the
+    usual case, the owner's checkout sitting on the fork branch, must not block a run."""
     reader = FakeReader([_issue("bd-1")])
     kw = _kwargs(tmp_path, reader)
     checkout = tmp_path / "owner-checkout"
     _git(tmp_path, "worktree", "add", "-q", str(checkout), "epic/branch")
 
     proposal = start.build_proposal(**kw)
-    (question,) = [q for q in proposal["unresolved"] if q["key"] == "branch_checked_out:epic/branch"]
-    assert question["blocking"] and str(checkout) in question["question"]
-    with pytest.raises(start.StartRefused) as refused:
-        _confirm(conn, kw, proposal)
-
-    assert refused.value.reason == "branch_checked_out"
-    assert "fork branch epic/branch is checked out in the worktree" in str(refused.value)
-    assert str(checkout) in str(refused.value)
-    assert _count(conn, "epic_runs") == 0
-    assert _git(tmp_path, "for-each-ref", "refs/heads/epic/er_*").strip() == ""
-
-
-def test_a_fork_branch_checked_out_after_the_proposal_is_refused_at_confirmation(conn, tmp_path):
-    reader = FakeReader([_issue("bd-1")])
-    proposal = start.build_proposal(**_kwargs(tmp_path, reader))
     assert not [q for q in proposal["unresolved"] if q["key"].startswith("branch_checked_out:")]
-    _git(tmp_path, "checkout", "-q", "epic/branch")  # the main checkout, this time
-
-    with pytest.raises(start.StartRefused) as refused:
-        start.confirm_proposal(conn, proposal, confirmed_digest=proposal["digest"], origin=ORIGIN,
-                               board_root=_board_root())
-    assert refused.value.reason == "branch_checked_out"
-    assert str(tmp_path) in str(refused.value)
-    assert _count(conn, "epic_runs") == 0
+    run_id = _confirm(conn, kw, proposal)
+    terms = json.loads(conn.execute("SELECT terms FROM epic_runs WHERE id = ?", (run_id,)).fetchone()["terms"])
+    assert terms["integration_branch"] != "epic/branch"
 
 
-def test_a_fork_branch_being_rebased_counts_as_checked_out(conn, tmp_path):
-    reader = FakeReader([_issue("bd-1")])
-    proposal = start.build_proposal(**_kwargs(tmp_path, reader))
+def test_a_branch_being_rebased_counts_as_checked_out(tmp_path):
+    from hermes_cli import kanban_run_branches as branches
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "commit", "-q", "--allow-empty", "-m", "base")
+    _git(tmp_path, "branch", "feature")
     rebase = tmp_path / ".git" / "rebase-merge"
     rebase.mkdir()
-    (rebase / "head-name").write_text("refs/heads/epic/branch\n")  # HEAD is detached meanwhile
-
-    with pytest.raises(start.StartRefused) as refused:
-        start.confirm_proposal(conn, proposal, confirmed_digest=proposal["digest"], origin=ORIGIN,
-                               board_root=_board_root())
-    assert refused.value.reason == "branch_checked_out"
+    (rebase / "head-name").write_text("refs/heads/feature\n")  # HEAD is detached meanwhile
+    assert branches.checked_out_reason(branches.git_common_dir(str(tmp_path)), "refs/heads/feature") is not None
