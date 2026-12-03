@@ -23,6 +23,12 @@ Extension points for later phases:
 * :func:`register_action_rules` adds, per action kind, an extra match check
   (on top of the expected-head check) and an ``on_accept`` callback that
   applies an accepted result in the same transaction.
+* A phase registered with :data:`ENDED` among its statuses also runs for a
+  run that has ended (``ended_at`` set), until it records
+  :data:`END_SETTLED_EVENT` for that run (hermes-agent-dkt.66). The run's end
+  cleanup is the one such phase (:mod:`hermes_cli.kanban_run_end_cleanup`); its
+  ``closeout`` action, keyed ``closeout:end:<round>``, is claimable after the
+  run ended because removing the run's own attempt checkouts is all it does.
 
 Unknown outcomes (hermes-agent-dkt.11). An action whose outcome is unknown
 (a lost acknowledgement, a handler that raised, a restart mid-action) is
@@ -75,6 +81,12 @@ MAX_VERIFY_PER_RUN = 2
 RERUNNABLE_KINDS = frozenset({"observe", "verify", "smoke"})
 
 OPEN_RUN_STATUSES = ("active", "paused")
+# A phase status meaning "the run has ended" (``ended_at`` set), whatever its status column says.
+ENDED = "ended"
+# Recorded once an ended run needs no more end phases; until then it is stepped (hermes-agent-dkt.66).
+END_SETTLED_EVENT = "run_end_settled"
+# The ended run's cleanup (hermes_cli.kanban_run_end_cleanup): claimable after the run ended.
+END_CLEANUP_PREFIX = "closeout:end:"
 # Nothing outstanding and a required issue parked (hermes_cli.kanban_run_incomplete): the run keeps
 # its identity, admits nothing and delivers nothing until it returns to ``active``.
 INCOMPLETE = "incomplete"
@@ -465,16 +477,23 @@ def _run_tables_present(conn: sqlite3.Connection) -> bool:
     return bool(row) and int(row[0]) == len(_RUN_TABLES)
 
 
+def _end_phases_registered() -> bool:
+    return any(ENDED in _PHASE_STATUSES.get(name, _ACTIVE_ONLY) for name in _PHASES)
+
+
 def _runs_needing_step(conn: sqlite3.Connection) -> list[str]:
     """Open runs, plus closed runs that still have results to record or
     unknown outcomes to settle (a real external effect is recorded whatever
-    the run's state)."""
-    rows = conn.execute(
-        "SELECT id FROM epic_runs WHERE ended_at IS NULL "
-        "UNION SELECT run_id FROM epic_run_actions "
-        "WHERE status IN ('running', 'finished', 'unknown') ORDER BY 1"
-    ).fetchall()
-    return [r[0] for r in rows]
+    the run's state), plus ended runs not yet settled by the end phases."""
+    sql = ("SELECT id FROM epic_runs WHERE ended_at IS NULL "
+           "UNION SELECT run_id FROM epic_run_actions "
+           "WHERE status IN ('running', 'finished', 'unknown')")
+    args: tuple = ()
+    if _end_phases_registered():
+        sql += (" UNION SELECT r.id FROM epic_runs r WHERE r.ended_at IS NOT NULL AND NOT EXISTS "
+                "(SELECT 1 FROM epic_run_events e WHERE e.run_id = r.id AND e.kind = ?)")
+        args = (END_SETTLED_EVENT,)
+    return [r[0] for r in conn.execute(sql + " ORDER BY 1", args).fetchall()]
 
 
 def run_step(
@@ -511,6 +530,10 @@ def run_step(
                 if run["ended_at"] is None:
                     for name, phase in _ordered_phases():
                         if run["status"] in _PHASE_STATUSES.get(name, _ACTIVE_ONLY):
+                            phase(ctx)
+                else:
+                    for name, phase in _ordered_phases():
+                        if ENDED in _PHASE_STATUSES.get(name, _ACTIVE_ONLY):
                             phase(ctx)
         except Exception as exc:
             _log.exception("epic run step failed for run %s", run_id)
@@ -716,7 +739,8 @@ def claim_actions(
     Settle observations are claimed only with ``settle_observations``, and
     then whatever the run's state (they are reads that record real effects).
     Beads health checks are claimed whatever the run's status while the run
-    has not ended, so a run awaiting confirmation can be checked.
+    has not ended, so a run awaiting confirmation can be checked. An ended
+    run's cleanup (``closeout:end:``) is claimed only once the run has ended.
     """
     if limit is not None and limit <= 0:
         return []
@@ -728,8 +752,9 @@ def claim_actions(
             "SELECT a.* FROM epic_run_actions a JOIN epic_runs r ON r.id = a.run_id "
             "WHERE a.status = 'reserved' AND ((r.status = 'active' AND r.ended_at IS NULL) "
             "OR (a.kind = 'observe' AND a.action_key LIKE ?) "
-            "OR (a.kind = 'observe' AND a.action_key LIKE ? AND r.ended_at IS NULL)) ORDER BY a.id",
-            (SETTLE_OBSERVE_PREFIX + "%", BEADS_HEALTH_OBSERVE_PREFIX + "%"),
+            "OR (a.kind = 'observe' AND a.action_key LIKE ? AND r.ended_at IS NULL) "
+            "OR (a.kind = 'closeout' AND a.action_key LIKE ? AND r.ended_at IS NOT NULL)) ORDER BY a.id",
+            (SETTLE_OBSERVE_PREFIX + "%", BEADS_HEALTH_OBSERVE_PREFIX + "%", END_CLEANUP_PREFIX + "%"),
         ).fetchall()
         busy_exclusive: dict[str, int] = {}
         running_verify: dict[str, int] = {}
@@ -805,6 +830,9 @@ def action_result(action: sqlite3.Row) -> dict:
 __all__ = [
     "ACTION_KINDS",
     "BEADS_HEALTH_OBSERVE_PREFIX",
+    "ENDED",
+    "END_CLEANUP_PREFIX",
+    "END_SETTLED_EVENT",
     "EXCLUSIVE_KINDS",
     "EXECUTOR_INSTANCE_ID",
     "INCOMPLETE",

@@ -158,18 +158,26 @@ def _branch_exists(repo: Path, branch: str) -> bool:
     return _git(repo, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
 
 
-def _remove_checkouts(repo: Path, checkouts: list[dict]) -> tuple[list[str], list[str], list[str]]:
-    """Remove each recorded checkout and its ``wt/`` branch: ``(checkouts, branches, errors)``."""
-    removed, branches, errors = [], [], []
+def _remove_checkouts(repo: Path, checkouts: list[dict]) -> tuple[list[str], list[str], list[str], list[str]]:
+    """Remove each recorded checkout and its ``wt/`` branch: ``(checkouts, branches, errors, refused)``.
+    ``refused`` (a subset of ``errors``) names the checkouts left alone because they do not match
+    their record: a branch that is not ``wt/``, a checkout on another branch or a detached HEAD
+    (hermes-agent-dkt.66), or a folder that is not a worktree of the repository."""
+    removed, branches, errors, refused = [], [], [], []
+
+    def refuse(why: str) -> None:
+        errors.append(why)
+        refused.append(why)
+
     trees = _worktrees(repo)
     for c in checkouts:
         path, branch = str(Path(c["checkout"]).resolve()), str(c["branch"])
         if not branch.startswith("wt/"):
-            errors.append(f"{branch} is not an attempt branch; left alone")
+            refuse(f"{branch} is not an attempt branch; left alone")
             continue
         if path in trees:
-            if trees[path] not in ("", f"refs/heads/{branch}"):
-                errors.append(f"{path} is on {trees[path]}, not {branch}; left alone")
+            if trees[path] != f"refs/heads/{branch}":
+                refuse(f"{path} is on {trees[path] or 'a detached HEAD'}, not {branch}; left alone")
                 continue
             done = _git(repo, "worktree", "remove", "--force", path)
             if done.returncode != 0:
@@ -177,7 +185,7 @@ def _remove_checkouts(repo: Path, checkouts: list[dict]) -> tuple[list[str], lis
                 continue
             removed.append(path)
         elif Path(path).exists():
-            errors.append(f"{path} is not a worktree of {repo}; left alone")
+            refuse(f"{path} is not a worktree of {repo}; left alone")
             continue
         if _branch_exists(repo, branch):
             done = _git(repo, "branch", "-D", branch)
@@ -186,7 +194,7 @@ def _remove_checkouts(repo: Path, checkouts: list[dict]) -> tuple[list[str], lis
                 continue
             branches.append(branch)
     _git(repo, "worktree", "prune")
-    return removed, branches, errors
+    return removed, branches, errors, refused
 
 
 def _actor(line: str) -> Optional[str]:
@@ -259,7 +267,7 @@ def run_closeout(inputs: dict, *, epic_reader: EpicReader = read_epic) -> tuple[
             epic = epic_reader(str(beads_repo), str(inputs["epic_id"]))
         except Exception as exc:  # a read: the cleanup goes on without it
             epic = {"id": inputs["epic_id"], "error": str(exc)}
-    removed, branches, errors = _remove_checkouts(repo, list(inputs.get("checkouts") or []))
+    removed, branches, errors, refused = _remove_checkouts(repo, list(inputs.get("checkouts") or []))
     archived = 0
     if inputs.get("archive"):
         try:
@@ -269,7 +277,7 @@ def run_closeout(inputs: dict, *, epic_reader: EpicReader = read_epic) -> tuple[
     dirty = _dirty(repo)
     result = {"removed_checkouts": removed, "removed_branches": branches, "left": leftovers(inputs),
               "beads_lines_archived": archived, "archive": inputs.get("archive") if archived else None,
-              "dirty": dirty or [], "clean": dirty == [], "epic": epic, "errors": errors}
+              "dirty": dirty or [], "clean": dirty == [], "epic": epic, "errors": errors, "refused": refused}
     return ("failed", result, "; ".join(errors)) if errors else ("succeeded", result, None)
 
 

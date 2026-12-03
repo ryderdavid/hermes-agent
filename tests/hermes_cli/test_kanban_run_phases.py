@@ -30,6 +30,7 @@ EXPECTED_ORDER = [
     "run_elapsed_cap",
     "run_incomplete",
     "chat_answers",
+    "run_end_cleanup",  # ended runs only (hermes-agent-dkt.66)
 ]
 
 _DICTS = (runs._PHASES, runs._PHASE_STATUSES, runs._PHASE_ORDER, runs._ACTION_RULES, chat._CONSUMERS,

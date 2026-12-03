@@ -823,6 +823,8 @@ def install() -> None:
                                               "blocks publication.")
     kanban_run_receipt.install()
     closeout.install()  # after the receipt: the epic question follows it (dkt.55)
+    from hermes_cli import kanban_run_end_cleanup
+    kanban_run_end_cleanup.install()  # every other run end cleans up the same way (dkt.66)
 
 
 __all__ = [
