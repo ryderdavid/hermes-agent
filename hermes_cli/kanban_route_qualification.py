@@ -80,10 +80,14 @@ class SuiteResult:
     problem: str = ""
     driver: Optional[str] = None  # who made the tool calls: scripted-model or live
     context_length: Optional[int] = None  # the route's context cap the agent ran under (None: uncapped)
+    served_context_length: Optional[int] = None  # the window a local server loaded the model at (dkt.70)
 
     def evidence(self) -> dict:
-        return {"suite": "route-qualification/1", "route": self.route, "checks": [asdict(c) for c in self.checks],
-                "problem": self.problem or None, "context_length": self.context_length}
+        evidence = {"suite": "route-qualification/1", "route": self.route, "checks": [asdict(c) for c in self.checks],
+                    "problem": self.problem or None, "context_length": self.context_length}
+        if self.served_context_length is not None:
+            evidence["served_context_length"] = self.served_context_length
+        return evidence
 
 
 class QualificationError(ValueError):
@@ -123,7 +127,10 @@ def run_suite(conn: sqlite3.Connection, spec: registry.RouteSpec, model: Optiona
 
     The versions are read before the checks, so the record names what was tested. A vendor CLI
     the route names but that is not installed fails the suite without running it. The checks run
-    under the route's context cap (the one its run worker gets), and the evidence records it.
+    under the route's context cap (the one its run worker gets), and the evidence records it. A
+    factory's ``served_context`` (host-tools: :func:`~hermes_cli.kanban_route_ollama_cap.served_context`)
+    first checks that a local server loads the model at that cap; one that does not fails the suite
+    without running it.
     """
     from agent.route_context_cap import route_context_scope
     model = _model_for(spec, model)
@@ -133,9 +140,12 @@ def run_suite(conn: sqlite3.Connection, spec: registry.RouteSpec, model: Optiona
                          vendor_cli=spec.vendor_cli, vendor_cli_version=installed.vendor_cli_version,
                          passed=False, driver=getattr(harness_factory, "driver", None),
                          context_length=spec.effective_context_length())
+    served = getattr(harness_factory, "served_context", None)
     if spec.vendor_cli and not installed.vendor_cli_version:
         result.problem = f"{spec.vendor_cli} is not installed or does not report a version"
         result.vendor_cli_version = "(not installed)"
+    elif served is not None and _served_problem(result, served(spec.endpoint, model, result.context_length)):
+        pass  # a local server loads the model at another window than the cap (hermes-agent-dkt.70)
     else:
         try:
             with route_context_scope(spec.endpoint, model, result.context_length), \
@@ -161,6 +171,14 @@ def run_suite(conn: sqlite3.Connection, spec: registry.RouteSpec, model: Optiona
     return result
 
 
+def _served_problem(result: SuiteResult, checked: tuple[Optional[int], Optional[str]]) -> bool:
+    """Record what the server loaded; True (and the problem set) when it is not the cap."""
+    result.served_context_length, problem = checked
+    if problem:
+        result.problem = problem
+    return bool(problem)
+
+
 def _run_check(harness: Harness, name: str) -> CheckResult:
     try:
         check = harness.check(name)
@@ -178,6 +196,8 @@ def format_report(result: SuiteResult) -> str:
         lines.append(f"  driver: {result.driver}")
     if result.context_length:
         lines.append(f"  context length: {result.context_length}")
+    if result.served_context_length is not None:
+        lines.append(f"  loaded by the server at: {result.served_context_length}")
     if result.vendor_cli:
         lines.append(f"  {result.vendor_cli} version: {result.vendor_cli_version}")
     for check in result.checks:
@@ -197,8 +217,12 @@ def harness_for(spec: registry.RouteSpec, config: Any,
     ``driver`` is ``scripted`` (the default: a scripted model, no quota) or ``live`` (the route's
     own model makes the calls, bead 6.7); the record's evidence names it."""
     if spec.lane == "host-tools":
+        from hermes_cli.kanban_route_ollama_cap import served_context
         from hermes_cli.kanban_route_qualification_host import host_tools_factory
-        return host_tools_factory(config, driver)
+        factory = host_tools_factory(config, driver)
+        # A local Ollama route must load at its cap, whichever driver runs the checks (dkt.70).
+        factory.served_context = served_context
+        return factory
     if spec.lane == "external-agent":
         from hermes_cli.kanban_route_qualification_acp import external_agent_factory
         return external_agent_factory(config)

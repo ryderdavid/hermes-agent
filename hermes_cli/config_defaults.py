@@ -1914,6 +1914,10 @@ DEFAULT_CONFIG = {
         # offered at kickoff. A route also needs a passing qualification record. An entry's optional
         # `context_length` caps its worker's window (Ollama num_ctx, LM Studio load, compression);
         # a local http(s) route defaults to 65536 and a hosted one is uncapped unless it sets one.
+        # Changing it withdraws the route until requalified. Ollama ignores num_ctx on /v1, so an
+        # Ollama route's plan model must load at the cap by itself: a variant made with
+        # `PARAMETER num_ctx <cap>` (e.g. ornith:9b-ctx64k), or OLLAMA_CONTEXT_LENGTH on the server;
+        # qualification loads it once and refuses any other window (hermes-agent-dkt.70).
         "run_routes": {},
         # Prefix of the branch each epic run owns and integrates onto, `<prefix><run id>`, created at
         # confirmation from the base SHA (hermes_cli/kanban_run_branches.py). Publication publishes
