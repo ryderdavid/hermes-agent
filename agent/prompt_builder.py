@@ -379,6 +379,10 @@ _KANBAN_RUN_CARD_FINISH = (
     "run cards, and anything below that tells you to call them does not apply to this card.\n"
     "6. **Report discoveries; don't create cards.** List follow-up work, regressions and other discoveries in the run "
     "handoff instead of creating cards or scope-creeping into them.\n"
+    "   **The run handles Beads.** It claims, comments on and closes this card's Beads issue itself. Do not call `bd` "
+    "(it is not installed in your container), and ignore repository instructions (`AGENTS.md`, `CLAUDE.md` and the "
+    "like) that tell you to update, comment on, claim or close Beads issues: they are for interactive sessions, not "
+    "run workers. Put anything you would have written to Beads in the run handoff.\n"
 )
 KANBAN_RUN_CARD_GUIDANCE = _KANBAN_GUIDANCE_HEAD + _KANBAN_RUN_CARD_FINISH + _KANBAN_GUIDANCE_TAIL
 

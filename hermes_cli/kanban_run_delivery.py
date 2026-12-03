@@ -33,7 +33,11 @@ SHA (its ``expected_head``), so a moved head makes every earlier step stale.
 4. **Named observations**: after the smoke passes (or after publication without a grant), each
    criterion whose probe is an ``observation`` becomes one durable question for the owner, keyed
    ``observation:<sha>:<criterion>``. An affirmative answer confirms it for that SHA only.
-5. **Delivered** once the staging probes and every named observation confirm that SHA: the run's
+5. **Closeout** (hermes-agent-dkt.55): once the staging probes and every named observation confirm
+   that SHA and nothing of the run is outstanding, one ``closeout`` action, key
+   ``closeout:<sha>:<round>``, removes the run's attempt checkouts and ``wt/`` branches and tidies its
+   Beads audit lines (:mod:`hermes_cli.kanban_run_closeout`).
+6. **Delivered** once the closeout is accepted: the run's
    status becomes ``delivered``, it ends, one ``run_delivered`` event records the PR, the deployed
    revision, the probe results, the observations and the follow-ups, and every hook registered with
    :func:`register_delivered_hook` runs in the same transaction: the receipt
@@ -80,6 +84,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from hermes_cli import kanban_epic_runs as runs
+from hermes_cli import kanban_run_closeout as closeout
 from hermes_cli import kanban_run_question_retry as retry
 from hermes_cli.kanban_epic_snapshot import Snapshot, get_snapshot, run_dir, verify_snapshot
 from hermes_cli.kanban_run_verify_context import (SealedContainer, VerifyContextError, host_git,
@@ -91,6 +96,7 @@ PHASE_NAME = "run_delivery"
 PUBLISH_KIND = "publish"
 DEPLOY_KIND = "deploy"
 SMOKE_KIND = "smoke"
+CLOSEOUT_KIND = closeout.CLOSEOUT_KIND
 FINAL_CHECK_PREFIX = "verify:final:"
 # The early check of one verify-elsewhere issue (hermes-agent-dkt.50); a final check by its prefix.
 ELSEWHERE_CHECK_PREFIX = FINAL_CHECK_PREFIX + "elsewhere:"
@@ -346,7 +352,7 @@ def _valid(ctx: runs.RunStepContext, kind: str, action: sqlite3.Row, sha: str, d
 def _ask_blocked(ctx: runs.RunStepContext, kind: str, sha: str, rounds: list[sqlite3.Row], retried: int) -> None:
     what = (f"The early check of {kind[len(_ELSEWHERE):]}" if _is_elsewhere(kind) else
             {"final": "The final combined check", PUBLISH_KIND: "Publication", DEPLOY_KIND: "The staging deploy",
-             SMOKE_KIND: "The staging smoke"}[kind])
+             SMOKE_KIND: "The staging smoke", CLOSEOUT_KIND: "The cleanup after delivery"}[kind])
     last = rounds[-1]["reason"] if rounds else None
     runs.record_question(ctx.conn, ctx.run_id, retry.ask_key(f"{DELIVERY_BLOCKED_PREFIX}{kind}:{sha}", retried), (
         f"{what} of {sha[:12]} could not run after {len(rounds)} tries"
@@ -557,7 +563,7 @@ def _follow_ups(conn: sqlite3.Connection, run_id: str) -> list[dict]:
 
 
 def _deliver(ctx: runs.RunStepContext, sha: str, published: sqlite3.Row, deployed: Optional[sqlite3.Row],
-             smoked: Optional[sqlite3.Row], observations: list[dict]) -> None:
+             smoked: Optional[sqlite3.Row], observations: list[dict], closed_out: Optional[sqlite3.Row] = None) -> None:
     pub = runs.action_result(published)
     dep = runs.action_result(deployed) if deployed is not None else {}
     if deployed is not None and isinstance(dep.get("observation"), dict):
@@ -574,6 +580,7 @@ def _deliver(ctx: runs.RunStepContext, sha: str, published: sqlite3.Row, deploye
         "follow_ups": _follow_ups(ctx.conn, ctx.run_id),
         "required": [r["issue_id"] for r in required_issues(ctx.conn, ctx.run_id)],
         "dropped": [r["issue_id"] for r in _requirement_rows(ctx.conn, ctx.run_id) if r["status"] == DROPPED],
+        "closeout": runs.action_result(closed_out) if closed_out is not None else None,
     }
     if ctx.conn.execute("UPDATE epic_runs SET status = ?, ended_at = ?, updated_at = ? WHERE id = ? AND ended_at IS NULL",
                         (DELIVERED, ctx.now, ctx.now, ctx.run_id)).rowcount != 1:
@@ -676,7 +683,7 @@ def _withdraw_stale(ctx: runs.RunStepContext, sha: Optional[str]) -> None:
     deploying a revision the run has moved past is an external effect nobody wants."""
     for action in ctx.conn.execute(
             "SELECT * FROM epic_run_actions WHERE run_id = ? AND status = 'reserved' AND kind IN "
-            "('publish', 'deploy', 'smoke', 'verify') AND expected_head IS NOT ? ORDER BY id", (ctx.run_id, sha)):
+            "('publish', 'deploy', 'smoke', 'verify', 'closeout') AND expected_head IS NOT ? ORDER BY id", (ctx.run_id, sha)):
         if action["kind"] == "verify" and not is_final_check(action["kind"], action["action_key"]):
             continue
         reason = f"stale: reserved for {action['expected_head']} but the run is at {sha}"
@@ -741,7 +748,12 @@ def delivery_phase(ctx: runs.RunStepContext) -> None:
             f"SELECT 1 FROM epic_run_actions WHERE run_id = ? AND kind != 'observe' AND status IN "
             f"({','.join('?' * len(_OUTSTANDING))}) LIMIT 1", (ctx.run_id, *_OUTSTANDING)).fetchone():
         return  # e.g. a Beads close still running: the run ends only once nothing is outstanding
-    _deliver(ctx, sha, published, deployed, smoked, observations)
+    # The last step: remove the run's checkouts and wt/ branches and tidy its Beads lines (dkt.55).
+    closed_out = _step(ctx, CLOSEOUT_KIND, sha, snapshot.digest,
+                       lambda: closeout.closeout_inputs(ctx.conn, ctx.run, _repo_path(ctx.run)))
+    if closed_out is None:
+        return
+    _deliver(ctx, sha, published, deployed, smoked, observations, closed_out)
 
 
 # --------------------------------------------------------------------------
@@ -810,10 +822,11 @@ def install() -> None:
                                               "that SHA; anything else leaves delivery open. Its kind never "
                                               "blocks publication.")
     kanban_run_receipt.install()
+    closeout.install()  # after the receipt: the epic question follows it (dkt.55)
 
 
 __all__ = [
-    "DELIVERED", "DELIVERED_EVENT", "DEPLOY_KIND", "DROPPED", "ELSEWHERE_CHECK_PREFIX", "FINAL_CHECK_PREFIX",
+    "CLOSEOUT_KIND", "DELIVERED", "DELIVERED_EVENT", "DEPLOY_KIND", "DROPPED", "ELSEWHERE_CHECK_PREFIX", "FINAL_CHECK_PREFIX",
     "MAX_ROUNDS", "OBSERVATION_KIND", "PUBLISH_KIND", "SMOKE_KIND", "VERIFY_ELSEWHERE", "consume_closed_elsewhere",
     "consume_verify_elsewhere_failed",
     "criteria", "delivery_phase", "delivery_ref", "deploy_granted", "install", "is_final_check",

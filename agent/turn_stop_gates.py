@@ -211,10 +211,8 @@ def apply_stop_gates(
             agent._kanban_stop_nudges,
             os.environ.get("HERMES_KANBAN_TASK", ""),
         )
-        agent._emit_diagnostic_status(
-            "⚠️ Kanban worker tried to exit without a terminal board call "
-            "(kanban_complete/kanban_request_review/kanban_block) — nudging to finish"
-        )
+        from agent.kanban_stop import kanban_stop_status_line
+        agent._emit_diagnostic_status(kanban_stop_status_line())
         return verdict
     return StopGateVerdict(
         continue_turn=False, final_response=final_response,

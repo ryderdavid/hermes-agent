@@ -145,7 +145,7 @@ def test_unblocking_returns_the_run_to_active_and_delivery_proceeds(world, adapt
         world.conn.execute("UPDATE epic_run_requirements SET status = 'integrated', integrated_sha = ? "
                            "WHERE run_id = ? AND issue_id = 'ep-1.2'", (head, world.run_id))
         world.conn.execute("UPDATE tasks SET status = 'done' WHERE id = ?", (parked,))
-    world.drive(4)
+    world.drive(5)  # one more round for the closeout (hermes-agent-dkt.55)
 
     assert [r.sha for r in adapters.publisher.calls] == [head]
     assert [(r.sha, r.staging_target) for r in adapters.deployer.calls] == [(head, "practice-staging")]

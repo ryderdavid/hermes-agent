@@ -141,6 +141,18 @@ def test_worker_prompt_for_run_cards_points_to_the_handoff(conn):
     assert HANDOFF not in KANBAN_GUIDANCE
 
 
+def test_run_card_prompt_says_the_run_handles_beads(conn):
+    """hermes-agent-dkt.56: bd init's AGENTS.md tells agents to update Beads; a run worker must not."""
+    from agent.prompt_builder import KANBAN_GUIDANCE, kanban_worker_guidance
+
+    run_id = _run_with_issue(conn)
+    tid = rc.create_run_card(conn, run_id=run_id, issue_id="bd-1", title="Do bd-1")
+    run_prompt = kanban_worker_guidance(tid)
+    assert "The run handles Beads" in run_prompt
+    assert "Do not call `bd`" in run_prompt and "AGENTS.md" in run_prompt
+    assert "The run handles Beads" not in KANBAN_GUIDANCE and "Do not call `bd`" not in KANBAN_GUIDANCE
+
+
 def test_recovery_prompt_for_run_cards_points_to_the_handoff(conn):
     from agent.kanban_turn_recovery import build_recovery_nudge
 

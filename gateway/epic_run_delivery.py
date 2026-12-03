@@ -236,7 +236,8 @@ def install(
     *, publisher: Optional[Publisher] = None, deployer: Optional[Deployer] = None, smoker: Optional[Smoker] = None,
     registry: Optional[ActionKindRegistry] = None, observers: Optional[ObserverRegistry] = None,
 ) -> None:
-    """Register the handlers (and observers) for the adapters given, and the board side's phase."""
+    """Register the handlers (and observers) for the adapters given, the ``closeout`` step, and the
+    board side's phase."""
     from hermes_cli import kanban_run_delivery as board_side
     registry = DEFAULT_REGISTRY if registry is None else registry
     observers = DEFAULT_OBSERVERS if observers is None else observers
@@ -248,6 +249,9 @@ def install(
         observers.register("deploy", make_deploy_observer(deployer))
     if smoker is not None:
         registry.register("smoke", make_smoke_handler(smoker))
+    # The last delivery step needs no adapter: it cleans up the run's own checkouts (dkt.55).
+    from gateway import epic_run_closeout
+    epic_run_closeout.install(registry=registry, observers=observers)
     board_side.install()
 
 
