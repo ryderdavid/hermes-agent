@@ -40,9 +40,13 @@ The integration branch moves only after the combined commit passes.
      repair's own handoff integrates, the original (and any earlier repair of the issue) is
      integrated with it;
    * the ref held another SHA, or is checked out in a worktree: a question, and no further
-     integration until it is answered (a checked-out refusal is retried as a new round then);
+     integration until it is answered. A checked-out refusal is retried as a new round then. Another
+     SHA settles that handoff and head until the answer is consumed (:func:`consume_held`): ``accept``
+     makes it the run's head, so integration continues from it; any other answer retries on the
+     expected head (the owner reset the branch);
    * the integration could not run: the next pass tries a new round, and after
-     :data:`MAX_INTEGRATE_ROUNDS` the run asks.
+     :data:`MAX_INTEGRATE_ROUNDS` the run asks. An answer grants a fresh budget of rounds
+     (:mod:`hermes_cli.kanban_run_question_retry`, hermes-agent-dkt.58).
 
 **Recovery by SHA** (:func:`observe_integration`). An integrate interrupted by a crash is held as
 unknown, never run again, and settled by reading the repository: the ref at the proposal ref's
@@ -54,6 +58,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -80,6 +85,9 @@ REPAIR_MARK = "#repair-"
 INTEGRATED_EVENT = "run_integrated"
 REPAIR_EVENT = "integration_repair"
 HELD_QUESTION_PREFIX = "integration_held:"
+BLOCKED_QUESTION_PREFIX = "integrate_blocked:"
+# An answer to a foreign-head hold that makes the branch's SHA the run's head.
+_ACCEPT = re.compile(r"^\s*(accept|adopt|use|keep)\b", re.IGNORECASE)
 INTEGRATE_TRAILER = "Hermes-Epic-Integrate"
 
 # Result statuses.
@@ -190,6 +198,17 @@ def _final(action: sqlite3.Row) -> bool:
             and _result(action).get("status") in _FINAL_STATUSES)
 
 
+def _settles(conn: sqlite3.Connection, run_id: str, action: sqlite3.Row) -> bool:
+    """A final result settles its handoff and head; a foreign head only until its hold question is
+    consumed: the answer said how to go on (hermes-agent-dkt.58)."""
+    if not _final(action):
+        return False
+    if _result(action).get("status") != FOREIGN_HEAD:
+        return True
+    return conn.execute("SELECT 1 FROM epic_run_questions WHERE run_id = ? AND question_key = ? AND status = 'consumed'",
+                        (run_id, f"{HELD_QUESTION_PREFIX}{action['id']}")).fetchone() is None
+
+
 def _prunable(conn: sqlite3.Connection, run: sqlite3.Row) -> list[int]:
     """Integrate actions whose outcome is settled and recorded (accepted on the board), except the
     one the run's head came from: their proposal refs may be pruned."""
@@ -215,6 +234,7 @@ def _held(conn: sqlite3.Connection, run_id: str) -> bool:
 
 def integrate_phase(ctx) -> None:
     """Reserve one ``integrate`` for the oldest accepted handoff that may integrate now."""
+    from hermes_cli import kanban_run_question_retry as retry
     from hermes_cli.kanban_epic_runs import record_question
     conn, run_id = ctx.conn, ctx.run_id
     if conn.execute(
@@ -230,19 +250,24 @@ def integrate_phase(ctx) -> None:
             continue
         handoff_id = req["handoff_id"]
         rounds = _rounds(conn, run_id, handoff_id, head or "")
-        if any(_final(r) for r in rounds):
+        if any(_settles(conn, run_id, r) for r in rounds):
             continue  # this candidate already failed on this head: it waits for a repair or a new head
+        # An answer to the question below grants a fresh budget of rounds (hermes-agent-dkt.58).
+        base = f"{BLOCKED_QUESTION_PREFIX}{handoff_id}:{head}"
+        retried, after = retry.retries(conn, run_id, base)
+        counted = retry.since(rounds, after)
         problem = None
         if not head or not ref:
             problem = "the run's terms name no integration branch" if head else "the run has no expected head"
         elif snapshot is None:
             problem = "the run has no frozen snapshot"
-        elif len(rounds) >= MAX_INTEGRATE_ROUNDS:
-            problem = rounds[-1]["reason"] or "the integration could not run"
+        elif len(counted) >= MAX_INTEGRATE_ROUNDS:
+            problem = counted[-1]["reason"] or "the integration could not run"
         if problem is not None:
-            record_question(conn, run_id, f"integrate_blocked:{handoff_id}:{head}", (
+            record_question(conn, run_id, retry.ask_key(base, retried), (
                 f"Integration of card {req['task_id']} (handoff {handoff_id}) could not run after "
-                f"{len(rounds)} tries: {problem}. The card stays in review and the branch has not moved."))
+                f"{len(counted)} tries: {problem}. The card stays in review and the branch has not moved; "
+                "answer once the cause is fixed and the run tries again."))
             continue
         boundary = _loads(req["boundary"], {})
         ctx.reserve(
@@ -457,7 +482,9 @@ def on_integrate_accepted(ctx, action: sqlite3.Row) -> None:
         record_question(ctx.conn, ctx.run_id, f"{HELD_QUESTION_PREFIX}{action['id']}", (
             f"The integration branch {inputs.get('ref')} holds {result.get('actual') or 'nothing'}, not the "
             f"run's expected head {inputs.get('old_sha')}, so nothing more is integrated until you say how "
-            f"to treat it. Card {inputs.get('task_id')} stays in review."))
+            f"to treat it. Card {inputs.get('task_id')} stays in review. Answer accept to continue from "
+            f"{result.get('actual') or 'what it holds'}, or reset the branch to {inputs.get('old_sha')} and "
+            "answer retry."))
         ctx.event("integration_held", {"handoff_id": inputs.get("handoff_id"), "ref": inputs.get("ref"),
                                        "expected": inputs.get("old_sha"), "actual": result.get("actual")},
                   action_id=action["id"])
@@ -553,15 +580,53 @@ def _repair(ctx, action: sqlite3.Row, inputs: dict, result: dict, status: str) -
     }, action_id=action["id"])
 
 
+# --------------------------------------------------------------------------
+# Answers (hermes-agent-dkt.58)
+# --------------------------------------------------------------------------
+
+def consume_held(ctx, question: sqlite3.Row) -> None:
+    """Answer consumer for ``integration_held:`` questions. The hold lifts once the question is no
+    longer pending, so a checked-out refusal is simply tried again. For a foreign head, ``accept``
+    makes the branch's SHA the run's head (a move readiness does not trust: it asks Git whether earlier
+    integrations survived it); any other answer retries on the expected head."""
+    from hermes_cli.kanban_epic_runs import action_inputs, get_run, record_message
+    action = ctx.conn.execute("SELECT * FROM epic_run_actions WHERE run_id = ? AND id = ?", (
+        ctx.run_id, int(str(question["question_key"])[len(HELD_QUESTION_PREFIX):]))).fetchone()
+    if action is None:
+        return
+    inputs, result = action_inputs(action), _result(action)
+    actual, old = result.get("actual"), inputs.get("old_sha")
+    adopt = (result.get("status") == FOREIGN_HEAD and actual and _ACCEPT.match(question["answer"] or "")
+             and get_run(ctx.conn, ctx.run_id)["expected_head"] == old)
+    if adopt:
+        ctx.conn.execute("UPDATE epic_runs SET expected_head = ?, updated_at = ? WHERE id = ?",
+                         (actual, ctx.now, ctx.run_id))
+        ctx.event("head_moved", {"expected_head": actual, "from": old, "contains_from": False,
+                                 "question_id": int(question["id"])}, action_id=action["id"])
+        ctx.run = get_run(ctx.conn, ctx.run_id)
+        body = f"Run {ctx.run_id}: integration continues from {actual}, the SHA the branch holds."
+    else:
+        body = f"Run {ctx.run_id}: integration of card {inputs.get('task_id')} is tried again."
+    ctx.event("integration_hold_answered", {"question_id": int(question["id"]), "adopted": bool(adopt),
+                                            "handoff_id": inputs.get("handoff_id")}, action_id=action["id"])
+    record_message(ctx.conn, ctx.run_id, f"integration_held_answer:{question['id']}", body, kind="notice")
+
+
 def install() -> None:
-    """Register the run phase and the ``integrate`` result rule (idempotent)."""
+    """Register the run phase, the ``integrate`` result rule and the answer consumers for its
+    questions (idempotent)."""
     from hermes_cli import kanban_epic_runs as runs
+    from hermes_cli.kanban_epic_run_chat import register_answer_consumer
     from hermes_cli.kanban_run_phases import PHASE_ORDER
+    from hermes_cli.kanban_run_question_retry import grant_retry
     runs.register_run_phase("run_integrate", integrate_phase, order=PHASE_ORDER["run_integrate"])
     runs.register_action_rules(INTEGRATE_KIND, on_accept=on_integrate_accepted)
+    register_answer_consumer(HELD_QUESTION_PREFIX, consume_held)
+    register_answer_consumer(BLOCKED_QUESTION_PREFIX, grant_retry)
 
 
 __all__ = [
+    "BLOCKED_QUESTION_PREFIX",
     "BRANCH_CHECKED_OUT",
     "CHECKS_FAILED",
     "CONFLICT",
@@ -569,6 +634,7 @@ __all__ = [
     "INTEGRATED",
     "INTEGRATE_KIND",
     "MAX_INTEGRATE_ROUNDS",
+    "consume_held",
     "install",
     "integrate_phase",
     "integration_ref",

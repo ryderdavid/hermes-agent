@@ -19,7 +19,11 @@ Design Decision 14 of ``beads-epic-runner``: the chat is the control surface. Bo
   is recorded once (a compare-and-swap on the pending question, plus the reply's own key when
   the chat has one), so a redelivered reply applies nothing. The run step then consumes it once
   (:func:`install`): a card held by a block-recurrence question gets the answer as a comment and
-  is unblocked, which resumes only its issue.
+  is unblocked, which resumes only its issue. Every question kind the run raises has an answer
+  consumer (:func:`register_answer_consumer`) or is marked non-blocking
+  (:func:`register_non_blocking`): a phase reads its answer, and consuming it is all it takes to
+  stop it blocking (hermes-agent-dkt.58). ``tests/hermes_cli/test_kanban_run_question_registry.py``
+  fails for a kind raised in the code without either.
 * **Messages.** Every run message is a row in ``epic_run_messages`` with a stable
   ``message_id``, recorded before delivery is tried (questions record theirs in the same
   transaction). Delivery notes each attempt and marks the message delivered only after the chat
@@ -33,6 +37,7 @@ Design Decision 14 of ``beads-epic-runner``: the chat is the control surface. Bo
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
 import time
@@ -40,6 +45,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 from hermes_cli import kanban_epic_runs as runs
+
+_log = logging.getLogger(__name__)
 
 PENDING = "pending"
 ANSWERED = "answered"
@@ -73,6 +80,8 @@ _QUESTION_NO = re.compile(r"^#?(\d+)$")
 
 AnswerConsumer = Callable[[runs.RunStepContext, sqlite3.Row], None]
 _CONSUMERS: dict[str, AnswerConsumer] = {}
+# Question kinds (key prefixes) whose answer a phase reads itself, each with what reads it.
+_NON_BLOCKING: dict[str, str] = {}
 
 
 def _now() -> int:
@@ -397,6 +406,22 @@ def register_answer_consumer(prefix: str, consumer: AnswerConsumer) -> None:
     _CONSUMERS[prefix] = consumer
 
 
+def register_non_blocking(prefix: str, why: str) -> None:
+    """Mark the question kind ``prefix`` as needing no consumer: ``why`` names the phase that reads
+    its answer. Consuming it (as every answered question is) is all it takes to stop it blocking."""
+    _NON_BLOCKING[prefix] = why
+
+
+def answer_handling(key: str) -> Optional[str]:
+    """``consumer`` or ``non_blocking`` for a question key whose kind is registered, else None."""
+    key = str(key)
+    if any(key.startswith(prefix) for prefix in _CONSUMERS):
+        return "consumer"
+    if any(key.startswith(prefix) for prefix in _NON_BLOCKING):
+        return "non_blocking"
+    return None
+
+
 def _resume_blocked_card(ctx: runs.RunStepContext, question: sqlite3.Row) -> None:
     """A block-recurrence question: the answer goes on the card, and only that card is unblocked."""
     from hermes_cli import kanban_db as kb
@@ -416,6 +441,9 @@ def consume_answers(ctx: runs.RunStepContext) -> None:
         consumer = next((fn for prefix, fn in _CONSUMERS.items() if key.startswith(prefix)), None)
         if consumer is not None:
             consumer(ctx, question)
+        elif answer_handling(key) is None:
+            _log.warning("epic run %s: question %s (%s) has no answer consumer; consumed as it is",
+                         ctx.run_id, question["id"], key)
         if ctx.conn.execute(
             "UPDATE epic_run_questions SET status = ?, consumed_at = ? WHERE id = ? AND status = ?",
             (CONSUMED, ctx.now, question["id"], ANSWERED),
@@ -599,8 +627,8 @@ def run_command(
 
 
 __all__ = [
-    "answer_question", "chat_runs", "chat_status", "claim_send", "consume_answers", "format_answer",
-    "format_status", "install", "mark_delivered", "note_attempt", "note_sent", "pending_questions",
-    "register_answer_consumer", "release_send", "run_command", "set_status_from_chat",
-    "undelivered_messages",
+    "answer_handling", "answer_question", "chat_runs", "chat_status", "claim_send", "consume_answers",
+    "format_answer", "format_status", "install", "mark_delivered", "note_attempt", "note_sent",
+    "pending_questions", "register_answer_consumer", "register_non_blocking", "release_send", "run_command",
+    "set_status_from_chat", "undelivered_messages",
 ]

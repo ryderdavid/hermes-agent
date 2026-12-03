@@ -55,6 +55,7 @@ ASKED = "asked"
 MATCHED = "matched"
 
 QUESTION_KIND = "new_obligation"
+QUESTION_PREFIX = "discovery:"
 # Handoffs whose discoveries are processed: the runner stamped them, or settled them since, or
 # parked their card on a blocking discovery (hermes_cli.kanban_run_blocked).
 _PROCESSED_HANDOFFS = ("stamped", "accepted", "rejected", "integrated", "blocked", "resumed")
@@ -164,7 +165,7 @@ def _record(ctx: runs.RunStepContext, handoff: sqlite3.Row, item: dict, issue_id
         blocking = item.get("blocking") is True
         about = {"task_id": handoff["task_id"], "issue_id": issue_id} if blocking else {}
         row["question_id"], _created = runs.record_question(
-            ctx.conn, ctx.run_id, f"discovery:{did}", _question_body(issue_id, row, blocking=blocking),
+            ctx.conn, ctx.run_id, f"{QUESTION_PREFIX}{did}", _question_body(issue_id, row, blocking=blocking),
             kind=QUESTION_KIND, **about)
         row["status"], row["settled_at"] = ASKED, ctx.now
     elif rule["kind"] == EXISTING:
@@ -291,15 +292,19 @@ def on_file_accepted(ctx: runs.RunStepContext, action: sqlite3.Row) -> None:
 
 
 def install() -> None:
-    """Register the run phase and the ``file`` result rule (idempotent). The gateway calls this when
-    it starts the executor; importing the module registers nothing."""
+    """Register the run phase and the ``file`` result rule, and mark a new-obligation question as
+    needing no answer consumer (idempotent). The gateway calls this when it starts the executor;
+    importing the module registers nothing."""
+    from hermes_cli.kanban_epic_run_chat import register_non_blocking
     from hermes_cli.kanban_run_phases import PHASE_ORDER
     runs.register_run_phase(PHASE_NAME, _phase, order=PHASE_ORDER[PHASE_NAME])
     runs.register_action_rules(FILE_KIND, on_accept=on_file_accepted)
+    register_non_blocking(QUESTION_PREFIX, "run_blocked resumes a card blocked on the discovery once its question is "
+                                           "answered; the required set never grows by itself (hermes-agent-dkt.58).")
 
 
 __all__ = [
     "CRITERION", "EXISTING", "FILE_KIND", "FOLLOW_UP", "OBLIGATION", "PHASE_NAME", "QUESTION_KIND",
-    "classify", "confirmed_criteria", "discovery_id", "file_key", "file_rounds", "get_discovery",
+    "QUESTION_PREFIX", "classify", "confirmed_criteria", "discovery_id", "file_key", "file_rounds", "get_discovery",
     "install", "list_discoveries", "on_file_accepted", "unsettled_discoveries",
 ]

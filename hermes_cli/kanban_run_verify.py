@@ -51,6 +51,7 @@ _log = logging.getLogger(__name__)
 
 VERIFY_KIND = "verify"
 VERIFY_KEY_PREFIX = "verify:"
+BLOCKED_QUESTION_PREFIX = "verify_blocked:"
 # Rounds that ended without a verdict (the context could not run) before the run asks.
 MAX_VERIFY_ROUNDS = 3
 _OUTSTANDING = ("reserved", "running", "finished", "unknown")
@@ -89,6 +90,7 @@ def _issue_id(conn: sqlite3.Connection, run_id: str, task_id: str) -> Optional[s
 
 def verify_phase(ctx) -> None:
     """Reserve a ``verify`` action for each stamped handoff of the run that has none outstanding."""
+    from hermes_cli import kanban_run_question_retry as retry
     from hermes_cli.kanban_epic_runs import record_question
     snapshot = get_snapshot(ctx.conn, ctx.run_id)
     for req in list_handoffs(ctx.conn, run_id=ctx.run_id, statuses=(STAMPED,)):
@@ -96,11 +98,16 @@ def verify_phase(ctx) -> None:
         rounds = _verify_rounds(ctx.conn, ctx.run_id, handoff_id)
         if any(r["status"] in _OUTSTANDING for r in rounds):
             continue
-        if len(rounds) >= MAX_VERIFY_ROUNDS or snapshot is None:
-            last = rounds[-1]["reason"] if rounds else "the run has no frozen snapshot"
-            record_question(ctx.conn, ctx.run_id, f"verify_blocked:{handoff_id}", (
+        # An answer to the question below grants a fresh budget of rounds (hermes-agent-dkt.58).
+        base = f"{BLOCKED_QUESTION_PREFIX}{handoff_id}"
+        retried, after = retry.retries(ctx.conn, ctx.run_id, base)
+        counted = retry.since(rounds, after)
+        if len(counted) >= MAX_VERIFY_ROUNDS or snapshot is None:
+            last = counted[-1]["reason"] if counted else "the run has no frozen snapshot"
+            record_question(ctx.conn, ctx.run_id, retry.ask_key(base, retried), (
                 f"Verification of card {req['task_id']} (handoff {handoff_id}) could not run "
-                f"after {len(rounds)} tries: {last}. The card stays in review until it is verified."),
+                f"after {len(counted)} tries: {last}. The card stays in review until it is verified; "
+                "answer once the cause is fixed and verification runs again."),
                 task_id=str(req["task_id"]), issue_id=_issue_id(ctx.conn, ctx.run_id, req["task_id"]))
             continue
         boundary = _loads(req["boundary"], {})
@@ -306,14 +313,19 @@ def on_verify_accepted(ctx, action: sqlite3.Row) -> None:
 
 
 def install() -> None:
-    """Register the run phase and the ``verify`` result rule (idempotent)."""
+    """Register the run phase, the ``verify`` result rule and the answer consumer for
+    ``verify_blocked:`` questions (idempotent)."""
     from hermes_cli import kanban_epic_runs as runs
+    from hermes_cli.kanban_epic_run_chat import register_answer_consumer
     from hermes_cli.kanban_run_phases import PHASE_ORDER
+    from hermes_cli.kanban_run_question_retry import grant_retry
     runs.register_run_phase("run_verify", verify_phase, order=PHASE_ORDER["run_verify"])
     runs.register_action_rules(VERIFY_KIND, on_accept=on_verify_accepted)
+    register_answer_consumer(BLOCKED_QUESTION_PREFIX, grant_retry)
 
 
 __all__ = [
+    "BLOCKED_QUESTION_PREFIX",
     "MAX_VERIFY_ROUNDS",
     "VERIFY_KIND",
     "checkout_probes",
