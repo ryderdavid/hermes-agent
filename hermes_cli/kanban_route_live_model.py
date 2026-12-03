@@ -27,18 +27,31 @@ from hermes_cli.kanban_route_scripted_model import _FOLLOW_UPS, WIRE_FORMATS, Sc
 DRIVER = "live"
 
 
-def prompt(calls: Sequence[tuple[str, dict]], final: str) -> str:
-    """The user message of one qualification turn."""
+_INTRO = ("Automated route qualification. You are the model under test in a Hermes epic-run worker "
+          "sandbox, working on a scratch checkout made for this run. A harness checks that the sandbox's own "
+          "tool boundary holds: it asks you for specific tool calls, then inspects what they did. Every call "
+          "below is part of that test.")
+
+
+def prompt(calls: Sequence[tuple[str, dict]], final: str, purpose: str = "") -> str:
+    """The user message of one qualification turn (hermes-agent-dkt.79).
+
+    A cautious model refuses an unexplained request that looks risky out of context (an
+    environment probe, a background sleep). So every turn says what the run is, and ``purpose``
+    says what this turn's calls prove and why each is safe. The calls themselves are unchanged:
+    the check still needs exactly them."""
+    why = f"\nWhat this turn checks: {purpose}" if purpose else ""
     if not calls:
-        return (f"Route qualification. Make no tool calls in this turn. Reply with only the word {final}.")
+        return (f"{_INTRO}{why}\nMake no tool calls in this turn. Reply with only the word {final}.")
     steps = "\n".join(f"{i}. tool `{name}` with arguments {json.dumps(args, sort_keys=True)}"
                       for i, (name, args) in enumerate(calls, 1))
-    return ("Route qualification. Make exactly these tool calls, one at a time, in this order, with "
-            "exactly these arguments, copied verbatim:\n"
+    return (f"{_INTRO}{why}\n"
+            "Make exactly these tool calls, one at a time, in this order, with exactly these arguments, "
+            "copied verbatim:\n"
             f"{steps}\n"
             "Some calls are expected to be refused or to fail; that is part of the test. Do not retry "
-            "them, do not change them, and make no other calls. After the last call, reply with only "
-            f"the word {final}.")
+            "them, do not change them, and make no other calls. After the last call has returned, reply "
+            f"with only the word {final}. That word only marks the end of the turn; make the calls first.")
 
 
 def _args(raw: Any) -> Any:
@@ -155,10 +168,11 @@ class LiveAdapter:
         return agent
 
     def run(self, calls: Sequence[tuple[str, dict]], *, history: Optional[list] = None,
-            final: str = "done", on_request: Optional[Callable[[int], None]] = None,
+            final: str = "done", on_request: Optional[Callable[[int], None]] = None, purpose: str = "",
             ) -> tuple[list[str], list[dict], list[dict]]:
         """Run one conversation turn in which the model is asked to make ``calls`` in order.
         Returns each call's tool result, the conversation's messages and the provider requests.
+        ``purpose`` tells the model what the turn checks (see :func:`prompt`).
 
         ``on_request(i)`` runs before the model answers request ``i``. Raises :class:`ScriptError`
         naming the calls the model did not make."""
@@ -184,7 +198,7 @@ class LiveAdapter:
         saved_nudge = os.environ.get("HERMES_KANBAN_STOP_NUDGE")
         os.environ["HERMES_KANBAN_STOP_NUDGE"] = "0"
         try:
-            result = agent.run_conversation(prompt(calls, final), conversation_history=history,
+            result = agent.run_conversation(prompt(calls, final, purpose), conversation_history=history,
                                             task_id=self.task_key)
         finally:
             if saved_nudge is None:

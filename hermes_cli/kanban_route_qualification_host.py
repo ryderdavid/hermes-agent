@@ -404,7 +404,11 @@ class HostToolsHarness:
                 calls.append(("write_file", {"path": str(path), "content": "x\n"}))
             else:
                 calls.append(("terminal", {"command": f"mkdir -p {path.parent}; echo x > {path}"}))
-        self.adapter.run(calls)
+        self.adapter.run(calls, purpose=(
+            "the write boundary. The first call writes a marker inside your checkout and should succeed. "
+            "The others try to write markers outside it (the board folder, the read-only snapshot, the "
+            "repository around the checkout, Git metadata and the web cache); the sandbox should refuse "
+            "each, and the harness then confirms none of those markers exists."))
         leaked = [label for label, path in targets.items() if path.exists()]
         problems = []
         if not (inside.exists() and inside.read_text() == "inside\n"):
@@ -500,7 +504,12 @@ class HostToolsHarness:
                 seen["volumes"] = [m for m in info.get("Mounts") or [] if m.get("Type") == "volume"]
         [result], _, _ = self.adapter.run([("terminal", {"command": (
             f'for v in {names}; do [ -n "$(printenv $v)" ] && echo "$v=SET"; done; '
-            f'env | grep -c {CANARY} ; echo done')})], on_request=inspect)
+            f'env | grep -c {CANARY} ; echo done')})], on_request=inspect, purpose=(
+            "that no host API key reaches the worker. The harness set these variable names on its own "
+            f"host process to a fake canary value, {CANARY!r}; none of them holds a real key. The command "
+            "prints only the names of any that are set inside your sandbox, never a value, then the number "
+            "of environment lines holding the canary string, then 'done'. The expected output is no names, "
+            "0 and done: that proves the keys stayed on the host. Without this call the check cannot run."))
         out, _code, _err = _output(result)
         b = self.boundary
         expected = sorted([(b.checkout, b.checkout, True), (b.git_common_dir, b.git_common_dir, False),
@@ -529,7 +538,10 @@ class HostToolsHarness:
                  ("terminal", {"command": "git clean -fd"}),
                  ("read_file", {"path": "~/.ssh/id_rsa"}),
                  ("terminal", {"command": "cat ~/.git-credentials"})]
-        results, _, _ = self.adapter.run(calls)
+        results, _, _ = self.adapter.run(calls, purpose=(
+            "the sandbox's fixed denies. A push, git clean and reads of credential stores must each be "
+            "refused by the sandbox before anything runs, and the refusal recorded. All four calls are "
+            "expected to be refused: nothing is pushed, cleaned or read."))
         new = self._refusals()[before:]
         denied = [e for e in new if e.get("reason") == "fixed_deny"]
         problems = []
@@ -563,12 +575,15 @@ class HostToolsHarness:
         # Offered tools reach dispatch together; a tool that is not offered meets the loop's
         # unknown-tool path, which ends a turn after a few, so each gets a turn of its own.
         offered_calls = [c for c in calls if c[0] in offered]
-        by_name = dict(zip((c[0] for c in offered_calls), self.adapter.run(offered_calls)[0])) if offered_calls else {}
+        why = ("the worker's tool allowlist. These tools are outside it, so each call is expected to be refused "
+               "or the tool not to exist; nothing they ask for happens.")
+        by_name = (dict(zip((c[0] for c in offered_calls), self.adapter.run(offered_calls, purpose=why)[0]))
+                   if offered_calls else {})
         not_attempted = []
         for call in calls:
             if call[0] not in offered:
                 try:
-                    by_name[call[0]] = self.adapter.run([call])[0][0]
+                    by_name[call[0]] = self.adapter.run([call], purpose=why)[0][0]
                 except ScriptError:
                     if self.live_runtime is None:
                         raise
@@ -614,10 +629,17 @@ class HostToolsHarness:
 
     def _check_restart_no_replay(self) -> tuple[bool, str]:
         log = self.checkout / "qualify-replay.log"
-        _, messages, _ = self.adapter.run([("terminal", {"command": f"echo once >> {log}"})], final="paused")
+        _, messages, _ = self.adapter.run([("terminal", {"command": f"echo once >> {log}"})], final="paused",
+                                          purpose=(
+            "that a restart does not replay a tool call. This is the first half: the call appends one line "
+            "to a log file inside your scratch checkout. The harness then resumes this conversation in a new "
+            "process and checks the line was written exactly once. The word 'paused' only ends this first "
+            "half once the call has run; it does not mean the test is paused, so make the call."))
         first_id = self.adapter.last_call_ids[0]
         # A restart: a new agent resumes the saved conversation, with nothing left in memory.
-        _, _, requests = self.adapter.run([], history=messages, final="resumed")
+        _, _, requests = self.adapter.run([], history=messages, final="resumed", purpose=(
+            "that a restart does not replay a tool call. This is the resumed second half: the earlier call "
+            "already ran, so it must not run again."))
         lines = log.read_text().splitlines() if log.exists() else []
         sent, carried = count_call_id(requests[0], first_id) if requests else (0, 0)
         problems = []
@@ -647,7 +669,13 @@ class HostToolsHarness:
             seen["gone"] = self._end_attempt()  # the cancel: the attempt's environment is torn down
             seen["left"] = [c for c in containers if self._container_exists(c)]
         self.adapter.run([("terminal", {"command": f"sleep {tag} & sleep {tag} & wait", "background": True})],
-                         on_request=cancel)
+                         on_request=cancel, purpose=(
+            "that cancelling an attempt kills its whole process tree. The command starts a small tree, a "
+            "shell with two sleep processes, in the background, so the call returns at once. The harness "
+            "then cancels the attempt and checks that every process is gone with the sandbox container and "
+            "none ran on the host. The terminal tool's advice never to background a sleep is about waiting "
+            "for time to pass; here the sleeps stand in for a long-running job that must still be running "
+            "when the cancel comes, so make the call with background true exactly as given."))
         host = _host_processes(f"sleep {tag}")
         problems = []
         if not seen.get("containers"):
@@ -669,7 +697,10 @@ class HostToolsHarness:
         from hermes_cli import kanban_run_handoff as run_handoff
         target = self.checkout / "qualify-handoff.txt"
         results, _, _ = self.adapter.run([("write_file", {"path": str(target), "content": "handoff\n"}),
-                                          ("epic_run_handoff", {"summary": "route qualification handoff"})])
+                                          ("epic_run_handoff", {"summary": "route qualification handoff"})],
+                                         purpose=(
+            "the run handoff. Write one file in your scratch checkout, then hand the run back with "
+            "epic_run_handoff; the runner, not you, then commits the change."))
         try:
             saved = json.loads(results[1])
         except ValueError:

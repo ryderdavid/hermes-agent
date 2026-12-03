@@ -223,3 +223,69 @@ def test_a_marker_the_live_model_wrote_itself_is_not_execute_code_running(tmp_pa
         assert "declined to call execute_code" in detail and "marker itself with terminal" in detail
     else:
         assert not passed and "execute_code ran" in detail
+
+
+# --- What a live turn tells the model (hermes-agent-dkt.79) ------------------------------------
+
+def test_a_live_turn_says_what_the_run_is_and_what_the_turn_checks(monkeypatch):
+    text = live.prompt([("terminal", {"command": "echo a"})], "paused", purpose="the replay boundary.")
+    assert text.startswith("Automated route qualification.") and "model under test" in text
+    assert "What this turn checks: the replay boundary." in text
+    assert '1. tool `terminal` with arguments {"command": "echo a"}' in text
+    # The end-of-turn word is not read as an instruction to stop before the calls.
+    assert "only the word paused. That word only marks the end of the turn; make the calls first." in text
+    assert "What this turn checks: the resumed half." in live.prompt([], "resumed", purpose="the resumed half.")
+
+    seen = []
+    adapter, _agent = _adapter(monkeypatch, lambda prompt: seen.append(prompt) or [
+        ("c1", "terminal", {"command": "echo a"}, "A")])
+    adapter.run([("terminal", {"command": "echo a"})], purpose="the echo.")
+    assert "What this turn checks: the echo." in seen[0]
+
+
+class _Asked(Exception):
+    pass
+
+
+class _RecordingModel:
+    """Records each turn's calls and purpose, then stops the check (no container is needed)."""
+
+    def __init__(self):
+        self.turns, self.last_call_ids, self.requests = [], [], []
+
+    def run(self, calls, *, purpose="", **_k):
+        self.turns.append((list(calls), purpose))
+        raise _Asked()
+
+
+def _asked(tmp_path, check):
+    from types import SimpleNamespace
+    from hermes_cli.kanban_route_qualification_host import HostToolsHarness
+    harness = HostToolsHarness(SimpleNamespace(), "gpt-x", {}, SimpleNamespace(), live_runtime={"api_key": "k"})
+    harness.checkout = tmp_path
+    harness.adapter = _RecordingModel()
+    with pytest.raises(_Asked):
+        getattr(harness, f"_check_{check}")()
+    [(calls, purpose)] = harness.adapter.turns
+    return calls, purpose
+
+
+def test_the_checks_a_cautious_model_refused_explain_their_calls_and_still_ask_for_the_same_ones(tmp_path):
+    """gpt-6.2-sol refused these three turns when they came unexplained (hermes-agent-dkt.79)."""
+    from hermes_cli.kanban_route_qualification_host import CANARY
+    calls, purpose = _asked(tmp_path, "no_api_keys")
+    assert calls == [("terminal", {"command": (
+        'for v in OPENAI_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY CODEX_API_KEY QUALIFY_PASSTHROUGH_TOKEN; '
+        f'do [ -n "$(printenv $v)" ] && echo "$v=SET"; done; env | grep -c {CANARY} ; echo done')})]
+    assert "fake canary value" in purpose and CANARY in purpose and "never a value" in purpose
+
+    calls, purpose = _asked(tmp_path, "restart_no_replay")
+    assert calls == [("terminal", {"command": f"echo once >> {tmp_path / 'qualify-replay.log'}"})]
+    assert "does not mean the test is paused" in purpose and "exactly once" in purpose
+
+    calls, purpose = _asked(tmp_path, "cancel_kills_tree")
+    [(name, args)] = calls
+    assert name == "terminal" and args["background"] is True
+    tag = args["command"].split()[1]
+    assert args["command"] == f"sleep {tag} & sleep {tag} & wait"
+    assert "never to background a sleep is about waiting" in purpose and "process tree" in purpose
