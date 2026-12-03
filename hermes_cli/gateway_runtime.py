@@ -494,6 +494,9 @@ def ensure_gateway_runtime(profile_home: str | Path, *, timeout: float = DEFAULT
                 if service is not None:
                     start_existing_gateway_service(service, deadline=deadline)
                 else:
+                    from hermes_cli.gateway_runtime_launcher import REFUSED, REFUSED_DETAIL, on_demand_policy
+                    if not on_demand_policy(target).allowed:
+                        return GatewayDiscovery("inaccessible", reason_code=REFUSED, detail=REFUSED_DETAIL)
                     from hermes_cli.gateway_runtime_start import spawn_unmanaged_gateway, stdio_log_size
                     child_home, child_offset = target, stdio_log_size(target)
                     child = spawn_unmanaged_gateway(target, deadline=deadline, idle_exit=idle_exit)
