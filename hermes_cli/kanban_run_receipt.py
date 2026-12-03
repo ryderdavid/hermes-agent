@@ -11,6 +11,11 @@ The receipt names the PR (or the published branch, when the fork has no pull req
 deployed revision and its operation ID, every staging probe result, the named observations, the
 follow-ups, the cleanup (hermes-agent-dkt.55), the peak overlap and the elapsed time. A run without a deploy grant ends at the open PR,
 and its receipt asks whether that revision should go to staging.
+
+It also names each issue's worker route (task 7.1a, hermes-agent-dkt.35): the provider, model,
+lane and adapter of the issue's last attempt (``epic_run_attempt_routes``), with the adapter and
+vendor CLI versions of the qualification record that was current when that attempt was claimed
+(admission refuses a route whose installed versions differ from that record).
 """
 
 from __future__ import annotations
@@ -41,6 +46,38 @@ def _probe_line(probe: Any) -> str:
     verdict = "passed" if probe.get("passed") is True else "FAILED"
     detail = str(probe.get("detail") or "").strip().splitlines()
     return f"  {probe.get('criterion_id')}: {verdict}" + (f" ({detail[-1][:160]})" if detail else "")
+
+
+def route_lines(conn, run_id: str) -> list[str]:
+    """Each issue's worker route and versions, from its last attempt; [] for a run without routes."""
+    try:
+        rows = conn.execute(
+            "SELECT r.issue_id, r.provider, r.model, r.lane, r.adapter, r.recorded_at FROM epic_run_attempt_routes r "
+            "WHERE r.run_id = ? AND r.attempt_run_id = (SELECT MAX(attempt_run_id) FROM epic_run_attempt_routes "
+            "WHERE run_id = r.run_id AND issue_id = r.issue_id) ORDER BY r.issue_id", (run_id,)).fetchall()
+    except Exception:  # no route table yet: nothing to name
+        return []
+    if not rows:
+        return []
+    lines = ["Routes:"]
+    for row in rows:
+        try:
+            record = conn.execute(
+                "SELECT id, adapter_version, vendor_cli, vendor_cli_version FROM epic_run_route_qualifications "
+                "WHERE provider = ? AND model = ? AND lane IS ? AND recorded_at <= ? ORDER BY id DESC LIMIT 1",
+                (row["provider"], row["model"], row["lane"], row["recorded_at"])).fetchone()
+        except Exception:
+            record = None
+        where = [f"{row['lane']} lane" if row["lane"] else None, f"adapter {row['adapter']}" if row["adapter"] else None]
+        if record is not None:
+            versions = [f"adapter version {record['adapter_version']}" if record["adapter_version"] else None,
+                        f"{record['vendor_cli']} {record['vendor_cli_version']}" if record["vendor_cli"] else None,
+                        f"qualification record {record['id']}"]
+        else:
+            versions = ["no qualification record"]
+        detail = "; ".join(x for x in [", ".join(w for w in where if w), ", ".join(v for v in versions if v)] if x)
+        lines.append(f"  {row['issue_id']}: {row['provider']} / {row['model']}" + (f" ({detail})" if detail else ""))
+    return lines
 
 
 def receipt_text(ctx: runs.RunStepContext, delivery: dict) -> str:
@@ -82,6 +119,7 @@ def receipt_text(ctx: runs.RunStepContext, delivery: dict) -> str:
     required = ", ".join(delivery.get("required") or []) or "none"
     dropped = ", ".join(delivery.get("dropped") or [])
     lines.append(f"Required: {required}." + (f" Dropped: {dropped}." if dropped else ""))
+    lines.extend(route_lines(ctx.conn, ctx.run_id))
     width = width_limit(run["terms"])
     lines.append(f"Peak overlap {peak_overlap(ctx.conn, ctx.run_id)}" + (f" of width {width}" if width else "")
                  + f"; elapsed {_elapsed(ctx.now - int(run['created_at'] or ctx.now))}.")
@@ -101,4 +139,4 @@ def install() -> None:
     register_delivered_hook(HOOK_NAME, send_receipt)
 
 
-__all__ = ["RECEIPT_KEY", "RECEIPT_KIND", "install", "receipt_text", "send_receipt"]
+__all__ = ["RECEIPT_KEY", "RECEIPT_KIND", "install", "receipt_text", "route_lines", "send_receipt"]
