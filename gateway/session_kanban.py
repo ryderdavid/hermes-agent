@@ -15,6 +15,7 @@ def build_kanban_policy(connection, params, config):
     from hermes_cli import kanban_db as kb
     from hermes_cli.profiles import resolve_profile_env
     from gateway.session_policy import build_policy
+    from hermes_cli import kanban_run_worker as run_worker
     authority, actor = connection.authority, connection.actor
     if not connection.native_owner or 'session:create' not in actor.capabilities:
         raise RuntimeStoreError('permission_denied')
@@ -46,6 +47,16 @@ def build_kanban_policy(connection, params, config):
             if kb._retry_status_for_run(conn, task.id, task.current_run_id) == 'review':
                 # Same rule as the dispatcher's review lane: the reviewer always loads sdlc-review.
                 skills = list(dict.fromkeys([*skills, 'sdlc-review']))
+            # Epic-run cards run behind the run-worker boundary (beads-epic-runner Decision 15);
+            # ordinary cards are unchanged. Recorded once, before the worker starts.
+            boundary = None
+            if run_worker.run_card(conn, task.id) is not None:
+                from hermes_cli.kanban_epic_snapshot import board_root_for_db
+                boundary = run_worker.prepare_boundary(
+                    conn, board_root=board_root_for_db(path), task_id=task.id,
+                    attempt=task.current_run_id, checkout=task.workspace_path, image='')
+    except run_worker.RunWorkerError as exc:
+        raise RuntimeStoreError('invalid_kanban_claim', detail=str(exc)) from exc
     except (ValueError, OSError, sqlite3.Error) as exc:
         raise RuntimeStoreError('invalid_kanban_claim') from exc
     cwd = task.workspace_path
@@ -70,9 +81,17 @@ def build_kanban_policy(connection, params, config):
     context['limits'] = card_limits(kanban_config, card_max_turns=task.goal_max_turns,
                                     card_max_runtime_seconds=task.max_runtime_seconds).as_dict()
     context['db'] = str(path)
+    toolsets = tuple(sorted(set(policy.toolsets) | {'kanban'}))
+    if boundary is not None:
+        # Run cards write to the board only through the run handoff: no kanban toolset.
+        base = json.loads(policy.terminal_json or '{}')
+        boundary = replace(boundary, image=run_worker.run_worker_image(config, base))
+        policy = run_worker.apply_to_policy(policy, boundary)
+        toolsets = policy.toolsets
+        context['run_worker'] = boundary.as_dict()
     request = json.loads(policy.request_json)
     request.update(source='kanban', board=board, task_id=task.id, run_id=task.current_run_id)
-    return replace(policy, source='kanban', platform='cli', toolsets=tuple(sorted(set(policy.toolsets) | {'kanban'})),
+    return replace(policy, source='kanban', platform='cli', toolsets=toolsets,
                    request_json=json.dumps(request, sort_keys=True), kanban_json=json.dumps(context)), private
 
 
@@ -176,6 +195,9 @@ def bind_worker_context(frame):
             env[key] = value
     if context['goal_mode']:
         env['HERMES_KANBAN_GOAL_MODE'] = '1'
+    if context.get('run_worker'):
+        from hermes_cli.kanban_run_worker import RunWorkerBoundary, worker_env
+        env.update(worker_env(RunWorkerBoundary.from_dict(context['run_worker'])))
     from hermes_cli.kanban_db_dispatch import _worker_terminal_timeout_env
     for key in ('TERMINAL_TIMEOUT', 'TERMINAL_MAX_FOREGROUND_TIMEOUT'):
         value = _worker_terminal_timeout_env(context['max_runtime_seconds'], os.environ.get(key))

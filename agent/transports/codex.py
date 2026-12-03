@@ -163,7 +163,20 @@ def _alias_reserved_tools(
     return rewritten, alias_map
 
 
+def _hosted_search_allowed(prefers_native: bool) -> bool:
+    """Epic-run workers never get the provider-hosted ``web_search`` (beads-epic-runner Decision 15):
+    it would replace Hermes's own host-side search, so the client tool stays and the swap is recorded."""
+    if not prefers_native:
+        return False
+    from tools.run_worker_policy import hosted_tools_allowed
+    return hosted_tools_allowed("provider_hosted_web_search")
+
+
 def _xai_prefers_native_web_search() -> bool:
+    return _hosted_search_allowed(_xai_native_web_search_configured())
+
+
+def _xai_native_web_search_configured() -> bool:
     """True when xAI Responses should use Grok's native ``web_search`` built-in.
 
     Web-search registry first, then the legacy ``_get_search_backend`` probe; fails closed to native (True).
@@ -200,6 +213,10 @@ def _reserves_tool_search(params: dict[str, Any], is_xai_responses: bool) -> boo
 
 
 def _openai_prefers_native_web_search() -> bool:
+    return _hosted_search_allowed(_openai_native_web_search_configured())
+
+
+def _openai_native_web_search_configured() -> bool:
     """True when the active web-search backend selects OpenAI's server-side ``web_search``.
 
     Same contract as :func:`_xai_prefers_native_web_search` with one deliberate

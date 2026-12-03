@@ -179,6 +179,11 @@ TOOLSETS = {
         "files, and (for orchestrators) list, unblock, and fan out tasks.",
         [t for t in _HERMES_CORE_TOOLS if t.startswith("kanban_")],
     ),
+    "epic_run": _ts(
+        "Epic-run worker handoff: end a run card's attempt; the runner commits the checkout "
+        "afterwards. Only active for epic-run workers (HERMES_EPIC_RUN_WORKER=1).",
+        ["epic_run_handoff"],
+    ),
     "discord": _ts("Discord read and participate tools (fetch messages, search members, create threads)", ["discord"]),
     "discord_admin": _ts("Discord server management (list channels/roles, pin messages, assign roles)", ["discord_admin"]),
     "feishu_doc": _ts("Read Feishu/Lark document content", ["feishu_doc_read"]),

@@ -833,8 +833,11 @@ def _get_env_config() -> dict[str, Any]:
         docker_env = _parse_env_var("TERMINAL_DOCKER_ENV", "{}", json.loads, "valid JSON")
         docker_extra_args = _parse_env_var("TERMINAL_DOCKER_EXTRA_ARGS", "[]", json.loads, "valid JSON")
         docker_shm_size = _tenv("TERMINAL_DOCKER_SHM_SIZE", "1g")
+        # Env-only knobs set by the epic-run worker boundary (hermes_cli/kanban_run_worker.py).
+        docker_required_paths = _parse_env_var("TERMINAL_DOCKER_REQUIRED_PATHS", "[]", json.loads, "valid JSON")
     else:
         docker_forward_env, docker_volumes, docker_env, docker_extra_args, docker_shm_size = [], [], {}, [], "1g"
+        docker_required_paths = []
 
     cwd, host_cwd = _resolve_config_cwd(env_type, mount_docker_cwd)
 
@@ -881,6 +884,8 @@ def _get_env_config() -> dict[str, Any]:
         "docker_persist_across_processes": _tenv_bool("TERMINAL_DOCKER_PERSIST_ACROSS_PROCESSES", "true"),
         "docker_shared_container_key": _tenv("TERMINAL_DOCKER_SHARED_CONTAINER_KEY", "").strip(),
         "docker_orphan_reaper": _tenv_bool("TERMINAL_DOCKER_ORPHAN_REAPER", "true"),
+        "docker_sealed": _tenv_bool("TERMINAL_DOCKER_SEALED", "false"),
+        "docker_required_paths": docker_required_paths,
     }
 
 
