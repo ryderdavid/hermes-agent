@@ -172,18 +172,23 @@ def _route_of_attempt(conn: sqlite3.Connection, member: sqlite3.Row, attempt_run
     return rr.route_for(rr._loads(member["terms"]), member["issue_id"])
 
 
-def waiting_issues(conn: sqlite3.Connection, run_id: str, route: Optional[Mapping]) -> list[str]:
-    """The run's unfinished required issues whose confirmed route is ``route``."""
+def _waiting_cards(conn: sqlite3.Connection, run_id: str, route: Optional[Mapping]) -> list[tuple[str, Optional[str]]]:
+    """``(issue_id, task_id)`` of the run's unfinished required issues whose confirmed route is ``route``."""
     from hermes_cli import kanban_epic_run_routes as rr
     from hermes_cli import kanban_epic_runs as runs
     run = runs.get_run(conn, run_id)
     terms = rr._loads(run["terms"]) if run is not None else {}
     key, out = _route_key(route), []
-    for row in conn.execute("SELECT q.issue_id, t.status FROM epic_run_requirements q "
+    for row in conn.execute("SELECT q.issue_id, q.task_id, t.status FROM epic_run_requirements q "
                             "LEFT JOIN tasks t ON t.id = q.task_id WHERE q.run_id = ? ORDER BY q.id", (run_id,)):
         if row["status"] not in _DONE and _route_key(rr.route_for(terms, row["issue_id"])) == key:
-            out.append(row["issue_id"])
+            out.append((row["issue_id"], row["task_id"]))
     return out
+
+
+def waiting_issues(conn: sqlite3.Connection, run_id: str, route: Optional[Mapping]) -> list[str]:
+    """The run's unfinished required issues whose confirmed route is ``route``."""
+    return [issue for issue, _task in _waiting_cards(conn, run_id, route)]
 
 
 def _other_routes(conn: sqlite3.Connection, route: Optional[Mapping]) -> list[str]:
@@ -316,9 +321,16 @@ def _consume_offer(ctx, question: sqlite3.Row) -> None:
         return
     answer = str(question["answer"] or "").strip()
     if answer.lower() in RETRY_WORDS:
+        from hermes_cli import kanban_db as kb
+        from hermes_cli.kanban_db_dispatch import OWNER_RETRY_EVENT
         clear_outage(ctx.conn, ctx.run_id, outage["outage_id"], reason="retry")
+        # The owner's retry also lifts the respawn guard's rate-limit cooldown for these cards:
+        # the outage's quota end would otherwise hold them another five minutes after the answer.
+        for _issue, task_id in _waiting_cards(ctx.conn, ctx.run_id, outage.get("route")):
+            if task_id:
+                kb._append_event(ctx.conn, task_id, OWNER_RETRY_EVENT, {"outage_id": outage["outage_id"]})
         _reply(ctx, question, f"Route {_route_text(outage.get('route'))} is back in use: its waiting issues "
-                              "are admitted again.")
+                              "are admitted again now, without the rate-limit cooldown.")
         return
     route = parse_route(answer)
     waiting = waiting_issues(ctx.conn, ctx.run_id, outage.get("route"))

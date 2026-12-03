@@ -289,6 +289,30 @@ def test_retry_lifts_the_hold_and_a_new_incident_gets_a_new_outage_id(
     assert po.outages(conn, run_id)[-1]["kind"] == po.SIGN_IN
 
 
+def test_owner_retry_lifts_the_rate_limit_cooldown_for_the_waiting_card(
+        conn, tmp_path, resolved, worker, outages_installed, monkeypatch):
+    """hermes-agent-dkt.74: after ``retry`` the card is spawnable at once, not five minutes later."""
+    monkeypatch.setenv("HERMES_KANBAN_RATE_LIMIT_COOLDOWN_SECONDS", "300")
+    _qualify(conn, CODEX)
+    run_id, cards = _start(conn, _kwargs(tmp_path, issues=("bd-1",)))
+    worker(worker.claim(cards["bd-1"]), _turn_failure(CODEX_QUOTA, CODEX["provider"]))
+    kbd.detect_crashed_workers(conn)
+    assert kbd.check_respawn_guard(conn, cards["bd-1"]) == "rate_limit_cooldown"
+
+    _answer(conn, run_id, "retry")
+    assert adm.check_claim(conn, cards["bd-1"]) is None
+    assert kbd.check_respawn_guard(conn, cards["bd-1"]) is None
+    assert "without the rate-limit cooldown" in _messages(conn, run_id)[-1]["body"]
+
+    # A new rate-limited end AFTER the retry cools down again: the answer covers one incident only.
+    second = worker.claim(cards["bd-1"])
+    worker(second, _turn_failure(CODEX_QUOTA, CODEX["provider"]))
+    kbd.detect_crashed_workers(conn)
+    with kb.write_txn(conn):  # the new end lands strictly after the retry event's second
+        conn.execute("UPDATE task_runs SET ended_at = ended_at + 2 WHERE id = ?", (second.current_run_id,))
+    assert kbd.check_respawn_guard(conn, cards["bd-1"]) == "rate_limit_cooldown"
+
+
 def test_a_declined_move_changes_nothing_and_offers_it_again(conn, tmp_path, resolved, worker, outages_installed):
     _qualify(conn, CODEX)
     _qualify(conn, CLAUDE)

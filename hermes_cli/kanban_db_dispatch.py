@@ -81,6 +81,9 @@ _RESPAWN_GUARD_SUCCESS_WINDOW = 3600  # 1 hour
 # wall, burning a worker slot every tick for hours. Overridable via
 # ``HERMES_KANBAN_RATE_LIMIT_COOLDOWN_SECONDS``.
 DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS = 300  # 5 minutes
+# Task event the epic-run owner's ``retry`` answer to a provider-outage offer writes on each waiting
+# card (``kanban_provider_outages``): a rate-limited run that ended before it no longer cools down.
+OWNER_RETRY_EVENT = "provider_outage_retry"
 
 # Within this window a GitHub PR URL in a comment blocks re-spawn.
 _RESPAWN_GUARD_PR_WINDOW = 86400  # 24 hours
@@ -1657,7 +1660,8 @@ def check_respawn_guard(
     Called per ready/review row before any claim attempt. Priority order:
     ``"infrastructure_cooldown"`` (latest run is a ``spawn_failed`` the host
     refused — no restart-safe scope — within the cooldown; never counted),
-    ``"rate_limit_cooldown"`` (latest run ``rate_limited`` within the cooldown;
+    ``"rate_limit_cooldown"`` (latest run ``rate_limited`` within the cooldown,
+    unless an :data:`OWNER_RETRY_EVENT` followed it;
     checked BEFORE ``blocker_auth`` because the requeue stamps a quota-flavored
     ``last_failure_error`` that would otherwise park the task forever — that
     path never increments ``consecutive_failures``), ``"blocker_auth"``
@@ -1703,6 +1707,9 @@ def check_respawn_guard(
             return None
         ended_at = _kb._to_epoch(latest_run["ended_at"])
         if ended_at is not None and (now - ended_at) < rl_cooldown:
+            # The owner answered ``retry`` after this run ended: their answer, not the clock, decides.
+            if any(_rows_since(conn, "task_events", task_id, ended_at, f"AND kind = '{OWNER_RETRY_EVENT}'")):
+                return None
             return "rate_limit_cooldown"
         # Cooldown elapsed — return early so blocker_auth doesn't catch the
         # stamped rate-limit text; this path intentionally retries forever
