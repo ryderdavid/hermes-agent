@@ -378,6 +378,12 @@ def mark_delivered(conn: sqlite3.Connection, message_id: str) -> bool:
 # The /epic command
 # --------------------------------------------------------------------------
 
+def _drop_words(text: str, count: int) -> str:
+    for _ in range(count):
+        text = re.sub(r"^\s*\S+", "", text, count=1)
+    return text.strip()
+
+
 def run_command(
     args: str, *, session_ids: Iterable[str], home: str, boards: Iterable[tuple[str, Path]],
     reply_key: Optional[str] = None, connect: Optional[Callable[[Path], Any]] = None,
@@ -388,14 +394,16 @@ def run_command(
     for this reply, when it has one (answers only)."""
     from hermes_cli.kanban_db_connect import connect_closing
     connect = connect or (lambda path: connect_closing(db_path=Path(path)))
-    words = (args or "").split()
+    raw = args or ""
+    words = raw.split()
     verb = words[0].lower() if words else ""
     rest = words[1:]
+    consumed = 1
     if verb in ("", "help", "-h", "--help", "?") or verb not in VERBS:
         return HELP if verb in ("", "help", "-h", "--help", "?") else f"Unknown /epic verb {verb!r}.\n{HELP}"
     named = rest[0] if rest and _RUN_ID.match(rest[0]) else None
     if named:
-        rest = rest[1:]
+        rest, consumed = rest[1:], consumed + 1
     session_ids = list(session_ids)
     found: list[tuple[Path, sqlite3.Row]] = []
     for _slug, path in boards:
@@ -426,8 +434,8 @@ def run_command(
         if rest and (m := _QUESTION_NO.match(rest[0])) and conn.execute(
                 "SELECT 1 FROM epic_run_questions WHERE run_id = ? AND id = ?", (run["id"], int(m.group(1))),
         ).fetchone():
-            question_id, rest = int(m.group(1)), rest[1:]
-        text = " ".join(rest)
+            question_id, consumed = int(m.group(1)), consumed + 1
+        text = _drop_words(raw, consumed)  # the answer as typed, line breaks included
         if not text:
             return "An answer needs text: /epic answer [<number>] <your answer>."
         return format_answer(run["id"], answer_question(conn, run["id"], text, question_id=question_id,

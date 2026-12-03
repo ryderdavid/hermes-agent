@@ -328,3 +328,11 @@ def test_run_cards_link_to_the_chat_under_its_resolved_home(conn, kanban_home, t
     _run_id, cards = _run(conn, alias)
     linked = chat_threads.linked_tasks(conn, {CHAT}, str(kanban_home.resolve()))
     assert [tid for tid, _ in linked] == [cards["bd-1"]]
+
+
+def test_an_answer_keeps_its_text_as_typed(conn, kanban_home):
+    run_id, cards = _run(conn, kanban_home)
+    _park_with_question(conn, cards["bd-1"], "needs the staging password")
+    (q,) = chat.pending_questions(conn, run_id)
+    assert "Answer recorded" in _epic(kanban_home, f"answer #{q['id']} use the vault copy\n  then retry")
+    assert runs.list_questions(conn, run_id)[0]["answer"] == "use the vault copy\n  then retry"
