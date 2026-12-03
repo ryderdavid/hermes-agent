@@ -15,8 +15,12 @@ work, only when all of these hold:
    the plan"; anything else is not offered.
 3. **Qualified.** The route's current qualification record (the newest row in
    ``epic_run_route_qualifications`` for its provider, model and lane) passed, with the
-   entry's adapter. The qualification suite (bead 6.2) writes records through
-   :func:`record_qualification`; no record means unqualified.
+   entry's adapter. The qualification suite (bead 6.2, ``hermes kanban qualify-route``)
+   writes records through :func:`record_qualification`; no record means unqualified.
+4. **Still the qualified versions.** The installed Hermes adapter version, and the vendor CLI
+   version where the route invokes one (``claude``, ``agy``), equal the record's
+   (:mod:`hermes_cli.kanban_route_versions`). A mismatch withdraws the route
+   (``version_mismatch``) until it is requalified, and status says which version changed.
 
 The resolved endpoint and credential source are checked before admitting work
 (:func:`check_runtime`, used by :mod:`hermes_cli.kanban_epic_run_routes`), since they depend on
@@ -52,6 +56,7 @@ CONFIG_KEY = "run_routes"
 NOT_APPROVED = "not_approved"
 NOT_IN_PLAN = "not_in_plan"
 NOT_QUALIFIED = "not_qualified"
+VERSION_MISMATCH = "version_mismatch"
 INVALID_CONFIG = "invalid_config"
 
 QUALIFICATION_RESULTS = ("passed", "failed")
@@ -234,6 +239,9 @@ class RouteCatalog:
     specs: tuple[RouteSpec, ...] = ()
     errors: Mapping[str, str] = field(default_factory=dict)
     qualifications: Mapping[tuple[str, str, str], dict] = field(default_factory=dict)
+    # provider -> what is installed now (InstalledVersions); a provider missing here is not
+    # version-checked (a catalog built without probing).
+    installed: Mapping[str, Any] = field(default_factory=dict)
 
     def spec_for(self, provider: str) -> Optional[RouteSpec]:
         return next((s for s in self.specs if s.provider == provider), None)
@@ -265,6 +273,12 @@ class RouteCatalog:
             return RouteStatus(provider, model, False, NOT_QUALIFIED,
                                f"it is not qualified: it was qualified with adapter {record['adapter']}, "
                                f"and the allowlist names {spec.adapter}", spec, record)
+        mismatch = version_mismatch(spec, record, self.installed.get(provider))
+        if mismatch:
+            return RouteStatus(provider, model, False, VERSION_MISMATCH,
+                               f"it is withdrawn until requalified: {mismatch} "
+                               f"(requalify with `hermes kanban qualify-route {spec.name} --model {model}`)",
+                               spec, record)
         return RouteStatus(provider, model, True, spec=spec, qualification=record)
 
     def routes(self) -> list[RouteStatus]:
@@ -285,19 +299,53 @@ class RouteCatalog:
                 "not_offered": [r.as_dict() for r in ordered if not r.offered]}
 
 
+def version_mismatch(spec: RouteSpec, record: Mapping, installed: Any) -> Optional[str]:
+    """Why the installed adapter or vendor CLI is not the one ``record`` qualified, or None.
+    ``installed`` is an :class:`~hermes_cli.kanban_route_versions.InstalledVersions` (None: not
+    checked)."""
+    if installed is None:
+        return None
+    if record.get("adapter_version") != installed.adapter_version:
+        return (f"it was qualified with adapter version {record.get('adapter_version')}, "
+                f"and {installed.adapter_version} is installed")
+    if spec.vendor_cli:
+        if record.get("vendor_cli") != spec.vendor_cli:
+            return (f"its record names vendor CLI {record.get('vendor_cli') or '(none)'}, "
+                    f"and the allowlist names {spec.vendor_cli}")
+        if installed.vendor_cli_version is None:
+            return (f"{spec.vendor_cli} is not installed or does not report a version "
+                    f"(qualified with {record.get('vendor_cli_version')})")
+        if record.get("vendor_cli_version") != installed.vendor_cli_version:
+            return (f"it was qualified with {spec.vendor_cli} {record.get('vendor_cli_version')}, "
+                    f"and {spec.vendor_cli} {installed.vendor_cli_version} is installed")
+    return None
+
+
+def _installed(spec: RouteSpec) -> Any:
+    from hermes_cli import kanban_route_versions as versions
+    try:
+        return versions.installed_versions(spec.adapter, spec.vendor_cli)
+    except Exception as exc:  # versions that cannot be read never match a record
+        return versions.InstalledVersions(f"(could not be read: {exc})", spec.vendor_cli, None)
+
+
 def load_catalog(conn: Optional[sqlite3.Connection], kanban_config: Optional[Mapping] = None) -> RouteCatalog:
     """The allowlist from ``kanban_config`` (default: the live ``kanban`` config) with each
-    route's current qualification record from ``conn`` (None: no records, nothing qualified)."""
+    route's current qualification record from ``conn`` (None: no records, nothing qualified),
+    and the installed versions of every route that has a record."""
     if kanban_config is None:
         kanban_config = _kanban_config()
     specs, errors = parse_allowlist(kanban_config)
     quals = {}
+    installed = {}
     for spec in specs:
         for model in spec.plan_models:
             record = current_qualification(conn, spec.provider, model, spec.lane)
             if record is not None:
                 quals[(spec.provider, model, spec.lane)] = record
-    return RouteCatalog(tuple(specs), dict(errors), quals)
+                if spec.provider not in installed:
+                    installed[spec.provider] = _installed(spec)
+    return RouteCatalog(tuple(specs), dict(errors), quals, installed)
 
 
 # --------------------------------------------------------------------------
@@ -347,7 +395,22 @@ def check_runtime(spec: RouteSpec, model: str) -> Optional[str]:
 
 
 __all__ = [
-    "INVALID_CONFIG", "LANES", "NOT_APPROVED", "NOT_IN_PLAN", "NOT_QUALIFIED", "RouteCatalog",
-    "RouteConfigError", "RouteSpec", "RouteStatus", "check_runtime", "current_qualification",
-    "load_catalog", "parse_allowlist", "parse_route", "record_qualification", "set_runtime_resolver",
+    "INVALID_CONFIG",
+    "LANES",
+    "NOT_APPROVED",
+    "NOT_IN_PLAN",
+    "NOT_QUALIFIED",
+    "VERSION_MISMATCH",
+    "RouteCatalog",
+    "RouteConfigError",
+    "RouteSpec",
+    "RouteStatus",
+    "check_runtime",
+    "current_qualification",
+    "load_catalog",
+    "parse_allowlist",
+    "parse_route",
+    "record_qualification",
+    "set_runtime_resolver",
+    "version_mismatch",
 ]

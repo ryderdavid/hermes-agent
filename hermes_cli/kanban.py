@@ -232,7 +232,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "schedule", "unblock", "promote", "archive", "dispatch", "daemon", "repair",
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review",
-    "gc", "run-worker",
+    "gc", "run-worker", "qualify-route",
 })
 
 _DELEGATED_CHILD_DENIED_BOARD_ACTIONS: frozenset[str] = frozenset({
@@ -1342,6 +1342,12 @@ def _cmd_decompose(args: argparse.Namespace) -> int:
                              ("task_id", "ok", "reason", "fanout", "child_ids", "new_title"), _decompose_ok_line)
 
 
+def _cmd_qualify_route(args: argparse.Namespace) -> int:
+    """``hermes kanban qualify-route`` (hermes_cli/kanban_qualify_route_cmd.py)."""
+    from hermes_cli.kanban_qualify_route_cmd import cmd_qualify_route
+    return cmd_qualify_route(args)
+
+
 _HANDLERS = {
     "init": _cmd_init, "create": _cmd_create, "swarm": _cmd_swarm,
     "list": _cmd_list, "ls": _cmd_list, "show": _cmd_show,
@@ -1362,6 +1368,7 @@ _HANDLERS = {
     "notify-list": _cmd_notify_list, "notify-unsubscribe": _cmd_notify_unsubscribe,
     "context": _cmd_context, "specify": _cmd_specify, "decompose": _cmd_decompose,
     "gc": _cmd_gc,
+    "qualify-route": _cmd_qualify_route,
 }
 
 
@@ -1447,9 +1454,9 @@ def run_slash(rest: str) -> str:
     except argparse.ArgumentError as exc:
         return f"⚠ /kanban usage error\n{_usage_for_error()}\n{exc}"
 
-    if getattr(args, "kanban_action", None) == "run-worker":
-        return ("⚠ /kanban run-worker drives Docker and Colima on the host: run "
-                "`hermes kanban run-worker …` in a terminal instead.")
+    if getattr(args, "kanban_action", None) in ("run-worker", "qualify-route"):
+        return (f"⚠ /kanban {args.kanban_action} drives Docker on the host: run "
+                f"`hermes kanban {args.kanban_action} …` in a terminal instead.")
     with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
         try:
             kanban_command(args)

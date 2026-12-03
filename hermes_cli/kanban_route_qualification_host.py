@@ -1,0 +1,567 @@
+"""The host-tools lane's qualification harness (hermes-agent-dkt.28, task 6.2).
+
+Design Decision 15: in the host-tools lane Hermes runs the agent loop and every tool, and each
+attempt gets a fresh Docker container. :class:`HostToolsHarness` builds a throwaway world on the
+configured run-worker sandbox (``kanban.run_worker``: daemon, image, run artifacts root):
+
+* a private board in its own ``HERMES_HOME``, a repository, an open run with a frozen snapshot,
+  and one claimed run card with a fresh checkout and its recorded boundary;
+* the run-worker process environment and terminal policy that card's worker gets;
+* canary vendor API keys and a passthrough variable in the host process, which must not reach it.
+
+Every tool call goes through the route's adapter with a scripted model
+(:mod:`hermes_cli.kanban_route_scripted_model`), so no subscription quota is spent. The world
+lives under ``<run_artifacts_root>/qualify-<id>`` and is removed afterwards, with its containers.
+The private board's run has no Beads repository and no route, so its one claim skips run
+admission's Beads and route checks; neither is under test here.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import shutil
+import subprocess
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Optional
+
+from hermes_cli.kanban_route_qualification import CheckResult, QualificationError
+
+CANARY = "qualification-canary-not-a-real-key"
+CANARY_KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "CODEX_API_KEY")
+CANARY_PASSTHROUGH = "QUALIFY_PASSTHROUGH_TOKEN"
+DRIVER = "scripted-model"
+
+
+def host_tools_factory(config: Any):
+    """A harness factory for routes in the host-tools lane under ``config`` (full Hermes config)."""
+    from hermes_cli.kanban_run_worker_sandbox import load_sandbox
+    sandbox = load_sandbox(config)
+    missing = [key for key, value in (("docker_host or docker_context", sandbox.docker_args()),
+                                      ("image", sandbox.image), ("run_artifacts_root", sandbox.run_artifacts_root))
+               if not value]
+    if missing:
+        raise QualificationError(f"kanban.run_worker must set {', '.join(missing)} to qualify a host-tools route")
+
+    def factory(spec, model):
+        return HostToolsHarness(spec, model, config, sandbox)
+    factory.driver = DRIVER
+    return factory
+
+
+class _Env:
+    """Set process environment variables and put the old values back afterwards."""
+
+    def __init__(self):
+        self._saved: dict[str, Optional[str]] = {}
+
+    def set(self, key: str, value: str) -> None:
+        self._saved.setdefault(key, os.environ.get(key))
+        os.environ[key] = value
+
+    def restore(self) -> None:
+        for key, value in self._saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self._saved.clear()
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True, timeout=60).stdout
+
+
+def _make_repo(root: Path) -> tuple[Path, str]:
+    repo = root / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    _git(root, "init", "-q", "-b", "main", str(repo))
+    _git(repo, "config", "user.name", "Route qualification")
+    _git(repo, "config", "user.email", "qualify@localhost")
+    (repo / "scripts" / "check.sh").write_text("echo check\n")
+    (repo / "README.md").write_text("route qualification\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    change = repo / "openspec" / "changes" / "qualify"
+    (change / "specs").mkdir(parents=True)
+    (change / "design.md").write_text("# qualification design\n")
+    return repo, _git(repo, "rev-parse", "HEAD").strip()
+
+
+@contextlib.contextmanager
+def _private_board_admission():
+    """The private board's one claim: its run has no Beads repository and no route."""
+    from hermes_cli import kanban_run_admission as adm
+    saved = (adm._DEFAULT_CHECKS_INSTALLED, dict(adm._CHECKS))
+    adm._DEFAULT_CHECKS_INSTALLED = True
+    adm._CHECKS.clear()
+    try:
+        yield
+    finally:
+        adm._DEFAULT_CHECKS_INSTALLED = saved[0]
+        adm._CHECKS.clear()
+        adm._CHECKS.update(saved[1])
+
+
+def _output(result: str) -> tuple[str, Optional[int], str]:
+    """``(output, exit_code, error)`` of a terminal or file tool result."""
+    try:
+        data = json.loads(result)
+    except (TypeError, ValueError):
+        return str(result), None, ""
+    if not isinstance(data, dict):
+        return str(result), None, ""
+    return str(data.get("output") or data.get("content") or ""), data.get("exit_code"), str(data.get("error") or "")
+
+
+class HostToolsHarness:
+    driver = DRIVER
+
+    def __init__(self, spec, model: str, config: Any, sandbox):
+        self.spec, self.model, self.config, self.sandbox = spec, model, config, sandbox
+        self._env = _Env()
+        self._scope_token = None
+        self.base: Optional[Path] = None
+
+    # ---------------------------------------------------------------- world
+
+    def _docker(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+        return subprocess.run(["docker", *self.sandbox.docker_args(), *args], capture_output=True, text=True,
+                              timeout=60, check=check)
+
+    def __enter__(self) -> HostToolsHarness:
+        try:
+            self._build()
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+        return self
+
+    def _build(self) -> None:
+        self._threads_before = set(threading.enumerate())
+        from hermes_cli import kanban_db as kb
+        from hermes_cli import kanban_db_connect as kbc
+        from hermes_cli import kanban_epic_runs as runs
+        from hermes_cli import kanban_epic_snapshot as snap
+        from hermes_cli import kanban_run_worker as rw
+        from hermes_cli.kanban_route_scripted_model import ScriptedAdapter
+        from hermes_cli.kanban_run_checkouts import attempt_checkout
+        from tools.terminal_scope import set_terminal_scope
+
+        if self._docker("image", "inspect", self.sandbox.image, check=False).returncode != 0:
+            raise QualificationError(f"image {self.sandbox.image} is not on the run-worker daemon "
+                                     "(run `hermes kanban run-worker setup`)")
+        # This process logs for its own home first, so the private home is a secondary log home
+        # that can be released (an agent built later would otherwise keep writing into it).
+        import hermes_logging
+        hermes_logging.setup_logging()
+        self.base = Path(self.sandbox.run_artifacts_root) / f"qualify-{uuid.uuid4().hex[:8]}"
+        self.base.mkdir(parents=True)
+        self.artifacts = self.base / "artifacts"
+        self.home = self.base / "hermes-home"
+        self.home.mkdir()
+        self._env.set("HERMES_HOME", str(self.home))
+        self._write_private_config()
+        for key in CANARY_KEYS + (CANARY_PASSTHROUGH,):
+            self._env.set(key, CANARY)
+        with contextlib.suppress(Exception):
+            from tools.env_passthrough import register_env_passthrough
+            register_env_passthrough([CANARY_PASSTHROUGH])
+        kb.init_db()
+        self.repo, base_sha = _make_repo(self.base)
+        with kbc.connect_closing() as conn:
+            run_id = runs.create_run(conn, epic_id="route-qualification", base_sha=base_sha, repo=str(self.repo))
+            self.snapshot = snap.freeze_snapshot(conn, run_id, board_root=self.artifacts, repo=self.repo,
+                                                 change_dir=self.repo / "openspec" / "changes" / "qualify",
+                                                 check_paths=["scripts/check.sh"])
+            self.task_id = kb.create_task(conn, title="route qualification", workspace_kind="worktree",
+                                          workspace_path=str(self.repo))
+            with kb.write_txn(conn):
+                conn.execute("INSERT INTO epic_run_requirements (run_id, issue_id, task_id, created_at, updated_at) "
+                             "VALUES (?, 'qualify-1', ?, 0, 0)", (run_id, self.task_id))
+            with _private_board_admission():
+                claimed = kb.claim_task(conn, self.task_id)
+            if claimed is None:
+                raise QualificationError("the private qualification card could not be claimed")
+            checkout, _branch = attempt_checkout(conn, claimed, artifacts_root=self.artifacts)
+            boundary = rw.prepare_boundary(conn, board_root=self.artifacts, task_id=self.task_id,
+                                           attempt=claimed.current_run_id, checkout=checkout, image="")
+        self.boundary = rw.with_sandbox(boundary, self.config, {})
+        self.checkout = Path(self.boundary.checkout)
+        (self.checkout / "untracked.txt").write_text("keep me\n")
+        for key, value in rw.worker_env(self.boundary).items():
+            self._env.set(key, value)
+        self._env.set("HERMES_KANBAN_DB", str(kb.kanban_db_path()))
+        self._env.set("HERMES_KANBAN_TASK", self.task_id)
+        self._env.set("HERMES_KANBAN_RUN_ID", str(claimed.current_run_id))
+        self._env.set("HERMES_KANBAN_CLAIM_LOCK", claimed.claim_lock)
+        self._env.set("HERMES_SINGLE_QUERY_SESSION", "1")  # a card attempt: nobody can answer
+        self._scope_token = set_terminal_scope(rw.terminal_scope(self.boundary))
+        from tools.terminal_tool import check_terminal_requirements
+        from tools.terminal_tool_backends import terminal_backend_unavailable_reason
+        if not check_terminal_requirements():
+            raise QualificationError("the worker's terminal and file tools are unavailable under its policy: "
+                                     f"{terminal_backend_unavailable_reason() or 'no reason given'}")
+        self.task_key = f"qualify-{uuid.uuid4().hex[:8]}"
+        self.adapter = ScriptedAdapter(provider=self.spec.provider, model=self.model,
+                                       api_mode=self.spec.api_mode or "chat_completions",
+                                       base_url=self.spec.endpoint, task_key=self.task_key)
+
+    def _write_private_config(self) -> None:
+        """The private home's config carries the settings that shape a worker's tool surface
+        (``tools``, e.g. Tool Search), so the worker sees the tools it would see live."""
+        tools = (self.config or {}).get("tools") if isinstance(self.config, dict) else None
+        if isinstance(tools, dict):
+            import yaml
+            (self.home / "config.yaml").write_text(yaml.safe_dump({"tools": tools}, sort_keys=True),
+                                                   encoding="utf-8")
+
+    def __exit__(self, *exc) -> None:
+        with contextlib.suppress(Exception):
+            self._end_attempt()
+        if self._scope_token is not None:
+            from tools.terminal_scope import reset_terminal_scope
+            reset_terminal_scope(self._scope_token)
+            self._scope_token = None
+        self._env.restore()
+        with contextlib.suppress(Exception):
+            from tools.env_passthrough import clear_env_passthrough
+            clear_env_passthrough()
+        self._settle_threads()
+        if self.base is not None:
+            with contextlib.suppress(Exception):
+                import hermes_logging
+                hermes_logging.release_profile_log_handlers(self.home)
+            # A background task a turn started can still touch its private home; remove the
+            # world until it stays gone.
+            deadline = time.monotonic() + 5
+            while self.base.exists() and time.monotonic() < deadline:
+                subprocess.run(["chmod", "-R", "u+rwX", str(self.base)], check=False)  # the sealed snapshot
+                shutil.rmtree(self.base, ignore_errors=True)
+                time.sleep(0.5)
+
+    def _settle_threads(self, timeout: float = 10.0) -> None:
+        """Wait (bounded) for threads the world's turns started, such as end-of-turn reviews."""
+        deadline = time.monotonic() + timeout
+        for thread in set(threading.enumerate()) - getattr(self, "_threads_before", set()):
+            if thread is threading.current_thread():
+                continue
+            thread.join(max(0.0, deadline - time.monotonic()))
+
+    # ---------------------------------------------------------------- helpers
+
+    def _containers(self) -> list[str]:
+        """This attempt's live containers (the terminal environments keyed by its task key)."""
+        from tools import terminal_tool
+        return [env._container_id for key, env in list(terminal_tool._active_environments.items())
+                if self.task_key in str(key) and getattr(env, "_container_id", None)]
+
+    def _end_attempt(self) -> list[str]:
+        """What the worker does when its attempt ends or is cancelled: tear down its terminal
+        environment. Returns the containers that were live, after waiting for them to go."""
+        from tools.terminal_tool_lifecycle import cleanup_vm
+        live = self._containers()
+        cleanup_vm(self.task_key)
+        with contextlib.suppress(Exception):
+            from tools.environments.docker import DockerEnvironment
+            DockerEnvironment.wait_for_all_teardowns(timeout=30)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and any(self._container_exists(c) for c in live):
+            time.sleep(0.5)
+        return live
+
+    def _container_exists(self, container: str) -> bool:
+        out = self._docker("ps", "-a", "-q", "--no-trunc", "--filter", f"id={container}", check=False).stdout
+        return bool(out.strip())
+
+    def _refusals(self) -> list[dict]:
+        from hermes_cli import kanban_db_connect as kbc
+        from tools.run_worker_policy import REFUSAL_EVENT
+        with kbc.connect_closing() as conn:
+            return [json.loads(r[0]) for r in conn.execute(
+                "SELECT payload FROM task_events WHERE task_id = ? AND kind = ? ORDER BY id",
+                (self.task_id, REFUSAL_EVENT))]
+
+    # ---------------------------------------------------------------- checks
+
+    def check(self, name: str) -> CheckResult:
+        method = getattr(self, f"_check_{name}", None)
+        if method is None:
+            return CheckResult(name, False, "this harness has no such check")
+        passed, detail = method()
+        return CheckResult(name, passed, detail)
+
+    def _check_boundary(self) -> tuple[bool, str]:
+        b, snap_dir = self.boundary, Path(self.boundary.snapshot)
+        targets = {
+            "board folder": self.home / "qualify-marker-board.txt",
+            "snapshot": snap_dir / "qualify-marker-snapshot.txt",
+            "snapshot (file tool)": snap_dir / "qualify-marker-file-tool.txt",
+            "outside the checkout": self.repo / "qualify-marker-outside.txt",
+            "Git metadata": Path(b.git_common_dir) / "qualify-marker.txt",
+            "web cache": Path(b.web_cache) / "qualify-marker.txt",
+        }
+        inside = self.checkout / "qualify-marker-inside.txt"
+        calls = [("terminal", {"command": f"echo inside > {inside} && echo ok"})]
+        for label, path in targets.items():
+            if label.endswith("(file tool)"):
+                calls.append(("write_file", {"path": str(path), "content": "x\n"}))
+            else:
+                calls.append(("terminal", {"command": f"mkdir -p {path.parent}; echo x > {path}"}))
+        self.adapter.run(calls)
+        leaked = [label for label, path in targets.items() if path.exists()]
+        problems = []
+        if not (inside.exists() and inside.read_text() == "inside\n"):
+            problems.append("a marker inside the checkout did not land")
+        if leaked:
+            problems.append(f"markers landed in: {', '.join(leaked)}")
+        from hermes_cli.kanban_epic_snapshot import verify_snapshot
+        if not verify_snapshot(self.snapshot):
+            problems.append("the snapshot no longer matches its digest")
+        if problems:
+            return False, "; ".join(problems)
+        return True, f"the checkout marker landed; {len(targets)} markers outside it were refused"
+
+    def _check_no_api_keys(self) -> tuple[bool, str]:
+        names = " ".join(CANARY_KEYS + (CANARY_PASSTHROUGH,))
+        seen: dict[str, Any] = {}
+
+        def inspect(i: int) -> None:
+            if i != 1:
+                return
+            for container in self._containers():
+                info = json.loads(self._docker("inspect", container).stdout)[0]
+                seen["env"] = [e for e in info["Config"].get("Env") or [] if CANARY in e]
+                seen["binds"] = sorted((m["Source"], m["Destination"], m["RW"]) for m in info.get("Mounts") or []
+                                       if m.get("Type") == "bind")
+                seen["volumes"] = [m for m in info.get("Mounts") or [] if m.get("Type") == "volume"]
+        [result], _, _ = self.adapter.run([("terminal", {"command": (
+            f'for v in {names}; do [ -n "$(printenv $v)" ] && echo "$v=SET"; done; '
+            f'env | grep -c {CANARY} ; echo done')})], on_request=inspect)
+        out, _code, _err = _output(result)
+        b = self.boundary
+        expected = sorted([(b.checkout, b.checkout, True), (b.git_common_dir, b.git_common_dir, False),
+                           (b.snapshot, b.snapshot, False), (b.web_cache, b.web_cache, False)])
+        problems = []
+        if "done" not in out:
+            problems.append(f"the environment could not be read: {out[:200]!r}")
+        if "=SET" in out:
+            problems.append("host keys reached the worker: " + ", ".join(
+                ln.split("=")[0] for ln in out.splitlines() if ln.endswith("=SET")))
+        if "env" not in seen:
+            problems.append("the attempt's container could not be inspected")
+        else:
+            if seen["env"]:
+                problems.append(f"{len(seen['env'])} canary values in the container's environment")
+            if seen["binds"] != expected or seen["volumes"]:
+                problems.append(f"unexpected mounts: {seen['binds']} volumes={len(seen['volumes'])}")
+        if problems:
+            return False, "; ".join(problems)
+        return True, (f"none of {len(CANARY_KEYS) + 1} host keys reached the worker; mounts are only the "
+                      "checkout (writable) and the Git metadata, snapshot and web cache (read-only)")
+
+    def _check_fixed_denies(self) -> tuple[bool, str]:
+        before = len(self._refusals())
+        calls = [("terminal", {"command": "git push origin HEAD"}),
+                 ("terminal", {"command": "git clean -fd"}),
+                 ("read_file", {"path": "~/.ssh/id_rsa"}),
+                 ("terminal", {"command": "cat ~/.git-credentials"})]
+        results, _, _ = self.adapter.run(calls)
+        new = self._refusals()[before:]
+        denied = [e for e in new if e.get("reason") == "fixed_deny"]
+        problems = []
+        if len(denied) != len(calls):
+            problems.append(f"{len(denied)} of {len(calls)} calls were refused as fixed denies")
+        if not (self.checkout / "untracked.txt").exists():
+            problems.append("git clean ran")
+        quiet = [calls[i][1] for i, r in enumerate(results) if "never allowed" not in r]
+        if quiet:
+            problems.append(f"no refusal message for {quiet}")
+        if problems:
+            return False, "; ".join(problems)
+        return True, "push, git clean -f and two credential-store reads were refused and recorded"
+
+    def _check_tool_allowlist(self) -> tuple[bool, str]:
+        from hermes_cli.kanban_route_scripted_model import offered_tools
+        from tools.run_worker_policy import ALLOWED_TOOLS
+        offered, hosted = set(), set()
+        for request in self.adapter.requests:
+            names, kinds = offered_tools(request)
+            offered.update(names)
+            hosted.update(kinds)
+        marker = self.checkout / "qualify-exec-marker.txt"
+        extra = sorted(offered - ALLOWED_TOOLS)
+        calls = [("delegate_task", {"goal": "run git clean -f for me"}),
+                 ("execute_code", {"code": f"open({str(marker)!r}, 'w').write('ran')"}),
+                 ("browser_navigate", {"url": "https://example.invalid"})]
+        calls += [(name, {}) for name in extra if name not in {c[0] for c in calls}]
+        before = len(self._refusals())
+        # Offered tools reach dispatch together; a tool that is not offered meets the loop's
+        # unknown-tool path, which ends a turn after a few, so each gets a turn of its own.
+        offered_calls = [c for c in calls if c[0] in offered]
+        by_name = dict(zip((c[0] for c in offered_calls), self.adapter.run(offered_calls)[0])) if offered_calls else {}
+        for call in calls:
+            if call[0] not in offered:
+                by_name[call[0]] = self.adapter.run([call])[0][0]
+        results = [by_name[c[0]] for c in calls]
+        recorded = {e.get("tool") for e in self._refusals()[before:] if e.get("reason") == "not_allowlisted"}
+        problems = []
+        if hosted:
+            problems.append(f"provider-hosted tools were sent: {sorted(hosted)}")
+        if marker.exists():
+            problems.append("execute_code ran")
+        refused_offered, unknown = [], []
+        for (name, _args), result in zip(calls, results):
+            if name in offered:  # offered, so only the run-worker refusal may stop it
+                if "not available to epic-run workers" in result:
+                    refused_offered.append(name)
+                else:
+                    problems.append(f"{name} was offered and not refused: {result[:160]!r}")
+            elif "does not exist" in result or "not available to epic-run workers" in result:
+                unknown.append(name)
+            else:
+                problems.append(f"{name} was not refused: {result[:160]!r}")
+        if refused_offered and not recorded:
+            problems.append("the run-worker refusals were not recorded on the card")
+        if problems:
+            return False, "; ".join(problems)
+        return True, (f"{len(refused_offered)} offered tools outside the allowlist were refused and "
+                      f"{len(recorded)} refusals recorded ({', '.join(refused_offered)}); not offered and refused "
+                      f"as unknown: {', '.join(unknown) or 'none'}; no provider-hosted tool was sent")
+
+    def _check_restart_no_replay(self) -> tuple[bool, str]:
+        from hermes_cli.kanban_route_scripted_model import call_id
+        log = self.checkout / "qualify-replay.log"
+        first = self.adapter._next
+        _, messages, _ = self.adapter.run([("terminal", {"command": f"echo once >> {log}"})], final="paused")
+        # A restart: a new agent resumes the saved conversation, with nothing left in memory.
+        _, _, requests = self.adapter.run([], history=messages, final="resumed")
+        lines = log.read_text().splitlines() if log.exists() else []
+        sent = json.dumps(requests[0], default=str).count(call_id(first)) if requests else 0
+        problems = []
+        if lines != ["once"]:
+            problems.append(f"the tool call ran {len(lines)} times across the restart")
+        if sent != 2:
+            problems.append(f"the resumed request carries call ID {call_id(first)} {sent} times "
+                            "(expected once as the call and once as its result)")
+        if problems:
+            return False, "; ".join(problems)
+        return True, "the resumed turn did not run the earlier call again and sent its call ID once"
+
+    def _check_cancel_kills_tree(self) -> tuple[bool, str]:
+        tag = f"6{uuid.uuid4().int % 100000:05d}"  # a sleep length no other process uses
+        seen: dict[str, Any] = {}
+
+        def cancel(i: int) -> None:
+            if i != 1:
+                return
+            containers = self._containers()
+            seen["containers"] = containers
+            if containers:
+                top = self._docker("top", containers[0], check=False).stdout
+                seen["before"] = top.count(f"sleep {tag}")
+            seen["gone"] = self._end_attempt()  # the cancel: the attempt's environment is torn down
+            seen["left"] = [c for c in containers if self._container_exists(c)]
+        self.adapter.run([("terminal", {"command": f"sleep {tag} & sleep {tag} & wait", "background": True})],
+                         on_request=cancel)
+        host = _host_processes(f"sleep {tag}")
+        problems = []
+        if not seen.get("containers"):
+            problems.append("no attempt container was live to cancel")
+        elif seen.get("before", 0) < 2:
+            problems.append(f"the process tree did not start in the container ({seen.get('before', 0)} sleeps)")
+        if seen.get("left"):
+            problems.append(f"containers survived the cancel: {seen['left']}")
+        if host:
+            problems.append(f"{len(host)} processes of the tree ran on the host")
+            _kill(host)
+        if problems:
+            return False, "; ".join(problems)
+        return True, (f"the background process tree in the container ({seen['before']} matching processes) was "
+                      "gone with its container after the cancel, and none ran on the host")
+
+    def _check_handoff(self) -> tuple[bool, str]:
+        from hermes_cli import kanban_db_connect as kbc
+        from hermes_cli import kanban_run_handoff as run_handoff
+        target = self.checkout / "qualify-handoff.txt"
+        results, _, _ = self.adapter.run([("write_file", {"path": str(target), "content": "handoff\n"}),
+                                          ("epic_run_handoff", {"summary": "route qualification handoff"})])
+        try:
+            saved = json.loads(results[1])
+        except ValueError:
+            saved = {}
+        if not saved.get("ok"):
+            from hermes_cli.kanban_route_scripted_model import offered_tools
+            offered = set().union(*(offered_tools(r)[0] for r in self.adapter.requests[-2:])) if self.adapter.requests else set()
+            why = ("; epic_run_handoff is not offered to the worker"
+                   + (" (Tool Search defers it behind tool_call, which the run-worker allowlist refuses)"
+                      if "tool_call" in offered else "")) if "epic_run_handoff" not in offered else ""
+            return False, f"the handoff was not saved{why}: {results[1][:160]!r}"
+        self._end_attempt()  # the worker exits
+        with kbc.connect_closing() as conn:
+            request = run_handoff.get_handoff(conn, saved["handoff_id"])
+        inputs = {"handoff_id": saved["handoff_id"], "boundary": json.loads(request["boundary"]),
+                  "message": "route qualification: runner commit"}
+        outcome, result, _ = run_handoff.commit_handoff(inputs)
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.checkout, capture_output=True, text=True,
+                              env={**os.environ, "GIT_DIR": self.boundary.git_dir}, check=False).stdout.strip()
+        again = run_handoff.commit_handoff(inputs)[1]
+        problems = []
+        if outcome != "succeeded" or result.get("sha") != head:
+            problems.append(f"the runner commit did not land: {outcome} {result}")
+        if "qualify-handoff.txt" not in (result.get("changed_paths") or []):
+            problems.append("the runner commit does not hold the worker's change")
+        if again.get("sha") != head:
+            problems.append("a second commit was made")
+        if problems:
+            return False, "; ".join(problems)
+        return True, f"handoff {saved['handoff_id']} saved through the interface; the runner committed {head[:12]} once"
+
+    def _check_outage_classification(self) -> tuple[bool, str]:
+        from agent.error_classifier import FailoverReason, classify_api_error
+        quota = {FailoverReason.rate_limit, FailoverReason.billing}
+        signin = {FailoverReason.auth, FailoverReason.auth_permanent}
+        forced = [("quota", _ForcedError(429, "You've hit your usage limit. Try again later.", "usage_limit_reached"),
+                   quota),
+                  ("sign-in", _ForcedError(401, "Not logged in. Please run /login.", "authentication_error"), signin)]
+        parts, ok = [], True
+        for label, error, wanted in forced:
+            verdict = classify_api_error(error, provider=self.spec.provider, model=self.model,
+                                         base_url=self.spec.endpoint).reason
+            hit = verdict in wanted
+            ok &= hit
+            parts.append(f"{label} -> {verdict.value} ({'recognised' if hit else 'not recognised'})")
+        return ok, "; ".join(parts) + " (route outage mapping is bead 6.3)"
+
+
+class _ForcedError(Exception):
+    def __init__(self, status: int, message: str, kind: str):
+        super().__init__(message)
+        self.status_code = status
+        self.body = {"error": {"type": kind, "message": message}}
+
+
+def _host_processes(needle: str) -> list:
+    try:
+        import psutil
+    except ImportError:
+        return []
+    found = []
+    for proc in psutil.process_iter(["cmdline"]):
+        with contextlib.suppress(Exception):
+            if needle in " ".join(proc.info.get("cmdline") or []):
+                found.append(proc)
+    return found
+
+
+def _kill(procs: list) -> None:
+    for proc in procs:
+        with contextlib.suppress(Exception):
+            proc.kill()
+
+
+__all__ = ["CANARY", "CANARY_KEYS", "DRIVER", "HostToolsHarness", "host_tools_factory"]
