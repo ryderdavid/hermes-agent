@@ -268,6 +268,27 @@ def test_resume_and_answer_wake_the_dispatcher(conn, no_listener):
 # A wake and a tick racing never run an action twice
 # --------------------------------------------------------------------------
 
+class _SlowClaimConnection:
+    """A board connection that pauses after reading what a claim may take, so two claimers that
+    were not kept single-writer would both see the same reserved row."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def execute(self, sql, *args):
+        cur = self._inner.execute(sql, *args)
+        if sql.startswith("SELECT run_id, kind, status FROM epic_run_actions"):
+            time.sleep(0.03)
+        return cur
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+def _slow_claim_connect(board):
+    return _SlowClaimConnection(kbc.connect(board=board))
+
+
 def test_a_wake_and_a_tick_racing_run_each_action_once(conn, phases, executors):
     calls: dict[str, int] = {}
     lock = threading.Lock()
@@ -278,7 +299,11 @@ def test_a_wake_and_a_tick_racing_run_each_action_once(conn, phases, executors):
         time.sleep(0.05)
         return ActionOutcome("succeeded", {"saw": action.inputs["what"]})
 
+    gate = threading.Event()  # reserve only once both the tick and the wake steps are spinning
+
     def _reserve(ctx):
+        if not gate.is_set():
+            return
         for i in range(4):
             ctx.reserve("verify", inputs={"what": f"v{i}"})
         if len([a for a in ctx.actions("accepted") if a["kind"] == "verify"]) == 4:
@@ -290,7 +315,8 @@ def test_a_wake_and_a_tick_racing_run_each_action_once(conn, phases, executors):
     registry.register("verify", _handler)
     registry.register("integrate", _handler)
     waker = RunWaker(min_gap_seconds=0.0, settle_seconds=0.0)
-    executor = executors(registry, on_recorded=lambda a, _o: waker.request(f"action:{a.kind}"))
+    executor = executors(registry, on_recorded=lambda a, _o: waker.request(f"action:{a.kind}"),
+                         connect=_slow_claim_connect)
 
     done = threading.Event()
 
@@ -316,6 +342,7 @@ def test_a_wake_and_a_tick_racing_run_each_action_once(conn, phases, executors):
         threads = [threading.Thread(target=_ticker), threading.Thread(target=_flood)]
         for t in threads:
             t.start()
+        asyncio.get_running_loop().call_later(0.3, gate.set)
         try:
             await asyncio.wait_for(sleep_until_next_tick(
                 TICK_NEVER, waker, _step, running=lambda: not _finished()), timeout=20)
