@@ -12,6 +12,8 @@ A claim is refused, with a named reason, when:
 
 * the run is paused (``paused``) or no longer active (``run_not_active``);
 * the card was stopped by a cancellation and not explicitly unblocked (``stopped``);
+* a prerequisite issue is not yet integrated into the run's head (``dependency``,
+  :func:`hermes_cli.kanban_run_release.unmet_for_task`): a done card alone releases nothing;
 * Beads is unhealthy (``beads_unavailable``), through :func:`register_beads_health_check`
   (bead 2.3 supplies the check; with none registered Beads counts as healthy), or another
   registered check refuses (:func:`register_admission_check`, e.g. a Beads claim not yet
@@ -330,6 +332,11 @@ def check_claim(
         return refuse(RUN_NOT_ACTIVE, f"run {run_id} is {member['run_status']}")
     if _stopped(conn, task_id):
         return refuse(STOPPED, f"card {task_id} was stopped; unblock it to run again")
+    # A dependant runs only on code that contains its prerequisites (hermes-agent-dkt.22): done alone is not enough.
+    from hermes_cli.kanban_run_release import unmet_for_task
+    waiting = unmet_for_task(conn, str(task_id))
+    if waiting:
+        return refuse(DEPENDENCY, "waiting on " + "; ".join(waiting))
     for name, reason, check in _registered_checks():
         try:
             detail = check(conn, member)
@@ -482,9 +489,12 @@ def parallelism_status(
         "ORDER BY t.priority DESC, t.created_at ASC LIMIT 1", (run_id,),
     ).fetchone()
     if held is not None:
+        from hermes_cli.kanban_run_release import unmet_for_task
         parents = ", ".join(f"{pid} ({st})" for pid, st in kb.unsatisfied_parents(conn, held["task_id"]))
+        unintegrated = "; ".join(unmet_for_task(conn, held["task_id"]))
         status["next_waiting"] = {"issue_id": held["issue_id"], "task_id": held["task_id"], "reason": DEPENDENCY,
-                                  "detail": f"waiting on {parents}" if parents else "waiting on a dependency"}
+                                  "detail": f"waiting on {parents or unintegrated}" if parents or unintegrated
+                                  else "waiting on a dependency"}
     return status
 
 

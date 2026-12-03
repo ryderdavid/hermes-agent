@@ -2241,8 +2241,8 @@ def _resume_status_from_events(conn: sqlite3.Connection, task_id: str) -> str:
 
 
 def recompute_ready(conn: sqlite3.Connection, failure_limit: int | None = None) -> int:
-    """Promote ``todo``/``blocked`` tasks whose parents are all done/archived;
-    returns the count. Opens its own IMMEDIATE txn — call OUTSIDE any write txn.
+    """Promote ``todo``/``blocked`` tasks whose parents are all done/archived
+    (and, for an epic-run card, whose prerequisites are integrated); returns the count. Opens its own IMMEDIATE txn — call OUTSIDE any write txn.
 
     ``blocked`` is skipped when sticky (explicit ``kanban_block``) or when
     ``consecutive_failures`` reached the limit (else the breaker could never
@@ -2271,7 +2271,7 @@ def recompute_ready(conn: sqlite3.Connection, failure_limit: int | None = None) 
                 "JOIN task_links l ON l.parent_id = t.id "
                 "WHERE l.child_id = ?", (task_id,),
             ).fetchall()
-            if all(p["status"] in ("done", "archived") for p in parents):
+            if all(p["status"] in ("done", "archived") for p in parents) and not _run_prerequisites_unmet(conn, task_id):
                 resume_status = _resume_status_from_events(conn, task_id)
                 if cur_status == "blocked":
                     # At the breaker limit, no auto-recovery (else block ->
@@ -2300,6 +2300,13 @@ def recompute_ready(conn: sqlite3.Connection, failure_limit: int | None = None) 
                 )
                 promoted += 1
     return promoted
+
+
+def _run_prerequisites_unmet(conn: sqlite3.Connection, task_id: str) -> bool:
+    """An epic-run card waits until every prerequisite issue is integrated into its run's head,
+    not merely done (hermes-agent-dkt.22). False for every other card."""
+    from hermes_cli.kanban_run_release import unmet_for_task
+    return bool(unmet_for_task(conn, task_id))
 
 
 # --- Claim / complete / block ---
