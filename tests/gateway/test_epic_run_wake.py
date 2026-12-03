@@ -105,7 +105,8 @@ def _accepted_kinds(run_id: str) -> list[str]:
 # --------------------------------------------------------------------------
 
 def test_worker_exit_and_action_results_step_the_run_without_the_tick(conn, phases, executors):
-    worker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.4)"])
+    # The worker exits when the test closes its stdin, after the tick has seen it running.
+    worker = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
     kbd._note_spawned_worker(worker.pid)  # as _default_spawn does for a real worker
     try:
         def _after_worker(ctx):
@@ -126,6 +127,8 @@ def test_worker_exit_and_action_results_step_the_run_without_the_tick(conn, phas
         executor = executors(registry, on_recorded=lambda a, _o: waker.request(f"action:{a.kind}"))
         _tick(executor)  # the tick: the worker is still running, so nothing is reserved
         assert _accepted_kinds(run_id) == []
+        assert runs.list_actions(conn, run_id) == []
+        worker.stdin.close()  # the worker finishes; from here only wakes can step the run
 
         seen: list[list[str]] = []
 
