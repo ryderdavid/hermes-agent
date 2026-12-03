@@ -53,14 +53,25 @@ def _record_kanban_budget_exhausted(
     consecutive-failure circuit breaker. Idempotent via the ``_end_run`` CAS
     (``WHERE ended_at IS NULL``), so safe from multiple exit paths.
 
+    Bound to this worker's attempt (``HERMES_KANBAN_RUN_ID`` + ``HERMES_KANBAN_CLAIM_LOCK``):
+    once a later attempt holds the card this write does nothing, and a worker that cannot
+    name its attempt records nothing rather than end a run it may not own.
+
     This is a bounded fallback (#87096): the CAS invariant in ``_end_run`` (``WHERE ended_at IS NULL``)
     guarantees idempotence — if another path already closed the run this is a no-op — so it is safe to call
     from multiple exit paths.
     """
     try:
-        from hermes_cli import kanban_db as _kb
         from hermes_cli import kanban_db_connect as _kbc
         from hermes_cli import kanban_db_dispatch as _kbd
+        from hermes_cli.kanban_attempt import binding_from_worker_env
+        attempt = binding_from_worker_env(kanban_task)
+        if attempt is None:
+            logger.warning(
+                "Budget exhausted for task %s but this worker has no run id / claim to bind the "
+                "terminal write to; not recording it", kanban_task,
+            )
+            return
         _conn = _kbc.connect()
         try:
             _kbd._record_task_failure(
@@ -74,6 +85,7 @@ def _record_kanban_budget_exhausted(
                 release_claim=True,
                 end_run=True,
                 event_payload_extra={"budget_used": api_call_count, "budget_max": max_iterations},
+                attempt=attempt,
             )
         finally:
             with suppress(Exception):
