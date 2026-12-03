@@ -108,7 +108,7 @@
   - two issues on two providers run on their own providers;
   - an unqualified or unapproved route is not offered;
   - a changed provider forces a new confirmation.
-- [ ] 6.2 Qualification suite, run per route and recorded with the Hermes adapter version and any vendor CLI version. It covers:
+- [x] 6.2 Qualification suite, run per route and recorded with the Hermes adapter version and any vendor CLI version. It covers:
   - the boundary marker files (2.5);
   - the fixed denies (1.6) and the tool allowlist;
   - the handoff through the interface;
