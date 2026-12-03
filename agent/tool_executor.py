@@ -457,8 +457,9 @@ def _parse_tool_call(agent, tool_call, *, flatten_probe: bool = False) -> _Parse
     if scope_block is None:
         # Epic-run workers reach only their allowlist (beads-epic-runner Decision 15); this is the
         # one parse step every agent-loop dispatch path (inline, delegate, memory, registry) shares.
+        # Allowlisted calls still meet the fixed hard denies (Durability Decision 5).
         from tools.run_worker_policy import refuse_if_not_allowed
-        scope_block = refuse_if_not_allowed(name)
+        scope_block = refuse_if_not_allowed(name, args if parse_error is None else None)
     return _ParsedCall(tool_call, name, args, [], parse_error, scope_block)
 
 

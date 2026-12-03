@@ -916,7 +916,7 @@ def handle_function_call(
     trace = list(tool_request_middleware_trace or [])
     function_name = _LEGACY_TOOL_ALIASES.get(function_name, function_name)
     from tools.run_worker_policy import refuse_if_not_allowed
-    if (run_worker_refusal := refuse_if_not_allowed(function_name)) is not None:
+    if (run_worker_refusal := refuse_if_not_allowed(function_name, function_args)) is not None:
         # Direct callers (execute_code RPC, bridges) meet the same epic-run allowlist as the loop.
         return tool_error(run_worker_refusal)
     ids = _CallIds(task_id, session_id, tool_call_id, turn_id, api_request_id, conversation_id)
