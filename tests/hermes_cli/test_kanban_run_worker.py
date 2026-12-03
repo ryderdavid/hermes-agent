@@ -214,6 +214,28 @@ def test_boundary_records_paths_before_the_worker_and_pins_the_terminal(conn, ka
         _restore_writable(shot.path)
 
 
+def test_beads_stays_out_of_the_run_worker_container(conn, kanban_home, repo, monkeypatch):
+    """hermes-agent-dkt.56: the run handles Beads, so nothing of Beads reaches the worker's container:
+    no bd binary or Beads folder is mounted and no Beads variable is passed, whatever the host has."""
+    repo, base = repo
+    monkeypatch.setenv("BEADS_DIR", str(repo / ".beads"))
+    monkeypatch.setenv("BEADS_ACTOR", "someone")
+    monkeypatch.setenv("BD_ACTOR", "someone")
+    _run_id, shot, checkout, task_id = _run_card(conn, kanban_home, repo, base)
+    try:
+        b = rw.prepare_boundary(conn, board_root=kanban_home, task_id=task_id, attempt=1,
+                                checkout=checkout, image="img:test")
+        scope = rw.terminal_scope(b, {"TERMINAL_DOCKER_FORWARD_ENV": '["BEADS_DIR", "BD_ACTOR"]'})
+        volumes = json.loads(scope["TERMINAL_DOCKER_VOLUMES"])
+        assert not any(".beads" in v or v.split(":")[0].endswith("/bd") for v in volumes)
+        assert scope["TERMINAL_DOCKER_FORWARD_ENV"] == "[]" and scope["TERMINAL_DOCKER_SEALED"] == "true"
+        env = json.loads(scope["TERMINAL_DOCKER_ENV"])
+        assert not any(k.startswith(("BEADS_", "BD_")) for k in env)
+        assert not any(k.startswith(("BEADS_", "BD_")) for k in rw.worker_env(b))
+    finally:
+        _restore_writable(shot.path)
+
+
 def test_boundary_carries_the_goals_never_list(conn, kanban_home, repo):
     """hermes-agent-dkt.7: the confirmed terms' never list reaches the worker's environment."""
     from tools.run_worker_denies import NEVER_ENV

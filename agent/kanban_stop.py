@@ -132,4 +132,21 @@ def build_kanban_stop_nudge(
     )
 
 
-__all__ = ["build_kanban_stop_nudge", "kanban_stop_nudge_enabled", "session_called_kanban_terminal"]
+def kanban_stop_status_line(task_id: Optional[str] = None) -> str:
+    """The diagnostic status shown when the nudge fires: a run card's worker is missing the run
+    handoff, not a ``kanban_complete`` it is refused (hermes-agent-dkt.56)."""
+    tid = (task_id or os.environ.get("HERMES_KANBAN_TASK") or "").strip()
+    try:
+        run_card = bool(tid) and _is_run_card(tid)
+    except Exception:
+        run_card = False
+    if run_card:
+        from hermes_cli.kanban_run_cards import RUN_HANDOFF_TOOL
+        return (f"⚠️ Epic-run worker tried to exit without the run handoff ({RUN_HANDOFF_TOOL}) "
+                "— nudging to finish")
+    return ("⚠️ Kanban worker tried to exit without a terminal board call "
+            "(kanban_complete/kanban_request_review/kanban_block) — nudging to finish")
+
+
+__all__ = ["build_kanban_stop_nudge", "kanban_stop_nudge_enabled", "kanban_stop_status_line",
+           "session_called_kanban_terminal"]
