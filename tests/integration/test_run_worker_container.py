@@ -34,7 +34,7 @@ CONFIG_FILE = os.environ.get("HERMES_RUN_WORKER_TEST_CONFIG")
 
 def _load_config() -> dict:
     import yaml
-    return yaml.safe_load(Path(CONFIG_FILE).read_text()) or {}
+    return yaml.safe_load(Path(CONFIG_FILE).read_text(encoding="utf-8-sig")) or {}
 
 
 def _sandbox():

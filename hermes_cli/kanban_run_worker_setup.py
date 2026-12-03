@@ -37,7 +37,8 @@ class SetupError(RuntimeError):
 
 
 def _run(argv: list[str], *, env: Optional[dict] = None, timeout: float = 120) -> subprocess.CompletedProcess:
-    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env,
+    return subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=timeout, env=env,
                           stdin=subprocess.DEVNULL, check=False)
 
 
@@ -130,7 +131,7 @@ def profile_mounts(profile: str) -> Optional[set[tuple[str, bool]]]:
     import yaml
     path = colima_home() / profile / "colima.yaml"
     try:
-        data = yaml.safe_load(path.read_text())
+        data = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
     except (OSError, yaml.YAMLError):
         return None
     mounts = data.get("mounts") if isinstance(data, dict) else None

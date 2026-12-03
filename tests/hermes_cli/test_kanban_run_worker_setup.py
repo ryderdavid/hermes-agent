@@ -36,7 +36,7 @@ class FakeHost:
         folder = self.colima_home / profile
         folder.mkdir(parents=True, exist_ok=True)
         lines = ["cpu: 2", "mounts:"] + [f"  - location: {p}\n    writable: {str(w).lower()}" for p, w in mounts]
-        (folder / "colima.yaml").write_text("\n".join(lines) + "\n")
+        (folder / "colima.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def __call__(self, argv, *, env=None, timeout=None):
         self.calls.append(list(argv))
@@ -213,10 +213,10 @@ def test_cleanup_removes_only_labelled_containers_on_the_configured_daemon(host,
 
 
 def test_build_script_and_dockerfile_carry_the_label():
-    dockerfile = (setup.REPO_ROOT / "docker" / "run-worker.Dockerfile").read_text()
+    dockerfile = (setup.REPO_ROOT / "docker" / "run-worker.Dockerfile").read_text(encoding="utf-8-sig")
     assert "FROM python:3.13-slim-bookworm" in dockerfile and "git" in dockerfile
     assert "LABEL hermes-epic-runner=1" in dockerfile
-    script = setup.BUILD_SCRIPT.read_text()
+    script = setup.BUILD_SCRIPT.read_text(encoding="utf-8-sig")
     assert "--label hermes-epic-runner=1" in script and "run-worker.Dockerfile" in script
 
 
