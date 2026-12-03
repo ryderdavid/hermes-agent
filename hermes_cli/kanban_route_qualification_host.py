@@ -165,6 +165,15 @@ class HostToolsHarness:
         self.home = self.base / "hermes-home"
         self.home.mkdir()
         self._env.set("HERMES_HOME", str(self.home))
+        # The world's board is private too. A private HERMES_HOME alone does not move it when the
+        # owner's board is pinned (HERMES_KANBAN_HOME for an isolated board, or HERMES_KANBAN_DB):
+        # the world's run, card and pending commit would then land on the owner's board, where the
+        # executor keeps observing them after the world is deleted. The qualification record still
+        # goes to the caller's connection, opened before this.
+        for key, path in (("HERMES_KANBAN_HOME", self.home), ("HERMES_KANBAN_DB", self.home / "kanban.db"),
+                          ("HERMES_KANBAN_WORKSPACES_ROOT", self.home / "kanban" / "workspaces"),
+                          ("HERMES_KANBAN_ATTACHMENTS_ROOT", self.home / "kanban" / "attachments")):
+            self._env.set(key, str(path))
         self._write_private_config()
         for key in CANARY_KEYS + (CANARY_PASSTHROUGH,):
             self._env.set(key, CANARY)
