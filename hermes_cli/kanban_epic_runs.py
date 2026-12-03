@@ -113,9 +113,9 @@ def _loads(text: Optional[str]) -> Any:
         return None
 
 
-def _write_txn(conn: sqlite3.Connection):
+def _write_txn(conn: sqlite3.Connection, *, allow_nested: bool = False):
     from hermes_cli.kanban_db_connect import write_txn
-    return write_txn(conn)
+    return write_txn(conn, allow_nested=allow_nested)
 
 
 def action_key(kind: str, inputs: Optional[dict] = None, expected_head: Optional[str] = None) -> str:
@@ -167,10 +167,16 @@ def create_run(
     origin: Optional[dict] = None,
     status: str = "active",
 ) -> str:
-    """Insert a run row and its ``run_created`` event; return the run ID."""
+    """Insert a run row and its ``run_created`` event; return the run ID.
+
+    Composes into a caller's write transaction (a savepoint), so the chat
+    start can create the run with everything else in one transaction. At most
+    one unfinished run per epic: a second raises ``sqlite3.IntegrityError``
+    (index ``idx_epic_runs_one_unfinished``).
+    """
     run_id = f"er_{secrets.token_hex(4)}"
     now = _now()
-    with _write_txn(conn):
+    with _write_txn(conn, allow_nested=True):
         conn.execute(
             "INSERT INTO epic_runs (id, epic_id, status, repo, base_sha, expected_head, "
             "terms, origin, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
