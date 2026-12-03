@@ -62,6 +62,9 @@ ACTION_KINDS = (
     # Never rerun: an interrupted filing is settled by finding the issue by its
     # discovery ID.
     "file",
+    # Cleaning up after delivery (hermes_cli.kanban_run_closeout): the run's attempt
+    # checkouts and wt/ branches, and its Beads audit lines. Idempotent.
+    "closeout",
 )
 # At most one of these per run at a time, counting held-unknown outcomes.
 EXCLUSIVE_KINDS = frozenset({"integrate", "publish", "deploy"})

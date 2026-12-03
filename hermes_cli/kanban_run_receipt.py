@@ -9,7 +9,7 @@ replaces in place (5.1's message mechanism).
 
 The receipt names the PR (or the published branch, when the fork has no pull requests), the
 deployed revision and its operation ID, every staging probe result, the named observations, the
-follow-ups, the peak overlap and the elapsed time. A run without a deploy grant ends at the open PR,
+follow-ups, the cleanup (hermes-agent-dkt.55), the peak overlap and the elapsed time. A run without a deploy grant ends at the open PR,
 and its receipt asks whether that revision should go to staging.
 """
 
@@ -76,6 +76,9 @@ def receipt_text(ctx: runs.RunStepContext, delivery: dict) -> str:
     follow_ups = delivery.get("follow_ups") or []
     lines.append(f"Follow-ups: {len(follow_ups)}" if follow_ups else "Follow-ups: none.")
     lines.extend(f"  {f.get('beads_id') or f.get('discovery_id')}: {f.get('text')}" for f in follow_ups)
+    from hermes_cli.kanban_run_closeout import receipt_line
+    if (cleanup := receipt_line(delivery)) is not None:
+        lines.append(cleanup)
     required = ", ".join(delivery.get("required") or []) or "none"
     dropped = ", ".join(delivery.get("dropped") or [])
     lines.append(f"Required: {required}." + (f" Dropped: {dropped}." if dropped else ""))

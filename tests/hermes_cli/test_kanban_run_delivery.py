@@ -360,7 +360,8 @@ def test_one_run_holds_the_staging_target_through_an_owner_observation(world, ad
 
     (question,) = world.question("observation:")
     chat.answer_question(world.conn, world.run_id, "confirmed", question_id=question["id"])
-    world.drive(3)  # the second run deploys, then smokes the target (4.4: every deploy is smoked)
+    # The second run deploys, then smokes the target (4.4: every deploy is smoked), then closes out (dkt.55).
+    world.drive(4)
     assert world.run()["status"] == rd.DELIVERED
     assert [r.run_id for r in adapters.deployer.calls] == [world.run_id, other]
     assert runs.get_run(world.conn, other)["status"] == rd.DELIVERED
@@ -448,7 +449,7 @@ def test_a_requirement_closed_elsewhere_triggers_a_question(world, adapters, del
     assert len(world.question("closed_elsewhere:")) == 1  # asked once
 
     chat.answer_question(world.conn, world.run_id, answer, question_id=question["id"])
-    world.drive(3)
+    world.drive(4)  # one more round for the closeout (hermes-agent-dkt.55)
     assert bool(world.final_checks()) is final_check
     assert world.run()["status"] == rd.DELIVERED
     ((_, payload),) = delivered
@@ -534,7 +535,7 @@ def test_a_dependant_of_a_verify_elsewhere_prerequisite_is_ready_once_its_verifi
     assert world.actions("publish") == []  # the early check authorises nothing
 
     # The released dependant runs and integrates; the full final check covers both, and the run delivers.
-    world.hand_off(FEATURE, rounds=5)
+    world.hand_off(FEATURE, rounds=6)  # one more round for the closeout (hermes-agent-dkt.55)
     final = [a for a in world.final_checks() if a not in _early_checks(world)]
     assert final and sorted(runs.action_result(final[-1])["issues"]) == ["ep-1.0", "ep-1.1"]
     assert world.run()["status"] == rd.DELIVERED
