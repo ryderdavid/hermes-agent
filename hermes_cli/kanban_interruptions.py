@@ -51,6 +51,9 @@ FREE_CEILING_REACHED = "free_ceiling_reached"
 AMBIGUOUS = "ambiguous"
 CANCELLED = "cancelled"
 WORKER_FAILURE = "worker_failure"
+# The worker ended its attempt blocked on a discovery (hermes_cli.kanban_run_blocked): the card is
+# parked until the discovery settles, neither retried nor charged.
+BLOCKED_ON_DISCOVERY = "blocked_on_discovery"
 STOP_EVENT = "stop_requested"
 
 assert {CONFIRMED_RESTART, CONFIRMED_PROVIDER_OUTAGE} == FREE_END_CAUSES
@@ -59,8 +62,8 @@ assert {CONFIRMED_RESTART, CONFIRMED_PROVIDER_OUTAGE} == FREE_END_CAUSES
 @dataclass(frozen=True)
 class EndCause:
     """How one attempt ended. ``free``: no failure is charged and the card retries. ``held``:
-    the card is parked ``blocked`` (for reconciliation, or stopped by a cancellation), neither
-    retried nor charged."""
+    the card is parked ``blocked`` (for reconciliation, stopped by a cancellation, or blocked on a
+    discovery), neither retried nor charged."""
 
     cause: str
     outage_id: Optional[str] = None
@@ -72,7 +75,7 @@ class EndCause:
 
     @property
     def held(self) -> bool:
-        return self.cause in (AMBIGUOUS, CANCELLED)
+        return self.cause in (AMBIGUOUS, CANCELLED, BLOCKED_ON_DISCOVERY)
 
     @property
     def charged(self) -> bool:

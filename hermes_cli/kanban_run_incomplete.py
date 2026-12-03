@@ -120,6 +120,8 @@ def outstanding(conn: sqlite3.Connection, run_id: str) -> list[str]:
             (run_id, *_OUTSTANDING_ACTION)):
         if not is_final_check(a["kind"], a["action_key"]):
             out.append(f"a {a['kind']} action is {a['status']}")
+    from hermes_cli.kanban_run_blocked import outstanding as blocked_outstanding
+    out.extend(blocked_outstanding(conn, run_id))
     return out
 
 

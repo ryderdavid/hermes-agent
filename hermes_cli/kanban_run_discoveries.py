@@ -55,8 +55,9 @@ ASKED = "asked"
 MATCHED = "matched"
 
 QUESTION_KIND = "new_obligation"
-# Handoffs whose discoveries are processed: the runner stamped them, or settled them since.
-_PROCESSED_HANDOFFS = ("stamped", "accepted", "rejected", "integrated")
+# Handoffs whose discoveries are processed: the runner stamped them, or settled them since, or
+# parked their card on a blocking discovery (hermes_cli.kanban_run_blocked).
+_PROCESSED_HANDOFFS = ("stamped", "accepted", "rejected", "integrated", "blocked", "resumed")
 _OUTSTANDING = ("reserved", "running", "finished", "unknown")
 _RELATIVE_CRITERION = re.compile(r"^#?c(\d+)$", re.IGNORECASE)
 _TITLE_LIMIT = 120
@@ -140,11 +141,12 @@ def unsettled_discoveries(conn: sqlite3.Connection, handoff_id: str) -> list[str
     return [str(i.get("item_id")) for i in items if isinstance(i, dict) and i.get("item_id") not in done]
 
 
-def _question_body(issue_id: Optional[str], row: dict) -> str:
+def _question_body(issue_id: Optional[str], row: dict, *, blocking: bool = False) -> str:
     named = f" It names {row['criterion_id']}, which is not a confirmed criterion." if row.get("criterion_id") else ""
+    until = (f"The worker is blocked on it, so {issue_id or row['task_id']} waits for your answer; the rest of "
+             "the run carries on." if blocking else "Until you say so, the run carries on without it.")
     return (f"The worker on {issue_id or row['task_id']} found something the confirmed criteria do not cover: "
-            f"{row['text']}{named} Should it join the required set? Until you say so, the run carries on "
-            "without it.")
+            f"{row['text']}{named} Should it join the required set? {until}")
 
 
 def _record(ctx: runs.RunStepContext, handoff: sqlite3.Row, item: dict, issue_id: Optional[str],
@@ -158,8 +160,12 @@ def _record(ctx: runs.RunStepContext, handoff: sqlite3.Row, item: dict, issue_id
            "text": str(item.get("text") or ""), "question_id": None, "settled_at": None,
            "scope": json.dumps(item["scope"]) if isinstance(item.get("scope"), list) else None}
     if rule["kind"] == OBLIGATION:
+        # The discovery a card is blocked on names that card and issue: answering it resumes them.
+        blocking = item.get("blocking") is True
+        about = {"task_id": handoff["task_id"], "issue_id": issue_id} if blocking else {}
         row["question_id"], _created = runs.record_question(
-            ctx.conn, ctx.run_id, f"discovery:{did}", _question_body(issue_id, row), kind=QUESTION_KIND)
+            ctx.conn, ctx.run_id, f"discovery:{did}", _question_body(issue_id, row, blocking=blocking),
+            kind=QUESTION_KIND, **about)
         row["status"], row["settled_at"] = ASKED, ctx.now
     elif rule["kind"] == EXISTING:
         row["status"], row["settled_at"] = MATCHED, ctx.now
