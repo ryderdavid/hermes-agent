@@ -190,3 +190,13 @@ __all__ = [
     "note_beads_config_change",
     "request_beads_health",
 ]
+
+
+def _admission_check(conn: sqlite3.Connection, member: sqlite3.Row) -> Optional[str]:
+    """Bead 2.7's Beads hook: refuse a run card while its run's Beads health is not healthy."""
+    return beads_admission_refusal(conn, member["run_id"])
+
+
+def install_admission_check() -> None:
+    from hermes_cli import kanban_run_admission
+    kanban_run_admission.register_beads_health_check(_admission_check)

@@ -158,7 +158,22 @@ def register_beads_health_check(check: AdmissionCheck) -> None:
     register_admission_check(_BEADS_HEALTH, check, reason=BEADS_UNAVAILABLE)
 
 
+_DEFAULT_CHECKS_INSTALLED = False
+
+
+def _install_default_checks() -> None:
+    """Install the built-in checks once, on every claim path (gateway, CLI, daemon)."""
+    global _DEFAULT_CHECKS_INSTALLED
+    if _DEFAULT_CHECKS_INSTALLED:
+        return
+    _DEFAULT_CHECKS_INSTALLED = True
+    if _BEADS_HEALTH not in _CHECKS:
+        from hermes_cli.kanban_epic_run_beads_health import install_admission_check
+        install_admission_check()
+
+
 def _registered_checks() -> list[tuple[str, str, AdmissionCheck]]:
+    _install_default_checks()
     ordered = sorted(_CHECKS.items(), key=lambda item: item[0] != _BEADS_HEALTH)
     return [(name, reason, check) for name, (reason, check) in ordered]
 

@@ -30,6 +30,15 @@ from hermes_cli.kanban_interruptions import (
 _LOCK = f"{kb._host_prefix()}cause"
 
 
+@pytest.fixture(autouse=True)
+def _beads_healthy(monkeypatch):
+    """These tests are not about Beads health: treat every run's Beads as healthy.
+    (The real hook refuses a run card until its run has a healthy Beads check.)"""
+    from hermes_cli import kanban_run_admission as _adm
+    monkeypatch.setattr(_adm, "_DEFAULT_CHECKS_INSTALLED", True)
+    monkeypatch.setitem(_adm._CHECKS, "beads_health", (_adm.BEADS_UNAVAILABLE, lambda conn, member: None))
+
+
 def _no_signal(*_args):
     return None
 
@@ -192,6 +201,10 @@ def test_one_restart_under_three_run_cards_counts_once(conn, owner_ledger):
         for n, tid in enumerate(cards):
             conn.execute("INSERT INTO epic_run_requirements (run_id, issue_id, task_id, created_at, updated_at) "
                          "VALUES (?, ?, ?, 0, 0)", (run, f"issue-{n}", tid))
+    # Three lanes at once: give each a distinct scope so run admission (bead 2.7) admits all three.
+    from hermes_cli.kanban_run_admission import set_requirement_scope
+    for n in range(3):
+        set_requirement_scope(conn, run, f"issue-{n}", [f"lane{n}/"])
     for tid in cards:
         _restart(conn, tid, _start_dead_attempt(conn, tid), owner_ledger, restart_id="restart:host:7:7.0")
 

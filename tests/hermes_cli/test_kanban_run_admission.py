@@ -21,6 +21,15 @@ from hermes_cli import kanban_run_admission as adm
 from hermes_cli import kanban_run_cards as rc
 
 
+@pytest.fixture(autouse=True)
+def _beads_healthy(monkeypatch):
+    """These tests are not about Beads health: treat every run's Beads as healthy.
+    (The real hook refuses a run card until its run has a healthy Beads check.)"""
+    from hermes_cli import kanban_run_admission as _adm
+    monkeypatch.setattr(_adm, "_DEFAULT_CHECKS_INSTALLED", True)
+    monkeypatch.setitem(_adm._CHECKS, "beads_health", (_adm.BEADS_UNAVAILABLE, lambda conn, member: None))
+
+
 @pytest.fixture
 def kanban_home(tmp_path, monkeypatch, all_assignees_spawnable):
     home = tmp_path / ".hermes"
@@ -292,3 +301,16 @@ def test_scope_column_is_added_to_older_boards(conn, kanban_home):
     with kbc.connect() as fresh:
         cols = {r[1] for r in fresh.execute("PRAGMA table_info(epic_run_requirements)")}
     assert "scope" in cols
+
+
+def test_without_a_healthy_beads_check_the_real_hook_refuses(monkeypatch):
+    """The 2.3 health check is wired into admission on every claim path."""
+    from hermes_cli import kanban_run_admission as adm
+    from hermes_cli import kanban_epic_run_beads_health as bh
+
+    monkeypatch.setattr(adm, "_DEFAULT_CHECKS_INSTALLED", False)
+    monkeypatch.delitem(adm._CHECKS, "beads_health", raising=False)
+    adm._install_default_checks()
+    reason, check = adm._CHECKS["beads_health"]
+    assert reason == adm.BEADS_UNAVAILABLE
+    assert check is bh._admission_check
