@@ -163,8 +163,9 @@ def test_a_handler_that_raises_leaves_the_outcome_unknown(conn, phases, executor
     assert executor.wait_idle(timeout=10)
     result = runs.run_step(conn)
     assert result.unknown == [action.id]
-    assert _statuses(conn, run_id) == [("deploy", "unknown")]
-    assert executor.poll_once() == []  # never repeated
+    assert _statuses(conn, run_id) == [("deploy", "unknown"), ("observe", "reserved")]
+    # Never repeated: only the settle observation runs (hermes-agent-dkt.11).
+    assert [a.kind for a in executor.poll_once()] == ["observe"]
 
 
 def test_kinds_without_an_implementation_stay_reserved(conn, phases, executors):
@@ -269,10 +270,11 @@ def test_a_gateway_restart_with_actions_in_flight_creates_no_duplicates(
         assert executor.wait_idle(timeout=10)
         kbd.dispatch_once(conn, spawn_fn=lambda *a, **k: 1)
 
-    rows = {a["id"]: a for a in runs.list_actions(conn, run_id)}
+    rows = {a["id"]: a for a in runs.list_actions(conn, run_id) if a["kind"] != "observe"}
     assert set(rows) == {verify_id, deploy_id}           # no duplicate rows
     assert calls == ["verify"]                            # the read re-ran once
     assert (rows[verify_id]["status"], rows[verify_id]["attempts"]) == ("accepted", 2)
     assert rows[deploy_id]["status"] == "unknown"         # held, not repeated
-    kinds = [e["kind"] for e in runs.list_events(conn, run_id)]
-    assert kinds.count("action_reserved") == 2
+    reserved = [e for e in runs.list_events(conn, run_id) if e["kind"] == "action_reserved"]
+    assert sorted(e["action_id"] for e in reserved
+                  if not e["payload"].count("observe:settle:")) == [verify_id, deploy_id]

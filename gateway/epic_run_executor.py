@@ -12,6 +12,15 @@ Later phases plug in each kind's implementation with
 reserved. A handler that raises, or returns something other than an
 :class:`ActionOutcome`, is recorded as ``unknown``: the run holds it until an
 observation settles it, and it is never run again under a new key.
+
+Settle observations (hermes-agent-dkt.11) are ``observe`` actions the run
+step reserves for an unknown action. The executor always claims them, on any
+run, and answers each with the observer registered for the unknown action's
+kind (:func:`register_observer`): it reads the external truth (the staging
+revision for a deploy, the branch ref for an integrate) and returns an
+:class:`Observation` whose verdict is ``succeeded``, ``failed`` or
+``pending``. With no observer, or an observer that raises, the action stays
+pending.
 """
 
 from __future__ import annotations
@@ -64,6 +73,38 @@ class ActionOutcome:
 ActionHandler = Callable[[ExecutorAction], ActionOutcome]
 
 
+@dataclass(frozen=True)
+class ObservedAction:
+    """What an observer receives: the unknown action to settle."""
+
+    id: int
+    board: str
+    run_id: str
+    kind: str
+    key: str
+    expected_head: Optional[str]
+    inputs: dict
+    round: int
+
+    @property
+    def operation_id(self) -> str:
+        """The idempotency token the action was run with."""
+        return runs.operation_id(self.run_id, self.key)
+
+
+@dataclass(frozen=True)
+class Observation:
+    """What an observer read. ``verdict`` is ``succeeded`` or ``failed`` when
+    the external truth settles the action, else ``pending``."""
+
+    verdict: str
+    result: dict = field(default_factory=dict)
+    reason: Optional[str] = None
+
+
+Observer = Callable[[ObservedAction], Observation]
+
+
 class ActionKindRegistry:
     """Maps each action kind to its implementation."""
 
@@ -90,12 +131,23 @@ class ActionKindRegistry:
             return frozenset(self._handlers)
 
 
+class ObserverRegistry(ActionKindRegistry):
+    """Maps each action kind to the observer that settles its unknown outcomes."""
+
+
 DEFAULT_REGISTRY = ActionKindRegistry()
+DEFAULT_OBSERVERS = ObserverRegistry()
 
 
 def register_action_kind(kind: str, handler: ActionHandler) -> None:
     """Plug in the implementation of one action kind for the gateway executor."""
     DEFAULT_REGISTRY.register(kind, handler)
+
+
+def register_observer(kind: str, observer: Observer) -> None:
+    """Plug in how the gateway executor reads the truth about one kind's
+    unknown outcomes."""
+    DEFAULT_OBSERVERS.register(kind, observer)
 
 
 def _default_connect(board: str) -> sqlite3.Connection:
@@ -117,6 +169,7 @@ class EpicRunExecutor:
         board_slugs: Callable[[], Iterable[str]],
         *,
         registry: ActionKindRegistry = DEFAULT_REGISTRY,
+        observers: ObserverRegistry = DEFAULT_OBSERVERS,
         max_workers: int = DEFAULT_MAX_WORKERS,
         max_verify_per_run: int = runs.MAX_VERIFY_PER_RUN,
         connect: Callable[[str], sqlite3.Connection] = _default_connect,
@@ -124,6 +177,7 @@ class EpicRunExecutor:
     ) -> None:
         self._board_slugs = board_slugs
         self._registry = registry
+        self._observers = observers
         self._max_workers = max(1, int(max_workers))
         self._max_verify = max(1, int(max_verify_per_run))
         self._connect = connect
@@ -143,8 +197,6 @@ class EpicRunExecutor:
         actions started by this poll."""
         started: list[ExecutorAction] = []
         kinds = self._registry.kinds()
-        if not kinds:
-            return started
         for board in list(self._board_slugs()):
             free = self._free_slots()
             if free <= 0:
@@ -153,7 +205,7 @@ class EpicRunExecutor:
                 with contextlib.closing(self._connect(board)) as conn:
                     rows = runs.claim_actions(
                         conn, executor_id=self.executor_id, kinds=kinds, limit=free,
-                        max_verify_per_run=self._max_verify,
+                        max_verify_per_run=self._max_verify, settle_observations=True,
                     )
             except Exception:
                 logger.exception("epic run executor: claim failed on board %s", board)
@@ -170,12 +222,37 @@ class EpicRunExecutor:
                 started.append(action)
         return started
 
+    def _observe(self, action: ExecutorAction) -> ActionOutcome:
+        """Answer a settle observation with the target kind's observer."""
+        inputs = action.inputs
+        target = ObservedAction(
+            id=int(inputs.get("settles") or 0), board=action.board, run_id=action.run_id,
+            kind=str(inputs.get("kind") or ""), key=str(inputs.get("action_key") or ""),
+            expected_head=inputs.get("expected_head"), inputs=dict(inputs.get("inputs") or {}),
+            round=int(inputs.get("round") or 1),
+        )
+        observer = self._observers.get(target.kind)
+        if observer is None:
+            return ActionOutcome(
+                "succeeded", {"verdict": "pending"},
+                reason=f"no observer for {target.kind!r} actions",
+            )
+        seen = observer(target)
+        if not isinstance(seen, Observation) or seen.verdict not in runs.OBSERVE_VERDICTS:
+            return ActionOutcome("succeeded", {"verdict": "pending"}, reason="observer gave no verdict")
+        return ActionOutcome(
+            "succeeded", {"verdict": seen.verdict, "observed": dict(seen.result)}, reason=seen.reason,
+        )
+
     def _run_action(self, action: ExecutorAction) -> None:
         handler = self._registry.get(action.kind)
         try:
-            if handler is None:
+            if runs.is_settle_observation(action.kind, action.key):
+                outcome = self._observe(action)
+            elif handler is None:
                 raise RuntimeError(f"no handler for action kind {action.kind!r}")
-            outcome = handler(action)
+            else:
+                outcome = handler(action)
             if not isinstance(outcome, ActionOutcome):
                 outcome = ActionOutcome("unknown", reason=f"handler returned {type(outcome).__name__}")
         except Exception as exc:
