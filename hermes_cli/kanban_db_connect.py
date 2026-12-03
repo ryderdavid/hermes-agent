@@ -977,6 +977,10 @@ def _migrate_add_optional_columns(conn: sqlite3.Connection) -> None:
                     "WHERE platform != 'tui'"
                 )
 
+    # Epic-run declared scope (hermes-agent-dkt.15), on boards made before the column.
+    if _table_exists(conn, "epic_run_requirements") and "scope" not in _column_names(conn, "epic_run_requirements"):
+        _add_column_if_missing(conn, "epic_run_requirements", "scope", "scope TEXT")
+
     if _table_exists(conn, "task_runs"):
         run_cols = _column_names(conn, "task_runs")
         for name, ddl in _TASK_RUN_COLUMNS:

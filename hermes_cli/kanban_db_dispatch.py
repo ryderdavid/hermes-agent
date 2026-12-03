@@ -2013,23 +2013,34 @@ def dispatch_once(
     marks the gateway's first tick on a board, whose step also settles
     actions a previous process left running.
     """
+    from hermes_cli import kanban_run_admission as _admission
+    capacity = _admission.Capacity(
+        max_in_progress=max_in_progress, max_spawn=max_spawn,
+        max_in_progress_per_profile=max_in_progress_per_profile if (
+            isinstance(max_in_progress_per_profile, int) and max_in_progress_per_profile > 0) else None,
+        board=board,
+    )
+
     def _locked_tick() -> DispatchResult:
         run_step_result = None if dry_run else _run_epic_run_step(conn, startup=epic_run_startup)
-        result = _dispatch_once_locked(
-            conn,
-            spawn_fn=spawn_fn,
-            ttl_seconds=ttl_seconds,
-            dry_run=dry_run,
-            max_spawn=max_spawn,
-            max_in_progress=max_in_progress,
-            failure_limit=failure_limit,
-            stale_timeout_seconds=stale_timeout_seconds,
-            board=board,
-            default_assignee=default_assignee,
-            max_in_progress_per_profile=max_in_progress_per_profile,
-            reconcile_orphans=reconcile_orphans,
-        )
+        with _admission.tick_capacity(capacity):
+            result = _dispatch_once_locked(
+                conn,
+                spawn_fn=spawn_fn,
+                ttl_seconds=ttl_seconds,
+                dry_run=dry_run,
+                max_spawn=max_spawn,
+                max_in_progress=max_in_progress,
+                failure_limit=failure_limit,
+                stale_timeout_seconds=stale_timeout_seconds,
+                board=board,
+                default_assignee=default_assignee,
+                max_in_progress_per_profile=max_in_progress_per_profile,
+                reconcile_orphans=reconcile_orphans,
+            )
         result.epic_run_step = run_step_result
+        if not dry_run:
+            _log_run_parallelism_faults(conn, capacity, result.memory_pressure)
         return result
 
     try:
@@ -2063,6 +2074,16 @@ def _run_epic_run_step(conn: sqlite3.Connection, *, startup: bool = False):
     except Exception:
         _kb._log.exception("kanban dispatcher: epic run step failed")
         return None
+
+
+def _log_run_parallelism_faults(conn: sqlite3.Connection, capacity, memory_pressure: Optional[str]) -> None:
+    """After the claims: log a fault for any epic run that left a lane free with ready work and
+    no reason (``kanban_run_admission``). Never costs the tick."""
+    try:
+        from hermes_cli.kanban_run_admission import log_parallelism_faults
+        log_parallelism_faults(conn, capacity=capacity, memory_pressure=memory_pressure)
+    except Exception:
+        _kb._log.exception("kanban dispatcher: epic run parallelism check failed")
 
 
 def _call_spawn_fn(spawn_fn, task: Task, workspace: str, board: Optional[str]) -> Optional[int]:

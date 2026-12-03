@@ -1001,6 +1001,9 @@ CREATE TABLE IF NOT EXISTS epic_run_requirements (
     status         TEXT NOT NULL DEFAULT 'pending',
     task_id        TEXT,
     integrated_sha TEXT,
+    -- Declared scope: JSON list of repository paths (NULL = unscoped, runs alone).
+    -- A scheduling estimate for parallel admission, not a boundary.
+    scope          TEXT,
     created_at     INTEGER NOT NULL,
     updated_at     INTEGER NOT NULL,
     UNIQUE (run_id, issue_id)
@@ -2219,7 +2222,11 @@ def _claim_and_open_run(
     *, event_extra: Optional[dict] = None,
 ) -> Optional[int]:
     """CAS ``source_status -> running``, open a run row, emit ``claimed``; None
-    when the CAS lost. Caller holds the txn."""
+    when the CAS lost or a run card's admission refused it. Caller holds the txn."""
+    # The one admission check for run cards (hermes-agent-dkt.15); ordinary cards pass.
+    from hermes_cli import kanban_run_admission as _admission
+    if _admission.admit_claim(conn, task_id, lane=source_status) is not None:
+        return None
     cur = conn.execute(
         f"""
         UPDATE tasks
@@ -2258,6 +2265,7 @@ def _claim_and_open_run(
         conn, task_id, "claimed",
         {"lock": lock, "expires": expires, "run_id": run_id, **(event_extra or {})}, run_id=run_id,
     )
+    _admission.record_admission(conn, task_id, run_id, lane=source_status)
     return run_id
 
 
