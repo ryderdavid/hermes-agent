@@ -284,7 +284,11 @@ class GatewayKanbanWatchersMixin:
         # settles actions a previous process left running; the executor then
         # runs reserved run actions outside the board lock after each tick.
         from gateway.epic_run_executor import EpicRunExecutor
-        run_executor = EpicRunExecutor(dispatcher._board_slugs)
+        run_executor = EpicRunExecutor(
+            dispatcher._board_slugs,
+            skip_board=lambda slug: slug in dispatcher.disabled_corrupt_boards,
+            is_corrupt_board_error=dispatcher.is_corrupt_board_db_error,
+        )
 
         logger.info("kanban dispatcher: embedded in gateway (interval=%.1fs)", interval)
         while self._running:

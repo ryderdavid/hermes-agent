@@ -174,8 +174,15 @@ class EpicRunExecutor:
         max_verify_per_run: int = runs.MAX_VERIFY_PER_RUN,
         connect: Callable[[str], sqlite3.Connection] = _default_connect,
         executor_id: str = runs.EXECUTOR_INSTANCE_ID,
+        skip_board: Callable[[str], bool] = lambda _slug: False,
+        is_corrupt_board_error: Callable[[Exception], bool] = lambda _exc: False,
     ) -> None:
         self._board_slugs = board_slugs
+        # The dispatcher owns board quarantine: a board it disabled as corrupt is
+        # skipped here, and a corrupt-board error is left for the dispatcher to
+        # report once, without a traceback.
+        self._skip_board = skip_board
+        self._is_corrupt_board_error = is_corrupt_board_error
         self._registry = registry
         self._observers = observers
         self._max_workers = max(1, int(max_workers))
@@ -198,6 +205,8 @@ class EpicRunExecutor:
         started: list[ExecutorAction] = []
         kinds = self._registry.kinds()
         for board in list(self._board_slugs()):
+            if self._skip_board(board):
+                continue
             free = self._free_slots()
             if free <= 0:
                 break
@@ -207,8 +216,11 @@ class EpicRunExecutor:
                         conn, executor_id=self.executor_id, kinds=kinds, limit=free,
                         max_verify_per_run=self._max_verify, settle_observations=True,
                     )
-            except Exception:
-                logger.exception("epic run executor: claim failed on board %s", board)
+            except Exception as exc:
+                if self._is_corrupt_board_error(exc):
+                    logger.debug("epic run executor: board %s looks corrupt; skipped", board)
+                else:
+                    logger.exception("epic run executor: claim failed on board %s", board)
                 continue
             for row in rows:
                 action = ExecutorAction(
