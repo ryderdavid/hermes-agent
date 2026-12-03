@@ -36,8 +36,20 @@ EPIC_RUN_HANDOFF_SCHEMA = {
                     "criterion": {"type": "string"}, "evidence": {"type": "string"}}},
             },
             "discoveries": {
-                "type": "array", "description": "Work found outside this issue.",
-                "items": {"type": "string"},
+                "type": "array",
+                "description": (
+                    "Work found outside this issue. Name the confirmed criterion it affects (its ID, "
+                    "for example 'ep-1.2#c1') when it is a regression of something already required; "
+                    "set required to true when it seems required but no confirmed criterion covers it "
+                    "(the owner is asked); otherwise it is filed as a follow-up."
+                ),
+                "items": {"type": "object", "properties": {
+                    "text": {"type": "string", "description": "What was found."},
+                    "criterion": {"type": "string", "description": "The confirmed criterion it affects."},
+                    "issue": {"type": "string", "description": "An existing Beads issue it matches."},
+                    "required": {"type": "boolean", "description": "Seems required, but no criterion covers it."},
+                    "scope": {"type": "array", "items": {"type": "string"}, "description": "Paths involved."},
+                }, "required": ["text"]},
             },
         },
         "required": ["summary"],

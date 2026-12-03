@@ -56,6 +56,10 @@ ACTION_KINDS = (
     # (hermes_cli.kanban_run_handoff). Never rerun: an interrupted commit is
     # settled by observing the checkout's HEAD.
     "commit",
+    # Filing a handoff discovery in Beads (hermes_cli.kanban_run_discoveries).
+    # Never rerun: an interrupted filing is settled by finding the issue by its
+    # discovery ID.
+    "file",
 )
 # At most one of these per run at a time, counting held-unknown outcomes.
 EXCLUSIVE_KINDS = frozenset({"integrate", "publish", "deploy"})

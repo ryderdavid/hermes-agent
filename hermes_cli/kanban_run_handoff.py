@@ -216,6 +216,24 @@ def _normalize_evidence(value: Any) -> list[dict]:
     return out
 
 
+def _discovery_tags(item: dict) -> dict:
+    """What a discovery names beyond its text (Decision 12): the existing required criterion it
+    affects, an existing issue it matches, whether it seems required, and its scope. Only the keys
+    the worker gave are kept; :mod:`hermes_cli.kanban_run_discoveries` classifies them."""
+    tags: dict = {}
+    for key in ("criterion", "issue"):
+        if _text(item.get(key), 200):
+            tags[key] = _text(item.get(key), 200)
+    if item.get("required") is True:
+        tags["required"] = True
+    scope = item.get("scope")
+    if isinstance(scope, str):
+        scope = [scope]
+    if isinstance(scope, list) and any(_text(p, 300) for p in scope):
+        tags["scope"] = [_text(p, 300) for p in scope[:_MAX_ITEMS] if _text(p, 300)]
+    return tags
+
+
 def _normalize_discoveries(handoff_id: str, value: Any) -> list[dict]:
     """Each discovery gets an item ID derived from the handoff ID, so a replay names the same
     items (bead 3.4 files them)."""
@@ -223,7 +241,8 @@ def _normalize_discoveries(handoff_id: str, value: Any) -> list[dict]:
     for item in (value if isinstance(value, list) else [])[:_MAX_ITEMS]:
         text = _text(item.get("text") or item.get("description")) if isinstance(item, dict) else _text(item)
         if text:
-            out.append({"item_id": f"{handoff_id}.d{len(out) + 1}", "text": text})
+            out.append({"item_id": f"{handoff_id}.d{len(out) + 1}", "text": text,
+                        **(_discovery_tags(item) if isinstance(item, dict) else {})})
     return out
 
 
