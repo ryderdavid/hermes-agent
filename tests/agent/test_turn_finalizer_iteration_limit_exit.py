@@ -196,6 +196,7 @@ def test_pending_response_records_kanban_timeout(monkeypatch):
         "task-123",
         error=ANY,
         outcome="timed_out",
+        failure_limit=2,  # the configured kanban.failure_limit (the default here)
         release_claim=True,
         end_run=True,
         event_payload_extra={"budget_used": 60, "budget_max": 60},

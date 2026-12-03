@@ -2447,6 +2447,7 @@ def release_stale_claims(
         "  AND claim_expires < ?", (now,),
     ).fetchall()
     from hermes_cli.kanban_owner_recovery import owner_reclaim_blocked, owner_reclaim_blocked_after_kill, reclaim_error
+    from hermes_cli.kanban_interruptions import classify_attempt_end, landing_status, record_hold
     for row in stale:
         if owner_reclaim_blocked(conn, row["id"]):
             continue
@@ -2477,6 +2478,8 @@ def release_stale_claims(
             if owner_reclaim_blocked_after_kill(conn, row["id"], signalled=bool(termination.get("termination_attempted"))):
                 continue
             retry_status, error = _retry_status_for_run(conn, row["id"]), reclaim_error(conn, row["id"], row["claim_lock"])
+            # Why this attempt ended (a captured restart is free, an unreadable outcome is held).
+            end_cause = classify_attempt_end(conn, row["id"], row["current_run_id"])
             cur = conn.execute(
                 "UPDATE tasks SET status = ?, claim_lock = NULL, "
                 "claim_expires = NULL, worker_pid = NULL, worker_started_at = NULL "
@@ -2484,12 +2487,13 @@ def release_stale_claims(
                 "AND claim_expires IS NOT NULL AND claim_expires < ? "
                 # A worker that registered its own pid since the SELECT keeps its claim.
                 "AND worker_pid IS ? AND current_run_id IS ?",
-                (retry_status, row["id"], row["claim_lock"], now, row["worker_pid"], row["current_run_id"]),
+                (landing_status(end_cause, retry_status), row["id"], row["claim_lock"], now,
+                 row["worker_pid"], row["current_run_id"]),
             )
             if cur.rowcount != 1:
                 continue
             run_id = _record_reclaim(
-                conn, row["id"], termination,
+                conn, row["id"], {**termination, "end_cause": end_cause.as_metadata()},
                 error=error, expected_run_id=row["current_run_id"],
                 payload={
                     "stale_lock": row["claim_lock"],
@@ -2502,17 +2506,19 @@ def release_stale_claims(
                     "retry_status": retry_status,
                 },
             )
+            record_hold(conn, row["id"], end_cause, run_id)
             reclaimed += 1
         # Own txn, after the reclaim commit (same shape as ``enforce_max_runtime``):
-        # the run ended without a verdict, so it counts toward the breaker and a
-        # trip flips the task to ``blocked`` + ``gave_up`` on top of ``reclaimed``.
-        _record_task_failure(
-            conn, row["id"], error,
-            outcome="reclaimed", failure_limit=failure_limit,
-            release_claim=False, end_run=False,
-            event_payload_extra={"worker_pid": _opt_int(row["worker_pid"]), "retry_status": retry_status},
-            attempt=AttemptBinding.from_task_row(row),
-        )
+        # the run ended without a verdict, so unless its end cause is free or held it
+        # counts toward the breaker and a trip flips the task to ``blocked`` + ``gave_up``.
+        if not end_cause.held:
+            _record_task_failure(
+                conn, row["id"], error,
+                outcome="reclaimed", failure_limit=failure_limit,
+                release_claim=False, end_run=False, infrastructure=end_cause.free,
+                event_payload_extra={"worker_pid": _opt_int(row["worker_pid"]), "retry_status": retry_status},
+                attempt=AttemptBinding.from_task_row(row),
+            )
         # Post-commit observer; every non-reclaim branch ``continue``d above.
         if _kanban_observer_consumed("on_kanban_worker_stale_claim"):
             _fire_kanban_lifecycle_hook(
@@ -2567,56 +2573,6 @@ def _extend_live_stale_claim(conn: sqlite3.Connection, row: sqlite3.Row, now: in
             },
             run_id=run_id,
         )
-
-
-def reclaim_task(
-    conn: sqlite3.Connection, task_id: str, *, reason: Optional[str] = None, signal_fn=None,
-    attempt: Optional[AttemptBinding] = None,
-) -> bool:
-    """Operator reclaim regardless of TTL: release the claim, restore the source
-    phase, reset the failure counter. False when not running.
-
-    The reclaim is bound to one attempt (run id + claim): ``attempt`` when the
-    caller aimed at a specific run (the dashboard's Terminate), else the attempt
-    read here. A different attempt holding the card returns False before any
-    worker is signalled, and the release re-checks the binding in its txn."""
-    row = conn.execute(
-        "SELECT status, claim_lock, worker_pid, worker_started_at, current_run_id FROM tasks WHERE id = ?",
-        (task_id,),
-    ).fetchone()
-    if not row:
-        return False
-    if row["status"] != "running" and row["claim_lock"] is None:
-        # Nothing to reclaim — already ready / blocked / done.
-        return False
-    if attempt is not None and AttemptBinding.from_task_row(row) != attempt:
-        # Aimed at an earlier attempt: its successor keeps running, worker included.
-        return False
-    prev_lock, prev_run_id = row["claim_lock"], row["current_run_id"]
-    termination = _terminate_reclaimed_worker(
-        row["worker_pid"], prev_lock, signal_fn=signal_fn, started_at=row["worker_started_at"])
-    with write_txn(conn):
-        retry_status = _retry_status_for_run(conn, task_id)
-        cur = conn.execute(
-            "UPDATE tasks SET status = ?, claim_lock = NULL, "
-            "claim_expires = NULL, worker_pid = NULL, worker_started_at = NULL "
-            "WHERE id = ? AND status IN ('running', 'ready', 'blocked') "
-            "AND claim_lock IS ? AND current_run_id IS ?", (retry_status, task_id, prev_lock, prev_run_id),
-        )
-        if cur.rowcount != 1:
-            return False
-        _record_reclaim(
-            conn, task_id, termination,
-            error=f"manual_reclaim: {reason}" if reason else f"manual_reclaim lock={prev_lock}",
-            payload={"manual": True, "reason": reason, "prev_lock": prev_lock, "retry_status": retry_status},
-            expected_run_id=prev_run_id,
-        )
-    # Operator intervention = fresh retry budget (own txn, runs after commit),
-    # bound to the attempt just released so a successor's count is untouched.
-    _clear_failure_counter(
-        conn, task_id, attempt=AttemptBinding(int(prev_run_id), prev_lock) if prev_run_id is not None else None,
-    )
-    return True
 
 
 def reassign_task(
@@ -4321,6 +4277,7 @@ from hermes_cli.kanban_db_connect import (
     init_db,
     write_txn,
 )
+from hermes_cli.kanban_db_reclaim import reclaim_task
 from hermes_cli.kanban_db_workspace import (
     _cleanup_workspace,
     _is_managed_scratch_path,
