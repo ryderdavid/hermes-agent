@@ -11614,6 +11614,21 @@
             "default": null,
             "title": "Edit Approval Policy"
           },
+          "capabilities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Capabilities"
+          },
           "launch_request": {
             "anyOf": [
               {
@@ -45876,6 +45891,32 @@
             ],
             "default": null,
             "title": "Tool Preview"
+          },
+          "runtime": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerRuntime"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SubagentPlanStep"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Plan"
           }
         },
         "required": [
@@ -46100,6 +46141,26 @@
           "is_error"
         ],
         "title": "SubagentOutputTailEntry",
+        "type": "object"
+      },
+      "SubagentPlanStep": {
+        "additionalProperties": true,
+        "description": "One step of an external worker's own plan, as it reported it: ACP ``plan`` entries (``content``) or agy\n``update_steps`` steps (``title``) become ``text``; ``status`` is the reported value (``pending`` when absent).",
+        "properties": {
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "text"
+        ],
+        "title": "SubagentPlanStep",
         "type": "object"
       },
       "SubagentQuestionPayload": {
@@ -46488,6 +46549,21 @@
               }
             ],
             "default": null
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SubagentPlanStep"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Plan"
           }
         },
         "required": [

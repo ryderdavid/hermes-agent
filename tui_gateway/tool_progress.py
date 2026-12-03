@@ -487,6 +487,19 @@ def _int_or_skip(v):
         return None
 
 
+def _dict_or_skip(v):
+    return dict(v) if isinstance(v, dict) else None
+
+
+def _plan_or_skip(v):
+    """An external worker's reported plan: ``[{"status", "text"}]`` strings only, else the field is omitted."""
+    if not isinstance(v, list):
+        return None
+    steps = [{"status": str(s.get("status") or "pending"), "text": str(s.get("text") or "")}
+             for s in v if isinstance(s, dict)]
+    return steps or None
+
+
 # Optional subagent.* payload fields in WIRE ORDER: (source key, present-when, coerce). Identity fields
 # are all optional: older emitters omit them and the TUI spawn tree falls back to flat rendering.
 # `tool_name`/`text` are fed from the positional name/preview; `output_tail` is a list of dicts.
@@ -498,6 +511,8 @@ _SUBAGENT_FIELDS = (
     ("files_read", bool, _str_list), ("files_written", bool, _str_list), ("output_tail", bool, list),
     ("tool_name", bool, str), ("text", bool, str), ("status", bool, str), ("summary", bool, str),
     ("duration_seconds", _not_none, float),
+    # The worker's runtime identity (the subagent.list row's ``runtime``) and its own reported plan.
+    ("runtime", bool, _dict_or_skip), ("plan", bool, _plan_or_skip),
 )
 
 

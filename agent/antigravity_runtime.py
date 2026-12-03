@@ -14,7 +14,7 @@ from typing import Any
 
 from agent.antigravity_worker import AntigravityWorker, acquire_slot, close_worker, park_idle
 from agent.transports.antigravity_acp import AntigravityWorkerError
-from agent.transports.antigravity_acp_projector import AntigravityACPProjector, ProjectorCallbacks
+from agent.transports.antigravity_acp_projector import AntigravityACPProjector, ProjectorCallbacks, steps_note
 
 logger = logging.getLogger(__name__)
 
@@ -36,11 +36,19 @@ def _callbacks(agent: Any) -> ProjectorCallbacks:
                  duration=duration, is_error=is_error, result=result)
         _guarded(agent, "tool_complete_callback", call_id, name, args, result)
 
+    def plan(steps: list[dict[str, str]]) -> None:
+        # The worker's latest reported plan: the roster row, the result entry and the completion annotation
+        # carry it; the relay publishes it as a progress note with the structured steps (never as reasoning).
+        worker = getattr(agent, "_antigravity_worker", None)
+        if worker is not None:
+            worker.plan = steps
+        _guarded(agent, "tool_progress_callback", "_plan", None, steps_note(steps), None, plan=steps)
+
     return ProjectorCallbacks(
         on_text_delta=lambda text: _guarded(agent, "_fire_stream_delta", text),
         on_thought_delta=lambda text: _guarded(agent, "_fire_reasoning_delta", text),
         on_tool_started=started, on_tool_completed=completed,
-        on_plan=lambda note: _guarded(agent, "tool_progress_callback", "_thinking", None, note),
+        on_plan_steps=plan,
         on_activity=lambda what: _guarded(agent, "_touch_activity", what),
     )
 
@@ -65,9 +73,6 @@ def _ensure_session(agent: Any, worker: AntigravityWorker, projector_ref: dict) 
     except AntigravityWorkerError:
         close_worker(worker, "startup_failed")
         raise
-    reported = (worker.session.model or {}).get("value")
-    if reported:
-        agent.model = reported  # the roster shows the server-reported model, never a placeholder
 
 
 def _interrupted(agent: Any) -> bool:
@@ -91,6 +96,9 @@ def run_antigravity_acp_turn(agent: Any, *, user_message: Any, original_user_mes
     projector_ref = {"p": AntigravityACPProjector(_callbacks(agent))}
     try:
         _ensure_session(agent, worker, projector_ref)
+        # Every turn (a follow-up runs on a fresh child): the server-reported identity, never a placeholder.
+        from tools.delegate_tool_worker_rows import publish_runtime_identity
+        publish_runtime_identity(agent, worker)
         outcome = worker.session.prompt(worker.next_prompt(user_message), interrupted=lambda: _interrupted(agent),
                                         timeout=worker.settings.turn_timeout_seconds)
     except AntigravityWorkerError as exc:
@@ -130,5 +138,6 @@ def _result(agent: Any, worker: AntigravityWorker, messages: list, *, completed:
         "error": redact_sensitive_text(error) if isinstance(error, str) else error,
         "agent_persisted": getattr(agent, "_session_db", None) is not None,
         "external_runtime": worker.provenance(), "external_status": status,
+        **({"external_plan": [dict(s) for s in worker.plan]} if worker.plan else {}),
         "tool_iterations": tool_iterations,
     }

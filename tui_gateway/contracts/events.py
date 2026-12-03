@@ -18,7 +18,8 @@ from __future__ import annotations
 from pydantic import Field
 
 from .base import JsonValue, Payload, WireEnum
-from .common import MessageReaction, PlanGauge, SessionLiveInfo, SubagentStatus, ToolLabel, ToolLabelKind, Usage
+from .common import (MessageReaction, PlanGauge, SessionLiveInfo, SubagentPlanStep, SubagentStatus, ToolLabel,
+                     ToolLabelKind, Usage, WorkerRuntime)
 from .config_free_tier_control import FreeTierChallengePayload, SessionControlSnapshot
 from .registry import event
 
@@ -695,6 +696,13 @@ class SubagentEventPayload(Payload):
     summary: str | None = None
     duration_seconds: float | None = None
     tool_preview: str | None = None
+    #: The worker's runtime identity, the same object as its ``subagent.list`` row's ``runtime``. An external
+    #: worker's events carry it once its ACP session confirmed it; ``subagent.complete`` carries the result
+    #: entry's (terminal) one for every child that has one.
+    runtime: WorkerRuntime | None = None
+    #: External-runtime workers: the worker's own reported plan. On ``subagent.progress`` (whose ``text`` is the
+    #: one-line ``plan: [status] text; ...`` note) when it changes; on ``subagent.complete`` its latest.
+    plan: list[SubagentPlanStep] | None = None
 
 
 for _name, _doc in (
