@@ -12,6 +12,8 @@ import sqlite3
 import subprocess
 from pathlib import Path
 
+import os
+import tempfile
 import pytest
 
 from hermes_cli import kanban_db as kb
@@ -23,7 +25,9 @@ from hermes_cli import kanban_epic_snapshot as snapshot
 from hermes_cli import kanban_run_admission as adm
 
 EPIC = "bd-epic"
-ORIGIN = {"session_id": "sess-1", "home": "telegram:42"}
+# The origin home is a Hermes profile home path (record_chat_origin); use an already-resolved one,
+# since run cards link to the resolved home the chat's Threads list compares (hermes-agent-dkt.26).
+ORIGIN = {"session_id": "sess-1", "home": os.path.realpath(tempfile.gettempdir())}
 ROUTE = {"provider": "openai-codex", "model": "gpt-5.5"}
 
 
