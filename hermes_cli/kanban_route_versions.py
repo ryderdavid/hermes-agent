@@ -6,7 +6,9 @@ qualification record names the Hermes adapter version and, where the route invok
 the record (:mod:`hermes_cli.kanban_epic_routes`), and a mismatch withdraws the route.
 
 * **Adapter version.** A plugin adapter (``$HERMES_HOME/plugins/<adapter>/plugin.yaml``) is its
-  manifest's ``version``. A built-in adapter is a digest of its own source files, so it changes
+  manifest's ``version``; when Hermes confines the route's vendor CLI itself (``agy`` runs under
+  Hermes's host seal, :data:`VENDOR_CLI_SEAL_SOURCES`), a digest of that seal's source is added, so
+  a seal change withdraws the route like an adapter change (hermes-agent-dkt.71). A built-in adapter is a digest of its own source files, so it changes
   exactly when its code does. Any other adapter falls back to the Hermes version.
 * **Vendor CLI version.** The first line of ``<cli> --version`` (``CLAUDE_SUBSCRIPTION_DIRECTSDK_COMMAND``
   names a non-default ``claude``). A CLI that is missing or fails reports ``None``.
@@ -40,6 +42,11 @@ BUILTIN_ADAPTER_SOURCES: dict[str, tuple[str, ...]] = {
                         "agent/transports/antigravity_acp_options.py", "agent/transports/antigravity_acp_seal.py",
                         "agent/transports/antigravity_acp_run_worker.py",
                         "agent/transports/antigravity_run_worker_mcp.py"),
+}
+
+# Hermes code that confines a vendor CLI a plugin adapter starts: part of that route's adapter version.
+VENDOR_CLI_SEAL_SOURCES: dict[str, tuple[str, ...]] = {
+    "agy": ("agent/transports/antigravity_host_seal.py", "agent/transports/antigravity_acp_seal.py"),
 }
 
 # Environment variables that name a vendor CLI's command, when not the plain executable.
@@ -79,11 +86,12 @@ def _source_digest(adapter: str, files: tuple[str, ...]) -> str:
     return f"{adapter} src:{digest.hexdigest()[:12]}"
 
 
-def adapter_version(adapter: str) -> str:
+def adapter_version(adapter: str, vendor_cli: Optional[str] = None) -> str:
     """The installed version of a route's Hermes adapter (see the module docstring)."""
     plugin = _plugin_version(adapter)
     if plugin is not None:
-        return plugin
+        seal = VENDOR_CLI_SEAL_SOURCES.get(vendor_cli or "")
+        return plugin if seal is None else f"{plugin} + {_source_digest(f'{vendor_cli} seal', seal)}"
     if adapter in BUILTIN_ADAPTER_SOURCES:
         return _source_digest(adapter, BUILTIN_ADAPTER_SOURCES[adapter])
     from hermes_cli.version_info import get_version_info
@@ -113,7 +121,7 @@ def vendor_cli_version(cli: str, *, timeout: float = 20.0) -> Optional[str]:
 
 
 def probe(adapter: str, vendor_cli: Optional[str]) -> InstalledVersions:
-    return InstalledVersions(adapter_version(adapter), vendor_cli,
+    return InstalledVersions(adapter_version(adapter, vendor_cli), vendor_cli,
                              vendor_cli_version(vendor_cli) if vendor_cli else None)
 
 
@@ -156,6 +164,6 @@ def installed_versions(adapter: str, vendor_cli: Optional[str] = None) -> Instal
 
 
 __all__ = [
-    "BUILTIN_ADAPTER_SOURCES", "CACHE_SECONDS", "InstalledVersions", "adapter_version", "clear_cache",
+    "BUILTIN_ADAPTER_SOURCES", "CACHE_SECONDS", "VENDOR_CLI_SEAL_SOURCES", "InstalledVersions", "adapter_version", "clear_cache",
     "installed_versions", "probe", "set_version_probe", "vendor_cli_command", "vendor_cli_version",
 ]

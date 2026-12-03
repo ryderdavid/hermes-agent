@@ -129,6 +129,30 @@ def test_adapter_version_is_the_plugin_version_or_the_adapters_source(kanban_hom
     assert "hermes" in versions.adapter_version("some_other_adapter")
 
 
+
+def test_a_sealed_plugin_routes_adapter_version_moves_with_hermes_seal(kanban_home, tmp_path, monkeypatch):
+    """hermes-agent-dkt.71: the Antigravity plugin's agy runs under Hermes's host seal, so a seal change
+    (same plugin manifest) must change the recorded adapter version and withdraw the route."""
+    agy_plugin = "antigravity-subscription-directsdk"
+    plugin_manifest(kanban_home, agy_plugin, "0.2.0")
+    repo = tmp_path / "repo"
+    for rel in versions.VENDOR_CLI_SEAL_SOURCES["agy"]:
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text("profile v1\n")
+    monkeypatch.setattr(versions, "_REPO", repo)
+    first = versions.probe(agy_plugin, "agy").adapter_version
+    assert first.startswith(f"{agy_plugin} plugin 0.2.0 + agy seal src:")
+    (repo / versions.VENDOR_CLI_SEAL_SOURCES["agy"][0]).write_text("profile v2\n")
+    second = versions.probe(agy_plugin, "agy").adapter_version
+    assert second.startswith(f"{agy_plugin} plugin 0.2.0 + agy seal src:") and second != first
+    spec = registry.RouteSpec(name="antigravity", provider="antigravity", lane="host_tools", adapter=agy_plugin,
+                              approved=True, endpoint="agy://local", credential_sources=(),
+                              plan_models=("gemini-3-pro",), vendor_cli="agy")
+    assert registry.version_mismatch(spec, {"adapter_version": first, "vendor_cli": "agy"},
+                                     versions.InstalledVersions(second, "agy", "1.0")) is not None
+    # A plugin whose vendor CLI Hermes does not seal keeps its plain manifest version.
+    assert versions.adapter_version(PLUGIN, "claude") == versions.adapter_version(PLUGIN)
+
 # --- The suite records its result -----------------------------------------------------------
 
 def test_a_passing_suite_records_a_qualification_that_makes_the_route_offered(conn, kanban_home, fake_bin):

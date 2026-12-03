@@ -26,6 +26,11 @@ as delivery, with no epic: it never reads, closes or asks about the epic.
   answer, so it does not ask a question.
 * Settling records :data:`~hermes_cli.kanban_epic_runs.END_SETTLED_EVENT` and one ``notice``, key
   ``end_cleanup``, so a second sweep is a no-op.
+* Every step of the ended run still only ``reserved`` that the executor can no longer claim (anything
+  but a settle observation or this sweep's own ``closeout:end:`` round) is withdrawn (``rejected``,
+  ``action_rejected`` with ``withdrawn``) whatever way the run ended, so none stays ``reserved``
+  forever (hermes-agent-dkt.71). Abandon already withdraws its delivery steps in its own transaction;
+  this covers every other end and every kind.
 """
 
 from __future__ import annotations
@@ -110,10 +115,28 @@ def _settle(ctx: runs.RunStepContext, payload: dict, body: Optional[str] = None)
         runs.record_message(ctx.conn, ctx.run_id, MESSAGE_KEY, body, kind="notice")
 
 
+def _withdraw_unclaimable(ctx: runs.RunStepContext) -> None:
+    """Withdraw the ended run's reserved steps the executor will never claim (see the module doc)."""
+    reason = f"run ended ({ctx.run['status']}) before it ran"
+    for action in ctx.conn.execute(
+            "SELECT id, kind, action_key FROM epic_run_actions WHERE run_id = ? AND status = 'reserved' "
+            "AND NOT (kind = 'observe' AND action_key LIKE ?) AND NOT (kind = ? AND action_key LIKE ?) ORDER BY id",
+            (ctx.run_id, runs.SETTLE_OBSERVE_PREFIX + "%", closeout.CLOSEOUT_KIND,
+             runs.END_CLEANUP_PREFIX + "%")).fetchall():
+        if ctx.conn.execute("UPDATE epic_run_actions SET status = 'rejected', reason = ?, settled_at = ? "
+                            "WHERE id = ? AND status = 'reserved'", (reason, ctx.now, action["id"])).rowcount:
+            ctx.event("action_rejected", {"kind": action["kind"], "reason": reason, "withdrawn": True},
+                      action_id=action["id"])
+            ctx.result.rejected.append(action["id"])
+
+
 def end_cleanup_phase(ctx: runs.RunStepContext) -> None:
     """Remove an ended run's attempt checkouts and ``wt/`` branches (see the module doc)."""
     from hermes_cli.kanban_run_delivery import DELIVERED, MAX_ROUNDS, RETRY_MAX_SECONDS, RETRY_SECONDS, _repo_path
-    if ctx.run["ended_at"] is None or _already_settled(ctx):
+    if ctx.run["ended_at"] is None:
+        return
+    _withdraw_unclaimable(ctx)
+    if _already_settled(ctx):
         return
     if ctx.run["status"] == DELIVERED:
         _settle(ctx, {"by": "delivery"})  # its closeout ran before it was delivered (dkt.55)

@@ -241,3 +241,51 @@ def test_an_end_cleanup_action_is_claimed_only_after_the_run_ended(world):
     _end(world, "abandoned")
     (claimed,) = runs.claim_actions(world.conn, kinds={"closeout"})
     assert claimed["action_key"] == end.end_key(1)
+
+
+# --------------------------------------------------------------------------
+# hermes-agent-dkt.71: an ended run's never-claimed steps are withdrawn, whatever way it ended
+# --------------------------------------------------------------------------
+
+def _reserve(world, key, kind):
+    with kb.write_txn(world.conn):
+        return world.conn.execute(
+            "INSERT INTO epic_run_actions (run_id, action_key, kind, status, inputs, reserved_at) "
+            "VALUES (?, ?, ?, 'reserved', '{}', 0)", (world.run_id, key, kind)).lastrowid
+
+
+def _action(world, action_id):
+    return world.conn.execute("SELECT * FROM epic_run_actions WHERE id = ?", (action_id,)).fetchone()
+
+
+@pytest.mark.parametrize("status", ["cancelled", "incomplete", "delivered"])
+def test_an_ended_run_withdraws_its_reserved_steps_the_executor_can_no_longer_claim(world, epic, status):
+    world.set_terms()
+    publish = _reserve(world, "publish:old", "publish")
+    health = _reserve(world, runs.BEADS_HEALTH_OBSERVE_PREFIX + "late", "observe")
+    settle = _reserve(world, runs.SETTLE_OBSERVE_PREFIX + "999:1", "observe")
+    _end(world, status)
+    assert runs.claim_actions(world.conn, kinds={"publish", "observe"}) == []  # nothing can claim them now
+
+    runs.run_step(world.conn)
+
+    for action_id, kind in ((publish, "publish"), (health, "observe")):
+        row = _action(world, action_id)
+        assert row["status"] == "rejected" and row["reason"] == f"run ended ({status}) before it ran"
+        (event,) = [json.loads(e["payload"]) for e in runs.list_events(world.conn, world.run_id)
+                    if e["kind"] == "action_rejected" and e["action_id"] == action_id]
+        assert event == {"kind": kind, "reason": f"run ended ({status}) before it ran", "withdrawn": True}
+    # A settle observation records a real effect whatever the run's state; it stays claimable.
+    assert _action(world, settle)["status"] == "reserved"
+    assert world.conn.execute("SELECT COUNT(*) FROM epic_run_actions WHERE run_id = ? AND status = 'reserved' "
+                              "AND action_key NOT LIKE ? AND action_key NOT LIKE ?",
+                              (world.run_id, runs.SETTLE_OBSERVE_PREFIX + "%",
+                               runs.END_CLEANUP_PREFIX + "%")).fetchone()[0] == 0
+
+
+def test_a_paused_run_keeps_its_reserved_steps(world, epic):
+    world.set_terms()
+    publish = _reserve(world, "publish:old", "publish")
+    runs.set_run_status(world.conn, world.run_id, "paused")
+    runs.run_step(world.conn)
+    assert _action(world, publish)["status"] == "reserved"  # not ended: claimable again once active
