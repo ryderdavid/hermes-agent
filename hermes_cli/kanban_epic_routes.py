@@ -28,7 +28,11 @@ Ollama ``num_ctx`` it requests, the LM Studio preload, and the compressor's budg
 never reaches a route. A route on a local ``http(s)`` endpoint defaults to
 :data:`DEFAULT_LOCAL_CONTEXT_LENGTH` when it sets none; otherwise a local server is asked for the
 model's full window (262144 tokens for ``ornith:9b`` on Ollama, about 15 GB). A hosted route is
-uncapped unless it sets one. Qualification runs under the same cap and records it.
+uncapped unless it sets one. Qualification runs under the same cap and records it, and a later
+change of the cap withdraws the route (``version_mismatch``) until it is requalified
+(hermes-agent-dkt.70). Ollama ignores ``num_ctx`` on its OpenAI-compatible endpoint, so an Ollama
+route qualifies only when the server loads the model at the cap on its own
+(:mod:`hermes_cli.kanban_route_ollama_cap`).
 
 The resolved endpoint and credential source are checked before admitting work
 (:func:`check_runtime`, used by :mod:`hermes_cli.kanban_epic_run_routes`), since they depend on
@@ -52,6 +56,7 @@ Example::
 from __future__ import annotations
 
 import fnmatch
+import json
 import sqlite3
 import time
 from dataclasses import dataclass, field
@@ -271,7 +276,17 @@ def current_qualification(conn: Optional[sqlite3.Connection], provider: str, mod
         return None
     keys = ("id", "provider", "model", "lane", "adapter", "adapter_version", "vendor_cli",
             "vendor_cli_version", "result", "recorded_at")
-    return {k: row[k] for k in keys}
+    return {**{k: row[k] for k in keys}, "context_length": _recorded_context_length(row["evidence"])}
+
+
+def _recorded_context_length(evidence: Optional[str]) -> Optional[int]:
+    """The context cap the qualification ran under, from its evidence (None: uncapped, or a record
+    from before caps were recorded)."""
+    try:
+        value = json.loads(evidence or "{}").get("context_length")
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 # --------------------------------------------------------------------------
@@ -317,7 +332,7 @@ class RouteCatalog:
             return RouteStatus(provider, model, False, NOT_QUALIFIED,
                                f"it is not qualified: it was qualified with adapter {record['adapter']}, "
                                f"and the allowlist names {spec.adapter}", spec, record)
-        mismatch = version_mismatch(spec, record, self.installed.get(provider))
+        mismatch = version_mismatch(spec, record, self.installed.get(provider)) or context_mismatch(spec, record)
         if mismatch:
             return RouteStatus(provider, model, False, VERSION_MISMATCH,
                                f"it is withdrawn until requalified: {mismatch} "
@@ -363,6 +378,18 @@ def version_mismatch(spec: RouteSpec, record: Mapping, installed: Any) -> Option
             return (f"it was qualified with {spec.vendor_cli} {record.get('vendor_cli_version')}, "
                     f"and {spec.vendor_cli} {installed.vendor_cli_version} is installed")
     return None
+
+
+def context_mismatch(spec: RouteSpec, record: Mapping) -> Optional[str]:
+    """Why the route's context cap is not the one ``record`` was qualified under, or None
+    (hermes-agent-dkt.70). A different cap is a different load of the model, so it needs its own
+    qualification."""
+    qualified, now = record.get("context_length"), spec.effective_context_length()
+    if qualified == now:
+        return None
+    def show(value: Optional[int]) -> str:
+        return str(value) if value else "no cap"
+    return f"it was qualified with context_length {show(qualified)}, and the allowlist now gives {show(now)}"
 
 
 def _installed(spec: RouteSpec) -> Any:
@@ -466,6 +493,7 @@ __all__ = [
     "RouteSpec",
     "RouteStatus",
     "check_runtime",
+    "context_mismatch",
     "current_qualification",
     "load_catalog",
     "parse_allowlist",

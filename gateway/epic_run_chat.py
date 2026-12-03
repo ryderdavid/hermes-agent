@@ -42,7 +42,7 @@ from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
-_WRITE_VERBS = frozenset({"pause", "resume", "answer", "start"})
+_WRITE_VERBS = frozenset({"pause", "resume", "answer", "abandon", "start"})
 
 
 def _boards():
@@ -91,7 +91,7 @@ def _may_control(runner, source) -> bool:
     return bool(runner._resume_caller_is_admin(source))
 
 
-_NOT_OWNER = "Only this chat's owner or an admin can pause, resume or answer an epic run."
+_NOT_OWNER = "Only this chat's owner or an admin can pause, resume, answer or abandon an epic run."
 
 
 async def handle_epic_command(runner, event) -> str:

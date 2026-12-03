@@ -17,6 +17,9 @@ Design Decision 14 of ``beads-epic-runner``: the chat is the control surface. Bo
   (``kanban_run_scope``, hermes-agent-dkt.45), open questions, Beads health and the last receipt.
 * **pause / resume** set the run's status. Admission refuses every claim path while the run is
   paused (``kanban_run_admission.check_claim``); running writers finish their attempt.
+* **abandon** (hermes-agent-dkt.70, ``kanban_run_abandon``) is two steps: the first says what
+  would be stopped and what would remain, and only ``/epic abandon <run> confirm`` soon after ends
+  the run, stops its running cards and releases its staging hold. A run that has ended is refused.
 * **Answers.** Each question has a durable ID tied to its run, its card and issue, and the
   run's chat. A bare answer is accepted only when exactly one question is pending; otherwise the
   chat gets the pending questions, numbered by their IDs, and answers one by number. An answer
@@ -67,7 +70,7 @@ SEND_UNCONFIRMED = "unconfirmed"
 CLAIMED, SETTLE, SETTLED = "claimed", "settle", "settled"
 
 COMMAND = "epic"
-VERBS = ("status", "pause", "resume", "answer")
+VERBS = ("status", "pause", "resume", "answer", "abandon")
 CHAT_AUTHOR = "chat"
 
 HELP = (
@@ -79,6 +82,8 @@ HELP = (
     "  /epic answer <text>     answer the one pending question\n"
     "  /epic answer <n> <text> answer question #n\n"
     "  /epic answer <n> recheck ask an observation you did not confirm again, on the same revision\n"
+    "  /epic abandon           say what abandoning would stop and leave; it needs a confirm\n"
+    "  /epic abandon <run> confirm  end the run for good (within 10 minutes of the request)\n"
     "Name a run (er_...) after the verb when this chat has more than one."
 )
 
@@ -634,6 +639,21 @@ def _drop_words(text: str, count: int) -> str:
     return text.strip()
 
 
+def _ended_chat_run(boards, connect, run_id: str, session_ids, home: str) -> Optional[sqlite3.Row]:
+    """Run ``run_id`` when this chat started it and it has ended, else None."""
+    ids = set(session_ids)
+    for _slug, path in boards:
+        try:
+            with connect(path) as conn:
+                run = runs.get_run(conn, run_id)
+        except sqlite3.Error:
+            continue
+        if (run is not None and run["ended_at"] is not None and _origin(run).get("session_id") in ids
+                and _same_home(_origin(run).get("home"), home)):
+            return run
+    return None
+
+
 def run_command(
     args: str, *, session_ids: Iterable[str], home: str, boards: Iterable[tuple[str, Path]],
     reply_key: Optional[str] = None, connect: Optional[Callable[[Path], Any]] = None,
@@ -666,6 +686,11 @@ def run_command(
             continue
     if named:
         found = [(p, r) for p, r in found if r["id"] == named]
+        if not found and verb == "abandon":
+            ended = _ended_chat_run(boards, connect, named, session_ids, home)
+            if ended is not None:
+                from hermes_cli.kanban_run_abandon import _ended
+                return _ended(ended)
         if not found:
             return f"Run {named} was not started from this chat, or it has ended."
     if not found:
@@ -682,6 +707,15 @@ def run_command(
             return set_status_from_chat(conn, run["id"], "paused")
         if verb == "resume":
             return set_status_from_chat(conn, run["id"], "active")
+        if verb == "abandon":
+            from hermes_cli import kanban_run_abandon as abandon
+            if not rest:
+                return abandon.request_abandon(conn, run["id"])
+            if [w.lower() for w in rest] != ["confirm"]:
+                return f"To abandon run {run['id']}, reply /epic abandon {run['id']} confirm. Nothing was changed."
+            if not named:
+                return (f"Name the run to confirm: /epic abandon {run['id']} confirm. Nothing was changed.")
+            return abandon.confirm_abandon(conn, run["id"])
         question_id = None
         if rest and (m := _QUESTION_NO.match(rest[0])) and conn.execute(
                 "SELECT 1 FROM epic_run_questions WHERE run_id = ? AND id = ?", (run["id"], int(m.group(1))),
