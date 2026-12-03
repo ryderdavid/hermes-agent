@@ -315,6 +315,63 @@ def test_an_integration_record_without_accepted_evidence_releases_nothing_and_cl
 
 
 # --------------------------------------------------------------------------
+# A head moved other than by an integration (hermes-agent-dkt.47)
+# --------------------------------------------------------------------------
+
+def test_a_non_integration_head_move_keeps_an_integrated_prerequisite_counted(world):
+    sha = _integrated_with_close_reserved(world)
+    world.tick()
+    assert world.b().status == "ready"
+
+    # The owner resolves an integration_held question by resetting the run's head onto a later
+    # commit of the branch: not an integration. The move records where the head moved from, but
+    # vouches for nothing, so readiness asks Git, which says the new head contains A.
+    moved = world.advance_branch({"other.txt": "other\n"})
+    assert world.head() == moved
+    assert world.events("head_moved")[-1] == {"expected_head": moved, "from": sha, "contains_from": False}
+    assert sha not in rel.head_lineage(world.conn, runs.get_run(world.conn, world.run_id))
+    world.tick()
+    assert world.b().status == "ready"
+    assert rel.readiness(world.conn, world.run_id)[B] == {"ready": True, "waiting_on": []}
+    assert adm.check_claim(world.conn, world.b_task) is None
+
+
+def test_a_head_reset_to_before_the_integration_holds_the_dependant(world):
+    sha = _integrated_with_close_reserved(world)
+    world.tick()
+    assert world.b().status == "ready"
+
+    # Reset back to the base: the move records ``from`` the integrated SHA, but that is no ancestry
+    # link, and Git says the base does not contain A. B waits again.
+    runs.set_expected_head(world.conn, world.run_id, world.base)
+    world.tick()
+    assert world.b().status == "todo"
+    (waiting,) = rel.readiness(world.conn, world.run_id)[B]["waiting_on"]
+    assert "does not contain" in waiting and sha[:12] in waiting
+
+    # Forward again to the integrated SHA: its own recorded lineage still counts.
+    runs.set_expected_head(world.conn, world.run_id, sha)
+    world.tick()
+    assert world.b().status == "ready"
+
+
+def test_a_vouched_head_move_is_followed_without_git_and_an_unvouched_one_fails_closed(world):
+    sha = _integrated_with_close_reserved(world)
+    not_a_commit = "e" * 40
+    runs.set_expected_head(world.conn, world.run_id, not_a_commit)  # Git cannot answer for it
+    assert "does not contain" in rel.readiness(world.conn, world.run_id)[B]["waiting_on"][0]
+
+    runs.set_expected_head(world.conn, world.run_id, "d" * 40, contains_from=True)
+    run = runs.get_run(world.conn, world.run_id)
+    assert rel.head_lineage(world.conn, run) == ["d" * 40, not_a_commit]  # the unvouched link stops it
+    runs.set_expected_head(world.conn, world.run_id, sha)
+    runs.set_expected_head(world.conn, world.run_id, "c" * 40, contains_from=True)
+    run = runs.get_run(world.conn, world.run_id)
+    assert sha in rel.head_lineage(world.conn, run)
+    assert rel.readiness(world.conn, world.run_id)[B] == {"ready": True, "waiting_on": []}
+
+
+# --------------------------------------------------------------------------
 # The bd side
 # --------------------------------------------------------------------------
 

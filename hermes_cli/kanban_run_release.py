@@ -10,10 +10,14 @@ kickoff terms, ``terms["required"][*]["depends_on"]``) that are in the run's req
 issues of any parent cards of the same run. Repair rows (``repair_of`` set) are never counted: the
 original issue is the unit, and a repair card waits on its original's prerequisites.
 
-"In the current head" is read from the run's own records, never from Git: the board-local run step
-does no external work. Each integration records ``head_moved`` with the head it moved ``from``;
-walking that chain back from ``expected_head`` gives every SHA the head is known to contain. A head
-moved any other way breaks the chain, and dependants wait (fail closed). The checkout of a
+"In the current head" is read from the run's own records first. Every head move records
+``head_moved`` with the head it moved ``from``. An integration's move, or one whose caller vouched
+that the new head contains the old (``contains_from``), is a known ancestry link; walking those
+links back from ``expected_head`` gives every SHA the head is known to contain. Any other move (for
+example a head reset to resolve an ``integration_held`` question) is recorded but not trusted, so
+the records cannot say whether an earlier integration survived it. Only then does readiness ask Git,
+read-only: ``git merge-base --is-ancestor <integrated sha> <head>`` in the run's repository
+(hermes-agent-dkt.47). When Git cannot answer, dependants wait (fail closed). The checkout of a
 dependant (2.6) checks real Git ancestry again before its first write.
 
 The board agrees with this:
@@ -40,6 +44,8 @@ not take is tried again under the next round after a back-off.
 from __future__ import annotations
 
 import sqlite3
+import subprocess
+from pathlib import Path
 from typing import Optional
 
 from hermes_cli import kanban_epic_runs as runs
@@ -88,20 +94,52 @@ def _required_rows(conn: sqlite3.Connection, run_id: str) -> dict[str, sqlite3.R
 
 def head_lineage(conn: sqlite3.Connection, run: sqlite3.Row) -> list[str]:
     """SHAs the run's records show its ``expected_head`` contains, newest first: the head, then
-    each ``from`` of the ``head_moved`` chain that leads to it."""
-    moved: dict[str, Optional[str]] = {}
+    each ``from`` reachable through known ancestry links. A ``head_moved`` without
+    ``contains_from: false`` (an integration's move) is a link; a link recorded once stays true,
+    because a commit's ancestry never changes, so a head reset back to an older SHA keeps that SHA's
+    own lineage and loses what came after it."""
+    links: dict[str, list[str]] = {}
     for event in conn.execute(
         "SELECT payload FROM epic_run_events WHERE run_id = ? AND kind = 'head_moved' ORDER BY id",
         (run["id"],),
     ):
         payload = runs._loads(event["payload"]) or {}
-        if isinstance(payload, dict) and payload.get("expected_head"):
-            moved[str(payload["expected_head"])] = str(payload["from"]) if payload.get("from") else None
-    chain, sha = [], run["expected_head"]
-    while sha and sha not in chain:
-        chain.append(sha)
-        sha = moved.get(sha)
+        if (isinstance(payload, dict) and payload.get("expected_head") and payload.get("from")
+                and payload.get("contains_from", True) is True):
+            links.setdefault(str(payload["expected_head"]), []).append(str(payload["from"]))
+    chain, todo = [], [run["expected_head"]]
+    while todo:
+        sha = todo.pop(0)
+        if sha and sha not in chain:
+            chain.append(sha)
+            todo.extend(links.get(sha, []))
     return chain
+
+
+def _git_contains(run: sqlite3.Row, sha: str) -> bool:
+    """Read-only Git fallback: the run's repository says its ``expected_head`` contains ``sha``.
+    False whenever Git cannot say so (no repository, unknown commit, error)."""
+    from hermes_cli import kanban_db_workspace as kbw
+    from hermes_cli.kanban_run_integrate import _repo_path
+    repo, head = _repo_path(run), run["expected_head"]
+    if not repo or not head or not Path(repo).is_dir():
+        return False
+    try:
+        found = kbw._git(Path(repo), "merge-base", "--is-ancestor", sha, str(head), timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return found.returncode == 0
+
+
+def in_head(run: sqlite3.Row, sha: str, lineage: list[str]) -> bool:
+    """``sha`` is in the run's current head: in the recorded ``lineage``, else by Git ancestry when the
+    records cannot say. A SHA Git confirms is added to ``lineage``, so one readiness pass asks once."""
+    if sha in lineage:
+        return True
+    if _git_contains(run, sha):
+        lineage.append(sha)
+        return True
+    return False
 
 
 def prerequisites(conn: sqlite3.Connection, run: sqlite3.Row, issue_id: str,
@@ -141,7 +179,7 @@ def unmet(conn: sqlite3.Connection, run: sqlite3.Row, issue_id: str, *,
         sha = rows[dep]["integrated_sha"]
         if not sha:
             waiting.append(f"parked {dep}" if _parked(conn, run["id"], dep) else f"{dep} is not integrated yet")
-        elif sha not in lineage:
+        elif not in_head(run, sha, lineage):
             waiting.append(f"the run's head {str(run['expected_head'])[:12]} does not contain "
                            f"{dep}'s integration {sha[:12]}")
     return waiting
@@ -261,7 +299,7 @@ def reserve_close(ctx: runs.RunStepContext, issue_id: str, *, lineage: Optional[
     if not _due(ctx, rounds):
         return None
     lineage = head_lineage(ctx.conn, ctx.run) if lineage is None else lineage
-    if row["integrated_sha"] not in lineage:
+    if not in_head(ctx.run, row["integrated_sha"], lineage):
         return None
     evidence = integration_evidence(ctx.conn, ctx.run_id, issue_id, row["integrated_sha"])
     if evidence is None:
@@ -372,6 +410,7 @@ __all__ = [
     "close_rounds",
     "close_state",
     "head_lineage",
+    "in_head",
     "install",
     "integration_evidence",
     "on_integrated",
