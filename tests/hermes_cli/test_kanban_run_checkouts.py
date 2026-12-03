@@ -82,13 +82,13 @@ def _dispatch(conn):
     return Path(spawned[0])
 
 
-def _checkout_dir(conn, task_id, attempt, root=None):
-    """``<run artifacts root>/epic-runs/<run>/checkouts/<task>-r<attempt>``; the root defaults to
-    the board's folder."""
+def _checkout_dir(conn, task_id, number, root=None):
+    """``<run artifacts root>/epic-runs/<run>/checkouts/<task>-attempt-<n>``, ``<n>`` the card's own
+    attempt number (hermes-agent-dkt.54); the root defaults to the board's folder."""
     from hermes_cli.kanban_db_connect import _main_db_file
     run_id = rc.run_membership(conn, task_id)["run_id"]
     root = Path(root) if root else Path(_main_db_file(conn)).resolve().parent
-    return root / "epic-runs" / run_id / "checkouts" / f"{task_id}-r{attempt}"
+    return root / "epic-runs" / run_id / "checkouts" / f"{task_id}-attempt-{number}"
 
 
 def _fail_attempt(conn, task_id):
@@ -104,8 +104,8 @@ def test_retry_gets_a_fresh_checkout_and_the_failed_one_is_preserved(conn, repo)
     task_id = _run_card(conn, repo, base)
     first = _dispatch(conn)
     attempt1 = kb.get_task(conn, task_id)
-    assert first == _checkout_dir(conn, task_id, attempt1.current_run_id)
-    assert attempt1.workspace_path == str(first) and attempt1.branch_name == f"wt/{task_id}-r{attempt1.current_run_id}"
+    assert first == _checkout_dir(conn, task_id, 1)
+    assert attempt1.workspace_path == str(first) and attempt1.branch_name == f"wt/{task_id}-attempt-1"
     assert _git(first, "rev-parse", "HEAD") == base  # started at the run's head, not main's HEAD
     (first / "README.md").write_text("half-done edit\n")
     (first / "scratch.txt").write_text("untracked\n")
@@ -113,7 +113,7 @@ def test_retry_gets_a_fresh_checkout_and_the_failed_one_is_preserved(conn, repo)
     _fail_attempt(conn, task_id)
     second = _dispatch(conn)
     attempt2 = kb.get_task(conn, task_id)
-    assert second != first and second == _checkout_dir(conn, task_id, attempt2.current_run_id)
+    assert second != first and second == _checkout_dir(conn, task_id, 2)
     assert attempt2.workspace_path == str(second)
     assert (second / "README.md").read_text() == "base\n" and not (second / "scratch.txt").exists()
     assert _git(second, "status", "--porcelain") == ""
@@ -129,8 +129,7 @@ def test_checkouts_go_under_the_configured_run_artifacts_root(conn, repo, tmp_pa
                         lambda: {"kanban": {"run_worker": {"run_artifacts_root": str(shared)}}})
     task_id = _run_card(conn, repo, base)
     checkout = _dispatch(conn)
-    attempt = kb.get_task(conn, task_id)
-    assert checkout == _checkout_dir(conn, task_id, attempt.current_run_id, root=shared)
+    assert checkout == _checkout_dir(conn, task_id, 1, root=shared)
     assert _git(checkout, "rev-parse", "HEAD") == base
     assert str(checkout) in _git(repo, "worktree", "list")
     assert not (repo / ".worktrees").exists()
@@ -240,9 +239,33 @@ def test_checkout_is_verified_against_its_expected_base_before_the_first_write(c
     repo, base = repo
     task_id = _run_card(conn, repo, base)
     # A stale branch of the attempt's name, left pointing at another commit.
-    attempt = int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM task_runs").fetchone()[0]) + 1
-    _git(repo, "branch", f"wt/{task_id}-r{attempt}", "main")
+    _git(repo, "branch", f"wt/{task_id}-attempt-1", "main")
     spawned = []
     kbd.dispatch_once(conn, spawn_fn=lambda task, workspace, board=None: spawned.append(workspace) or 1)
     assert spawned == []
     assert "not its expected base" in (kb.get_task(conn, task_id).last_failure_error or "")
+
+
+def test_checkout_names_use_the_cards_own_attempt_number(conn, repo):
+    """The board has run other cards first, so the board-wide attempt id is not 1; the card's first
+    checkout is still attempt 1, and the run_checkout event keeps the board-wide id beside it
+    (hermes-agent-dkt.54)."""
+    repo, base = repo
+    other = kb.create_task(conn, title="earlier work", assignee="elias")
+    for _ in range(2):  # two earlier attempts elsewhere on the board
+        assert kb.claim_task(conn, other) is not None
+        with kb.write_txn(conn):
+            kb._end_run(conn, other, outcome="crashed", status="crashed")
+            conn.execute("UPDATE tasks SET status = 'ready', claim_lock = NULL, current_run_id = NULL WHERE id = ?",
+                         (other,))
+    with kb.write_txn(conn):
+        conn.execute("UPDATE tasks SET status = 'done' WHERE id = ?", (other,))
+    task_id = _run_card(conn, repo, base)
+    checkout = _dispatch(conn)
+    task = kb.get_task(conn, task_id)
+    assert task.current_run_id > 1
+    assert checkout == _checkout_dir(conn, task_id, 1) and task.branch_name == f"wt/{task_id}-attempt-1"
+    (event,) = conn.execute("SELECT payload FROM task_events WHERE task_id = ? AND kind = 'run_checkout'",
+                            (task_id,)).fetchall()
+    payload = __import__("json").loads(event["payload"])
+    assert (payload["attempt"], payload["card_attempt"]) == (task.current_run_id, 1)

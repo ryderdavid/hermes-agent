@@ -50,6 +50,20 @@ def run_membership(conn: sqlite3.Connection, task_id: Optional[str]) -> Optional
         raise
 
 
+def card_attempt(conn: sqlite3.Connection, task_id: str, run_id: Optional[int]) -> Optional[int]:
+    """The card's own number for attempt ``run_id`` (hermes-agent-dkt.54): 1 for its first attempt,
+    2 for its second, and so on. ``run_id`` is the board-wide ``task_runs`` id, which stays the
+    attempt's identity inside Hermes; this number is what the owner sees and what names its
+    checkout. None when ``run_id`` is None or is not an attempt of the card."""
+    if run_id is None:
+        return None
+    count, mine = conn.execute(
+        "SELECT COUNT(*), MAX(id = ?) FROM task_runs WHERE task_id = ? AND id <= ?",
+        (int(run_id), str(task_id), int(run_id)),
+    ).fetchone()
+    return int(count) if mine else None
+
+
 def is_run_card(task_id: Optional[str], *, db_path: Optional[str] = None) -> bool:
     """Best-effort read-only membership check for prompt selection.
 
