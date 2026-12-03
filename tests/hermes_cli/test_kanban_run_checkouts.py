@@ -207,18 +207,25 @@ def test_a_dependent_issues_checkout_contains_its_integrated_prerequisite(conn, 
     a_checkout = _dispatch(conn)
     assert kb.get_task(conn, b).status == "todo"
     integrated = _integrate(conn, run_id, a, a_checkout, "a.txt")
-    assert kb.get_task(conn, b).status == "ready"
 
-    # The integration head has not moved yet: B's checkout would miss A, so B waits, uncharged.
+    # The integration head has not moved yet: B's checkout would miss A, so B waits, uncharged
+    # (bead 4.2 holds B in todo until the run's head contains A's integration).
     spawned = []
     kbd.dispatch_once(conn, spawn_fn=lambda task, workspace, board=None: spawned.append(workspace) or 1)
     assert spawned == []
     card = kb.get_task(conn, b)
-    assert "does not contain integrated prerequisite bd-A" in (card.last_failure_error or "")
-    assert card.status == "ready" and card.consecutive_failures == 0
+    assert card.status == "todo" and card.consecutive_failures == 0
+    from hermes_cli.kanban_run_release import unmet_for_task
+    assert "does not contain bd-A's integration" in unmet_for_task(conn, b)[0]
+    # The checkout's own check reads real Git ancestry against that head, and refuses too.
+    from hermes_cli import kanban_run_checkouts as rco
+    with pytest.raises(rco.CheckoutNotReady, match="does not contain integrated prerequisite bd-A"):
+        rco._check_prerequisites(repo, base, rco.prerequisites(conn, b, run_id))
 
-    # The head moves to include A: B's fresh checkout starts there, read at spawn.
+    # The head moves to include A: B becomes ready, and its fresh checkout starts there, read at spawn.
     runs.set_expected_head(conn, run_id, integrated)
+    kb.recompute_ready(conn)
+    assert kb.get_task(conn, b).status == "ready"
     b_checkout = _dispatch(conn)
     head = _git(b_checkout, "rev-parse", "HEAD")
     assert head == integrated
