@@ -11,7 +11,7 @@
 
 ## 1. Durability
 
-- [ ] 1.1 Bind every terminal write to its attempt ID and claim: crash, timeout, iteration exhaustion (`agent/turn_finalizer.py:66`), stale-claim expiry, cancellation and run-step writes. Verify: deliver attempt A's finalizer and a Terminate aimed at A after attempt B has started. B is unchanged.
+- [x] 1.1 Bind every terminal write to its attempt ID and claim: crash, timeout, iteration exhaustion (`agent/turn_finalizer.py:66`), stale-claim expiry, cancellation and run-step writes. Verify: deliver attempt A's finalizer and a Terminate aimed at A after attempt B has started. B is unchanged.
 - [ ] 1.2 Interruption causes. A confirmed restart requires the attempt's own owner admission and a captured restart cause. Record infrastructure metadata on the crash and timeout paths. Record one outage ID per outage. Hold ambiguous outcomes. Verify:
   - a card with one prior failure, interrupted by a captured restart, keeps a count of one;
   - a crash near an unrelated restart is charged;
@@ -20,14 +20,14 @@
 - [ ] 1.4 Pass the configured `kanban.failure_limit` on the crash (`hermes_cli/kanban_db_dispatch.py:1312`), timeout (`:734`) and iteration-exhaustion paths. Verify:
   - with `failure_limit` 4 and no override, a second crash, timeout or exhaustion retries;
   - `max_retries` 1 blocks on the first crash.
-- [ ] 1.5 Explicit limits through `build_kanban_policy` (`gateway/session_kanban.py`), the elapsed-time cap, and the progress test. Verify: commits without a newly passing check or reproduced failure count as no progress, and confirmed restarts do not count.
+- [x] 1.5 Explicit limits through `build_kanban_policy` (`gateway/session_kanban.py`), the elapsed-time cap, and the progress test. Verify: commits without a newly passing check or reproduced failure count as no progress, and confirmed restarts do not count.
 - [ ] 1.6 Worker policy with fixed denies, runtime-recorded `capability` blocks (including goal mode), preserved failed checkouts and fresh retry checkouts. Verify through Codex, including terminal and file tools and the refusal of tools outside the allowlist, with an ordinary card as a control.
 - [ ] 1.7 One writer per worktree. Verify: SIGSTOP a worker and its child past the claim TTL. No new attempt starts until both are gone, and status shows the heartbeat age and last checkpoint.
 - [ ] 1.8 Store outage handling, and board outage detection from gateway health. Verify: with Beads unreadable, no run card is admitted, running cards continue, and restoring Beads resumes the run without duplicates.
 
 ## 2. Runner core
 
-- [ ] 2.1 The five run tables, a board-local run step on each tick and at startup, and the executor running every external action outside the lock. Verify:
+- [x] 2.1 The five run tables, a board-local run step on each tick and at startup, and the executor running every external action outside the lock. Verify:
   - while a verify action, a Beads read and a staging read are each held open, an unrelated ready card on the same board is claimed on the next tick;
   - a restart mid-tick creates no duplicates.
 - [ ] 2.2 Result matching and pending ambiguous outcomes, with observations settling them, and external effects recorded even when paused. Verify:
