@@ -26,10 +26,11 @@ from hermes_cli import kanban_run_integrate as ri
 from hermes_cli import kanban_run_verify as rv
 from tests.hermes_cli.test_kanban_run_integrate import BRANCH, FEATURE, REF, IntegrateWorld
 from tests.hermes_cli.test_kanban_run_verify import CHECK, LocalContext
-from tests.hermes_cli.test_kanban_run_verify import conn, kanban_home  # fixtures
+from tests.hermes_cli import test_kanban_run_verify as _verify_tests
 from tests.hermes_cli.test_kanban_run_worker import _git, _restore_writable
 
 pytestmark = pytest.mark.usefixtures("epic_beads_healthy")
+conn, kanban_home = _verify_tests.conn, _verify_tests.kanban_home  # shared fixtures
 
 TARGET = "practice-staging"
 CHECKOUT = {"id": "ep-1.1#c1", "text": "feature file exists",
@@ -567,3 +568,10 @@ def test_handlers_map_adapter_results_failures_and_unknowns():
         inputs={"sha": "abc", "fork_branch": "epic/x", "ref": "refs/heads/epic/x"}, attempt=1))
     assert publish.result == {"published_ref": "refs/heads/epic/x", "published_sha": "abc",
                               "pr_url": "https://example.invalid/pr/7", "pr_number": 7}
+
+
+def test_the_gateway_install_without_adapters_registers_the_phase_and_no_handler():
+    runs.unregister_run_phase(rd.PHASE_NAME)
+    gwd.install()  # what the gateway does at startup until bead 4.4 passes the real adapters
+    assert rd.PHASE_NAME in runs._PHASES
+    assert not {"publish", "deploy", "smoke"} & DEFAULT_REGISTRY.kinds()  # those actions stay reserved
