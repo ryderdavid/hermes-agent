@@ -30,6 +30,11 @@ _SUBPROCESS_KW: dict[str, Any] = dict(
     shell=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     text=True, errors="replace",
 )
+# Runs one phase command somewhere other than this process: ``(command, cwd, timeout)`` ->
+# ``(exit_code, output, timed_out)``, with ``exit_code`` None on a timeout. Epic-run verification
+# passes one that runs in a sealed container, so a check never inherits this process's
+# environment (hermes_cli.kanban_run_verify_context).
+CommandExecutor = Callable[[str, Path, float], tuple[int | None, str, bool]]
 
 
 @dataclass
@@ -93,16 +98,20 @@ def _tail(text: str, limit: int = _TAIL_CHARS) -> str:
 
 def _run_phase_command(
     phase: str, command: str, root: Path, timeout: float,
-    on_output: Callable[[str], None] | None = None,
+    on_output: Callable[[str], None] | None = None, execute: CommandExecutor | None = None,
 ) -> PhaseResult:
     started = time.monotonic()
-    try:
-        proc = subprocess.run(command, cwd=str(root), timeout=timeout, **_SUBPROCESS_KW, check=False)
-        output, exit_code, timed_out = proc.stdout or "", proc.returncode, False
-    except subprocess.TimeoutExpired as exc:
-        raw = exc.output
-        output = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else (raw or "")
-        exit_code, timed_out = None, True
+    if execute is not None:
+        exit_code, output, timed_out = execute(command, root, timeout)
+        output = output or ""
+    else:
+        try:
+            proc = subprocess.run(command, cwd=str(root), timeout=timeout, **_SUBPROCESS_KW, check=False)
+            output, exit_code, timed_out = proc.stdout or "", proc.returncode, False
+        except subprocess.TimeoutExpired as exc:
+            raw = exc.output
+            output = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else (raw or "")
+            exit_code, timed_out = None, True
     duration = time.monotonic() - started
     if on_output and output:
         on_output(output)
@@ -219,7 +228,7 @@ def run_verify(
     root: Path, recipe: Recipe, phases: tuple[str, ...] | list[str] | None = None,
     phase_timeout: float = DEFAULT_PHASE_TIMEOUT, ready_timeout: float = DEFAULT_READY_TIMEOUT,
     skip_start: bool = False, port_override: int | None = None, stop_on_failure: bool = True,
-    on_output: Callable[[str], None] | None = None,
+    on_output: Callable[[str], None] | None = None, execute: CommandExecutor | None = None,
 ) -> VerifyResult:
     """Run the selected command phases sequentially, then (unless ``skip_start`` or a
     phase failed) boot ``recipe.start``, poll readiness, and tear the process group down.
@@ -230,7 +239,10 @@ def run_verify(
     real state-loss incident (#103567). The check is best-effort and read-only
     (``docker compose ps``); when it cannot run at all, verify proceeds rather than
     blocking on an unrelated environment gap, matching every other recipe kind's
-    behavior when its own tooling is unavailable."""
+    behavior when its own tooling is unavailable.
+
+    ``execute`` runs each phase command in place of a local shell (see
+    :data:`CommandExecutor`); the ``start`` phase always runs locally."""
     root = Path(root)
     selected = tuple(phases) if phases else PHASE_ORDER + ("start",)
     result = VerifyResult(recipe_name=recipe.name)
@@ -254,7 +266,7 @@ def run_verify(
         if phase not in selected:
             continue
         for command in getattr(recipe, phase):
-            phase_result = _run_phase_command(phase, command, root, phase_timeout, on_output)
+            phase_result = _run_phase_command(phase, command, root, phase_timeout, on_output, execute)
             result.phases.append(phase_result)
             if not phase_result.ok and stop_on_failure:
                 return result

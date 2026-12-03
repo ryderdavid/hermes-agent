@@ -2085,7 +2085,9 @@ def _run_epic_run_step(conn: sqlite3.Connection, *, startup: bool = False):
     try:
         from hermes_cli.kanban_epic_runs import run_step
         from hermes_cli.kanban_run_handoff import install as install_run_handoff
+        from hermes_cli.kanban_run_verify import install as install_run_verify
         install_run_handoff()  # the run handoff's phase and commit rule (hermes-agent-dkt.17)
+        install_run_verify()  # verification of stamped handoffs (hermes-agent-dkt.18)
         return run_step(conn, startup=startup)
     except Exception:
         _kb._log.exception("kanban dispatcher: epic run step failed")

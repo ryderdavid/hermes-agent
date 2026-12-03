@@ -119,3 +119,23 @@ def test_unreadable_git_status_fails_the_gate_without_running(project):
     assert decision.required is None and not marker.exists()
     nudge = build_verify_on_stop_nudge(session_id="s1", changed_paths=[changed])
     assert nudge is not None and "git status could not be read" in nudge
+
+
+def test_required_checks_run_through_the_given_executor_not_this_process(project, monkeypatch):
+    """Epic-run verification hands the gate a sealed executor: no check runs here, so none
+    inherits this process's environment (hermes-agent-dkt.18)."""
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp-test-not-a-real-token")
+    marker = project.parent / "ran-locally"
+    head = _git(project, "rev-parse", "HEAD")
+    seen = []
+
+    def execute(command, cwd, timeout):
+        seen.append((command, str(cwd), timeout))
+        return 0, "ran elsewhere\n", False
+
+    decision = gate_handoff(project, HandoffContract(revision=head, required=(f"touch {marker}; false",)),
+                            phase_timeout=30, execute=execute)
+    assert decision.allowed, decision.reason
+    assert seen == [(f"touch {marker}; false", str(project), 30)]
+    assert not marker.exists()
+    assert decision.required.phases[0].output_tail == "ran elsewhere\n"
