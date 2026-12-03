@@ -2086,12 +2086,14 @@ def _run_epic_run_step(conn: sqlite3.Connection, *, startup: bool = False):
         from hermes_cli.kanban_epic_runs import run_step
         from hermes_cli.kanban_run_handoff import install as install_run_handoff
         from hermes_cli.kanban_run_integrate import install as install_run_integrate
+        from hermes_cli.kanban_run_release import install as install_run_release
         from hermes_cli.kanban_run_verify import install as install_run_verify
         from hermes_cli.kanban_epic_run_chat import install as install_run_chat
         install_run_handoff()  # the run handoff's phase and commit rule (hermes-agent-dkt.17)
         install_run_verify()  # verification of stamped handoffs (hermes-agent-dkt.18)
         install_run_chat()  # answers from the originating chat, consumed once (hermes-agent-dkt.26)
         install_run_integrate()  # integration of accepted handoffs (hermes-agent-dkt.21)
+        install_run_release()  # releasing dependants and the Beads close (hermes-agent-dkt.22)
         return run_step(conn, startup=startup)
     except Exception:
         _kb._log.exception("kanban dispatcher: epic run step failed")
