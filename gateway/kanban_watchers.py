@@ -280,6 +280,11 @@ class GatewayKanbanWatchersMixin:
         last_warn_at = 0
         results: Optional[list] = None
         dispatcher = _KanbanDispatcher(_kb, settings)
+        # Epic runs: each board's first tick runs the startup run step, which
+        # settles actions a previous process left running; the executor then
+        # runs reserved run actions outside the board lock after each tick.
+        from gateway.epic_run_executor import EpicRunExecutor
+        run_executor = EpicRunExecutor(dispatcher._board_slugs)
 
         logger.info("kanban dispatcher: embedded in gateway (interval=%.1fs)", interval)
         while self._running:
@@ -307,6 +312,10 @@ class GatewayKanbanWatchersMixin:
                         await _to_thread_process_service(dispatcher.auto_decompose_tick, _ad_per_tick)
                     results = await _to_thread_process_service(dispatcher.tick_once)
                     any_spawned = _log_spawn_results(results)
+                    try:
+                        await _to_thread_process_service(run_executor.poll_once)
+                    except Exception:
+                        logger.exception("kanban dispatcher: epic run executor poll failed")
                     ready_pending = await _to_thread_process_service(dispatcher.ready_nonempty)
                     bad_ticks = bad_ticks + 1 if ready_pending and not any_spawned else 0
                 now = int(time.time())
@@ -322,6 +331,7 @@ class GatewayKanbanWatchersMixin:
                     last_warn_at = now
             except asyncio.CancelledError:
                 logger.debug("kanban dispatcher: cancelled")
+                run_executor.shutdown(wait=False)
                 self._release_kanban_dispatcher_lock()
                 raise
             except Exception:
@@ -329,4 +339,5 @@ class GatewayKanbanWatchersMixin:
 
             await self._sleep_between_ticks(interval)
 
+        run_executor.shutdown(wait=False)
         self._release_kanban_dispatcher_lock()

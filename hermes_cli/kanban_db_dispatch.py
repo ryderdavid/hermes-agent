@@ -149,6 +149,9 @@ class DispatchResult:
     """Memory pressure that restricted this tick: ``"critical"`` (no new
     workers), ``"elevated"`` (at most one), ``None`` (no restriction).
     Reclaim/promotion bookkeeping still ran; deferred tasks stay queued."""
+    epic_run_step: Optional[Any] = None
+    """``kanban_epic_runs.RunStepResult`` of this tick's run step, or ``None``
+    (dry run, skipped tick, or a step that failed and was logged)."""
 
 
 def describe_suppression(results: Iterable[Optional[DispatchResult]]) -> str:
@@ -1991,6 +1994,7 @@ def dispatch_once(
     default_assignee: Optional[str] = None,
     max_in_progress_per_profile: Optional[int] = None,
     reconcile_orphans: bool = True,
+    epic_run_startup: bool = False,
 ) -> DispatchResult:
     """Run one dispatcher tick under the board's single-writer lock.
 
@@ -1999,9 +2003,14 @@ def dispatch_once(
     frames. The loser returns an empty ``DispatchResult`` with
     ``skipped_locked=True`` and writes nothing; the lock is keyed on the
     resolved DB path so unrelated boards tick in parallel.
+
+    Each tick first runs the board-local epic run step; ``epic_run_startup``
+    marks the gateway's first tick on a board, whose step also settles
+    actions a previous process left running.
     """
     def _locked_tick() -> DispatchResult:
-        return _dispatch_once_locked(
+        run_step_result = None if dry_run else _run_epic_run_step(conn, startup=epic_run_startup)
+        result = _dispatch_once_locked(
             conn,
             spawn_fn=spawn_fn,
             ttl_seconds=ttl_seconds,
@@ -2015,6 +2024,8 @@ def dispatch_once(
             max_in_progress_per_profile=max_in_progress_per_profile,
             reconcile_orphans=reconcile_orphans,
         )
+        result.epic_run_step = run_step_result
+        return result
 
     try:
         db_path = _kb.kanban_db_path(board=board)
@@ -2034,6 +2045,19 @@ def dispatch_once(
     # section: a slow subscriber must never stall a sibling dispatcher's tick.
     _kb._fire_dispatch_tick_hook(result, board=board, dry_run=dry_run)
     return result
+
+
+def _run_epic_run_step(conn: sqlite3.Connection, *, startup: bool = False):
+    """The board-local epic run step (``kanban_epic_runs.run_step``), run first
+    in every tick under the dispatch lock. Board-database work only, so it never
+    delays the claims below on an external read; a failure is logged and never
+    costs the tick."""
+    try:
+        from hermes_cli.kanban_epic_runs import run_step
+        return run_step(conn, startup=startup)
+    except Exception:
+        _kb._log.exception("kanban dispatcher: epic run step failed")
+        return None
 
 
 def _call_spawn_fn(spawn_fn, task: Task, workspace: str, board: Optional[str]) -> Optional[int]:
