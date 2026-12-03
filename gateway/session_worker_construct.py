@@ -232,8 +232,15 @@ def worker_route(policy, construct):
     if (api_mode == 'chat_completions' and runtime.get('provider') != 'custom'
             and not (frozen.get('model') or {}).get('api_mode')):
         api_mode = None
-    return {'api_key': construct['api_key'] or runtime.get('api_key'), 'base_url': runtime.get('base_url'),
-            'api_mode': api_mode}
+    route = {'api_key': construct['api_key'] or runtime.get('api_key'), 'base_url': runtime.get('base_url'),
+             'api_mode': api_mode}
+    pool = runtime.get('credential_pool')
+    if pool is not None and not construct['api_key'] and _run_worker(getattr(policy, 'kanban_json', None)):
+        # A run worker keeps the pool its key came from, as the in-process turn does, so a key the
+        # provider rejects mid-attempt rotates to the pool's next entry instead of failing every
+        # call (hermes-agent-dkt.77). The pool is this process's own: the worker's profile home.
+        route['credential_pool'] = pool
+    return route
 
 
 def checkpoint_agent_kwargs(config):

@@ -46,12 +46,15 @@ DRIVERS = {"scripted": DRIVER, "live": LIVE_DRIVER}
 
 def _live_runtime(spec, model: str) -> dict:
     """The route's resolved runtime, after the same endpoint and credential-source check admission
-    makes. Resolved before the world switches ``HERMES_HOME``, from the home being qualified."""
+    makes, with the credential a worker on the route gets: the key the provider's credential pool
+    selects (an exhausted entry skipped) and the pool, so a rejected key rotates as in live chat
+    (hermes-agent-dkt.77). Resolved before the world switches ``HERMES_HOME``, from the home being
+    qualified."""
     from hermes_cli import kanban_epic_routes as registry
     problem = registry.check_runtime(spec, model)
     if problem:
         raise QualificationError(problem)
-    return registry._RESOLVER(spec.provider, model) or {}
+    return {**(registry._RESOLVER(spec.provider, model) or {}), **registry.route_credentials(spec, model)}
 
 
 def host_tools_factory(config: Any, driver: str = "scripted"):
@@ -292,10 +295,12 @@ class HostToolsHarness:
             self.adapter = ScriptedAdapter(provider=self.spec.provider, model=self.model, api_mode=api_mode,
                                            base_url=self.spec.endpoint, task_key=self.task_key)
         else:
-            from hermes_cli.kanban_route_live_model import LiveAdapter
+            from hermes_cli.kanban_route_live_model import LiveAdapter, SourceHomePool
+            pool = self.live_runtime.get("credential_pool")
             self.adapter = LiveAdapter(provider=self.spec.provider, model=self.model, api_mode=api_mode,
                                        base_url=self.spec.endpoint, task_key=self.task_key,
-                                       api_key=str(self.live_runtime.get("api_key") or "no-key-required"))
+                                       api_key=str(self.live_runtime.get("api_key") or "no-key-required"),
+                                       credential_pool=SourceHomePool(pool, self.source_home) if pool else None)
 
     def _write_private_config(self) -> None:
         """The private home's config carries the settings that shape a worker's tool surface
