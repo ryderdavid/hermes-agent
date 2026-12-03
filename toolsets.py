@@ -30,6 +30,8 @@ _HERMES_CORE_TOOLS = [
     "kanban_comment", "kanban_create", "kanban_link",
     "kanban_unblock",
     "kanban_attach", "kanban_attach_url", "kanban_attachments",
+    # The owner's chat proposes and confirms an epic run (gated off for every worker).
+    "epic_run_propose", "epic_run_confirm",
     "computer_use",
     # Service-gated connector account status and authorization links.
     "manage_connections",
@@ -183,6 +185,11 @@ TOOLSETS = {
         "Epic-run worker handoff: end a run card's attempt; the runner commits the checkout "
         "afterwards. Only active for epic-run workers (HERMES_EPIC_RUN_WORKER=1).",
         ["epic_run_handoff"],
+    ),
+    "epic_run_start": _ts(
+        "Start an epic run from the owner's chat: propose it, show the proposal, and confirm the "
+        "person's yes against its digest. Never offered to workers.",
+        ["epic_run_propose", "epic_run_confirm"],
     ),
     "discord": _ts("Discord read and participate tools (fetch messages, search members, create threads)", ["discord"]),
     "discord_admin": _ts("Discord server management (list channels/roles, pin messages, assign roles)", ["discord_admin"]),

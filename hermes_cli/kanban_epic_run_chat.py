@@ -45,7 +45,8 @@ VERBS = ("status", "pause", "resume", "answer")
 CHAT_AUTHOR = "chat"
 
 HELP = (
-    "Control the epic run this chat started:\n"
+    "Start an epic run, or control the one this chat started:\n"
+    "  /epic start <epic> [repo] propose a run; it starts only when you confirm the proposal\n"
     "  /epic status            writers, what the next issue waits on, questions, Beads health\n"
     "  /epic pause             stop admitting new work (running work finishes its attempt)\n"
     "  /epic resume            admit work again\n"
@@ -399,6 +400,8 @@ def run_command(
     verb = words[0].lower() if words else ""
     rest = words[1:]
     consumed = 1
+    if verb == "start":
+        return "Use /epic start in a chat: it proposes a run for this chat to confirm."
     if verb in ("", "help", "-h", "--help", "?") or verb not in VERBS:
         return HELP if verb in ("", "help", "-h", "--help", "?") else f"Unknown /epic verb {verb!r}.\n{HELP}"
     named = rest[0] if rest and _RUN_ID.match(rest[0]) else None

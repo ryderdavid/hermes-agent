@@ -8,6 +8,9 @@ Board logic lives in ``hermes_cli/kanban_epic_run_chat.py``; this module only bi
   continues by compression, in this owner's profile home, the same identity the Threads list
   uses; a run started from another chat is invisible here. Pause, resume and answers are
   controls: a local session's owner may use them, a messaging chat only through an explicit admin.
+* ``/epic start <epic> [repo]`` (hermes-agent-dkt.41) is a control too: it records this chat's
+  proposal for the epic (``hermes_cli/kanban_epic_run_entry.py``) and replies with it in plain
+  words. Nothing starts until the chat agent confirms the person's yes against its digest.
 * :func:`deliver_run_messages` runs on the Kanban notifier's tick. For each serving profile it
   publishes every undelivered message of a run started from one of its live sessions as a keyed
   ``notification.show`` whose key and id are the message's stable ``message_id``. The attempt is
@@ -25,7 +28,7 @@ from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
-_WRITE_VERBS = frozenset({"pause", "resume", "answer"})
+_WRITE_VERBS = frozenset({"pause", "resume", "answer", "start"})
 
 
 def _boards():
@@ -85,6 +88,17 @@ async def handle_epic_command(runner, event) -> str:
     session_id = getattr(entry, "session_id", None)
     if not session_id:
         return "This chat has no stored session yet, so it has no epic run."
+
+    if verb == "start":
+        from agent.runtime_cwd import resolve_context_cwd
+        from hermes_cli import kanban_epic_run_entry as entry
+        rest = args.split(None, 1)[1] if len(args.split(None, 1)) > 1 else ""
+        cwd = resolve_context_cwd()
+
+        def propose() -> str:
+            return entry.start_command(rest, origin={"session_id": session_id, "home": _home(runner)},
+                                       cwd=str(cwd) if cwd else None, session_ids=_lineage(runner, session_id))
+        return await asyncio.to_thread(propose)
 
     def run() -> str:
         return chat.run_command(args, session_ids=_lineage(runner, session_id), home=_home(runner),

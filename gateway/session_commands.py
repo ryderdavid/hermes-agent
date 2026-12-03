@@ -106,7 +106,7 @@ _READ_ARGUMENTS = {
 _CONTROL_ARGUMENTS = {
     'skills': lambda arg: _first_word(arg) in {'approve', 'apply', 'reject', 'deny', 'drop', 'approval', 'mode'},
     'memory': lambda arg: _first_word(arg) in {'approve', 'apply', 'reject', 'deny', 'drop', 'approval', 'mode'},
-    'epic': lambda arg: _first_word(arg) in {'pause', 'resume', 'answer'},
+    'epic': lambda arg: _first_word(arg) in {'start', 'pause', 'resume', 'answer'},
 }
 
 

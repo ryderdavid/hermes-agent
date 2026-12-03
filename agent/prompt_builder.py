@@ -261,6 +261,13 @@ SESSION_SEARCH_GUIDANCE = (
 # (agent/context_compressor_tail.py::with_skill_safety_rule): fresh sessions no longer pay for it.
 SKILLS_GUIDANCE = "When you work out a non-trivial workflow, record it with skill_manage for future reuse."
 
+# The owner's chat starts an epic run (beads-epic-runner Decision 2, hermes-agent-dkt.41).
+EPIC_RUN_START_GUIDANCE = (
+    "To run a Beads epic: call epic_run_propose, show the person its text as it is, and end your turn. "
+    "Call epic_run_confirm with that digest only after the person's next message says yes; any edit "
+    "means a new proposal and a new yes."
+)
+
 # Appended to a session's ephemeral system prompt while its coordinator flag is set
 # (``session.mode.set``, tui_gateway/methods_threads.py). Byte-stable: the toggle strips it by value.
 COORDINATOR_MODE_GUIDANCE = (
