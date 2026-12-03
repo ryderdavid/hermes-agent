@@ -8,7 +8,9 @@ checkout probes passed) and that SHA is in the run's current ``expected_head``. 
 is not enough. The prerequisites of an issue are the run's recorded Beads ``depends_on`` (from the
 kickoff terms, ``terms["required"][*]["depends_on"]``) that are in the run's required set, plus the
 issues of any parent cards of the same run. Repair rows (``repair_of`` set) are never counted: the
-original issue is the unit, and a repair card waits on its original's prerequisites.
+original issue is the unit, and a repair card waits on its original's prerequisites. A requirement
+dropped from the required set (the closed-elsewhere "drop" answer) is no prerequisite: it will never
+be integrated, so its dependants stop waiting on it, and status names it (hermes-agent-dkt.48).
 
 "In the current head" is read from the run's own records first. Every head move records
 ``head_moved`` with the head it moved ``from``. An integration's move, or one whose caller vouched
@@ -145,9 +147,11 @@ def in_head(run: sqlite3.Row, sha: str, lineage: list[str]) -> bool:
 def prerequisites(conn: sqlite3.Connection, run: sqlite3.Row, issue_id: str,
                   rows: Optional[dict[str, sqlite3.Row]] = None) -> list[str]:
     """The required issues ``issue_id`` waits on: recorded ``depends_on`` in the required set, plus
-    the issues of its card's parent cards in the same run (repairs counted as their original)."""
+    the issues of its card's parent cards in the same run (repairs counted as their original).
+    Dropped requirements are not in the required set (:func:`dropped_prerequisites`)."""
     from hermes_cli import kanban_db as kb
     rows = _required_rows(conn, run["id"]) if rows is None else rows
+    rows = {k: r for k, r in rows.items() if r["status"] != _dropped()}
     deps = {d for d in recorded_depends_on(run).get(issue_id, []) if d in rows}
     own = rows.get(issue_id)
     if own is not None and own["task_id"]:
@@ -158,6 +162,18 @@ def prerequisites(conn: sqlite3.Connection, run: sqlite3.Row, issue_id: str,
                 f"WHERE run_id = ? AND task_id IN ({','.join('?' * len(parents))})", (run["id"], *parents)))
     deps.discard(issue_id)
     return sorted(d for d in deps if d in rows)
+
+
+def _dropped() -> str:
+    from hermes_cli.kanban_run_delivery import DROPPED
+    return DROPPED
+
+
+def dropped_prerequisites(conn: sqlite3.Connection, run: sqlite3.Row, issue_id: str) -> list[str]:
+    """The recorded ``depends_on`` of ``issue_id`` that were dropped from the required set, so it no
+    longer waits on them."""
+    dropped = {r["issue_id"] for r in _required_rows(conn, run["id"]).values() if r["status"] == _dropped()}
+    return sorted(d for d in recorded_depends_on(run).get(issue_id, []) if d in dropped)
 
 
 def _parked(conn: sqlite3.Connection, run_id: str, issue_id: str) -> bool:
@@ -409,6 +425,7 @@ __all__ = [
     "close_key",
     "close_rounds",
     "close_state",
+    "dropped_prerequisites",
     "head_lineage",
     "in_head",
     "install",

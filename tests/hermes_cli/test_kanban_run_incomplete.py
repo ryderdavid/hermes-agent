@@ -9,6 +9,7 @@ publish, deploy and smoke adapters are fakes.
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -16,7 +17,9 @@ from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_epic_run_chat as chat
 from hermes_cli import kanban_epic_runs as runs
 from hermes_cli import kanban_run_admission as adm
+from hermes_cli import kanban_run_checkouts as rco
 from hermes_cli import kanban_run_delivery as rd
+from hermes_cli import kanban_run_elapsed as ela
 from hermes_cli import kanban_run_incomplete as inc
 from hermes_cli import kanban_run_release as release
 from hermes_cli.kanban_run_cards import create_run_card
@@ -177,3 +180,100 @@ def test_chat_pause_on_an_incomplete_run_explains_the_wait(world):
     reply = chat.set_status_from_chat(world.conn, world.run_id, "paused")
     assert "incomplete" in reply and "parked" in reply
     assert world.run()["status"] == inc.INCOMPLETE
+
+
+# --------------------------------------------------------------------------
+# The elapsed-time cap parks an issue (hermes-agent-dkt.48)
+# --------------------------------------------------------------------------
+
+def set_cap(world, seconds: int) -> None:
+    terms = json.loads(world.run()["terms"])
+    terms["card_limits"] = {"issue_elapsed_cap_seconds": seconds}
+    with kb.write_txn(world.conn):
+        world.conn.execute("UPDATE epic_runs SET terms = ? WHERE id = ?", (json.dumps(terms), world.run_id))
+
+
+def past_attempt(world, task_id: str, seconds_ago: int) -> None:
+    """An attempt that started ``seconds_ago`` and was reclaimed after a confirmed restart: free for
+    the budget, but its wall time counts toward the cap."""
+    started = int(time.time()) - seconds_ago
+    with kb.write_txn(world.conn):
+        world.conn.execute("INSERT INTO task_runs (task_id, status, started_at, ended_at, outcome) "
+                           "VALUES (?, 'released', ?, ?, 'reclaimed')", (task_id, started, started + 60))
+
+
+def test_an_issue_past_its_elapsed_cap_parks_with_a_reason_and_a_question(world):
+    world.set_terms()
+    set_cap(world, 3600)
+    past_attempt(world, world.task_id, 2 * 3600)
+    other = add_card(world, "ep-1.2")
+    past_attempt(world, other, 600)  # under its cap
+    assert world.task().status == "ready"
+
+    world.drive(1)
+    assert world.task().status == "blocked"
+    (event,) = world.events("blocked", world.task_id)
+    assert event["elapsed_cap"] is True and event["cap_seconds"] == 3600 and event["elapsed_seconds"] >= 2 * 3600
+    assert "its elapsed-time cap of 1h 00m was reached: 2h" in event["reason"]
+    (question,) = world.question(ela.QUESTION_PREFIX)
+    assert (question["status"], question["task_id"], question["issue_id"]) == ("pending", world.task_id, "ep-1.1")
+    assert "is parked" in question["body"] and "another 1h 00m" in question["body"]
+    (parked,) = inc.parked_issues(world.conn, world.run_id)
+    assert parked["issue_id"] == "ep-1.1" and parked["why"].startswith("its elapsed-time cap of 1h 00m was reached")
+    assert f"question #{question['id']} waits for your answer" in parked["why"]
+    assert f"Waiting on parked ep-1.1 (card {world.task_id}): its elapsed-time cap" in status_text(world)
+
+    # The independent issue under its cap continues, so the run stays active.
+    assert kb.get_task(world.conn, other).status == "ready" and world.run()["status"] == "active"
+
+    # The park is sticky: later steps and promotion leave it blocked, and ask nothing more.
+    world.drive(2)
+    kb.recompute_ready(world.conn)
+    assert world.task().status == "blocked" and len(world.question(ela.QUESTION_PREFIX)) == 1
+
+    # The owner's answer resumes only that card and restarts the issue's clock: it is not parked again.
+    assert chat.answer_question(world.conn, world.run_id, "give it another hour",
+                                question_id=question["id"])["outcome"] == "applied"
+    world.drive(2)
+    assert world.task().status == "ready"
+    assert len(world.question(ela.QUESTION_PREFIX)) == 1 and len(world.events("blocked", world.task_id)) == 1
+
+
+# --------------------------------------------------------------------------
+# A dropped prerequisite stops blocking its dependants (hermes-agent-dkt.48)
+# --------------------------------------------------------------------------
+
+def test_a_dependant_of_a_dropped_prerequisite_becomes_ready_and_status_says_so(world):
+    terms = {"required": [{"issue_id": "ep-1.1", "criteria": []},
+                          {"issue_id": "ep-1.3", "criteria": [], "depends_on": ["ep-1.1"]}]}
+    with kb.write_txn(world.conn):
+        world.conn.execute("UPDATE epic_runs SET terms = ? WHERE id = ?", (json.dumps(terms), world.run_id))
+    world.add_requirement("ep-1.3")
+    dependant = create_run_card(world.conn, run_id=world.run_id, issue_id="ep-1.3", title="ep-1.3",
+                                assignee="worker")
+    kb.link_tasks(world.conn, world.task_id, dependant)  # the board carries the Beads dependency
+    assert release.readiness(world.conn, world.run_id)["ep-1.3"]["waiting_on"] == ["ep-1.1 is not integrated yet"]
+    assert adm.check_claim(world.conn, dependant).reason == adm.DEPENDENCY
+    assert [r["issue_id"] for r in rco.prerequisites(world.conn, dependant, world.run_id)] == ["ep-1.1"]
+
+    # ep-1.1 was closed outside the run, and the owner drops it from the required set.
+    with kb.write_txn(world.conn):
+        qid, _ = runs.record_question(world.conn, world.run_id, f"{rd.CLOSED_ELSEWHERE_PREFIX}ep-1.1:1",
+                                      "Verify, re-run or drop?", task_id=world.task_id, issue_id="ep-1.1")
+    chat.answer_question(world.conn, world.run_id, "drop", question_id=qid)
+    world.drive(1)
+    assert world.conn.execute("SELECT status FROM epic_run_requirements WHERE run_id = ? AND issue_id = 'ep-1.1'",
+                              (world.run_id,)).fetchone()[0] == rd.DROPPED
+    assert world.task().status == "archived"
+
+    # The dependant no longer waits on it: ready by every path, and its checkout does not wait either.
+    assert release.readiness(world.conn, world.run_id)["ep-1.3"] == {"ready": True, "waiting_on": []}
+    assert release.dropped_prerequisites(world.conn, world.run(), "ep-1.3") == ["ep-1.1"]
+    kb.recompute_ready(world.conn)
+    assert kb.get_task(world.conn, dependant).status == "ready"
+    assert adm.check_claim(world.conn, dependant) is None
+    assert rco.prerequisites(world.conn, dependant, world.run_id) == []
+
+    text = status_text(world)
+    assert "Dropped from scope: ep-1.1; ep-1.3 no longer waits on it." in text
+    assert "Done: none." in text  # its archived card is not counted as done

@@ -81,15 +81,17 @@ def _start_point(repo_root: Path, card: sqlite3.Row) -> str:
 
 def prerequisites(conn: sqlite3.Connection, task_id: str, run_id: str) -> list[sqlite3.Row]:
     """The card's parents that are cards of the same run: ``issue_id``, ``task_id`` and
-    ``integrated_sha`` (None until integrated)."""
+    ``integrated_sha`` (None until integrated). A requirement dropped from the required set is no
+    prerequisite (hermes-agent-dkt.48)."""
     from hermes_cli import kanban_db as kb
+    from hermes_cli.kanban_run_delivery import DROPPED
     parents = kb.parent_ids(conn, task_id)
     if not parents:
         return []
     return conn.execute(
         "SELECT issue_id, task_id, integrated_sha FROM epic_run_requirements "
-        f"WHERE run_id = ? AND task_id IN ({','.join('?' * len(parents))}) ORDER BY id",
-        (run_id, *parents),
+        f"WHERE run_id = ? AND task_id IN ({','.join('?' * len(parents))}) AND status != ? ORDER BY id",
+        (run_id, *parents, DROPPED),
     ).fetchall()
 
 
