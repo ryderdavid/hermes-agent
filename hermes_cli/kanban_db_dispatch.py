@@ -2159,7 +2159,12 @@ def _dispatch_lane_task(
     attempt = AttemptBinding(int(claimed.current_run_id), claimed.claim_lock) if claimed.current_run_id else None
     try:
         resolved_branch_name = None
-        if claimed.workspace_kind == "worktree":
+        # An epic-run card's attempt gets a fresh checkout; earlier attempts' stay where they were.
+        from hermes_cli.kanban_run_checkouts import attempt_checkout
+        fresh = attempt_checkout(conn, claimed, board=board) if lane != "review" else None
+        if fresh is not None:
+            workspace, resolved_branch_name = fresh
+        elif claimed.workspace_kind == "worktree":
             workspace, resolved_branch_name = _kbw._resolve_worktree_workspace(claimed, board=board)
         else:
             workspace = _kbw.resolve_workspace(claimed, board=board)
