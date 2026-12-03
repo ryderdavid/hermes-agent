@@ -83,7 +83,7 @@
 
 ## 4. Integration and delivery
 
-- [ ] 4.1 Private combined build, checks and probes, then a compare-and-swap ref advance, with recovery by SHA and keyed repair cards. Verify:
+- [x] 4.1 Private combined build, checks and probes, then a compare-and-swap ref advance, with recovery by SHA and keyed repair cards. Verify:
   - a failing combined check leaves the ref unmoved;
   - a crash after the ref moved is recorded as success without a second merge;
   - a repeated conflict yields one repair card.
