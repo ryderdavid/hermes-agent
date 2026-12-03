@@ -57,7 +57,7 @@
 - [ ] 2.6 Beads claims through the executor, admission only after the claim is confirmed, recovery by issue ID, and fresh checkouts from the expected base, verified before the first write. Verify:
   - an issue claimed by another actor waits, with the owner named;
   - a dependent issue's checkout contains its integrated prerequisite.
-- [ ] 2.7 One admission check on every run-card claim path, parallel reservation, and status waiting reasons with peak overlap. Verify:
+- [x] 2.7 One admission check on every run-card claim path, parallel reservation, and status waiting reasons with peak overlap. Verify:
   - a paused run refuses a CLI claim;
   - a host limit is named with no fault logged;
   - two non-overlapping ready issues are admitted on the same tick.
