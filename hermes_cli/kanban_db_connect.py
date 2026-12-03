@@ -981,6 +981,9 @@ def _migrate_add_optional_columns(conn: sqlite3.Connection) -> None:
     # Epic-run declared scope (hermes-agent-dkt.15), on boards made before the column.
     if _table_exists(conn, "epic_run_requirements") and "scope" not in _column_names(conn, "epic_run_requirements"):
         _add_column_if_missing(conn, "epic_run_requirements", "scope", "scope TEXT")
+    # Epic-run repair cards (hermes-agent-dkt.21), on boards made before the column.
+    if _table_exists(conn, "epic_run_requirements") and "repair_of" not in _column_names(conn, "epic_run_requirements"):
+        _add_column_if_missing(conn, "epic_run_requirements", "repair_of", "repair_of TEXT")
 
     # At most one unfinished run per epic (hermes-agent-dkt.12). Created here rather than in
     # SCHEMA_SQL so a board that already holds two unfinished runs of one epic still opens:

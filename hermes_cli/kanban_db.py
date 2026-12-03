@@ -1004,6 +1004,9 @@ CREATE TABLE IF NOT EXISTS epic_run_requirements (
     -- Declared scope: JSON list of repository paths (NULL = unscoped, runs alone).
     -- A scheduling estimate for parallel admission, not a boundary.
     scope          TEXT,
+    -- A repair card's row (hermes-agent-dkt.21): the required issue it repairs. Its own
+    -- ``issue_id`` is ``<repair_of>#repair-<signature>``. NULL for the confirmed required set.
+    repair_of      TEXT,
     created_at     INTEGER NOT NULL,
     updated_at     INTEGER NOT NULL,
     UNIQUE (run_id, issue_id)

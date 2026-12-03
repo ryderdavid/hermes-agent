@@ -365,6 +365,24 @@ def _run_handoff_verify(action: ExecutorAction) -> ActionOutcome:
     return ActionOutcome(outcome, result, reason)
 
 
+def _run_integrate(action: ExecutorAction) -> ActionOutcome:
+    """Private combined build, checks and compare-and-swap of an accepted handoff onto the run's
+    integration branch (hermes-agent-dkt.21). Never rerun: an interrupted one is settled by
+    observing the ref."""
+    from hermes_cli.kanban_run_integrate import run_integration
+    outcome, result, reason = run_integration(action.inputs, run_id=action.run_id, action_id=action.id,
+                                              attempt=action.attempt)
+    return ActionOutcome(outcome, result, reason)
+
+
+def _run_integrate_observer(target: ObservedAction) -> Observation:
+    from hermes_cli.kanban_run_integrate import observe_integration
+    verdict, result, reason = observe_integration(target.inputs, run_id=target.run_id, action_id=target.id)
+    return Observation(verdict, result, reason)
+
+
 DEFAULT_REGISTRY.register("commit", _run_handoff_commit)
 DEFAULT_OBSERVERS.register("commit", _run_handoff_commit_observer)
 DEFAULT_REGISTRY.register("verify", _run_handoff_verify)
+DEFAULT_REGISTRY.register("integrate", _run_integrate)
+DEFAULT_OBSERVERS.register("integrate", _run_integrate_observer)
