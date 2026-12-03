@@ -280,6 +280,9 @@ def _binding_problem(conn: sqlite3.Connection, req: sqlite3.Row, inputs: dict, v
 def on_verify_accepted(ctx, action: sqlite3.Row) -> None:
     """``on_accept`` for ``verify`` actions: accept or reject the handoff on a bound verdict."""
     from hermes_cli.kanban_epic_runs import action_inputs, action_result
+    from hermes_cli.kanban_run_delivery import is_final_check
+    if is_final_check(action["kind"], action["action_key"]):
+        return  # delivery's final combined check settles no handoff; delivery reads it (hermes-agent-dkt.23)
     inputs, verdict = action_inputs(action), action_result(action)
     req = get_handoff(ctx.conn, str(inputs.get("handoff_id") or ""))
     if req is None or req["status"] != STAMPED:
