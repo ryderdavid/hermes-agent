@@ -227,11 +227,45 @@ def test_without_a_grant_the_run_ends_at_an_open_pr_and_a_question(world, tmp_pa
     assert receipt["message_id"] == f"{world.run_id}:receipt"
     assert pr["url"] in receipt["body"] and head in receipt["body"]
     assert f"Should {head[:12]} go to staging?" in receipt["body"]
+    assert "Routes:" not in receipt["body"]  # a run without routes names none
 
     _restart(world)  # a restart and more steps add no second receipt, PR or push
     assert len(world.messages("receipt")) == 1
     creates = [c for c in gh_state(real.gh_state)["calls"] if c[:2] == ["pr", "create"]]
     assert len(creates) == 1
+
+
+def test_the_receipt_names_each_issues_route_model_and_versions(world, tmp_path):
+    """7.1a (hermes-agent-dkt.35): the receipt records each issue's route with the adapter and
+    vendor CLI versions qualified when its last attempt was claimed."""
+    real = Real(world, tmp_path)
+    world.set_terms(grant=False, identity=str(real.fork))
+    claude = "claude-subscription-directsdk-experimental"
+    with kb.write_txn(world.conn):
+        def qualify(provider, model, adapter, version, cli, cli_version, at):
+            return world.conn.execute(
+                "INSERT INTO epic_run_route_qualifications (provider, model, lane, adapter, adapter_version, "
+                "vendor_cli, vendor_cli_version, result, evidence, recorded_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (provider, model, "host-tools", adapter, version, cli, cli_version, "passed", "{}", at)).lastrowid
+        def attempt(attempt_id, provider, model, adapter, at):
+            world.conn.execute(
+                "INSERT INTO epic_run_attempt_routes (attempt_run_id, run_id, issue_id, task_id, provider, model, "
+                "lane, adapter, recorded_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                (attempt_id, world.run_id, "ep-1.1", "t_fake", provider, model, "host-tools", adapter, at))
+        qualify("openai-codex", "gpt-6.2-sol", "codex_responses", "codex_responses src:aaa", None, None, 100)
+        record = qualify(claude, "claude-sonnet-5-5", claude, f"{claude} plugin 0.3.4", "claude",
+                         "2.1.319 (Claude Code)", 100)
+        qualify(claude, "claude-sonnet-5-5", claude, f"{claude} plugin 0.3.5", "claude", "2.1.320", 300)
+        attempt(900001, "openai-codex", "gpt-6.2-sol", "codex_responses", 150)  # an earlier attempt
+        attempt(900002, claude, "claude-sonnet-5-5", claude, 200)  # the last attempt
+    world.hand_off(FEATURE, rounds=5)
+    assert world.run()["status"] == rd.DELIVERED
+    (receipt,) = world.messages("receipt")
+    lines = receipt["body"].splitlines()
+    assert "Routes:" in lines
+    (line,) = [x for x in lines if x.startswith("  ep-1.1:")]
+    assert line == (f"  ep-1.1: {claude} / claude-sonnet-5-5 (host-tools lane, adapter {claude}; adapter version "
+                    f"{claude} plugin 0.3.4, claude 2.1.319 (Claude Code), qualification record {record})")
 
 
 def test_a_receipt_survives_a_restart_between_delivery_and_acknowledgement(world, tmp_path):
