@@ -250,7 +250,8 @@ def _inject_session_context_env(env: dict) -> None:
     and an _UNSET var is STRIPPED, not inherited. An unengaged CLI keeps the mirror.
     Then the plugins' values for the child's own session (``ctx.register_session_env``), minus
     every name :func:`_scrub_credentials` strips (Tier 1, incl. backend ``strip_env_keys``, and
-    Tier 2), so a value never puts back a credential the scrub removed; ``None`` unsets a name."""
+    Tier 2), so a value never puts back a credential the scrub removed; ``None`` unsets a name.
+    Last, a chat with an unfinished epic run gets its run's Beads board (``kanban_epic_run_beads_pin``)."""
     try:
         from gateway.session_context import _UNSET, _VAR_MAP, session_context_engaged
     except Exception:
@@ -269,6 +270,13 @@ def _inject_session_context_env(env: dict) -> None:
                 env.pop(name, None)
             else:
                 env[name] = value
+    # A chat with an unfinished epic run reaches only that run's Beads board (hermes-agent-dkt.64).
+    from hermes_cli.kanban_epic_run_beads_pin import session_beads_env
+    for name, value in session_beads_env(env.get("HERMES_SESSION_ID", "")).items():
+        if value is None:
+            env.pop(name, None)
+        else:
+            env[name] = value
 
 
 def _filter_secret_env(
@@ -1071,9 +1079,12 @@ class LocalEnvironment(BaseEnvironment):
             if isinstance(name, str) and _matches_terminal_first_party_prefix(name)))
 
     def _snapshot_excluded_passthrough_names(self) -> tuple[str, ...]:
-        """Plus the plugins' session env names: each command gets its own session's values."""
+        """Plus the plugins' session env names and the epic-run Beads pin's: each command gets its
+        own session's values."""
+        from hermes_cli.kanban_epic_run_beads_pin import SNAPSHOT_EXCLUDED
         from hermes_cli.plugins_session_env import session_env_names
-        return tuple(sorted({*super()._snapshot_excluded_passthrough_names(), *session_env_names()}))
+        return tuple(sorted({*super()._snapshot_excluded_passthrough_names(), *session_env_names(),
+                             *SNAPSHOT_EXCLUDED}))
 
     def __init__(self, cwd: str = "", timeout: int = 60, env: dict | None = None, persistent: bool = True):
         super().__init__(cwd=_resolve_local_initial_cwd(cwd), timeout=timeout, env=env, persist_env=persistent)
