@@ -6,16 +6,33 @@ started at the run's expected head (else its base SHA). A retry therefore never 
 attempt's edits, and the failed attempt's checkout is left where it was: Kanban's workspace
 cleanup never removes a run card's checkout (:func:`preserve_checkout`). Ordinary cards are
 unchanged: they keep one worktree across attempts and the usual cleanup.
+
+Expected base (Decision 4, hermes-agent-dkt.14). The attempt's base is the run's expected head as
+read at spawn: the integration head moves as prerequisites integrate. Before the checkout is made,
+every prerequisite of the card that belongs to the same run must be integrated and its
+``integrated_sha`` must be an ancestor of that base; otherwise the spawn is refused with
+:class:`CheckoutNotReady`, which costs the card nothing, and it waits for the head to move. After
+the checkout is made, and again when a retried spawn finds it, its repository, branch and base
+are verified, and it must be clean, before the worker's first write. The base is recorded on the
+card as a ``run_checkout`` event.
 """
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 from typing import Optional
 
 from hermes_cli import kanban_db_workspace as kbw
 from hermes_cli.kanban_run_worker import run_card
+
+CHECKOUT_EVENT = "run_checkout"
+
+
+class CheckoutNotReady(RuntimeError):
+    """The run's expected head does not yet contain an integrated prerequisite. Nothing about the
+    card ran, so the dispatcher records the refusal without charging the card."""
 
 
 def attempt_names(task_id: str, attempt: int) -> tuple[str, str]:
@@ -49,13 +66,81 @@ def _repo_root(task, run_repo: Optional[str], board: Optional[str]) -> Path:
 
 
 def _start_point(repo_root: Path, card: sqlite3.Row) -> str:
+    """The attempt's expected base as a commit SHA: the run's expected head, else its base SHA,
+    else the repository's HEAD."""
     sha = card["expected_head"] or card["base_sha"]
-    if not sha:
-        return "HEAD"
-    found = kbw._git(repo_root, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}", timeout=30)
+    found = kbw._git(repo_root, "rev-parse", "--verify", "--quiet", f"{sha or 'HEAD'}^{{commit}}", timeout=30)
     if found.returncode != 0:
         raise ValueError(f"run head {sha} is not a commit in {repo_root}")
     return found.stdout.strip()
+
+
+def prerequisites(conn: sqlite3.Connection, task_id: str, run_id: str) -> list[sqlite3.Row]:
+    """The card's parents that are cards of the same run: ``issue_id``, ``task_id`` and
+    ``integrated_sha`` (None until integrated)."""
+    from hermes_cli import kanban_db as kb
+    parents = kb.parent_ids(conn, task_id)
+    if not parents:
+        return []
+    return conn.execute(
+        "SELECT issue_id, task_id, integrated_sha FROM epic_run_requirements "
+        f"WHERE run_id = ? AND task_id IN ({','.join('?' * len(parents))}) ORDER BY id",
+        (run_id, *parents),
+    ).fetchall()
+
+
+def _check_prerequisites(repo_root: Path, base: str, prereqs: list[sqlite3.Row]) -> None:
+    for req in prereqs:
+        sha = req["integrated_sha"]
+        if not sha:
+            raise CheckoutNotReady(f"prerequisite {req['issue_id']} is not integrated yet")
+        found = kbw._git(repo_root, "merge-base", "--is-ancestor", sha, base, timeout=30)
+        if found.returncode == 1:
+            raise CheckoutNotReady(f"expected head {base} does not contain integrated prerequisite "
+                                   f"{req['issue_id']} ({sha}); waiting for the integration head to move")
+        if found.returncode != 0:
+            raise ValueError(f"integrated prerequisite {req['issue_id']} ({sha}) is not a commit in {repo_root}: "
+                             f"{(found.stderr or found.stdout or '').strip()}")
+
+
+def verify_checkout(repo_root: Path, checkout: Path, branch: str, base: str) -> None:
+    """Repository, branch and base of an attempt's checkout, and that nothing is written yet.
+    Raises ValueError naming the first mismatch."""
+    if kbw._path_key(kbw._git_common_dir(checkout)) != kbw._path_key(kbw._git_common_dir(repo_root)):
+        raise ValueError(f"attempt checkout {checkout} is not a worktree of {repo_root}")
+    head_branch = kbw._git(checkout, "symbolic-ref", "--quiet", "--short", "HEAD", timeout=30).stdout.strip()
+    if head_branch != branch:
+        raise ValueError(f"attempt checkout {checkout} is on {head_branch or 'a detached HEAD'}, not {branch}")
+    head = kbw._git(checkout, "rev-parse", "--verify", "--quiet", "HEAD", timeout=30).stdout.strip()
+    if head != base:
+        raise ValueError(f"attempt checkout {checkout} is at {head or 'no commit'}, not its expected base {base}")
+    status = kbw._git(checkout, "status", "--porcelain", "--untracked-files=all", timeout=60)
+    if status.returncode != 0 or status.stdout.strip():
+        raise ValueError(f"attempt checkout {checkout} already has changes before the worker started")
+
+
+def _recorded_base(conn: sqlite3.Connection, task_id: str, attempt: int) -> Optional[str]:
+    for row in conn.execute(
+        "SELECT payload FROM task_events WHERE task_id = ? AND kind = ? ORDER BY id DESC",
+        (task_id, CHECKOUT_EVENT),
+    ):
+        try:
+            payload = json.loads(row["payload"] or "{}")
+        except ValueError:
+            continue
+        if int(payload.get("attempt") or 0) == attempt:
+            return payload.get("base")
+    return None
+
+
+def _record_checkout(conn: sqlite3.Connection, task_id: str, attempt: int, checkout: Path, branch: str,
+                     base: str, prereqs: list[sqlite3.Row]) -> None:
+    from hermes_cli import kanban_db as kb
+    with kb.write_txn(conn):
+        kb._append_event(conn, task_id, CHECKOUT_EVENT, {
+            "attempt": attempt, "checkout": str(checkout), "branch": branch, "base": base,
+            "prerequisites": {r["issue_id"]: r["integrated_sha"] for r in prereqs},
+        }, run_id=attempt)
 
 
 def attempt_checkout(conn: sqlite3.Connection, task, *, board: Optional[str] = None
@@ -68,21 +153,28 @@ def attempt_checkout(conn: sqlite3.Connection, task, *, board: Optional[str] = N
     if card is None:
         return None
     repo_root = _repo_root(task, card["repo"], board)
-    folder, branch = attempt_names(task.id, int(task.current_run_id))
+    attempt = int(task.current_run_id)
+    folder, branch = attempt_names(task.id, attempt)
     target = repo_root / ".worktrees" / folder
     if target.exists():
-        if kbw._path_key(kbw._git_common_dir(target)) == kbw._path_key(kbw._git_common_dir(repo_root)):
-            return target.resolve(), branch
-        raise ValueError(f"attempt checkout {target} exists and is not a worktree of {repo_root}")
+        # A retried spawn of the same attempt: the checkout it made must still be untouched.
+        base = _recorded_base(conn, task.id, attempt) or _start_point(repo_root, card)
+        verify_checkout(repo_root, target, branch, base)
+        return target.resolve(), branch
+    base = _start_point(repo_root, card)
+    prereqs = prerequisites(conn, task.id, card["run_id"])
+    _check_prerequisites(repo_root, base, prereqs)
     target.parent.mkdir(parents=True, exist_ok=True)
     if kbw._git_branch_exists(repo_root, branch):
         args = ["worktree", "add", str(target), branch]
     else:
-        args = ["worktree", "add", "-b", branch, str(target), _start_point(repo_root, card)]
+        args = ["worktree", "add", "-b", branch, str(target), base]
     result = kbw._git(repo_root, *args, timeout=60)
     if result.returncode != 0:
         raise RuntimeError(f"git worktree add failed for {target}: "
                            f"{(result.stderr or result.stdout or '').strip()}")
+    verify_checkout(repo_root, target, branch, base)
+    _record_checkout(conn, task.id, attempt, target.resolve(), branch, base, prereqs)
     return target.resolve(), branch
 
 
