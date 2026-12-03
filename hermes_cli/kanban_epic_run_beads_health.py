@@ -92,8 +92,9 @@ def request_beads_health(conn: sqlite3.Connection, run_id: str, trigger: str, **
     """Reserve a Beads health check for a run. Returns the action ID, or None
     if a check is already outstanding (its answer serves this request too).
     ``overrides`` (``repo_path``, ``intended_board``, ``fork_url``) replace
-    what the run's terms say."""
-    with runs._write_txn(conn):
+    what the run's terms say. Composes into a caller's write transaction
+    (the chat start requests the ``confirmation`` check in its own)."""
+    with runs._write_txn(conn, allow_nested=True):
         run = runs.get_run(conn, run_id)
         if run is None:
             raise KeyError(run_id)

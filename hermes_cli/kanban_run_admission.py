@@ -185,14 +185,20 @@ def _registered_checks() -> list[tuple[str, str, AdmissionCheck]]:
 def set_requirement_scope(
     conn: sqlite3.Connection, run_id: str, issue_id: str, paths: Optional[Iterable[str]],
 ) -> None:
-    """Record an issue's declared scope (repository paths; None or empty = unscoped)."""
+    """Record an issue's declared scope (repository paths; None or empty = unscoped).
+    Composes into a caller's write transaction (the chat start sets every scope in its own)."""
     from hermes_cli.kanban_db_connect import write_txn
-    clean = sorted({p.strip().strip("/") for p in (paths or ()) if p and p.strip().strip("/")})
-    with write_txn(conn):
+    clean = normalise_scope(paths)
+    with write_txn(conn, allow_nested=True):
         conn.execute(
             "UPDATE epic_run_requirements SET scope = ? WHERE run_id = ? AND issue_id = ?",
             (json.dumps(clean) if clean else None, run_id, issue_id),
         )
+
+
+def normalise_scope(paths: Optional[Iterable[str]]) -> list[str]:
+    """Sorted, de-duplicated repository paths without surrounding slashes."""
+    return sorted({p.strip().strip("/") for p in (paths or ()) if p and p.strip().strip("/")})
 
 
 def _scope(value: Optional[str]) -> tuple[str, ...]:

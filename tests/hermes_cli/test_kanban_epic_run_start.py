@@ -1,0 +1,473 @@
+"""Chat start: the proposal with probes, the bound confirmation, one run per epic (hermes-agent-dkt.12).
+
+Spec: beads-epic-runner, design Decisions 2, 4, 14 and 15 (kickoff); requirements "A person
+starts each run with one bound confirmation" and "One unfinished run per epic".
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import sqlite3
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from hermes_cli import kanban_db as kb
+from hermes_cli import kanban_db_connect as kbc
+from hermes_cli import kanban_epic_run_beads_health as beads_health
+from hermes_cli import kanban_epic_run_start as start
+from hermes_cli import kanban_epic_runs as runs
+from hermes_cli import kanban_epic_snapshot as snapshot
+from hermes_cli import kanban_run_admission as adm
+
+EPIC = "bd-epic"
+ORIGIN = {"session_id": "sess-1", "home": "telegram:42"}
+ROUTE = {"provider": "openai-codex", "model": "gpt-5.5"}
+
+
+@pytest.fixture
+def kanban_home(tmp_path, monkeypatch):
+    home = tmp_path / ".hermes"
+    home.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    for var in ("HERMES_KANBAN_TASK", "HERMES_KANBAN_DB", "HERMES_KANBAN_RUN_ID", "HERMES_KANBAN_BOARD"):
+        monkeypatch.delenv(var, raising=False)
+    kb._INITIALIZED_PATHS.clear()
+    kb.init_db()
+    return home
+
+
+@pytest.fixture
+def conn(kanban_home):
+    c = kbc.connect()
+    try:
+        yield c
+    finally:
+        c.close()
+
+
+def _issue(iid, *, deps=(), priority=2, criteria="- it works", description="", **extra):
+    return {"id": iid, "title": f"title {iid}", "status": "open", "priority": priority,
+            "issue_type": "task", "description": description, "acceptance_criteria": criteria,
+            "dependencies": [{"issue_id": iid, "depends_on_id": EPIC, "type": "parent-child"}]
+            + [{"issue_id": iid, "depends_on_id": d, "type": "blocks"} for d in deps], **extra}
+
+
+class FakeReader:
+    """Beads and Git as a dict: what the real RepoReader would read."""
+
+    def __init__(self, issues, *, head="a" * 40, outside=None):
+        self.issues = {i["id"]: i for i in issues}
+        self.head_sha = head
+        self.outside = dict(outside or {})
+
+    def epic(self, epic_id):
+        return {"id": epic_id, "title": "The epic", "issue_type": "epic"}
+
+    def open_children(self, epic_id):
+        return [copy.deepcopy(i) for i in self.issues.values()]
+
+    def statuses(self, ids):
+        return {i: self.outside.get(i, "unknown") for i in ids}
+
+    def head(self, branch):
+        return self.head_sha
+
+    def identity(self):
+        return "https://example.invalid/owner/repo.git"
+
+
+def _probe(where="checkout", expected="exit 0"):
+    return {"check": "the focused tests pass", "expected": expected, "where": where,
+            "command": "scripts/run_tests.sh tests/x"}
+
+
+def _kwargs(tmp_path, reader, **over):
+    change = tmp_path / "change"
+    if not change.exists():
+        (change / "specs").mkdir(parents=True)
+        (change / "design.md").write_text("# Design\n")
+    kw = dict(epic_id=EPIC, repo_path=str(tmp_path), fork_branch="epic/branch", staging_target="practice",
+              deploy_grant=False, default_route=ROUTE, change_dir=str(change), width_limit=4,
+              kanban_config={}, reader=reader,
+              criteria={iid: [{"criterion": "it works", "probe": _probe()}] for iid in reader.issues},
+              scopes={iid: [f"src/{iid}"] for iid in reader.issues})
+    kw.update(over)
+    return kw
+
+
+def _board_root():
+    return str(snapshot.board_root_for_db(kb.kanban_db_path()))
+
+
+def _confirm(conn, kw, proposal=None):
+    proposal = proposal or start.build_proposal(**kw)
+    return start.confirm_start(conn, confirmed_digest=proposal["digest"], origin=ORIGIN,
+                               board_root=_board_root(), **kw)
+
+
+def _count(conn, table):
+    return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+
+
+# --- Acceptance: changing a material term forces a new confirmation ------------------------
+
+def _change_probe(kw, reader):
+    kw["criteria"]["bd-1"] = [{"criterion": "it works", "probe": _probe(expected="exit 1")}]
+
+
+def _change_scope(kw, reader):
+    kw["scopes"]["bd-1"] = ["src/elsewhere"]
+
+
+def _change_route(kw, reader):
+    kw["route_overrides"] = {"bd-1": {"provider": "claude-subscription", "model": "claude-opus"}}
+
+
+def _change_grant(kw, reader):
+    kw["deploy_grant"] = True
+
+
+def _change_width(kw, reader):
+    kw["width_limit"] = 1
+
+
+def _new_issue_in_beads(kw, reader):
+    reader.issues["bd-3"] = _issue("bd-3", description="Scope: src/bd-3")
+    kw["criteria"]["bd-3"] = [{"criterion": "it works", "probe": _probe()}]
+
+
+def _issue_retitled_in_beads(kw, reader):
+    reader.issues["bd-2"]["title"] = "a different job"
+
+
+def _dependency_added_in_beads(kw, reader):
+    reader.issues["bd-2"]["dependencies"].append({"issue_id": "bd-2", "depends_on_id": "bd-1", "type": "blocks"})
+
+
+def _branch_moved(kw, reader):
+    reader.head_sha = "b" * 40
+
+
+@pytest.mark.parametrize("change", [
+    _change_probe, _change_scope, _change_route, _change_grant, _change_width,
+    _new_issue_in_beads, _issue_retitled_in_beads, _dependency_added_in_beads, _branch_moved,
+])
+def test_changing_a_material_term_forces_a_new_confirmation(conn, tmp_path, change):
+    reader = FakeReader([_issue("bd-1"), _issue("bd-2")])
+    kw = _kwargs(tmp_path, reader)
+    seen = start.build_proposal(**kw)
+
+    change(kw, reader)
+    with pytest.raises(start.StartRefused) as refused:
+        start.confirm_start(conn, confirmed_digest=seen["digest"], origin=ORIGIN,
+                            board_root=_board_root(), **kw)
+
+    assert refused.value.reason == "proposal_changed"
+    assert refused.value.proposal["digest"] != seen["digest"]
+    assert _count(conn, "epic_runs") == 0 and _count(conn, "epic_run_requirements") == 0
+    # Asking again: confirming the new proposal starts the run.
+    run_id = start.confirm_start(conn, confirmed_digest=refused.value.proposal["digest"],
+                                 origin=ORIGIN, board_root=_board_root(), **kw)
+    assert runs.get_run(conn, run_id)["epic_id"] == EPIC
+
+
+def test_a_confirmation_of_an_edited_proposal_is_refused(conn, tmp_path):
+    reader = FakeReader([_issue("bd-1")])
+    proposal = start.build_proposal(**_kwargs(tmp_path, reader))
+    edited = copy.deepcopy(proposal)
+    edited["deploy_grant"] = True  # edited after the person saw it; the stored digest is stale
+
+    for p, digest in ((edited, proposal["digest"]), (edited, start.proposal_digest(edited))):
+        with pytest.raises(start.StartRefused) as refused:
+            start.confirm_proposal(conn, p, confirmed_digest=digest, origin=ORIGIN, board_root=_board_root())
+        assert refused.value.reason == "proposal_changed"
+    assert _count(conn, "epic_runs") == 0
+
+
+def test_an_unchanged_proposal_confirms(conn, tmp_path):
+    reader = FakeReader([_issue("bd-1")])
+    kw = _kwargs(tmp_path, reader)
+    assert start.build_proposal(**kw)["digest"] == start.build_proposal(**kw)["digest"]
+    run_id = _confirm(conn, kw)
+    assert runs.get_run(conn, run_id)["status"] == "active"
+
+
+# --- Acceptance: a request while a run is incomplete points to it --------------------------
+
+@pytest.mark.parametrize("status", ["active", "paused", "incomplete"])
+def test_a_request_while_a_run_is_unfinished_points_to_it(conn, tmp_path, status):
+    reader = FakeReader([_issue("bd-1")])
+    kw = _kwargs(tmp_path, reader)
+    run_id = _confirm(conn, kw)
+    if status != "active":
+        runs.set_run_status(conn, run_id, status)
+
+    with pytest.raises(start.StartRefused) as asked:
+        start.propose_run(conn, **kw)
+    assert asked.value.reason == "run_unfinished"
+    assert asked.value.run_id == run_id and asked.value.run_status == status
+    assert run_id in str(asked.value)
+
+    fresh = start.build_proposal(**kw)
+    with pytest.raises(start.StartRefused) as again:
+        start.confirm_proposal(conn, fresh, confirmed_digest=fresh["digest"], origin=ORIGIN,
+                               board_root=_board_root())
+    assert again.value.reason == "run_unfinished" and again.value.run_id == run_id
+    assert [r["id"] for r in conn.execute("SELECT id FROM epic_runs")] == [run_id]
+
+
+def test_a_finished_run_lets_the_epic_start_again(conn, tmp_path):
+    reader = FakeReader([_issue("bd-1")])
+    kw = _kwargs(tmp_path, reader)
+    first = _confirm(conn, kw)
+    with kb.write_txn(conn):
+        conn.execute("UPDATE epic_runs SET status = 'delivered', ended_at = 1 WHERE id = ?", (first,))
+    second = _confirm(conn, kw)
+    assert second != first
+
+
+def test_the_board_holds_at_most_one_unfinished_run_per_epic(conn):
+    names = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'")]
+    assert "idx_epic_runs_one_unfinished" in names
+    runs.create_run(conn, epic_id=EPIC)
+    with pytest.raises(sqlite3.IntegrityError):
+        runs.create_run(conn, epic_id=EPIC)
+    runs.create_run(conn, epic_id="another-epic")
+
+
+def test_a_race_past_the_check_still_points_to_the_run(conn, tmp_path, monkeypatch):
+    reader = FakeReader([_issue("bd-1")])
+    kw = _kwargs(tmp_path, reader)
+    proposal = start.build_proposal(**kw)
+    other = runs.create_run(conn, epic_id=EPIC)
+    monkeypatch.setattr(start, "unfinished_run", lambda c, e: None if c.in_transaction else runs.get_run(c, other))
+    with pytest.raises(start.StartRefused) as refused:
+        start.confirm_proposal(conn, proposal, confirmed_digest=proposal["digest"], origin=ORIGIN,
+                               board_root=_board_root())
+    assert refused.value.reason == "run_unfinished" and refused.value.run_id == other
+    assert not list((Path(_board_root()) / "epic-runs").glob("*"))
+
+
+# --- Width reflects scopes and dependencies ------------------------------------------------
+
+def test_expected_width_reflects_scopes_and_dependencies(tmp_path):
+    reader = FakeReader([
+        _issue("bd-a", priority=1),
+        _issue("bd-b", priority=2),             # overlaps bd-a
+        _issue("bd-c", priority=2),
+        _issue("bd-d", deps=["bd-c"]),          # waits on a required issue
+        _issue("bd-e", deps=["ext-1"]),         # waits on an open issue outside the run
+        _issue("bd-f", deps=["ext-2"]),         # its outside dependency is closed
+    ], outside={"ext-1": "open", "ext-2": "closed"})
+    scopes = {"bd-a": ["src/a"], "bd-b": ["src/a/x.py"], "bd-c": ["src/c"], "bd-d": ["src/d"],
+              "bd-e": ["src/e"], "bd-f": ["src/f/"]}
+    kw = _kwargs(tmp_path, reader, scopes=scopes, width_limit=5)
+
+    width = start.build_proposal(**kw)["width"]
+    assert width["limit"] == 5
+    assert width["start_now"] == ["bd-a", "bd-c", "bd-f"] and width["expected"] == 3
+    codes = {(r["code"], r["issue_id"]) for r in width["reasons"]}
+    assert codes == {("scope_overlap", "bd-b"), ("dependency", "bd-d"), ("dependency", "bd-e")}
+    assert any("ext-1 (open)" in r["detail"] for r in width["reasons"])
+
+    capped = start.build_proposal(**{**kw, "width_limit": 2})["width"]
+    assert capped["expected"] == 2 and capped["start_now"] == ["bd-a", "bd-c"]
+    assert "width_limit" in {r["code"] for r in capped["reasons"]}
+
+    # Once the scopes stop overlapping, the width grows.
+    wider = start.build_proposal(**{**kw, "scopes": {**scopes, "bd-b": ["src/b"]}})["width"]
+    assert wider["expected"] == 4
+
+
+def test_unscoped_issues_run_alone_in_the_width(tmp_path):
+    reader = FakeReader([_issue("bd-1"), _issue("bd-2")])
+    width = start.build_proposal(**_kwargs(tmp_path, reader, scopes={}))["width"]
+    assert width["expected"] == 1
+    assert {(r["code"], r["issue_id"]) for r in width["reasons"]} == {("unscoped", "bd-1"), ("unscoped", "bd-2")}
+
+
+# --- A missing scope is surfaced -----------------------------------------------------------
+
+def test_a_missing_scope_is_surfaced_as_an_unresolved_choice(conn, tmp_path):
+    reader = FakeReader([
+        _issue("bd-1"),
+        _issue("bd-2", description="Fix the thing.\nScope: `hermes_cli/x.py`, tests/hermes_cli/"),
+    ])
+    kw = _kwargs(tmp_path, reader, scopes={})
+    proposal = start.build_proposal(**kw)
+
+    by_id = {r["issue_id"]: r for r in proposal["required"]}
+    assert by_id["bd-1"]["scope"] == [] and by_id["bd-1"]["scope_source"] is None
+    assert by_id["bd-2"]["scope"] == ["hermes_cli/x.py", "tests/hermes_cli"]
+    assert by_id["bd-2"]["scope_source"] == "description"
+    missing = [q for q in proposal["unresolved"] if q["key"] == "no_scope:bd-1"]
+    assert missing == [{"key": "no_scope:bd-1", "issue_id": "bd-1", "blocking": False,
+                        "question": "Issue bd-1 has no scope, so it will run alone."}]
+    assert not [q for q in proposal["unresolved"] if q["key"] == "no_scope:bd-2"]
+
+    # Confirming it accepts running alone: the requirement is recorded unscoped.
+    run_id = _confirm(conn, kw, proposal)
+    scopes = dict(conn.execute("SELECT issue_id, scope FROM epic_run_requirements WHERE run_id = ?", (run_id,)))
+    assert scopes == {"bd-1": None, "bd-2": json.dumps(["hermes_cli/x.py", "tests/hermes_cli"])}
+
+
+# --- Probes and blocking choices -----------------------------------------------------------
+
+@pytest.mark.parametrize("probe, message", [
+    ({"check": "x", "expected": "y", "where": "laptop"}, "where"),
+    ({"check": "x", "expected": "", "where": "checkout"}, "expected"),
+    ({"check": "x", "expected": "y", "where": "checkout", "shell": "rm"}, "unknown fields"),
+    ({"check": "x", "expected": "y", "where": "checkout", "observer": "ryder"}, "observer"),
+    ("run the tests", "object"),
+])
+def test_a_malformed_probe_is_rejected(tmp_path, probe, message):
+    reader = FakeReader([_issue("bd-1")])
+    kw = _kwargs(tmp_path, reader, criteria={"bd-1": [{"criterion": "it works", "probe": probe}]})
+    with pytest.raises(start.ProposalError, match=message):
+        start.build_proposal(**kw)
+
+
+def test_an_observation_probe_names_its_observer(tmp_path):
+    assert start.validate_probe({"check": "UI", "expected": "looks right", "where": "observation"}) == {
+        "check": "UI", "expected": "looks right", "where": "observation", "observer": "owner"}
+
+
+def test_blocking_choices_refuse_the_confirmation(conn, tmp_path):
+    reader = FakeReader([_issue("bd-1", criteria="- a\n- b"), _issue("bd-2")])
+    kw = _kwargs(tmp_path, reader, criteria={"bd-2": [{"criterion": "on staging", "probe": _probe("staging")}]},
+                 default_route=None)
+    proposal = start.build_proposal(**kw)
+    blocking = {q["key"] for q in proposal["unresolved"] if q["blocking"]}
+    assert blocking == {"no_default_route", "no_probe:bd-1#c1", "no_probe:bd-1#c2",
+                        "staging_without_grant:bd-2#c1"}
+    with pytest.raises(start.StartRefused) as refused:
+        start.confirm_proposal(conn, proposal, confirmed_digest=proposal["digest"], origin=ORIGIN,
+                               board_root=_board_root())
+    assert refused.value.reason == "unresolved"
+    assert "grant a staging deploy, or change the probe" in str(refused.value)
+    assert _count(conn, "epic_runs") == 0
+
+
+def test_routes_default_and_per_issue_overrides(tmp_path):
+    reader = FakeReader([_issue("bd-1"), _issue("bd-2")])
+    claude = {"provider": "claude-subscription", "model": "claude-opus"}
+    proposal = start.build_proposal(**_kwargs(tmp_path, reader, route_overrides={"bd-2": claude}))
+    assert proposal["routes"] == {"default": ROUTE, "overrides": {"bd-2": claude}}
+    assert {r["issue_id"]: r["route"] for r in proposal["required"]} == {"bd-1": ROUTE, "bd-2": claude}
+    with pytest.raises(start.ProposalError):
+        start.build_proposal(**_kwargs(tmp_path, reader, route_overrides={"bd-9": claude}))
+
+
+# --- Confirmation writes everything in one transaction ------------------------------------
+
+def test_confirmation_writes_everything_in_one_transaction(conn, tmp_path):
+    reader = FakeReader([_issue("bd-1"), _issue("bd-2", deps=["bd-1"])])
+    kw = _kwargs(tmp_path, reader, width_limit=3, deploy_grant=True)
+    proposal = start.build_proposal(**kw)
+    run_id = _confirm(conn, kw, proposal)
+
+    run = runs.get_run(conn, run_id)
+    assert json.loads(run["origin"]) == ORIGIN
+    assert run["base_sha"] == run["expected_head"] == "a" * 40
+    assert run["repo"] == str(tmp_path.resolve())
+    terms = json.loads(run["terms"])
+    assert terms["width_limit"] == 3 and terms["digest"] == proposal["digest"]
+    assert terms["deploy_grant"] is True and terms["repo"]["staging_target"] == "practice"
+    assert terms["card_limits"]["max_turns"] > 0
+    assert terms["beads"]["repo_path"] == str(tmp_path.resolve())
+    assert adm.width_limit(run["terms"]) == 3
+
+    reqs = {r["issue_id"]: r for r in conn.execute(
+        "SELECT * FROM epic_run_requirements WHERE run_id = ?", (run_id,))}
+    assert set(reqs) == {"bd-1", "bd-2"}
+    assert json.loads(reqs["bd-1"]["scope"]) == ["src/bd-1"]
+
+    snap = snapshot.get_snapshot(conn, run_id)
+    assert snap is not None and snapshot.verify_snapshot(snap)
+    frozen = json.loads((snap.path / "required-set.json").read_text())
+    assert frozen[0]["criteria"][0]["probe"]["where"] == "checkout"
+    assert frozen[1]["depends_on"] == ["bd-1"]
+
+    check = beads_health.latest_check(conn, run_id)
+    assert check["status"] == "reserved" and runs.action_inputs(check)["trigger"] == "confirmation"
+    assert beads_health.beads_admission_refusal(conn, run_id)  # no work until Beads is healthy
+
+    kinds = [e["kind"] for e in runs.list_events(conn, run_id)]
+    assert kinds[0] == "run_created" and kinds[-1] == start.CONFIRMED_EVENT
+    assert {"snapshot_frozen", "beads_health_requested"} <= set(kinds)
+    confirmed = json.loads(runs.list_events(conn, run_id)[-1]["payload"])
+    assert confirmed["snapshot_digest"] == snap.digest
+    assert confirmed["proposal_digest"] == proposal["digest"]
+
+
+@pytest.mark.parametrize("fail_at", ["scope", "snapshot", "beads_health"])
+def test_a_failed_confirmation_writes_nothing(conn, tmp_path, monkeypatch, fail_at):
+    reader = FakeReader([_issue("bd-1")])
+    kw = _kwargs(tmp_path, reader)
+
+    def boom(*a, **k):
+        raise RuntimeError(f"{fail_at} failed")
+    target = {"scope": (adm, "set_requirement_scope"), "snapshot": (snapshot, "freeze_snapshot"),
+              "beads_health": (beads_health, "request_beads_health")}[fail_at]
+    if fail_at == "beads_health":
+        monkeypatch.setattr(*target, boom)
+    else:
+        real = getattr(*target)
+
+        def after_real(*a, **k):
+            real(*a, **k)
+            boom()
+        monkeypatch.setattr(*target, after_real)
+
+    with pytest.raises(RuntimeError, match=fail_at):
+        _confirm(conn, kw)
+    for table in ("epic_runs", "epic_run_requirements", "epic_run_actions", "epic_run_events"):
+        assert _count(conn, table) == 0, table
+    runs_dir = Path(_board_root()) / "epic-runs"
+    assert not runs_dir.exists() or not list(runs_dir.iterdir())
+
+
+def test_confirmation_requires_the_originating_chat(conn, tmp_path):
+    reader = FakeReader([_issue("bd-1")])
+    proposal = start.build_proposal(**_kwargs(tmp_path, reader))
+    with pytest.raises(start.ProposalError, match="home"):
+        start.confirm_proposal(conn, proposal, confirmed_digest=proposal["digest"],
+                               origin={"session_id": "s"}, board_root=_board_root())
+
+
+# --- Reading Beads -------------------------------------------------------------------------
+
+def test_the_reader_reads_open_children_with_bd(tmp_path):
+    calls = []
+    children = [_issue("bd-1")]
+
+    def runner(argv, **kw):
+        calls.append(argv)
+        if argv[1:3] == ["list", "--parent"]:
+            return subprocess.CompletedProcess(argv, 0, json.dumps(children), "")
+        if argv[1] == "show":
+            return subprocess.CompletedProcess(argv, 0, json.dumps([{"id": argv[2], "status": "closed"}]), "")
+        if "rev-parse" in argv:
+            return subprocess.CompletedProcess(argv, 0, "c" * 40 + "\n", "")
+        return subprocess.CompletedProcess(argv, 0, "git@example.invalid:o/r.git\n", "")
+
+    reader = start.RepoReader(str(tmp_path), bd="bd", runner=runner)
+    assert reader.open_children(EPIC) == children
+    assert reader.statuses(["ext-1"]) == {"ext-1": "closed"}
+    assert reader.head("epic/branch") == "c" * 40
+    assert reader.identity() == "git@example.invalid:o/r.git"
+    listed = next(c for c in calls if c[1] == "list")
+    assert listed == ["bd", "list", "--parent", EPIC, "--status", "open,in_progress,blocked",
+                      "--limit", "0", "--json"]
+    assert not any(c[1] in ("create", "update", "close") for c in calls if c[0] == "bd")
+
+
+def test_criteria_from_beads_text():
+    assert start.criteria_from_text("• changing a term asks again;\n    • one run per epic.") == [
+        "changing a term asks again;", "one run per epic."]
+    assert start.criteria_from_text("It works.") == ["It works."]
+    assert start.criteria_from_text("") == []

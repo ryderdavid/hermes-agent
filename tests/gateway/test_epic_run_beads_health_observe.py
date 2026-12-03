@@ -85,9 +85,9 @@ def rig(conn, phases):
             ex.shutdown(wait=False)
 
 
-def _new_run(conn, status="active", repo="/repos/app"):
+def _new_run(conn, status="active", repo="/repos/app", epic_id="app-1"):
     return runs.create_run(
-        conn, epic_id="app-1", repo=repo, base_sha="h1", status=status,
+        conn, epic_id=epic_id, repo=repo, base_sha="h1", status=status,
         terms={"beads": {"repo_path": repo, "beads_dir": f"{repo}/.beads", "fork_url": "git@x:me/app"}},
     )
 
@@ -161,7 +161,7 @@ def test_a_config_change_rechecks_open_runs_of_that_repository(conn, rig):
     check = FakeCheck(healthy=True)
     ex = rig(check)
     run_a = _new_run(conn)
-    run_b = _new_run(conn, repo="/repos/other")
+    run_b = _new_run(conn, repo="/repos/other", epic_id="other-1")  # one unfinished run per epic
     for r in (run_a, run_b):
         health.request_beads_health(conn, r, "confirmation")
     _run_checks(conn, ex)

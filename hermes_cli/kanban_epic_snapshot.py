@@ -213,7 +213,8 @@ def freeze_snapshot(
             shutil.rmtree(staging, ignore_errors=True)
         raise
     _seal(dest)
-    with runs._write_txn(conn):
+    # Nested allowed: the chat start freezes the snapshot inside its confirmation transaction.
+    with runs._write_txn(conn, allow_nested=True):
         runs._insert_event(conn, run_id, SNAPSHOT_EVENT, {"path": str(dest), "digest": digest})
     return Snapshot(dest, digest)
 
