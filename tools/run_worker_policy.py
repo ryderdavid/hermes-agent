@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-from typing import Optional
+from typing import Mapping, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -53,13 +53,17 @@ def refusal_message(name: str) -> str:
             f"web_search, web_extract and {RUN_HANDOFF_TOOL}.")
 
 
-def record_refusal(name: str, *, reason: str = "not_allowlisted", detail: Optional[str] = None) -> None:
+def record_refusal(name: str, *, reason: str = "not_allowlisted", detail: Optional[str] = None,
+                   env: Optional[Mapping[str, str]] = None) -> None:
     """Log the refusal and append a ``run_tool_refused`` event to the card's current attempt.
 
+    *env* names the attempt (``HERMES_KANBAN_DB``/``_TASK``/``_RUN_ID``) when the caller is not the
+    worker process itself (the ACP adapter); it defaults to this process's environment.
     Best effort: a board that cannot be written still leaves the log line, and the call is
     refused either way."""
     logger.warning("epic-run worker: refused tool %r (%s)", name, reason)
-    db, task_id, run_id = (os.environ.get(k) for k in
+    source = os.environ if env is None else env
+    db, task_id, run_id = (source.get(k) for k in
                            ("HERMES_KANBAN_DB", "HERMES_KANBAN_TASK", "HERMES_KANBAN_RUN_ID"))
     if not (db and task_id):
         return
