@@ -1894,6 +1894,21 @@ DEFAULT_CONFIG = {
         # reproduced failure. Confirmed restarts are free and never count.
         "issue_elapsed_cap_seconds": 8 * 60 * 60,
         "max_attempts_without_progress": 2,
+        # Where epic-run worker containers run (hermes_cli/kanban_run_worker_sandbox.py). Empty =
+        # the environment's Docker, the profile's sandbox image, and the board's folder for run
+        # checkouts, snapshots and attempt folders. `hermes kanban run-worker setup` creates the
+        # Colima profile from vm_mounts ([{path, writable}]) and builds the image.
+        "run_worker": {
+            "docker_host": "",
+            "docker_context": "",
+            "colima_profile": "",
+            "image": "",
+            "run_artifacts_root": "",
+            "vm_mounts": [],
+            "vm_cpus": None,
+            "vm_memory_gib": None,
+            "vm_disk_gib": None,
+        },
         # Worker stdout/stderr log rotation at spawn time (2 MiB + one backup). Raise to keep more
         # early failure evidence from long-running workers.
         "worker_log_rotate_bytes": 2 * 1024 * 1024,
