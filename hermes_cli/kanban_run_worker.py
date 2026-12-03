@@ -110,10 +110,11 @@ def never_list(terms: Optional[str]) -> tuple[str, ...]:
     return tuple(x.strip() for x in never if isinstance(x, str) and x.strip())
 
 
-def attempt_dir(board_root: os.PathLike | str, run_id: str, task_id: str, attempt: int) -> Path:
+def attempt_dir(board_root: os.PathLike | str, run_id: str, task_id: str, number: int) -> Path:
     """*board_root* is the run artifacts root (``kanban.run_worker.run_artifacts_root``, else the
-    board's folder: :func:`hermes_cli.kanban_run_worker_sandbox.artifacts_root`)."""
-    return run_dir(board_root, run_id) / "attempts" / f"{task_id}-r{attempt}"
+    board's folder: :func:`hermes_cli.kanban_run_worker_sandbox.artifacts_root`). *number* is the
+    card's own attempt number, from 1 (hermes-agent-dkt.54), as its checkout is named."""
+    return run_dir(board_root, run_id) / "attempts" / f"{task_id}-attempt-{number}"
 
 
 def _git_path(checkout: Path, flag: str) -> str:
@@ -141,7 +142,8 @@ def prepare_boundary(
     if not verify_snapshot(snapshot):
         raise RunWorkerError(f"run {card['run_id']} snapshot no longer matches its digest")
     checkout = Path(os.path.abspath(checkout))  # as the card names it: the session policy's cwd
-    folder = attempt_dir(board_root, card["run_id"], task_id, attempt)
+    from hermes_cli.kanban_run_cards import card_attempt
+    folder = attempt_dir(board_root, card["run_id"], task_id, card_attempt(conn, task_id, attempt) or attempt)
     web_cache = folder / "web-cache"
     web_cache.mkdir(parents=True, exist_ok=True)
     return RunWorkerBoundary(

@@ -1,8 +1,10 @@
 """Per-attempt checkouts for epic-run cards (beads-epic-runner Durability Decision 5).
 
 A run card's every attempt works in its own linked worktree, made fresh when the dispatcher
-claims the attempt: ``<run artifacts root>/epic-runs/<run>/checkouts/<task>-r<attempt>`` on branch
-``wt/<task>-r<attempt>``, started at the run's expected head (else its base SHA). The run artifacts
+claims the attempt: ``<run artifacts root>/epic-runs/<run>/checkouts/<task>-attempt-<n>`` on branch
+``wt/<task>-attempt-<n>``, where ``<n>`` is the card's own attempt number, 1 for its first attempt
+(:func:`~hermes_cli.kanban_run_cards.card_attempt`; the board-wide attempt id stays internal,
+hermes-agent-dkt.54), started at the run's expected head (else its base SHA). The run artifacts
 root is ``kanban.run_worker.run_artifacts_root``, else the board's folder, so the checkout sits
 with everything else the run-worker container binds (hermes-agent-dkt.40). A retry therefore never inherits a failed
 attempt's edits, and the failed attempt's checkout is left where it was: Kanban's workspace
@@ -39,9 +41,9 @@ class CheckoutNotReady(RuntimeError):
     card ran, so the dispatcher records the refusal without charging the card."""
 
 
-def attempt_names(task_id: str, attempt: int) -> tuple[str, str]:
-    """``(worktree folder name, branch)`` of one attempt's checkout."""
-    return f"{task_id}-r{attempt}", f"wt/{task_id}-r{attempt}"
+def attempt_names(task_id: str, number: int) -> tuple[str, str]:
+    """``(worktree folder name, branch)`` of the card's attempt ``number`` (its own count, from 1)."""
+    return f"{task_id}-attempt-{number}", f"wt/{task_id}-attempt-{number}"
 
 
 def _git_main_tree(raw: Optional[str]) -> Optional[Path]:
@@ -149,12 +151,12 @@ def _recorded_base(conn: sqlite3.Connection, task_id: str, attempt: int) -> Opti
     return None
 
 
-def _record_checkout(conn: sqlite3.Connection, task_id: str, attempt: int, checkout: Path, branch: str,
-                     base: str, prereqs: list[dict]) -> None:
+def _record_checkout(conn: sqlite3.Connection, task_id: str, attempt: int, number: int, checkout: Path,
+                     branch: str, base: str, prereqs: list[dict]) -> None:
     from hermes_cli import kanban_db as kb
     with kb.write_txn(conn):
         kb._append_event(conn, task_id, CHECKOUT_EVENT, {
-            "attempt": attempt, "checkout": str(checkout), "branch": branch, "base": base,
+            "attempt": attempt, "card_attempt": number, "checkout": str(checkout), "branch": branch, "base": base,
             "prerequisites": {r["issue_id"]: r["integrated_sha"] for r in prereqs},
         }, run_id=attempt)
 
@@ -181,8 +183,10 @@ def attempt_checkout(conn: sqlite3.Connection, task, *, board: Optional[str] = N
     if card is None:
         return None
     repo_root = _repo_root(task, card["repo"], board)
+    from hermes_cli.kanban_run_cards import card_attempt
     attempt = int(task.current_run_id)
-    folder, branch = attempt_names(task.id, attempt)
+    number = card_attempt(conn, task.id, attempt) or attempt
+    folder, branch = attempt_names(task.id, number)
     root = Path(artifacts_root) if artifacts_root is not None else _artifacts_root(conn)
     target = run_dir(root, card["run_id"]) / "checkouts" / folder
     if target.exists():
@@ -203,7 +207,7 @@ def attempt_checkout(conn: sqlite3.Connection, task, *, board: Optional[str] = N
         raise RuntimeError(f"git worktree add failed for {target}: "
                            f"{(result.stderr or result.stdout or '').strip()}")
     verify_checkout(repo_root, target, branch, base)
-    _record_checkout(conn, task.id, attempt, target.resolve(), branch, base, prereqs)
+    _record_checkout(conn, task.id, attempt, number, target.resolve(), branch, base, prereqs)
     return target.resolve(), branch
 
 
