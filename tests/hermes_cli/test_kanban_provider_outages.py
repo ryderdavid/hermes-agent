@@ -32,7 +32,7 @@ from hermes_cli import kanban_run_admission as adm
 from hermes_cli.auth_constants import AuthError
 from hermes_cli.kanban_interruptions import free_interruption_count
 from tests.hermes_cli.test_kanban_epic_run_routes import (  # conn, kanban_home, resolved: fixtures
-    CLAUDE, CODEX, _kwargs, _qualify, _start, conn, kanban_home, resolved,
+    CLAUDE, CODEX, _kwargs, _qualify, _start, conn, installed, kanban_home, resolved,
 )
 
 # These tests claim run cards but are not about Beads.
