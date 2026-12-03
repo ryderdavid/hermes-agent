@@ -97,6 +97,8 @@ class ReleaseWorld(IntegrateWorld):
         with kb.write_txn(conn):
             conn.execute("UPDATE epic_runs SET terms = ? WHERE id = ?", (json.dumps({
                 "repo": {"path": str(self.repo), "fork_branch": "integration"},
+                # The run integrates onto its own branch (hermes-agent-dkt.43).
+                "integration_ref": "refs/heads/integration", "integration_branch": "integration",
                 "required": [{"issue_id": A, "depends_on": []}, {"issue_id": B, "depends_on": [A]}],
                 "beads": {"actor": ACTOR, "repo_path": str(beads.repo)},
             }), self.run_id))
