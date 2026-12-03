@@ -337,17 +337,34 @@ def _commit_rounds(conn: sqlite3.Connection, run_id: str, handoff_id: str) -> li
     ).fetchall()
 
 
-def _supersede_in_txn(conn: sqlite3.Connection, req: sqlite3.Row, reason: str) -> None:
+def _supersede_in_txn(conn: sqlite3.Connection, req: sqlite3.Row, reason: str,
+                      from_statuses: tuple[str, ...] = (REQUESTED,)) -> bool:
     from hermes_cli import kanban_db as kb
     from hermes_cli.kanban_epic_runs import _insert_event
     cur = conn.execute(
-        "UPDATE epic_run_handoffs SET status = ?, reason = ?, settled_at = ? WHERE handoff_id = ? AND status = ?",
-        (SUPERSEDED, reason, _now(), req["handoff_id"], REQUESTED),
+        "UPDATE epic_run_handoffs SET status = ?, reason = ?, settled_at = ? WHERE handoff_id = ? "
+        f"AND status IN ({','.join('?' * len(from_statuses))})",
+        (SUPERSEDED, reason, _now(), req["handoff_id"], *from_statuses),
     )
     if cur.rowcount == 1:
         payload = {"handoff_id": req["handoff_id"], "reason": reason}
         kb._append_event(conn, req["task_id"], "run_handoff_superseded", payload, run_id=req["attempt_run_id"])
         _insert_event(conn, req["run_id"], "run_handoff_superseded", {"task_id": req["task_id"], **payload})
+    return cur.rowcount == 1
+
+
+DROPPED_REASON = "its issue was dropped from the run's scope"
+
+
+def supersede_dropped_in_txn(conn: sqlite3.Connection, req: sqlite3.Row) -> bool:
+    """Supersede an open handoff (requested, stamped or accepted) whose issue was dropped from the
+    run's scope (hermes-agent-dkt.72): it is never committed, verified or integrated."""
+    return _supersede_in_txn(conn, req, DROPPED_REASON, (REQUESTED, *STAMPED_STATUSES))
+
+
+def _issue_dropped(conn: sqlite3.Connection, req: sqlite3.Row) -> bool:
+    from hermes_cli.kanban_run_drop import issue_dropped
+    return issue_dropped(conn, req["run_id"], req["task_id"])
 
 
 def handoff_phase(ctx) -> None:
@@ -361,6 +378,9 @@ def handoff_phase(ctx) -> None:
         (ctx.run_id, REQUESTED),
     ).fetchall():
         task_id, attempt = req["task_id"], AttemptBinding(int(req["attempt_run_id"]), req["claim_lock"])
+        if _issue_dropped(ctx.conn, req):
+            supersede_dropped_in_txn(ctx.conn, req)
+            continue
         if stop_requested(ctx.conn, task_id, attempt.run_id):
             _supersede_in_txn(ctx.conn, req, "the attempt was cancelled")
             continue
@@ -447,6 +467,11 @@ def on_commit_accepted(ctx, action: sqlite3.Row) -> None:
     if req is None or req["status"] != REQUESTED:
         ctx.event("commit_ignored", {"handoff_id": inputs.get("handoff_id"),
                                      "reason": "no requested handoff to stamp"}, action_id=action["id"])
+        return
+    if _issue_dropped(ctx.conn, req):  # dropped while the commit ran: never stamped, verified or integrated
+        supersede_dropped_in_txn(ctx.conn, req)
+        ctx.event("commit_ignored", {"handoff_id": req["handoff_id"], "reason": DROPPED_REASON},
+                  action_id=action["id"])
         return
     if action["outcome"] == "succeeded" and result.get("sha"):
         _stamp_in_txn(ctx, req, action, result)

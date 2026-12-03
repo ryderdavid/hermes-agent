@@ -88,6 +88,7 @@ from typing import Any, Callable, Optional
 
 from hermes_cli import kanban_epic_runs as runs
 from hermes_cli import kanban_run_closeout as closeout
+from hermes_cli import kanban_run_drop as drop
 from hermes_cli import kanban_run_question_retry as retry
 from hermes_cli.kanban_epic_snapshot import Snapshot, get_snapshot, run_dir, verify_snapshot
 from hermes_cli.kanban_run_verify_context import (SealedContainer, VerifyContextError, host_git,
@@ -705,7 +706,10 @@ def consume_closed_elsewhere(ctx: runs.RunStepContext, question: sqlite3.Row) ->
     if status is not None:
         ctx.conn.execute("UPDATE epic_run_requirements SET status = ?, updated_at = ? WHERE id = ?",
                          (status, ctx.now, row["id"]))
-        _retire_card(ctx.conn, row["task_id"])
+        if status == DROPPED:
+            drop.retire_issue(ctx, issue)  # a running attempt is stopped too (hermes-agent-dkt.72)
+        else:
+            _retire_card(ctx.conn, row["task_id"])
     else:
         runs.record_message(ctx.conn, ctx.run_id, f"closed_elsewhere_rerun:{question['id']}", (
             f"Run {ctx.run_id}: reopen {issue} in Beads and the run claims it again on its next round."),
@@ -717,8 +721,10 @@ def consume_closed_elsewhere(ctx: runs.RunStepContext, question: sqlite3.Row) ->
 def drop_requirement(ctx: runs.RunStepContext, issue_id: str, question: sqlite3.Row, *, why: str) -> bool:
     """Take ``issue_id`` out of the required set on the owner's answer to ``question``, the way a
     closed-elsewhere ``drop`` does: its row becomes ``dropped`` (it no longer blocks publication, and
-    its dependants stop waiting on it, :mod:`hermes_cli.kanban_run_release`), and every card of it
-    still waiting (its own and its repair cards') is archived, so no writer is admitted for it again.
+    its dependants stop waiting on it, :mod:`hermes_cli.kanban_run_release`), and everything of it is
+    retired (:func:`hermes_cli.kanban_run_drop.retire_issue`): a running attempt is stopped and its
+    handoff superseded uncommitted, every card of it (its own and its repair cards') is archived, so
+    no writer is admitted for it again, and the questions still pending about it are closed.
     False when the run has no such required issue or it is already out of scope."""
     row = ctx.conn.execute("SELECT * FROM epic_run_requirements WHERE run_id = ? AND issue_id = ? "
                            "AND repair_of IS NULL", (ctx.run_id, issue_id)).fetchone()
@@ -726,14 +732,22 @@ def drop_requirement(ctx: runs.RunStepContext, issue_id: str, question: sqlite3.
         return False
     ctx.conn.execute("UPDATE epic_run_requirements SET status = ?, updated_at = ? WHERE id = ?",
                      (DROPPED, ctx.now, row["id"]))
-    for card in ctx.conn.execute("SELECT task_id FROM epic_run_requirements WHERE run_id = ? AND "
-                                 "(id = ? OR repair_of = ?)", (ctx.run_id, row["id"], issue_id)).fetchall():
-        _retire_card(ctx.conn, card["task_id"])
-    ctx.event("requirement_dropped", {"issue_id": issue_id, "question_id": int(question["id"]), "why": why})
+    retired = drop.retire_issue(ctx, issue_id)
+    ctx.event("requirement_dropped", {"issue_id": issue_id, "question_id": int(question["id"]), "why": why,
+                                      **retired})
     runs.record_message(ctx.conn, ctx.run_id, f"requirement_dropped:{question['id']}", (
         f"Run {ctx.run_id}: {issue_id} is dropped from the required set ({why}); the issues that depended "
-        "on it no longer wait on it."), kind="notice")
+        f"on it no longer wait on it.{_retired_text(retired)}"), kind="notice")
     return True
+
+
+def _retired_text(retired: dict) -> str:
+    text = ""
+    if retired["stopped"]:
+        text += f" Its running attempt is stopped ({', '.join(retired['stopped'])}); nothing of it is committed."
+    if retired["closed_questions"]:
+        text += " Closed its open question(s): " + ", ".join(f"#{q}" for q in retired["closed_questions"]) + "."
+    return text
 
 
 def consume_verify_elsewhere_failed(ctx: runs.RunStepContext, question: sqlite3.Row) -> None:
@@ -749,11 +763,11 @@ def consume_verify_elsewhere_failed(ctx: runs.RunStepContext, question: sqlite3.
         return
     ctx.conn.execute("UPDATE epic_run_requirements SET status = ?, updated_at = ? WHERE id = ?",
                      (DROPPED, ctx.now, row["id"]))
-    _retire_card(ctx.conn, row["task_id"])
-    ctx.event("requirement_dropped", {"issue_id": issue, "question_id": int(question["id"])})
+    retired = drop.retire_issue(ctx, issue)
+    ctx.event("requirement_dropped", {"issue_id": issue, "question_id": int(question["id"]), **retired})
     runs.record_message(ctx.conn, ctx.run_id, f"verify_elsewhere_dropped:{question['id']}", (
         f"Run {ctx.run_id}: {issue} is dropped from the required set; the issues that depended on it "
-        "no longer wait on it."), kind="notice")
+        f"no longer wait on it.{_retired_text(retired)}"), kind="notice")
 
 
 # --------------------------------------------------------------------------

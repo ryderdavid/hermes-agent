@@ -68,6 +68,7 @@ from typing import Callable, Optional
 
 from hermes_cli import kanban_run_branches as branches
 from hermes_cli.kanban_epic_snapshot import Snapshot, get_snapshot, run_dir, verify_snapshot
+from hermes_cli.kanban_run_drop import issue_dropped
 from hermes_cli.kanban_run_handoff import ACCEPTED, _loads, get_handoff, integrate_in_txn, list_handoffs
 from hermes_cli.kanban_run_verify import _board_root, _changed_frozen_file, _plan, _run_checks
 from hermes_cli.kanban_run_verify_context import (_SAFE_GIT_CONFIG, SealedContainer, VerifyContextError, _git_env,
@@ -248,6 +249,8 @@ def integrate_phase(ctx) -> None:
         member = _member(conn, run_id, req["task_id"])
         if member is None or open_repair(conn, run_id, member["root_issue"], member["id"]) is not None:
             continue
+        if issue_dropped(conn, run_id, req["task_id"]):
+            continue  # out of scope: never integrated (hermes-agent-dkt.72)
         handoff_id = req["handoff_id"]
         rounds = _rounds(conn, run_id, handoff_id, head or "")
         if any(_settles(conn, run_id, r) for r in rounds):
