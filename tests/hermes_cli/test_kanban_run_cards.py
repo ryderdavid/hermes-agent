@@ -195,3 +195,11 @@ def test_goal_finalizer_for_an_ordinary_card_is_unchanged(conn, monkeypatch):
         goals.KANBAN_GOAL_FINALIZE_TEMPLATE.format(reason="scripted"),
     ]
     assert "called kanban_complete" in blocks[0]
+
+
+def test_run_card_handoff_pointer_names_the_registered_tool():
+    """The prompts and refusals must name the tool run workers can actually call."""
+    from hermes_cli import kanban_run_cards
+    from tools import run_worker_policy
+
+    assert kanban_run_cards.RUN_HANDOFF_TOOL == run_worker_policy.RUN_HANDOFF_TOOL

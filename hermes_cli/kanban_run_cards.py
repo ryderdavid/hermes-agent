@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 # Stable name of the run handoff tool. Its implementation is hermes-agent-dkt.17 (task 3.2).
-RUN_HANDOFF_TOOL = "kanban_run_handoff"
+# Must match the registered tool name in tools/run_worker_policy.py.
+RUN_HANDOFF_TOOL = "epic_run_handoff"
 
 RUN_HANDOFF_POINTER = (
     f"This card belongs to an epic run: end your attempt with the run handoff "
