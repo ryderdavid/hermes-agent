@@ -12,7 +12,10 @@ keyed by the discovery ID ``<handoff_id>:<item_id>``:
   as a Beads child of the criterion's issue, and the discovering issue depends on it.
 * **A new obligation** (``obligation``): the item seems required (``required``) or names a criterion
   the confirmed terms do not have. It becomes one durable question for the owner (key
-  ``discovery:<discovery id>``); the required set never grows by itself.
+  ``discovery:<discovery id>``); the required set never grows by itself. The owner's answer goes
+  through a confirmed term change (:mod:`hermes_cli.kanban_run_scope`, hermes-agent-dkt.45): once
+  confirmed, the item is filed under the epic and its issue joins the required set; declined, it is
+  filed as a follow-up.
 * **An existing issue** (``existing``): the item names a Beads issue it matches. It is recorded,
   and nothing is filed.
 * **A follow-up** (``follow_up``): anything else. It is filed as a Beads child of the epic and
@@ -218,6 +221,9 @@ def _file_inputs(ctx: runs.RunStepContext, row: sqlite3.Row, round_: int) -> dic
     if row["kind"] == CRITERION:
         lines.append(f"Under the confirmed criterion {row['criterion_id']}; it counts against "
                      f"{row['criterion_issue']}'s budget.")
+    elif row["kind"] == OBLIGATION:
+        lines.append("Added to the run's required set by the owner's confirmed change: the run plans, runs, "
+                     "verifies, integrates and closes it like its other required issues.")
     else:
         lines.append("A follow-up: it does not block delivery of the run.")
     inputs = {"discovery_id": row["discovery_id"], "kind": row["kind"], "title": _title(row),
@@ -253,10 +259,13 @@ def _phase(ctx: runs.RunStepContext) -> None:
 
     if not _beads_ready(ctx.conn, ctx.run_id):
         return
+    from hermes_cli.kanban_run_scope import confirmed_change
     for row in ctx.conn.execute(
-        "SELECT * FROM epic_run_discoveries WHERE run_id = ? AND status = ? AND kind IN (?, ?) "
-        "ORDER BY created_at, rowid", (ctx.run_id, RECORDED, CRITERION, FOLLOW_UP),
+        "SELECT * FROM epic_run_discoveries WHERE run_id = ? AND status = ? AND kind IN (?, ?, ?) "
+        "ORDER BY created_at, rowid", (ctx.run_id, RECORDED, CRITERION, FOLLOW_UP, OBLIGATION),
     ).fetchall():
+        if row["kind"] == OBLIGATION and confirmed_change(ctx.conn, ctx.run_id, row["discovery_id"]) is None:
+            continue  # only the owner's confirmed change files a new obligation (hermes-agent-dkt.45)
         rounds = file_rounds(ctx.conn, ctx.run_id, row["discovery_id"])
         if not _due(ctx, rounds):
             continue
@@ -285,6 +294,9 @@ def on_file_accepted(ctx: runs.RunStepContext, action: sqlite3.Row) -> None:
             "discovery_id": did, "kind": row["kind"], "beads_id": result["beads_id"],
             "parent": inputs.get("parent"), "blocks": inputs.get("blocks"),
             "found_existing": bool(result.get("found_existing"))}, action_id=action["id"])
+        if row["kind"] == OBLIGATION:
+            from hermes_cli.kanban_run_scope import apply_confirmed
+            apply_confirmed(ctx, did, str(result["beads_id"]))
         return
     ctx.event("discovery_file_failed", {
         "discovery_id": did, "reason": action["reason"] or result.get("error") or "the filing did not take",
@@ -292,15 +304,14 @@ def on_file_accepted(ctx: runs.RunStepContext, action: sqlite3.Row) -> None:
 
 
 def install() -> None:
-    """Register the run phase and the ``file`` result rule, and mark a new-obligation question as
-    needing no answer consumer (idempotent). The gateway calls this when it starts the executor;
-    importing the module registers nothing."""
-    from hermes_cli.kanban_epic_run_chat import register_non_blocking
+    """Register the run phase, the ``file`` result rule and the answer consumers of a new-obligation
+    question and its proposed change (:mod:`hermes_cli.kanban_run_scope`; idempotent). The gateway
+    calls this when it starts the executor; importing the module registers nothing."""
+    from hermes_cli import kanban_run_scope
     from hermes_cli.kanban_run_phases import PHASE_ORDER
     runs.register_run_phase(PHASE_NAME, _phase, order=PHASE_ORDER[PHASE_NAME])
     runs.register_action_rules(FILE_KIND, on_accept=on_file_accepted)
-    register_non_blocking(QUESTION_PREFIX, "run_blocked resumes a card blocked on the discovery once its question is "
-                                           "answered; the required set never grows by itself (hermes-agent-dkt.58).")
+    kanban_run_scope.install()
 
 
 __all__ = [

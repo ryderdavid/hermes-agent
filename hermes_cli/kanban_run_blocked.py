@@ -129,7 +129,9 @@ def _settled(ctx: runs.RunStepContext, row: Optional[sqlite3.Row]) -> Optional[s
         return f"it matches the existing issue {row['matched_issue']}"
     if row["kind"] == disc.FOLLOW_UP and row["status"] == disc.FILED:
         return f"it is filed as the follow-up {row['beads_id']}"
-    if row["kind"] == disc.OBLIGATION and row["status"] == disc.ASKED:
+    if row["question_id"] is not None and row["kind"] in (disc.OBLIGATION, disc.FOLLOW_UP):
+        # A new obligation settles once the owner answers it, whatever the answer then does: propose
+        # adding it, or file it as a follow-up (hermes-agent-dkt.45).
         question = _question(ctx.conn, row["question_id"])
         if question is not None and question["status"] != "pending":
             return f"question #{question['id']} was answered: {question['answer']}"

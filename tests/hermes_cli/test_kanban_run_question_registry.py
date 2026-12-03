@@ -30,7 +30,7 @@ SOURCES = ("hermes_cli", "gateway", "tools", "plugins", "agent")
 EXPECTED_KINDS = {
     "block_loop:", "closed_elsewhere:", "delivery_blocked:", "discovery:", "elapsed_cap:",
     "final_check_failed:", "integrate_blocked:", "integration_held:", "observation:", "provider_outage:",
-    "route_change:", "verify_blocked:", "verify_elsewhere_failed:",
+    "requirement_add:", "route_change:", "verify_blocked:", "verify_elsewhere_failed:",
 }
 
 _DICTS = (runs._PHASES, runs._PHASE_STATUSES, runs._PHASE_ORDER, runs._ACTION_RULES, chat._CONSUMERS,
@@ -195,7 +195,8 @@ def test_every_registered_kind_is_one_the_run_raises(installed):
 
 
 def test_non_blocking_kinds_name_what_reads_their_answer(installed):
-    assert set(chat._NON_BLOCKING) == {"discovery:", "observation:"}
+    # A new obligation's answer is applied (hermes-agent-dkt.45): it proposes a change or files a follow-up.
+    assert set(chat._NON_BLOCKING) == {"observation:"}
     assert all(why.strip() for why in chat._NON_BLOCKING.values())
 
 

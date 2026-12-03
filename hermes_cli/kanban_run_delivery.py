@@ -52,7 +52,10 @@ and after :data:`MAX_ROUNDS` the run asks (``delivery_blocked:<step>:<sha>``).
 fresh budget of rounds, or the final check runs again and only its new verdict counts. An answer to
 ``verify_elsewhere_failed:`` drops the issue from the required set when it says ``drop``
 (:func:`consume_verify_elsewhere_failed`), and otherwise runs its early check again. A named
-observation needs no consumer: this phase reads its answer, and it never blocks publication.
+observation needs no consumer: this phase reads its answer, and it never blocks publication. An
+observation the owner did not confirm can be asked again on the same revision with
+``/epic answer <n> recheck`` (:func:`request_observation_recheck`, hermes-agent-dkt.60): it is asked
+under ``observation:<sha>:<criterion>:recheck<k>`` and only its new answer counts.
 
 **A requirement closed elsewhere.** A Beads claim that finds a required issue closed, while the run
 has not integrated it, does not count. The run asks whether to verify it, re-run it, or drop it
@@ -123,8 +126,14 @@ _DONE_CARD = ("done", "archived")
 _OPEN_HANDOFF = ("requested", "stamped", "accepted")
 _PROCESSED_HANDOFF = ("stamped", "accepted", "rejected", "integrated", "blocked", "resumed")
 _BEADS_CLOSED = ("closed", "tombstone")
-# Questions that block a required issue whatever issue they name.
-_BLOCKING_PREFIXES = ("integration_held:", "integrate_blocked:", CLOSED_ELSEWHERE_PREFIX)
+# Questions that block a required issue whatever issue they name. A proposed addition to the
+# required set the owner has not settled blocks too (hermes-agent-dkt.45).
+_BLOCKING_PREFIXES = ("integration_held:", "integrate_blocked:", CLOSED_ELSEWHERE_PREFIX, "requirement_add:")
+# The owner asks for an unconfirmed observation to be asked again (hermes-agent-dkt.60).
+OBSERVATION_RECHECK_EVENT = "observation_recheck"
+RECHECK_SUFFIX = ":recheck"
+_RECHECK = re.compile(r"^\s*re-?check\b", re.IGNORECASE)
+_RECHECK_KEY = re.compile(r":recheck\d+$")
 _AFFIRMATIVE = re.compile(
     r"^\s*(yes|y|yep|yeah|confirm|confirmed|ok|okay|pass|passed|passes|lgtm|looks good|works|good|done)\b",
     re.IGNORECASE)
@@ -511,11 +520,60 @@ def _once(ctx: runs.RunStepContext, kind: str, payload: dict) -> None:
         ctx.event(kind, payload)
 
 
+def _rechecks(conn: sqlite3.Connection, run_id: str, base: str) -> int:
+    """How many re-checks the owner asked for the observation question ``base``."""
+    return sum(1 for row in conn.execute("SELECT payload FROM epic_run_events WHERE run_id = ? AND kind = ?",
+                                         (run_id, OBSERVATION_RECHECK_EVENT))
+               if (runs._loads(row["payload"]) or {}).get("base") == base)
+
+
+def _recheck_suffix(conn: sqlite3.Connection, run_id: str, base: str) -> str:
+    """What the observation question ``base`` is asked under now, after its base: ``:recheck<n>``
+    after n re-checks, else nothing."""
+    count = _rechecks(conn, run_id, base)
+    return f"{RECHECK_SUFFIX}{count}" if count else ""
+
+
+def request_observation_recheck(conn: sqlite3.Connection, run_id: str, question: sqlite3.Row,
+                                text: str) -> Optional[str]:
+    """``/epic answer <n> recheck`` on an observation the owner did not confirm (hermes-agent-dkt.60):
+    the run asks it again for the same revision, under a new key, on its next step. Only the newest
+    question of that observation can be re-checked, and only while the run is still on its revision,
+    so a redelivered request asks nothing twice. None when ``text`` is not a re-check request."""
+    if not _RECHECK.match(text or ""):
+        return None
+    key = str(question["question_key"])
+    base = _RECHECK_KEY.sub("", key)
+    sha = base[len(OBSERVATION_PREFIX):].split(":", 1)[0]
+    newest = conn.execute("SELECT id FROM epic_run_questions WHERE run_id = ? AND (question_key = ? OR "
+                          "question_key LIKE ?) ORDER BY id DESC LIMIT 1",
+                          (run_id, base, f"{base}{RECHECK_SUFFIX}%")).fetchone()
+    if newest is not None and int(newest["id"]) != int(question["id"]):
+        return (f"Question #{question['id']} was already asked again as #{newest['id']}; "
+                "answer that one instead. Nothing changed.")
+    if _AFFIRMATIVE.match(question["answer"] or ""):
+        return f"Question #{question['id']} was confirmed (\"{question['answer']}\"); there is nothing to re-check."
+    run = runs.get_run(conn, run_id)
+    if run is None or run["ended_at"] is not None:
+        return f"Run {run_id} has ended; there is nothing to re-check."
+    if run["expected_head"] != sha:
+        return (f"Run {run_id} has moved on from {sha[:12]} to {str(run['expected_head'] or '')[:12]}; "
+                "its observations are asked for that revision instead. Nothing changed.")
+    runs._insert_event(conn, run_id, OBSERVATION_RECHECK_EVENT, {
+        "base": base, "question_id": int(question["id"]), "sha": sha, "by": "chat"})
+    from hermes_cli.kanban_run_wake import request_wake
+    request_wake("observation_recheck")
+    return (f"Re-check requested for question #{question['id']}: the observation is asked again for "
+            f"revision {sha[:12]} on the run's next step.")
+
+
 def _observations(ctx: runs.RunStepContext, sha: str, issues: list[str]) -> Optional[list[dict]]:
-    """Ask each named observation for ``sha`` once; the confirmations once all are affirmative."""
+    """Ask each named observation for ``sha`` once (again after each re-check the owner asked
+    for); the confirmations once all are affirmative."""
     confirmed = []
     for obs in criteria(ctx.run, "observation", issues):
-        key = f"{OBSERVATION_PREFIX}{sha}:{obs['criterion_id']}"
+        base = f"{OBSERVATION_PREFIX}{sha}:{obs['criterion_id']}"
+        key = f"{OBSERVATION_PREFIX}{sha}:{obs['criterion_id']}{_recheck_suffix(ctx.conn, ctx.run_id, base)}"
         observer = obs["observer"] or "owner"
         question_id, _ = runs.record_question(ctx.conn, ctx.run_id, key, (
             f"Named observation for {obs['issue_id']} ({obs['criterion_id']}: {obs['text']}), by {observer}: "
@@ -528,7 +586,8 @@ def _observations(ctx: runs.RunStepContext, sha: str, issues: list[str]) -> Opti
         if not _AFFIRMATIVE.match(q["answer"] or ""):
             if runs.record_message(ctx.conn, ctx.run_id, f"observation_not_confirmed:{question_id}", (
                     f"Run {ctx.run_id}: the observation {obs['criterion_id']} was not confirmed for {sha[:12]} "
-                    f"(\"{q['answer']}\"). Delivery stays open; staging runs {sha}."), kind="blocker")[1]:
+                    f"(\"{q['answer']}\"). Delivery stays open; staging runs {sha}. Once it is fixed on that "
+                    f"revision, /epic answer {question_id} recheck asks it again."), kind="blocker")[1]:
                 ctx.event("observation_not_confirmed", {"sha": sha, "criterion_id": obs["criterion_id"],
                                                         "question_id": question_id})
             return None
@@ -653,6 +712,28 @@ def consume_closed_elsewhere(ctx: runs.RunStepContext, question: sqlite3.Row) ->
             kind="notice")
     ctx.event("requirement_closed_elsewhere_answered", {"issue_id": issue, "choice": choice,
                                                         "question_id": int(question["id"])})
+
+
+def drop_requirement(ctx: runs.RunStepContext, issue_id: str, question: sqlite3.Row, *, why: str) -> bool:
+    """Take ``issue_id`` out of the required set on the owner's answer to ``question``, the way a
+    closed-elsewhere ``drop`` does: its row becomes ``dropped`` (it no longer blocks publication, and
+    its dependants stop waiting on it, :mod:`hermes_cli.kanban_run_release`), and every card of it
+    still waiting (its own and its repair cards') is archived, so no writer is admitted for it again.
+    False when the run has no such required issue or it is already out of scope."""
+    row = ctx.conn.execute("SELECT * FROM epic_run_requirements WHERE run_id = ? AND issue_id = ? "
+                           "AND repair_of IS NULL", (ctx.run_id, issue_id)).fetchone()
+    if row is None or row["status"] in (DROPPED, VERIFY_ELSEWHERE) or row["integrated_sha"]:
+        return False
+    ctx.conn.execute("UPDATE epic_run_requirements SET status = ?, updated_at = ? WHERE id = ?",
+                     (DROPPED, ctx.now, row["id"]))
+    for card in ctx.conn.execute("SELECT task_id FROM epic_run_requirements WHERE run_id = ? AND "
+                                 "(id = ? OR repair_of = ?)", (ctx.run_id, row["id"], issue_id)).fetchall():
+        _retire_card(ctx.conn, card["task_id"])
+    ctx.event("requirement_dropped", {"issue_id": issue_id, "question_id": int(question["id"]), "why": why})
+    runs.record_message(ctx.conn, ctx.run_id, f"requirement_dropped:{question['id']}", (
+        f"Run {ctx.run_id}: {issue_id} is dropped from the required set ({why}); the issues that depended "
+        "on it no longer wait on it."), kind="notice")
+    return True
 
 
 def consume_verify_elsewhere_failed(ctx: runs.RunStepContext, question: sqlite3.Row) -> None:
@@ -810,7 +891,7 @@ def install() -> None:
     """Register the run phase, the incomplete-run phase (hermes-agent-dkt.24), the answer consumers
     for delivery's questions and the receipt (idempotent)."""
     from hermes_cli import kanban_run_receipt
-    from hermes_cli.kanban_epic_run_chat import register_answer_consumer, register_non_blocking
+    from hermes_cli.kanban_epic_run_chat import register_answer_consumer, register_non_blocking, register_reask
     from hermes_cli.kanban_run_incomplete import install as install_incomplete
     install_incomplete()
     from hermes_cli.kanban_run_phases import PHASE_ORDER
@@ -822,6 +903,7 @@ def install() -> None:
     register_non_blocking(OBSERVATION_PREFIX, "run_delivery reads the answer: yes confirms the observation for "
                                               "that SHA; anything else leaves delivery open. Its kind never "
                                               "blocks publication.")
+    register_reask(OBSERVATION_PREFIX, request_observation_recheck)
     kanban_run_receipt.install()
     closeout.install()  # after the receipt: the epic question follows it (dkt.55)
     from hermes_cli import kanban_run_end_cleanup
@@ -829,10 +911,11 @@ def install() -> None:
 
 
 __all__ = [
-    "CLOSEOUT_KIND", "DELIVERED", "DELIVERED_EVENT", "DEPLOY_KIND", "DROPPED", "ELSEWHERE_CHECK_PREFIX", "FINAL_CHECK_PREFIX",
-    "MAX_ROUNDS", "OBSERVATION_KIND", "PUBLISH_KIND", "SMOKE_KIND", "VERIFY_ELSEWHERE", "consume_closed_elsewhere",
-    "consume_verify_elsewhere_failed",
-    "criteria", "delivery_phase", "delivery_ref", "deploy_granted", "install", "is_final_check",
-    "missing_evidence", "publish_blockers", "register_delivered_hook", "required_issues", "run_final_check",
-    "staging_holder", "staging_target", "step_key", "unregister_delivered_hook", "verified_elsewhere",
+    "CLOSEOUT_KIND", "DELIVERED", "DELIVERED_EVENT", "DEPLOY_KIND", "DROPPED", "ELSEWHERE_CHECK_PREFIX",
+    "FINAL_CHECK_PREFIX", "MAX_ROUNDS", "OBSERVATION_KIND", "OBSERVATION_RECHECK_EVENT", "PUBLISH_KIND",
+    "SMOKE_KIND", "VERIFY_ELSEWHERE", "consume_closed_elsewhere", "consume_verify_elsewhere_failed", "criteria",
+    "delivery_phase", "delivery_ref", "deploy_granted", "drop_requirement", "install", "is_final_check",
+    "missing_evidence", "publish_blockers", "register_delivered_hook", "request_observation_recheck",
+    "required_issues", "run_final_check", "staging_holder", "staging_target", "step_key",
+    "unregister_delivered_hook", "verified_elsewhere",
 ]
