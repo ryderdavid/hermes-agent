@@ -203,3 +203,41 @@ class TestToolErrorResultStillReachesModel:
         tool_rows = [m for m in second_messages if m.get("role") == "tool"]
         assert tool_rows and "some_tool_dep" in tool_rows[-1]["content"]
         assert result["completed"] is True
+
+
+class TestOuterHandlerBoundary:
+    """Direct checks on ``handle_outer_loop_error``'s tool-round classification."""
+
+    @staticmethod
+    def _handle(exc, *, in_tool_round):
+        from types import SimpleNamespace
+
+        from agent.turn_loop_errors import handle_outer_loop_error
+
+        agent = SimpleNamespace(
+            max_iterations=90, suppress_status_output=True, session_id="s",
+            _safe_print=lambda *a, **k: None, _persist_session=lambda *a, **k: None,
+        )
+        return handle_outer_loop_error(
+            agent, e=exc, _outer_error_count=0, api_call_count=1, messages=[],
+            conversation_history=[], _turn_exit_reason="unknown", failed=False,
+            final_response=None, in_tool_round=in_tool_round,
+        )
+
+    def test_local_error_in_tool_round_breaks(self):
+        v = self._handle(ImportError("No module named 'x'"), in_tool_round=True)
+        assert v.action == "break" and v.failed is True
+        assert v._turn_exit_reason.startswith("tool_round_error")
+
+    @pytest.mark.parametrize("exc", [
+        InterruptedError("interrupted during compression"),
+        ConnectionResetError("connection reset by peer"),
+        TimeoutError("read timed out"),
+        _provider_error(503),
+        _provider_error(429),
+    ])
+    def test_interrupt_and_transport_errors_keep_falling_through(self, exc):
+        assert self._handle(exc, in_tool_round=True).action == "fallthrough"
+
+    def test_same_error_outside_tool_round_is_unchanged(self):
+        assert self._handle(ImportError("No module named 'x'"), in_tool_round=False).action == "fallthrough"

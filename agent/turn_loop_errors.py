@@ -122,9 +122,11 @@ def handle_outer_loop_error(
     )
 
     # A tool call a tool handler fails is a tool RESULT and never gets here; only an exception
-    # escaping Hermes's tool-round machinery does. Provider/transport errors keep the retry.
+    # escaping Hermes's tool-round machinery does. Provider/transport errors keep the retry, and
+    # an interrupt (e.g. during post-tool compression) keeps falling through to the interrupt exit.
     _is_tool_round_error = (
-        in_tool_round and not _is_local_processing_error and not is_provider_or_transport_error(e)
+        in_tool_round and not _is_local_processing_error and not isinstance(e, InterruptedError)
+        and not is_provider_or_transport_error(e)
     )
 
     if _is_local_processing_error:
