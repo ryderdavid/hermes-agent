@@ -186,6 +186,33 @@ def _reject_delegated_child_mutation(tool_name: str) -> None:
             "configured Kanban orchestrator must perform board mutations.")
 
 
+def _refuse_run_card_call(tool_name: str, args: dict) -> None:
+    """Run cards hand off through the run handoff (hermes-agent-dkt.16): refuse ``tool_name``
+    for a run card's worker or anything running under it (``HERMES_KANBAN_TASK`` names a run
+    card: delegated children and in-process cron runs inherit it), and refuse
+    ``kanban_complete`` aimed at a run card. Membership is read from the board, never args."""
+    env_tid = (os.environ.get("HERMES_KANBAN_TASK") or "").strip()
+    target = str(args.get("task_id") or "").strip() if tool_name == "kanban_complete" else ""
+    candidates = [t for t in dict.fromkeys((env_tid, target)) if t]
+    if not candidates:
+        return
+    from hermes_cli.kanban_run_cards import RUN_HANDOFF_POINTER, RUN_HANDOFF_TOOL, run_membership
+    with _board(args.get("board")) as (_kb, conn):
+        for tid in candidates:
+            member = run_membership(conn, tid)
+            if member is None:
+                continue
+            if tid == env_tid and not _is_dispatcher_owned_worker():
+                raise _Reject(
+                    f"{tool_name} refused: this agent runs under run card {tid}, and work under a "
+                    "run card may not create or complete Kanban cards. Return your findings to the "
+                    f"parent agent, which reports them in its run handoff (`{RUN_HANDOFF_TOOL}`). "
+                    "Nothing changed.")
+            raise _Reject(
+                f"{tool_name} refused: {tid} is a run card (run {member['run_id']}), and run cards "
+                f"do not create or complete Kanban cards. {RUN_HANDOFF_POINTER} Nothing changed.")
+
+
 def _default_task_id(arg: Any) -> Optional[str]:
     """Resolve ``task_id`` arg or fall back to the env var the dispatcher set."""
     if arg is not None:
@@ -725,6 +752,7 @@ def _handle_list(args: dict, **kw) -> str:
 @_kanban_handler("kanban_complete")
 def _handle_complete(args: dict, **kw) -> str:
     """Mark the current task done with a structured handoff."""
+    _refuse_run_card_call("kanban_complete", args)
     tid = _worker_guard("kanban_complete", args)
     summary = _redact_opt(args.get("summary"))
     result = _redact_opt(args.get("result"))
@@ -1094,6 +1122,7 @@ def _persisted_session_id(session_id: Optional[str]) -> Optional[str]:
 @_kanban_handler("kanban_create")
 def _handle_create(args: dict, **kw) -> str:
     """Create a (child) task; orchestrator workers use this to fan out."""
+    _refuse_run_card_call("kanban_create", args)
     _reject_delegated_child_mutation("kanban_create")
     title = _require_text(args, "title")
     assignee = args.get("assignee")

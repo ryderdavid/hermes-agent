@@ -404,8 +404,10 @@ def _run_task_turns(agent, frame, history, context):
     # Same in-place retry as the one-shot CLI worker (agent/kanban_turn_recovery.py), but the
     # carrier is this frame's bound claim, never the owner process's environment.
     from agent.kanban_turn_recovery import recover_failed_kanban_turns
+    from hermes_cli.kanban_run_cards import is_run_card
+    run_card = is_run_card(context['task_id'], db_path=context.get('db'))
     recover_failed_kanban_turns(recover, lambda: result, task_id=context['task_id'],
-                                claim_check=lambda: _bound_claim_is_live(context))
+                                claim_check=lambda: _bound_claim_is_live(context), run_card=run_card)
     from hermes_cli.turn_exit import turn_exit_code
     # Only a settled turn may continue the goal loop: an exhausted or denied recovery reaches
     # the honest exit path without re-entering the model under an unprovable claim.
@@ -428,5 +430,5 @@ def _run_task_turns(agent, frame, history, context):
     run_kanban_goal_loop(task_id=context['task_id'], goal_text=context['goal_text'], run_turn=turn,
         task_status_fn=status, block_fn=block,
         max_turns=(context.get('limits') or {}).get('max_turns') or context['goal_max_turns'] or DEFAULT_MAX_TURNS,
-        first_response=result.get('final_response', ''))
+        first_response=result.get('final_response', ''), run_card=run_card)
     return result

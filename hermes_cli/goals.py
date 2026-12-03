@@ -1615,6 +1615,27 @@ KANBAN_GOAL_FINALIZE_TEMPLATE = (
     "blocks completion, call kanban_block with the reason instead."
 )
 
+# Run cards (hermes-agent-dkt.16) finish with the run handoff, never kanban_complete.
+KANBAN_RUN_CARD_GOAL_CONTINUATION_TEMPLATE = (
+    "[Continuing toward this kanban task — judge says it is not done yet]\n"
+    "Reason: {reason}\n\n"
+    "Take the next concrete step toward completing the task. This is a run "
+    "card: when the work is genuinely finished, request the run handoff "
+    "({handoff}) with a summary and your evidence, and report any discoveries "
+    "in it. Do not call kanban_complete or kanban_create; both are refused for "
+    "run cards. If you are blocked and need human input, call kanban_block with "
+    "a reason. Do not stop without doing one of them."
+)
+
+KANBAN_RUN_CARD_GOAL_FINALIZE_TEMPLATE = (
+    "[The work looks complete, but the task is still open]\n"
+    "Reason: {reason}\n\n"
+    "This is a run card. If the task is genuinely done, request the run handoff "
+    "({handoff}) now with a short summary of what you did and any discoveries. "
+    "Do not call kanban_complete; it is refused for run cards. If something "
+    "still blocks completion, call kanban_block with the reason instead."
+)
+
 
 # Worker-driven terminal task statuses → loop outcome. The card's own acceptance criteria are the
 # goal; the worker already has the full task body, so these outcomes stop the loop cleanly.
@@ -1637,14 +1658,28 @@ def run_kanban_goal_loop(
     max_turns: int = DEFAULT_MAX_TURNS,
     first_response: str = "",
     log=None,
+    run_card: Optional[bool] = None,
 ) -> dict[str, Any]:
     """Drive a kanban worker through a Ralph-style goal loop.
 
     Each iteration: stop if the worker already terminated the task (``kanban_complete`` /
     ``kanban_block`` / review hand-off); otherwise judge the latest response against ``goal_text``
     (the card's title + body) and feed a continuation or finalize nudge. A WAIT verdict is treated
-    as CONTINUE (workers finish via kanban tools, not by parking).
+    as CONTINUE (workers finish via kanban tools, not by parking). A run card (``run_card``;
+    ``None`` reads the board) is pointed to the run handoff instead of ``kanban_complete``.
     """
+    from hermes_cli.kanban_run_cards import RUN_HANDOFF_TOOL, is_run_card
+
+    if run_card is None:
+        run_card = is_run_card(task_id)
+    if run_card:
+        continuation_template = KANBAN_RUN_CARD_GOAL_CONTINUATION_TEMPLATE
+        finalize_template = KANBAN_RUN_CARD_GOAL_FINALIZE_TEMPLATE
+        finish_call = "requested the run handoff"
+    else:
+        continuation_template = KANBAN_GOAL_CONTINUATION_TEMPLATE
+        finalize_template = KANBAN_GOAL_FINALIZE_TEMPLATE
+        finish_call = "called kanban_complete"
 
     def _log(msg: str) -> None:
         if log is not None:
@@ -1715,13 +1750,13 @@ def run_kanban_goal_loop(
                 _log(f"kanban goal loop: task {task_id} judged done but worker won't finalize; blocking")
                 _block(
                     f"Goal-mode worker's output looked complete but it never "
-                    f"called kanban_complete after a finalize nudge ({reason})."
+                    f"{finish_call} after a finalize nudge ({reason})."
                 )
                 return _result("blocked_budget", "judged done, never finalized")
-            prompt = KANBAN_GOAL_FINALIZE_TEMPLATE.format(reason=_truncate(reason, 400))
+            prompt = finalize_template.format(reason=_truncate(reason, 400), handoff=RUN_HANDOFF_TOOL)
             nudged_to_finalize = True
         else:
-            prompt = KANBAN_GOAL_CONTINUATION_TEMPLATE.format(reason=_truncate(reason, 400))
+            prompt = continuation_template.format(reason=_truncate(reason, 400), handoff=RUN_HANDOFF_TOOL)
 
         # Budget check BEFORE spending another turn.
         if turns_used >= max_turns:
