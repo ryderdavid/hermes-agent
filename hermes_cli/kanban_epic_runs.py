@@ -429,10 +429,17 @@ class RunStepContext:
     now: int
     startup: bool
     result: RunStepResult
+    # Effects that must not run inside the run's transaction (signalling a worker): run once it
+    # commits, never when it rolls back (hermes-agent-dkt.72).
+    committed: list[Callable[[], Any]] = field(default_factory=list)
 
     @property
     def run_id(self) -> str:
         return self.run["id"]
+
+    def after_commit(self, fn: Callable[[], Any]) -> None:
+        """Run ``fn`` once this run's transaction has committed (a rollback drops it)."""
+        self.committed.append(fn)
 
     def reserve(
         self, kind: str, *, inputs: Optional[dict] = None,
@@ -516,6 +523,7 @@ def run_step(
     for run_id in run_ids:
         # Per-run tally, merged only once the run's transaction commits.
         tally = RunStepResult()
+        ctx = None
         try:
             with _write_txn(conn):
                 run = get_run(conn, run_id)
@@ -539,6 +547,12 @@ def run_step(
             _log.exception("epic run step failed for run %s", run_id)
             result.errors.append(f"{run_id}: {exc}")
             continue
+        for fn in (ctx.committed if ctx is not None else ()):
+            try:
+                fn()
+            except Exception as exc:  # one failed effect must not cost the others or the tick
+                _log.exception("epic run %s: an after-commit effect failed", run_id)
+                result.errors.append(f"{run_id}: after commit: {exc}")
         result.runs += tally.runs
         for name in ("reserved", "accepted", "rejected", "unknown", "requeued"):
             getattr(result, name).extend(getattr(tally, name))

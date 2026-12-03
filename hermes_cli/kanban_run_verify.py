@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from hermes_cli.kanban_epic_snapshot import MANIFEST_NAME, Snapshot, get_snapshot, run_dir, verify_snapshot
+from hermes_cli.kanban_run_drop import issue_dropped
 from hermes_cli.kanban_run_handoff import (STAMPED, _loads, accept_in_txn, get_handoff, list_handoffs,
                                            reject_in_txn)
 from hermes_cli.kanban_run_verify_context import (SealedContainer, VerifyContextError, host_git,
@@ -94,6 +95,8 @@ def verify_phase(ctx) -> None:
     from hermes_cli.kanban_epic_runs import record_question
     snapshot = get_snapshot(ctx.conn, ctx.run_id)
     for req in list_handoffs(ctx.conn, run_id=ctx.run_id, statuses=(STAMPED,)):
+        if issue_dropped(ctx.conn, ctx.run_id, req["task_id"]):
+            continue  # out of scope: never verified (hermes-agent-dkt.72)
         handoff_id = req["handoff_id"]
         rounds = _verify_rounds(ctx.conn, ctx.run_id, handoff_id)
         if any(r["status"] in _OUTSTANDING for r in rounds):
@@ -295,6 +298,10 @@ def on_verify_accepted(ctx, action: sqlite3.Row) -> None:
     if req is None or req["status"] != STAMPED:
         ctx.event("verify_ignored", {"handoff_id": inputs.get("handoff_id"),
                                      "reason": "no stamped handoff to settle"}, action_id=action["id"])
+        return
+    if issue_dropped(ctx.conn, ctx.run_id, req["task_id"]):
+        ctx.event("verify_ignored", {"handoff_id": req["handoff_id"], "reason": "its issue was dropped"},
+                  action_id=action["id"])
         return
     if action["outcome"] != "succeeded" or not isinstance(verdict.get("passed"), bool):
         ctx.event("verify_could_not_run", {"handoff_id": req["handoff_id"],
