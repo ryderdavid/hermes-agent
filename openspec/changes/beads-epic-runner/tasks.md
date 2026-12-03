@@ -22,7 +22,7 @@
   - `max_retries` 1 blocks on the first crash.
 - [x] 1.5 Explicit limits through `build_kanban_policy` (`gateway/session_kanban.py`), the elapsed-time cap, and the progress test. Verify: commits without a newly passing check or reproduced failure count as no progress, and confirmed restarts do not count.
 - [x] 1.6 Worker policy with fixed denies, runtime-recorded `capability` blocks (including goal mode), preserved failed checkouts and fresh retry checkouts. Verify through Codex, including terminal and file tools and the refusal of tools outside the allowlist, with an ordinary card as a control.
-- [ ] 1.7 One writer per worktree. Verify: SIGSTOP a worker and its child past the claim TTL. No new attempt starts until both are gone, and status shows the heartbeat age and last checkpoint.
+- [x] 1.7 One writer per worktree. Verify: SIGSTOP a worker and its child past the claim TTL. No new attempt starts until both are gone, and status shows the heartbeat age and last checkpoint.
 - [ ] 1.8 Store outage handling, and board outage detection from gateway health. Verify: with Beads unreadable, no run card is admitted, running cards continue, and restoring Beads resumes the run without duplicates.
 
 ## 2. Runner core
@@ -89,8 +89,8 @@
   - a repeated conflict yields one repair card.
 - [x] 4.2 Releasing dependants on verified integration: readiness from Beads dependencies plus integration records, card Done, and an idempotent Beads `close`. Verify: issue A → B, with a restart between A's integration and its Beads close. B becomes ready, and A is closed once.
 - [x] 4.2a Publication authorised by checkout evidence, and delivery completed by staging probes and named observations for that SHA. Follow-ups do not block, a requirement closed elsewhere triggers a question, and a staging probe without a grant is raised at confirmation. Verify each case on the disposable repository.
-- [ ] 4.3 Incomplete runs: one blocker message, nothing published or deployed, "waiting on parked", and a return to active. Verify: with deploy granted and one required issue parked, nothing is published or deployed.
-- [ ] 4.4 Publish, deploy with an operation ID to `~/Code/hermes-epic-staging`, staging probes, named observations, one run per staging target, and the receipt. Verify:
+- [x] 4.3 Incomplete runs: one blocker message, nothing published or deployed, "waiting on parked", and a return to active. Verify: with deploy granted and one required issue parked, nothing is published or deployed.
+- [x] 4.4 Publish, deploy with an operation ID to `~/Code/hermes-epic-staging`, staging probes, named observations, one run per staging target, and the receipt. Verify:
   - with no grant, the run ends at an open PR and a question;
   - a forced smoke failure leaves delivery open and names the running revision.
 
