@@ -38,9 +38,62 @@ def _unattended_unknown(rows):
     return [row for row in rows if row['status'] == 'unknown' and is_unattended(row)]
 
 
+def _captured_restart() -> tuple[str, str]:
+    """``(restart_id, cause)`` for this owner life, captured where the owner knows it restarted.
+
+    One gateway process life is one restart: every card it finds lost at boot carries the same
+    ID, so one restart counts once however many cards it interrupted. The cause names the owner
+    restart and, when the lifecycle ledger recorded it at boot, how the previous life ended."""
+    import os
+    import socket
+
+    import psutil
+    from hermes_cli.process_identity import worker_birth
+    restart_id = f"restart:{socket.gethostname()}:{os.getpid()}:{worker_birth(psutil.Process())}"
+    cause = 'owner_restart'
+    try:
+        from gateway.lifecycle_ledger import _read_json, get_lifecycle_sentinel_path
+        sentinel = _read_json(get_lifecycle_sentinel_path()) or {}
+        if sentinel.get('pid') == os.getpid() and sentinel.get('prior_unclean_exit'):
+            cause += ': previous life ended uncleanly' + (' (suspected OOM)' if sentinel.get('prior_suspected_oom') else '')
+    except Exception:
+        logger.debug('lifecycle ledger unreadable for the restart cause', exc_info=True)
+    return restart_id, cause
+
+
+def _record_card_restart(db, row, restart) -> None:
+    """A Kanban card attempt this owner admitted was lost across its restart and has just settled
+    ``interrupted``: record the captured restart cause on that attempt's run (beads-epic-runner
+    durability decision 1). Best effort: without it the attempt is charged, never freed."""
+    card = (row.get('payload') or {}).get('kanban_card_v1')
+    if not isinstance(card, dict):
+        return
+    import json
+
+    from hermes_cli.kanban_interruptions import record_owner_restart
+    try:
+        try:
+            from hermes_state_local import local_receipt
+            board_db = json.loads((local_receipt(db, row['target_session_id']).get('policy') or {})
+                                  .get('kanban_json') or '{}').get('db')
+        except Exception:
+            board_db = None
+        if not board_db:
+            from hermes_cli import kanban_db as kb
+            board_db = kb.kanban_db_path(board=card.get('board'))
+        restart_id, cause = restart
+        record_owner_restart(board_db, card, restart_id=restart_id, cause=cause,
+                             session_id=row['target_session_id'], request_id=row['request_id'])
+    except Exception:
+        logger.warning('Restart cause for card %s not recorded', card.get('task_id'), exc_info=True)
+
+
 def settle_recovered_unattended(db, epoch) -> int:
     """Boot recovery, right after ``recover_session_inputs`` fenced lost turns ``unknown`` and before
-    any FIFO is scheduled: settle every unattended one. Synchronous; runs off the owner loop."""
+    any FIFO is scheduled: settle every unattended one. Synchronous; runs off the owner loop.
+
+    A Kanban card attempt settled here was lost across THIS owner's restart, so the owner also
+    records the captured restart cause on its run (``_record_card_restart``)."""
     from agent.turn_failure_copy import AUTOMATION_INTERRUPTED_NOTICE
     from gateway.session_ingress_media import release_admission_media
     from gateway.session_results import close_discarded_turn
@@ -49,6 +102,7 @@ def settle_recovered_unattended(db, epoch) -> int:
         rows = [_row(r) for r in conn.execute(
             "SELECT * FROM session_admissions WHERE status='unknown' ORDER BY seq").fetchall()]
     settled = 0
+    restart = None
     for row in _unattended_unknown(rows):
         try:
             resolve_unknown_session_input(
@@ -61,6 +115,15 @@ def settle_recovered_unattended(db, epoch) -> int:
         settled += 1
         logger.info('Lost automation admission %s on session %s settled interrupted (not replayed)',
                     row['admission_id'], row['target_session_id'])
+        if 'kanban_card_v1' in (row.get('payload') or {}):
+            if restart is None:
+                try:
+                    restart = _captured_restart()
+                except Exception:
+                    logger.warning('Owner restart identity unavailable; card restarts not recorded', exc_info=True)
+                    restart = False
+            if restart:
+                _record_card_restart(db, row, restart)
     return settled
 
 

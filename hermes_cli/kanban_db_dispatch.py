@@ -27,6 +27,7 @@ from typing import Optional
 from typing import TYPE_CHECKING
 
 from hermes_cli.kanban_attempt import AttemptBinding, attempt_is_latest_released, attempt_is_live
+from hermes_cli.kanban_interruptions import EndCause, classify_attempt_end, landing_status, record_hold
 from hermes_cli.quiet_single_query import KANBAN_WORKER_EXIT_TRAILER
 
 if TYPE_CHECKING:
@@ -716,13 +717,15 @@ def enforce_max_runtime(
             if owner_reclaim_blocked_after_kill(conn, tid, signalled=True):
                 continue
             retry_status = _kb._retry_status_for_run(conn, tid)
+            # Why this attempt ended (a captured restart is free, an unreadable outcome is held).
+            end_cause = classify_attempt_end(conn, tid, row["current_run_id"])
             cur = conn.execute(
                 "UPDATE tasks SET status = ?, claim_lock = NULL, "
                 "claim_expires = NULL, worker_pid = NULL, worker_started_at = NULL, "
                 "last_heartbeat_at = NULL "
                 "WHERE id = ? AND status = 'running' "
                 "  AND worker_pid = ? AND claim_lock IS ? AND current_run_id IS ?",
-                (retry_status, tid, pid, row["claim_lock"], row["current_run_id"]),
+                (landing_status(end_cause, retry_status), tid, pid, row["claim_lock"], row["current_run_id"]),
             )
             if cur.rowcount == 1:
                 payload = {
@@ -731,6 +734,7 @@ def enforce_max_runtime(
                     "limit_seconds": limit,
                     "sigkill": killed,
                     "retry_status": retry_status,
+                    "end_cause": end_cause.as_metadata(),
                 }
                 run_id = _kb._end_run(
                     conn, tid, outcome="timed_out", status="timed_out",
@@ -738,18 +742,16 @@ def enforce_max_runtime(
                     expected_run_id=row["current_run_id"],
                 )
                 _kb._append_event(conn, tid, "timed_out", payload, run_id=run_id)
+                record_hold(conn, tid, end_cause, run_id)
                 timed_out.append(tid)
         # Outside the write_txn above because ``_record_task_failure`` opens its
         # own. If the breaker trips this flips the task to ``blocked`` and emits
         # ``gave_up`` on top of the ``timed_out`` already emitted.
         if cur.rowcount == 1:
-            _record_task_failure(
-                conn, tid,
-                error=error,
+            _book_attempt_end(
+                conn, tid, error, end_cause,
                 outcome="timed_out",
                 failure_limit=failure_limit,
-                release_claim=False,
-                end_run=False,
                 event_payload_extra={"pid": pid, "sigkill": killed, "retry_status": retry_status},
                 attempt=attempt,
             )
@@ -1167,9 +1169,9 @@ class _CrashSweep:
 
     crashed: list[str] = field(default_factory=list)
     rate_limited: list[str] = field(default_factory=list)
-    # ``(task_id, pid, claimer, dead_worker, attempt)``: accounted after the txn via
+    # ``(task_id, pid, claimer, dead_worker, attempt, end_cause)``: accounted after the txn via
     # ``_record_task_failure`` (needs its own write_txn), bound to the released ``attempt``.
-    crash_details: list[tuple[str, int, str, _DeadWorker, Optional[AttemptBinding]]] = field(
+    crash_details: list[tuple[str, int, str, _DeadWorker, Optional[AttemptBinding], EndCause]] = field(
         default_factory=list)
     # Worker-exit observer payloads, fired only after every reclaim/accounting
     # txn has committed.
@@ -1209,13 +1211,17 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
             dead = _classify_dead_worker(pid, row["claim_lock"], exit_code, task_id=row["id"], board=board)
             apply_attempt_note(conn, row["id"], pid, dead)
             retry_status = _kb._retry_status_for_run(conn, row["id"])
+            # Why this attempt ended (a captured restart is free, an unreadable outcome is held).
+            end_cause = classify_attempt_end(conn, row["id"], row["current_run_id"])
             dead.event_payload["retry_status"] = retry_status
+            dead.event_payload["end_cause"] = end_cause.as_metadata()
             cur = conn.execute(
                 "UPDATE tasks SET status = ?, claim_lock = NULL, "
                 "claim_expires = NULL, worker_pid = NULL, worker_started_at = NULL "
                 "WHERE id = ? AND status = 'running' "
                 "  AND worker_pid = ? AND claim_lock IS ? AND current_run_id IS ?",
-                (retry_status, row["id"], pid, row["claim_lock"], row["current_run_id"]),
+                (landing_status(end_cause, retry_status), row["id"], pid, row["claim_lock"],
+                 row["current_run_id"]),
             )
             if cur.rowcount != 1:
                 continue
@@ -1227,6 +1233,7 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
                 metadata=dict(dead.event_payload),
             )
             _kb._append_event(conn, row["id"], dead.event_kind, dead.event_payload, run_id=run_id)
+            record_hold(conn, row["id"], end_cause, run_id)
             sweep.exited_hook_payloads.append({
                 "task_id": row["id"],
                 "assignee": row["assignee"],
@@ -1252,7 +1259,7 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
             else:
                 sweep.crashed.append(row["id"])
                 sweep.crash_details.append(
-                    (row["id"], pid, row["claim_lock"], dead, AttemptBinding.from_task_row(row)))
+                    (row["id"], pid, row["claim_lock"], dead, AttemptBinding.from_task_row(row), end_cause))
     return sweep
 
 
@@ -1269,11 +1276,19 @@ def _account_crashes(
     """
     auto_blocked: list[str] = []
     fp_counts: dict[str, int] = {}
-    for _, _, _, dead, _ in crash_details:
-        fp = _error_fingerprint(dead.error_text)
-        fp_counts[fp] = fp_counts.get(fp, 0) + 1
-    for tid, pid, claimer, dead, attempt in crash_details:
+    # Only charged crashes form a systemic wave: one restart interrupting three cards is one
+    # free outage, not three identical worker failures.
+    for _, _, _, dead, _, end_cause in crash_details:
+        if end_cause.charged:
+            fp = _error_fingerprint(dead.error_text)
+            fp_counts[fp] = fp_counts.get(fp, 0) + 1
+    for tid, pid, claimer, dead, attempt, end_cause in crash_details:
         error_text = dead.error_text
+        if not end_cause.charged:
+            # Free: stamp the error, leave the count. Held: the release already parked it.
+            _book_attempt_end(conn, tid, error_text, end_cause, outcome="crashed", attempt=attempt,
+                              event_payload_extra={"pid": pid, "claimer": claimer})
+            continue
         if dead.protocol_violation:
             streak = _protocol_violation_streak(conn, tid)
             trow = conn.execute("SELECT max_retries FROM tasks WHERE id = ?", (tid,)).fetchone()
@@ -1393,6 +1408,23 @@ def detect_crashed_workers(
                 **hook_fields,
             )
     return sweep.crashed
+
+
+def _book_attempt_end(
+    conn: sqlite3.Connection, task_id: str, error: str, end_cause: EndCause, *, outcome: str,
+    attempt: Optional[AttemptBinding], failure_limit: Optional[int] = None,
+    event_payload_extra: Optional[dict] = None,
+) -> bool:
+    """Account an attempt the caller already released, by its end cause: charged against the
+    breaker, free (``infrastructure``: error stamped, count untouched), or held (nothing here:
+    the release parked the card for reconciliation). True when the breaker tripped."""
+    if end_cause.held:
+        return False
+    return _record_task_failure(
+        conn, task_id, error, outcome=outcome, failure_limit=failure_limit,
+        release_claim=False, end_run=False, event_payload_extra=event_payload_extra,
+        infrastructure=end_cause.free, attempt=attempt,
+    )
 
 
 def _record_task_failure(
