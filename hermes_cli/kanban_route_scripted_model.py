@@ -9,7 +9,7 @@ dispatch, the run-worker policy, the terminal and file tools, and the board.
 
 Wire formats: ``codex_responses`` (Responses ``function_call`` items) and ``chat_completions``
 (``choices[0].message.tool_calls``; plugin providers that drive a vendor CLI present this format).
-A live model in place of the script is beads 6.4 to 6.7.
+A live model in place of the script is :mod:`hermes_cli.kanban_route_live_model` (bead 6.7).
 """
 
 from __future__ import annotations
@@ -79,6 +79,7 @@ class ScriptedAdapter:
         self.provider, self.model, self.api_mode, self.base_url = provider, model, api_mode, base_url
         self.task_key = task_key
         self.requests: list[dict] = []
+        self.last_call_ids: list[str] = []  # the call IDs of the latest turn's calls
         self._next = 0
 
     def _agent(self, turns: int):
@@ -130,6 +131,7 @@ class ScriptedAdapter:
         missing = [call_id(first + i) for i in range(len(calls)) if call_id(first + i) not in by_id]
         if missing or len(responses) != 1:
             raise ScriptError(f"the scripted turn did not complete: no result for {missing or 'the final message'}")
+        self.last_call_ids = [call_id(first + i) for i in range(len(calls))]
         return [by_id[call_id(first + i)] for i in range(len(calls))], messages, requests
 
 

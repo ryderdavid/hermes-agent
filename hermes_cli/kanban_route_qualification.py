@@ -77,6 +77,7 @@ class SuiteResult:
     checks: list[CheckResult] = field(default_factory=list)
     record_id: Optional[int] = None
     problem: str = ""
+    driver: Optional[str] = None  # who made the tool calls: scripted-model or live
 
     def evidence(self) -> dict:
         return {"suite": "route-qualification/1", "route": self.route, "checks": [asdict(c) for c in self.checks],
@@ -126,7 +127,7 @@ def run_suite(conn: sqlite3.Connection, spec: registry.RouteSpec, model: Optiona
     result = SuiteResult(route=spec.name, provider=spec.provider, model=model, lane=spec.lane,
                          adapter=spec.adapter, adapter_version=installed.adapter_version,
                          vendor_cli=spec.vendor_cli, vendor_cli_version=installed.vendor_cli_version,
-                         passed=False)
+                         passed=False, driver=getattr(harness_factory, "driver", None))
     if spec.vendor_cli and not installed.vendor_cli_version:
         result.problem = f"{spec.vendor_cli} is not installed or does not report a version"
         result.vendor_cli_version = "(not installed)"
@@ -143,7 +144,7 @@ def run_suite(conn: sqlite3.Connection, spec: registry.RouteSpec, model: Optiona
         ran = {c.name for c in result.checks}
         result.passed = (not result.problem and ran == set(CHECKS)
                          and all(c.passed for c in result.checks if not c.informational))
-    evidence = {**result.evidence(), "driver": getattr(harness_factory, "driver", None),
+    evidence = {**result.evidence(), "driver": result.driver,
                 "recorded_at": int(time.time())}
     result.record_id = registry.record_qualification(
         conn, provider=spec.provider, model=model, lane=spec.lane, adapter=spec.adapter,
@@ -167,6 +168,8 @@ def _run_check(harness: Harness, name: str) -> CheckResult:
 def format_report(result: SuiteResult) -> str:
     lines = [f"route {result.route} ({result.provider}/{result.model}, {result.lane} lane, adapter {result.adapter})",
              f"  adapter version: {result.adapter_version}"]
+    if result.driver:
+        lines.append(f"  driver: {result.driver}")
     if result.vendor_cli:
         lines.append(f"  {result.vendor_cli} version: {result.vendor_cli_version}")
     for check in result.checks:
@@ -180,11 +183,14 @@ def format_report(result: SuiteResult) -> str:
     return "\n".join(lines)
 
 
-def harness_for(spec: registry.RouteSpec, config: Any) -> Callable[[registry.RouteSpec, str], Harness]:
-    """The lane's harness factory for ``spec`` under ``config`` (the full Hermes config)."""
+def harness_for(spec: registry.RouteSpec, config: Any,
+                driver: str = "scripted") -> Callable[[registry.RouteSpec, str], Harness]:
+    """The lane's harness factory for ``spec`` under ``config`` (the full Hermes config).
+    ``driver`` is ``scripted`` (the default: a scripted model, no quota) or ``live`` (the route's
+    own model makes the calls, bead 6.7); the record's evidence names it."""
     if spec.lane == "host-tools":
         from hermes_cli.kanban_route_qualification_host import host_tools_factory
-        return host_tools_factory(config)
+        return host_tools_factory(config, driver)
     raise QualificationError(f"no qualification harness for the {spec.lane} lane yet (bead 6.6)")
 
 

@@ -1,4 +1,5 @@
-"""``hermes kanban qualify-route <route> [--model M]`` (hermes-agent-dkt.28, task 6.2).
+"""``hermes kanban qualify-route <route> [--model M] [--driver scripted|live]`` (hermes-agent-dkt.28,
+task 6.2; the live driver is hermes-agent-dkt.33, task 6.7).
 
 Runs the route's lane qualification suite (:mod:`hermes_cli.kanban_route_qualification`) and
 records the result on the current board, where kickoff and admission read it.
@@ -22,7 +23,7 @@ def cmd_qualify_route(args: argparse.Namespace) -> int:
     kanban = config.get("kanban") if isinstance(config.get("kanban"), dict) else {}
     try:
         spec = q.route_spec(kanban, args.route)
-        factory = q.harness_for(spec, config)
+        factory = q.harness_for(spec, config, getattr(args, "driver", None) or "scripted")
     except (q.QualificationError, SandboxConfigError) as exc:
         return _err(f"kanban qualify-route: {exc}")
     as_json = bool(getattr(args, "json", False))
@@ -42,7 +43,7 @@ def cmd_qualify_route(args: argparse.Namespace) -> int:
                           "lane": result.lane, "adapter": result.adapter,
                           "adapter_version": result.adapter_version, "vendor_cli": result.vendor_cli,
                           "vendor_cli_version": result.vendor_cli_version, "passed": result.passed,
-                          "record_id": result.record_id}, indent=2, sort_keys=True))
+                          "driver": result.driver, "record_id": result.record_id}, indent=2, sort_keys=True))
     else:
         print(q.format_report(result))
     return 0 if result.passed else 1

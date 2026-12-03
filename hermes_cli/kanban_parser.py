@@ -176,11 +176,14 @@ _SPECS = [
     _cmd("qualify-route", [
         _arg("route", help="Route name: a key under kanban.run_routes (e.g. codex)"),
         _arg("--model", help="The plan model to qualify (required when the route's plan has several)"),
+        _arg("--driver", choices=["scripted", "live"], default="scripted",
+             help="scripted (default): a scripted model, no quota; live: the route's own model makes the calls"),
         _json_flag(help="Emit the result as JSON"),
     ], help="Run a worker route's qualification suite and record the result (epic runs)",
        description=(
            "Runs the boundary, fixed-deny, tool-allowlist, handoff, no-API-key, cancel and restart "
-           "checks through the route's lane and adapter with a scripted model (no subscription quota), "
+           "checks through the route's lane and adapter with a scripted model (no subscription quota) "
+           "or, with --driver live, the route's own model, "
            "on the run-worker sandbox (kanban.run_worker). Records the result with the installed "
            "Hermes adapter version and vendor CLI version (claude, agy) on the current board. A "
            "passing record makes the route offered until either version changes."
