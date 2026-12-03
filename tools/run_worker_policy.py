@@ -154,11 +154,23 @@ def record_capability_block(command: str, description: str) -> bool:
         from hermes_cli import kanban_db as kb
         from hermes_cli.kanban_db_connect import connect_closing
         with connect_closing(Path(db)) as conn:
-            return kb.block_task(conn, task_id, reason=reason, kind="capability",
-                                 expected_run_id=int(run_id) if run_id and run_id.isdigit() else None)
+            blocked = kb.block_task(conn, task_id, reason=reason, kind="capability",
+                                    expected_run_id=int(run_id) if run_id and run_id.isdigit() else None)
     except Exception as exc:  # pragma: no cover - logging only; the command is refused either way
         logger.warning("epic-run worker: could not record capability block: %s", exc)
         return False
+    if blocked:
+        _runtime_blocked.add((task_id, run_id))
+    return blocked
+
+
+def card_blocked_by_runtime() -> bool:
+    """True once :func:`record_capability_block` blocked this worker's current attempt: the card
+    is handed back, so the turn-end handoff nudge must not ask for a board call."""
+    return (os.environ.get("HERMES_KANBAN_TASK"), os.environ.get("HERMES_KANBAN_RUN_ID")) in _runtime_blocked
+
+
+_runtime_blocked: set[tuple] = set()
 
 
 def capability_block_message(command: str, description: str, blocked: bool) -> str:

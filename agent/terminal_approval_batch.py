@@ -282,7 +282,7 @@ def terminal_approval_runs(agent, calls):
     from agent.tool_executor import _parse_tool_call
 
     def is_terminal(call):
-        pc = _parse_tool_call(agent, call, flatten_probe=True)
+        pc = _parse_tool_call(agent, call, flatten_probe=True, run_worker_policy=False)
         return pc.name == "terminal" and pc.parse_error is None
 
     for _, run in groupby(calls, key=is_terminal):

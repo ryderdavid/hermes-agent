@@ -238,3 +238,12 @@ def test_worker_kanban_block_restriction_is_unchanged_for_goal_mode(board, monke
     out = json.loads(kanban_tools._handle_block({"task_id": task_id, "reason": "x", "kind": "capability"}))
     assert "goal_mode tasks can only block" in json.dumps(out)
     assert _task(task_id).status == "running"
+
+
+def test_turn_end_handoff_nudge_stands_down_after_a_runtime_block(board, monkeypatch):
+    from agent.kanban_stop import build_kanban_stop_nudge
+    task_id = _run_card(monkeypatch, goal_mode=False)
+    assert build_kanban_stop_nudge(messages=[]) is not None  # still running: the usual nudge
+    approval.check_all_command_guards(NEEDS_APPROVAL, "local")
+    assert _task(task_id).block_kind == "capability"
+    assert build_kanban_stop_nudge(messages=[]) is None

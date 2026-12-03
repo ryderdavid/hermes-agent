@@ -61,6 +61,15 @@ def session_called_kanban_terminal(messages: Iterable[dict] | None) -> bool:
     return False
 
 
+def _card_blocked_by_runtime() -> bool:
+    """An epic-run card the runtime already blocked (a ``capability`` block) needs no board call."""
+    try:
+        from tools.run_worker_policy import card_blocked_by_runtime
+        return card_blocked_by_runtime()
+    except Exception:
+        return False
+
+
 def build_kanban_stop_nudge(
     *,
     messages: Iterable[dict] | None = None,
@@ -74,6 +83,7 @@ def build_kanban_stop_nudge(
         not kanban_stop_nudge_enabled()
         or attempts >= max_attempts
         or session_called_kanban_terminal(messages)
+        or _card_blocked_by_runtime()
     ):
         return None
 
