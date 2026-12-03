@@ -79,7 +79,7 @@
   - after a kill right after filing, the next tick files nothing new;
   - a regression under an existing criterion creates no new budget;
   - a new obligation produces a question.
-- [ ] 3.5 Run membership checked at decomposer intake and apply, with recurrence kept blocked. Verify: a run card blocked twice stays blocked, with a question and no decomposed cards, and Triage outside runs still decomposes.
+- [x] 3.5 Run membership checked at decomposer intake and apply, with recurrence kept blocked. Verify: a run card blocked twice stays blocked, with a question and no decomposed cards, and Triage outside runs still decomposes.
 
 ## 4. Integration and delivery
 
