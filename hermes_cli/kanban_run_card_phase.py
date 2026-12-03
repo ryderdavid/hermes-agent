@@ -15,7 +15,9 @@ requirement link and ``chat_origin`` in one transaction). Every card gets:
 * a body holding the issue's Beads description, design and notes as the run froze them (terms and
   snapshot, never re-read from Beads), together capped at :data:`ISSUE_TEXT_CAP` characters with an
   explicit truncation marker pointing at the snapshot's ``required-set.json`` (hermes-agent-dkt.62),
-  then its acceptance criteria, scope and prerequisites;
+  then the epic's own description, design and notes from the terms (hermes-agent-dkt.65) under
+  "Epic ..." headings, with what is left of the room up to :data:`EPIC_TEXT_CAP` and a marker pointing
+  at the snapshot's ``epic.json``, then its acceptance criteria, scope and prerequisites;
 * a parent link from each recorded ``depends_on`` card in the run, so it starts in ``todo``. That is
   4.2's readiness rule: :mod:`hermes_cli.kanban_run_release` links the same pairs and holds a
   dependant until its prerequisites are integrated.
@@ -40,8 +42,17 @@ PHASE_NAME = "run_cards"
 # (kanban_db_context._CTX_MAX_BODY_BYTES). The budget shrinks further when the rest of the body is long,
 # so that cap never cuts the criteria. The snapshot (mounted read-only in the worker) holds the full text.
 ISSUE_TEXT_CAP = 6000
+# The epic's own text is context; the issue is the worker's job. So the issue text is fitted first and
+# the epic gets only what is left of the worker's 8 KiB view after the issue text and the criteria,
+# never more than this cap: over twice the longest epic text on Hermes's Beads board (about 920
+# characters), so real epics arrive whole, yet small enough that the issue stays most of the card.
+# The issue text gives up no content room to the epic, only the epic's headings and markers (a few
+# hundred characters, reserved up front so the worker always learns the epic text exists and where the
+# full text is: the snapshot's epic.json).
+EPIC_TEXT_CAP = 2000
 _LABEL_SUFFIX = " (from Beads, frozen when the run was confirmed):"
 _ISSUE_TEXT_LABELS = (("description", "Issue description"), ("design", "Design"), ("notes", "Notes"))
+_EPIC_TEXT_LABELS = (("description", "Epic description"), ("design", "Epic design"), ("notes", "Epic notes"))
 
 
 def run_worker_assignee() -> str:
@@ -81,14 +92,38 @@ def _required_terms(terms: Mapping) -> dict[str, Mapping]:
             if isinstance(r, Mapping) and r.get("issue_id")}
 
 
-def _marker(shown: int, total: int, full_text_at: Optional[str]) -> str:
-    where = full_text_at or "the run snapshot's required-set.json"
-    return f"[truncated: showing the first {shown} of {total} characters; the full text is in {where}]"
+def _marker(shown: int, total: int, full_text_at: str) -> str:
+    return f"[truncated: showing the first {shown} of {total} characters; the full text is in {full_text_at}]"
 
 
-def _body(run: sqlite3.Row, issue_id: str, req: Mapping, *, snapshot_path: Optional[str] = None) -> str:
-    """The card's body: what the run worker is told. Terms written before hermes-agent-dkt.62 carry
-    no Beads text, and their cards get none."""
+def _texts(source: object, labels: tuple, full_text_at: str) -> list[tuple[str, str, str]]:
+    if not isinstance(source, Mapping):
+        return []
+    return [(label, source[field].strip(), full_text_at) for field, label in labels
+            if isinstance(source.get(field), str) and source[field].strip()]
+
+
+def _fit(texts: list[tuple[str, str, str]], budget: int) -> tuple[list[str], int]:
+    """The labelled blocks, cut to ``budget`` characters in order; returns the lines and the
+    characters used."""
+    lines: list[str] = []
+    used = 0
+    for label, text, full_text_at in texts:
+        take = max(0, min(len(text), budget - used))
+        used += take
+        lines += ["", f"{label}{_LABEL_SUFFIX}"]
+        if take == len(text):
+            lines.append(text)
+        else:
+            lines += ([text[:take].rstrip()] if take else []) + [_marker(take, len(text), full_text_at)]
+    return lines, used
+
+
+def _body(run: sqlite3.Row, issue_id: str, req: Mapping, *, snapshot_path: Optional[str] = None,
+          epic: Optional[Mapping] = None) -> str:
+    """The card's body: what the run worker is told. ``epic`` is the terms' ``epic_text``. Terms
+    written before hermes-agent-dkt.62 carry no Beads text, and before hermes-agent-dkt.65 no epic
+    text; their cards get none."""
     from hermes_cli.kanban_db_context import _CTX_MAX_BODY_BYTES
 
     head = [f"Beads issue {issue_id} of epic {run['epic_id']}, in epic run {run['id']}."]
@@ -101,22 +136,15 @@ def _body(run: sqlite3.Row, issue_id: str, req: Mapping, *, snapshot_path: Optio
     if req.get("depends_on"):
         tail += ["", "Starts after: " + ", ".join(map(str, req["depends_on"]))]
 
-    full_text_at = f"{snapshot_path}/required-set.json" if snapshot_path else None
-    texts = [(label, req[field].strip()) for field, label in _ISSUE_TEXT_LABELS
-             if isinstance(req.get(field), str) and req[field].strip()]
-    overhead = sum(len(f"\n\n{label}{_LABEL_SUFFIX}\n\n") + len(_marker(len(t), len(t), full_text_at))
-                   for label, t in texts)
-    budget = max(0, min(ISSUE_TEXT_CAP, _CTX_MAX_BODY_BYTES - len("\n".join(head + tail)) - overhead))
-    middle: list[str] = []
-    for label, text in texts:
-        take = min(len(text), budget)
-        budget -= take
-        middle += ["", f"{label}{_LABEL_SUFFIX}"]
-        if take == len(text):
-            middle.append(text)
-        else:
-            middle += ([text[:take].rstrip()] if take else []) + [_marker(take, len(text), full_text_at)]
-    return "\n".join(head + middle + tail)
+    where = (lambda name: f"{snapshot_path}/{name}" if snapshot_path else f"the run snapshot's {name}")
+    issue_texts = _texts(req, _ISSUE_TEXT_LABELS, where("required-set.json"))
+    epic_texts = _texts(epic, _EPIC_TEXT_LABELS, where("epic.json"))
+    overhead = sum(len(f"\n\n{label}{_LABEL_SUFFIX}\n\n") + len(_marker(len(t), len(t), at))
+                   for label, t, at in issue_texts + epic_texts)
+    room = max(0, _CTX_MAX_BODY_BYTES - len("\n".join(head + tail)) - overhead)
+    issue_lines, used = _fit(issue_texts, min(ISSUE_TEXT_CAP, room))
+    epic_lines, _ = _fit(epic_texts, min(EPIC_TEXT_CAP, room - used))
+    return "\n".join(head + issue_lines + epic_lines + tail)
 
 
 def _limits(terms: Mapping) -> dict:
@@ -168,7 +196,8 @@ def create_run_cards(ctx: runs.RunStepContext, *, assignee: Optional[str] = None
         parents = [cards[d] for d in deps.get(issue_id, []) if cards.get(d)]
         cards[issue_id] = create_run_card(
             ctx.conn, run_id=ctx.run_id, issue_id=issue_id,
-            title=row["title"] or str(req.get("title") or issue_id), body=_body(ctx.run, issue_id, req, snapshot_path=snapshot_path),
+            title=row["title"] or str(req.get("title") or issue_id),
+            body=_body(ctx.run, issue_id, req, snapshot_path=snapshot_path, epic=terms.get("epic_text")),
             assignee=assignee, workspace_kind="worktree", workspace_path=repo, parents=parents,
             **_limits(terms), **_route(terms, issue_id),
         )
@@ -187,4 +216,4 @@ def install() -> None:
     runs.register_run_phase(PHASE_NAME, _phase, order=PHASE_ORDER[PHASE_NAME])
 
 
-__all__ = ["ISSUE_TEXT_CAP", "PHASE_NAME", "create_run_cards", "install", "run_worker_assignee"]
+__all__ = ["EPIC_TEXT_CAP", "ISSUE_TEXT_CAP", "PHASE_NAME", "create_run_cards", "install", "run_worker_assignee"]

@@ -263,6 +263,88 @@ def test_terms_from_before_issue_text_still_make_cards(conn, tmp_path):
                                             "Acceptance criteria:\n- it works\n\nScope: src/a")
 
 
+# --- The card body carries the epic's own text (hermes-agent-dkt.65) -----------------------
+
+EPIC_LABEL = "Epic description (from Beads, frozen when the run was confirmed):"
+
+
+def test_the_card_body_carries_the_epics_description_after_the_issues_text(conn, tmp_path):
+    reader = FakeReader([_issue(A, description="A's steps."), _issue(B, deps=[A])],
+                        epic={"description": "The epic's purpose.", "notes": "Epic-wide rule."})
+    run_id = _confirm(conn, _kwargs(tmp_path, reader))
+    reader.epic_issue["description"] = "edited in Beads after the confirmation"
+    _settle_beads(conn, run_id)
+    _step(conn)
+
+    for issue_id in (A, B):
+        body = _body_of(conn, run_id, issue_id)
+        assert f"{EPIC_LABEL}\nThe epic's purpose." in body and "edited in Beads" not in body
+        assert "Epic notes (from Beads, frozen when the run was confirmed):\nEpic-wide rule." in body
+        assert "Epic design" not in body  # empty: no section
+        assert body.index(EPIC_LABEL) < body.index("Acceptance criteria:\n- it works")
+    a_body = _body_of(conn, run_id, A)
+    assert a_body.index("Issue description") < a_body.index(EPIC_LABEL)
+
+
+def test_a_long_epic_text_is_cut_before_the_issue_text_and_criteria_stay_whole(conn, tmp_path):
+    from hermes_cli.kanban_db_context import _CTX_MAX_BODY_BYTES
+    run_id, _ = _start_with(conn, tmp_path, _issue(A))
+    run = runs.get_run(conn, run_id)
+    criteria = [{"id": f"{A}#c{n}", "text": f"criterion {n} " + "c" * 100, "probe": None} for n in range(5)]
+    issue_text = "i" * 5800
+    epic_text = "e" * 4000
+    req = {"issue_id": A, "description": issue_text, "criteria": criteria, "scope": ["src/a"], "depends_on": []}
+    body = phase._body(run, A, req, snapshot_path="/snap", epic={"description": epic_text})
+
+    assert len(body) <= _CTX_MAX_BODY_BYTES
+    assert issue_text in body  # the issue text arrives whole
+    assert all(f"- {c['text']}" in body for c in criteria) and body.endswith("Scope: src/a")
+    assert f"of {len(epic_text)} characters; the full text is in /snap/epic.json]" in body
+    assert "e" * 4000 not in body
+
+    # An issue text over its own cap keeps exactly that cap, epic or not; the epic gets what is left.
+    req["description"] = "i" * (phase.ISSUE_TEXT_CAP + 500)
+    alone = phase._body(run, A, req, snapshot_path="/snap")
+    body = phase._body(run, A, req, snapshot_path="/snap", epic={"description": epic_text})
+    assert len(body) <= _CTX_MAX_BODY_BYTES
+    marker = f"[truncated: showing the first {phase.ISSUE_TEXT_CAP} of {phase.ISSUE_TEXT_CAP + 500} characters"
+    assert marker in alone and marker in body
+    assert all(f"- {c['text']}" in body for c in criteria)
+
+    # When the room is too small for the whole issue text, the epic text is cut to nothing first.
+    long_criteria = [{"id": f"{A}#c{n}", "text": f"criterion {n} " + "c" * 400, "probe": None} for n in range(8)]
+    req.update(criteria=long_criteria, description="i" * 5000)
+    body = phase._body(run, A, req, snapshot_path="/snap", epic={"description": epic_text})
+    assert len(body) <= _CTX_MAX_BODY_BYTES
+    assert all(f"- {c['text']}" in body for c in long_criteria) and body.endswith("Scope: src/a")
+    assert "of 5000 characters; the full text is in /snap/required-set.json]" in body
+    assert (f"{EPIC_LABEL}\n[truncated: showing the first 0 of {len(epic_text)} characters; "
+            "the full text is in /snap/epic.json]") in body
+
+    # With a short issue text the epic gets up to its own cap.
+    req["description"] = "short"
+    body = phase._body(run, A, req, snapshot_path="/snap", epic={"description": epic_text})
+    assert "e" * phase.EPIC_TEXT_CAP + "\n[truncated: showing the first " \
+           f"{phase.EPIC_TEXT_CAP} of {len(epic_text)} characters; the full text is in /snap/epic.json]" in body
+
+
+def test_terms_from_before_the_epic_text_still_make_cards(conn, tmp_path):
+    """A run confirmed before hermes-agent-dkt.65 has no ``epic_text`` in its terms (and no epic.json
+    in its snapshot): its cards are made, without the epic sections."""
+    reader = FakeReader([_issue(A, description="A's steps")], epic={"description": "The epic's purpose."})
+    run_id = _confirm(conn, _kwargs(tmp_path, reader))
+    terms = json.loads(runs.get_run(conn, run_id)["terms"])
+    terms.pop("epic_text")
+    with kb.write_txn(conn):
+        conn.execute("UPDATE epic_runs SET terms = ? WHERE id = ?", (json.dumps(terms), run_id))
+    _settle_beads(conn, run_id)
+    _step(conn)
+
+    body = _body_of(conn, run_id, A)
+    assert "Issue description (from Beads, frozen when the run was confirmed):\nA's steps" in body
+    assert "Epic " not in body and "Acceptance criteria:\n- it works" in body
+
+
 @pytest.mark.usefixtures("epic_beads_healthy")
 def test_walking_skeleton_kickoff_to_a_claimable_first_card(conn, tmp_path):
     """The real kickoff, then the dispatcher tick's own run step (with every phase it installs):
