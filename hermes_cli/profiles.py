@@ -1268,6 +1268,21 @@ def _strip_multiplex_flag(config_path: Path) -> None:
         atomic_config_replace(config_path, cfg)
 
 
+def mark_profile_standalone(profile_dir: Path) -> None:
+    """Write ``gateway.standalone: true`` into ``profile_dir``'s config.yaml, keeping every other
+    key. Raises when the write does not read back as standalone: a create asked to stay off the host
+    multiplexer must fail rather than publish a profile the multiplexer would serve."""
+    from hermes_cli.config import atomic_config_write, read_user_config_raw
+    config_path = profile_dir / "config.yaml"
+    cfg = read_user_config_raw(config_path) if config_exists(config_path) else {}
+    gateway = cfg.get("gateway") if isinstance(cfg.get("gateway"), dict) else {}
+    gateway["standalone"] = True
+    cfg["gateway"] = gateway
+    atomic_config_write(config_path, cfg)
+    if not profile_is_standalone(profile_dir):
+        raise RuntimeError(f"Could not mark {profile_dir} standalone (gateway.standalone did not read back)")
+
+
 def _clone_plugins_ignore(plugins_root: Path):
     """copytree ignore for a cloned ``plugins/``: :func:`_non_exportable_entries` everywhere, plus
     the installer's in-flight ``.install-*`` / ``.update-*`` staging dirs at the root."""
@@ -1342,6 +1357,7 @@ def create_profile(
     name: str, clone_from: Optional[str] = None, clone_all: bool = False, clone_config: bool = False,
     no_alias: bool = False, no_skills: bool = False, description: Optional[str] = None,
     clone_channels: bool = False, sync_imports: bool = False, soul: Optional[str] = None,
+    standalone: bool = False,
 ) -> Path:
     """Create a new profile directory and return its path.
 
@@ -1354,7 +1370,9 @@ def create_profile(
     ``no_skills`` creates an empty profile and writes a marker so ``hermes update`` skips
     re-seeding its skills; it is mutually exclusive with the clone options, which copy skills.
     ``sync_imports`` (``--clone`` only; ``--clone-all`` copies the file anyway) also copies the
-    ``import-agent`` sync manifest so the clone can keep pulling the same external agent trees."""
+    ``import-agent`` sync manifest so the clone can keep pulling the same external agent trees.
+    ``standalone`` writes ``gateway.standalone: true`` into the STAGING config, before the publish
+    rename, so a running multiplexer never serves the profile — not even for one rescan."""
     if no_skills and (clone_from is not None or clone_config or clone_all):
         raise ValueError(
             "--no-skills is mutually exclusive with --clone / --clone-from / --clone-all "
@@ -1410,7 +1428,8 @@ def create_profile(
             stripped = strip_channel_settings(staging, include_state=clone_all, source_dir=source_dir)
             if stripped:
                 logger.info("profile %s: cloned without messaging channels %s", canon, stripped)
-        finish_profile_layout(staging, no_skills=no_skills, clone_all=clone_all, description=description, soul=soul)
+        finish_profile_layout(staging, no_skills=no_skills, clone_all=clone_all, description=description,
+                              soul=soul, standalone=standalone)
         os.rename(staging, profile_dir)
     except BaseException:
         discard_unpublished_vault_key(clone_key)
@@ -1424,8 +1443,10 @@ def create_profile(
     # process. No-op on host (systemd/launchd/windows unit generation handles lifecycle).
     _maybe_register_gateway_service(canon)
     # A running multiplexer enumerates profiles/ at boot: ask it to serve this one now (it also
-    # rescans periodically, so a missed signal only delays serving).
-    _notify_multiplexer(canon)
+    # rescans periodically, so a missed signal only delays serving). A standalone profile is never
+    # served by it, so there is nothing to ask.
+    if not standalone:
+        _notify_multiplexer(canon)
     return profile_dir
 
 

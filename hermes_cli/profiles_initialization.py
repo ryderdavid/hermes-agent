@@ -27,7 +27,8 @@ def discard_unpublished_vault_key(ref: Optional[dict]) -> None:
 
 
 def finish_profile_layout(profile_dir: Path, *, no_skills: bool, clone_all: bool,
-                           description: Optional[str], soul: Optional[str] = None) -> None:
+                           description: Optional[str], soul: Optional[str] = None,
+                           standalone: bool = False) -> None:
     """Seed files a fresh profile owns from day one; runs on the staging tree before publish."""
     from hermes_cli.profiles import (
         _seed_file_if_missing, _PLACEHOLDER_ENV, NO_BUNDLED_SKILLS_MARKER,
@@ -61,6 +62,12 @@ def finish_profile_layout(profile_dir: Path, *, no_skills: bool, clone_all: bool
     # explicit runtime/history stripping above.
     if not clone_all:
         _migrate_profile_config_if_outdated(profile_dir)
+
+    # After the migration (which rewrites config.yaml) and before publish: the profile is
+    # standalone from the first moment a multiplexer can see it in profiles/.
+    if standalone:
+        from hermes_cli.profiles import mark_profile_standalone
+        mark_profile_standalone(profile_dir)
 
     # Description last, so a partial-create failure doesn't strand a description file.
     if description and description.strip():
