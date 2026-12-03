@@ -81,8 +81,9 @@ def _board_root(conn: sqlite3.Connection) -> Optional[str]:
 
 
 def _issue_id(conn: sqlite3.Connection, run_id: str, task_id: str) -> Optional[str]:
-    row = conn.execute("SELECT issue_id FROM epic_run_requirements WHERE run_id = ? AND task_id = ? "
-                       "ORDER BY id DESC LIMIT 1", (run_id, task_id)).fetchone()
+    # A repair card (hermes-agent-dkt.21) is judged by the probes of the issue it repairs.
+    row = conn.execute("SELECT COALESCE(repair_of, issue_id) AS issue_id FROM epic_run_requirements "
+                       "WHERE run_id = ? AND task_id = ? ORDER BY id DESC LIMIT 1", (run_id, task_id)).fetchone()
     return row["issue_id"] if row is not None else None
 
 

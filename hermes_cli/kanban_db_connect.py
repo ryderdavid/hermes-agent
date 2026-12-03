@@ -981,6 +981,9 @@ def _migrate_add_optional_columns(conn: sqlite3.Connection) -> None:
     # Epic-run declared scope (hermes-agent-dkt.15), on boards made before the column.
     if _table_exists(conn, "epic_run_requirements") and "scope" not in _column_names(conn, "epic_run_requirements"):
         _add_column_if_missing(conn, "epic_run_requirements", "scope", "scope TEXT")
+    # Epic-run repair cards (hermes-agent-dkt.21), on boards made before the column.
+    if _table_exists(conn, "epic_run_requirements") and "repair_of" not in _column_names(conn, "epic_run_requirements"):
+        _add_column_if_missing(conn, "epic_run_requirements", "repair_of", "repair_of TEXT")
 
     # Chat control (hermes-agent-dkt.26): a question's card, issue and answering reply.
     if _table_exists(conn, "epic_run_questions"):

@@ -93,6 +93,8 @@ def create_run_card(
     ``session_id`` and ``home``) and records a ``card_created`` run event. Idempotent:
     a requirement that already has a card returns it. Never adopts an existing task, so
     no ``idempotency_key`` is accepted (a worker could pre-create a task under one).
+    Composes into a caller's write transaction (a savepoint), so the run step can create a
+    repair card in the transaction that records the failed integration (hermes-agent-dkt.21).
     """
     from hermes_cli import kanban_chat_threads as chat_threads
     from hermes_cli import kanban_db as kb
@@ -100,7 +102,7 @@ def create_run_card(
 
     if "idempotency_key" in task_fields:
         raise ValueError("run cards are never adopted by idempotency key")
-    with kb.write_txn(conn):
+    with kb.write_txn(conn, allow_nested=True):
         run = runs.get_run(conn, run_id)
         if run is None or run["status"] not in runs.OPEN_RUN_STATUSES:
             raise ValueError(f"run {run_id} is not open")

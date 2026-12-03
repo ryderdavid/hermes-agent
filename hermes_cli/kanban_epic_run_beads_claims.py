@@ -148,7 +148,8 @@ def _phase(ctx: runs.RunStepContext) -> None:
     actor = run_actor(ctx.run)
     repo = _repo_path(ctx.run)
     for req in ctx.conn.execute(
-        "SELECT r.issue_id AS issue_id, r.task_id AS task_id, t.status AS status "
+        # A repair card (hermes-agent-dkt.21) works under the claim of the issue it repairs.
+        "SELECT COALESCE(r.repair_of, r.issue_id) AS issue_id, r.task_id AS task_id, t.status AS status "
         "FROM epic_run_requirements r JOIN tasks t ON t.id = r.task_id WHERE r.run_id = ? ORDER BY r.id",
         (ctx.run_id,),
     ).fetchall():
@@ -176,13 +177,23 @@ def install() -> None:
 # Admission
 # --------------------------------------------------------------------------
 
+def beads_issue_id(conn: sqlite3.Connection, run_id: str, issue_id: str) -> str:
+    """The Beads issue a requirement row works under: a repair card's row (hermes-agent-dkt.21)
+    names the issue it repairs, which holds the claim."""
+    row = conn.execute(
+        "SELECT COALESCE(repair_of, issue_id) FROM epic_run_requirements WHERE run_id = ? AND issue_id = ?",
+        (run_id, issue_id),
+    ).fetchone()
+    return str(row[0]) if row is not None and row[0] else issue_id
+
+
 def _owner_check(conn: sqlite3.Connection, member: sqlite3.Row) -> Optional[str]:
-    state = claim_state(conn, member["run_id"], member["issue_id"])
+    state = claim_state(conn, member["run_id"], beads_issue_id(conn, member["run_id"], member["issue_id"]))
     return state["message"] if state["state"] == "owned" else None
 
 
 def _confirmed_check(conn: sqlite3.Connection, member: sqlite3.Row) -> Optional[str]:
-    state = claim_state(conn, member["run_id"], member["issue_id"])
+    state = claim_state(conn, member["run_id"], beads_issue_id(conn, member["run_id"], member["issue_id"]))
     return None if state["state"] == "confirmed" else state["message"]
 
 
@@ -198,6 +209,7 @@ __all__ = [
     "CLAIM_UNCONFIRMED",
     "KEY_PREFIX",
     "OWNER_CLAIM",
+    "beads_issue_id",
     "claim_key",
     "claim_rounds",
     "claim_state",
