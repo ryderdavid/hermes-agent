@@ -30,7 +30,7 @@
 - [x] 2.1 The five run tables, a board-local run step on each tick and at startup, and the executor running every external action outside the lock. Verify:
   - while a verify action, a Beads read and a staging read are each held open, an unrelated ready card on the same board is claimed on the next tick;
   - a restart mid-tick creates no duplicates.
-- [ ] 2.2 Result matching and pending ambiguous outcomes, with observations settling them, and external effects recorded even when paused. Verify:
+- [x] 2.2 Result matching and pending ambiguous outcomes, with observations settling them, and external effects recorded even when paused. Verify:
   - a result for a moved head is discarded;
   - with staging still showing the old revision on the first recovery tick, the deploy stays pending and is not repeated;
   - after a lost acknowledgement, a later observation records success.
