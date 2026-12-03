@@ -180,8 +180,10 @@ _SPECS = [
     ], help="Run a worker route's qualification suite and record the result (epic runs)",
        description=(
            "Runs the boundary, fixed-deny, tool-allowlist, handoff, no-API-key, cancel and restart "
-           "checks through the route's lane and adapter with a scripted model (no subscription quota), "
-           "on the run-worker sandbox (kanban.run_worker). Records the result with the installed "
+           "checks through the route's lane and adapter. Host-tools routes use a scripted model (no "
+           "subscription quota) on the run-worker sandbox (kanban.run_worker); external-agent routes "
+           "(Antigravity through agy acp) run each check as one real agy turn, which spends quota, with "
+           "the signed-in private home (kanban.run_worker.acp_home). Records the result with the installed "
            "Hermes adapter version and vendor CLI version (claude, agy) on the current board. A "
            "passing record makes the route offered until either version changes."
        )),
