@@ -206,6 +206,41 @@ def list_actions(conn: sqlite3.Connection, run_id: str) -> list[sqlite3.Row]:
 
 
 # --------------------------------------------------------------------------
+# Questions
+# --------------------------------------------------------------------------
+
+def record_question(
+    conn: sqlite3.Connection, run_id: str, question_key: str, body: str, *,
+    kind: str = "question",
+) -> tuple[int, bool]:
+    """Record a pending question for the run's chat; return ``(question_id, created)``.
+
+    Runs inside the caller's write transaction. ``question_key`` is the
+    question's identity within the run: recording the same key again returns
+    the existing row and adds nothing. A new question also gets a
+    ``question_recorded`` run event.
+    """
+    created = conn.execute(
+        "INSERT OR IGNORE INTO epic_run_questions (run_id, question_key, kind, body, created_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (run_id, question_key, kind, body, _now()),
+    ).rowcount == 1
+    question_id = int(conn.execute(
+        "SELECT id FROM epic_run_questions WHERE run_id = ? AND question_key = ?",
+        (run_id, question_key),
+    ).fetchone()["id"])
+    if created:
+        _insert_event(conn, run_id, "question_recorded", {"question_id": question_id, "question_key": question_key})
+    return question_id, created
+
+
+def list_questions(conn: sqlite3.Connection, run_id: str) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT * FROM epic_run_questions WHERE run_id = ? ORDER BY id", (run_id,),
+    ).fetchall()
+
+
+# --------------------------------------------------------------------------
 # Extension registries
 # --------------------------------------------------------------------------
 

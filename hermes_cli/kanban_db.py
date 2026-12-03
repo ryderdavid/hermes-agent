@@ -3254,6 +3254,9 @@ def block_task(
         if rekind_reason:
             payload["requested_kind"] = requested_kind
             payload["rekind_reason"] = rekind_reason
+        run_question = None
+        if new_status == "triage":
+            new_status, event_kind, run_question = _recurrence_route(conn, task_id, reason, payload)
         sql = f"""
                 UPDATE tasks
                    SET status        = '{new_status}',
@@ -3274,9 +3277,41 @@ def block_task(
             conn, task_id, outcome="blocked", status="blocked", summary=reason, synthesize=bool(reason),
         )
         _append_event(conn, task_id, event_kind, payload, run_id=run_id)
+        if run_question is not None:
+            from hermes_cli import kanban_epic_runs as epic_runs
+            epic_runs.record_question(conn, *run_question)
         blocked_task = get_task(conn, task_id)
     _fire_task_hook("kanban_task_blocked", blocked_task, task_id, run_id, reason=reason)
     return True
+
+
+def _recurrence_route(
+    conn: sqlite3.Connection, task_id: str, reason: Optional[str], payload: dict,
+) -> tuple[str, str, Optional[tuple[str, str, str]]]:
+    """Recurrence route for :func:`block_task`: ``(new_status, event_kind, question)``.
+
+    A card outside any epic run goes to ``triage`` as before. A run card never
+    reaches Triage (and so never the decomposer): it stays ``blocked`` and the
+    run gets a durable question, keyed per card and per block so recording the
+    same block again adds nothing. ``question`` is ``(run_id, key, body)``.
+    """
+    from hermes_cli.kanban_run_cards import run_membership
+
+    member = run_membership(conn, task_id)
+    if member is None:
+        return "triage", "block_loop_detected", None
+    block_no = conn.execute(
+        "SELECT COUNT(*) FROM task_events WHERE task_id = ? "
+        "AND kind IN ('blocked', 'block_loop_detected')", (task_id,),
+    ).fetchone()[0] + 1
+    key = f"block_loop:{task_id}:{block_no}"
+    body = (
+        f"Card {task_id} (issue {member['issue_id']}) blocked {payload.get('recurrences')} "
+        f"times for the same reason: {reason or '(no reason given)'}. "
+        "It stays blocked until you answer."
+    )
+    payload.update(limit=BLOCK_RECURRENCE_LIMIT, run_id=member["run_id"], question_key=key)
+    return "blocked", "blocked", (str(member["run_id"]), key, body)
 
 
 def _route_block(
@@ -3801,7 +3836,7 @@ def specify_triage_task(
     body: Optional[str] = None, assignee: Optional[str] = None, author: Optional[str] = None,
 ) -> bool:
     """Update title/body/assignee (when given) and move ``triage -> todo`` in one
-    txn; False when not in triage. Lands in ``todo`` (not ``ready``) so parent
+    txn; False when not in triage or an epic-run card. Lands in ``todo`` (not ``ready``) so parent
     gating still applies; the audit comment is written only when a field changed.
     """
     if title is not None and not title.strip():
@@ -3813,6 +3848,10 @@ def specify_triage_task(
             (task_id,),
         ).fetchone()
         if existing is None:
+            return False
+        # A run card's scope belongs to its run: never rewritten from Triage.
+        from hermes_cli.kanban_run_cards import run_membership
+        if run_membership(conn, task_id) is not None:
             return False
         sets: list[str] = ["status = 'todo'"]
         params: list[Any] = []
