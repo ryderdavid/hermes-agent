@@ -49,6 +49,15 @@ has not integrated it, does not count. The run asks whether to verify it, re-run
 ``drop`` takes it out of the required set; ``verify`` counts it once the final combined check passes
 its checkout probes on the integrated SHA; anything else waits for the issue to be reopened.
 
+A verify-elsewhere issue never gets an ``integrated_sha``, so its dependants cannot wait for one. While
+any of them waits on it, the phase runs an **early check** of that issue alone on the run's head: a
+final combined check (``run_final_check``) of the check commands and the issue's checkout probes,
+under the key ``verify:final:elsewhere:<issue>:<sha>:<round>``, before the rest of the run is ready to
+publish. Once a passing final combined check (the early one or the full one) names the issue on a
+revision the head contains (:func:`verified_elsewhere`), readiness treats it as met
+(:mod:`hermes_cli.kanban_run_release`) and its dependants are released. A failing early check asks
+the owner and the dependants keep waiting (hermes-agent-dkt.50).
+
 The executor side (the handler contract and result shapes for ``publish``, ``deploy`` and
 ``smoke``) is :mod:`gateway.epic_run_delivery`; the real adapters are :mod:`gateway.epic_run_adapters`.
 """
@@ -75,6 +84,8 @@ PUBLISH_KIND = "publish"
 DEPLOY_KIND = "deploy"
 SMOKE_KIND = "smoke"
 FINAL_CHECK_PREFIX = "verify:final:"
+# The early check of one verify-elsewhere issue (hermes-agent-dkt.50); a final check by its prefix.
+ELSEWHERE_CHECK_PREFIX = FINAL_CHECK_PREFIX + "elsewhere:"
 OBSERVATION_PREFIX = "observation:"
 CLOSED_ELSEWHERE_PREFIX = "closed_elsewhere:"
 OBSERVATION_KIND = "observation"
@@ -119,9 +130,25 @@ def unregister_delivered_hook(name: str) -> None:
 
 
 def step_key(kind: str, sha: str, round_: int) -> str:
-    """``publish:<sha>:<n>``, ``deploy:<sha>:<n>``, ``smoke:<sha>:<n>``, ``verify:final:<sha>:<n>``."""
-    prefix = FINAL_CHECK_PREFIX if kind == "final" else f"{kind}:"
+    """``publish:<sha>:<n>``, ``deploy:<sha>:<n>``, ``smoke:<sha>:<n>``, ``verify:final:<sha>:<n>``, and
+    ``verify:final:elsewhere:<issue>:<sha>:<n>`` for kind ``elsewhere:<issue>``."""
+    if _is_elsewhere(kind):
+        prefix = f"{ELSEWHERE_CHECK_PREFIX}{kind[len(_ELSEWHERE):]}:"
+    else:
+        prefix = FINAL_CHECK_PREFIX if kind == "final" else f"{kind}:"
     return f"{prefix}{sha}:{int(round_)}"
+
+
+_ELSEWHERE = "elsewhere:"
+
+
+def _is_elsewhere(kind: str) -> bool:
+    return kind.startswith(_ELSEWHERE)
+
+
+def _is_check(kind: str) -> bool:
+    """A step that reserves a final combined check (a ``verify`` action)."""
+    return kind == "final" or _is_elsewhere(kind)
 
 
 def is_final_check(kind: str, key: str) -> bool:
@@ -275,7 +302,7 @@ def missing_evidence(conn: sqlite3.Connection, run: sqlite3.Row, digest: str) ->
 # --------------------------------------------------------------------------
 
 def _rounds(conn: sqlite3.Connection, run_id: str, kind: str, sha: str) -> list[sqlite3.Row]:
-    action_kind = "verify" if kind == "final" else kind
+    action_kind = "verify" if _is_check(kind) else kind
     prefix = step_key(kind, sha, 0)[:-1]
     return conn.execute(
         "SELECT * FROM epic_run_actions WHERE run_id = ? AND kind = ? AND action_key LIKE ? ORDER BY id",
@@ -297,15 +324,18 @@ def _valid(ctx: runs.RunStepContext, kind: str, action: sqlite3.Row, sha: str, d
             return f"staging was deployed at {result.get('deployed_revision')}, not {sha}"
         if result.get("operation_id") != runs.operation_id(ctx.run_id, action["action_key"]):
             return "the deploy reported another operation ID"
-    elif kind == "final":
+    elif _is_check(kind):
         if result.get("sha") != sha or result.get("probe_digest") != digest:
             return "the final check is for another revision or probe digest"
+        if _is_elsewhere(kind) and kind[len(_ELSEWHERE):] not in (result.get("issues") or []):
+            return "the early check did not run the issue's probes"
     return None
 
 
 def _ask_blocked(ctx: runs.RunStepContext, kind: str, sha: str, rounds: list[sqlite3.Row]) -> None:
-    what = {"final": "The final combined check", PUBLISH_KIND: "Publication", DEPLOY_KIND: "The staging deploy",
-            SMOKE_KIND: "The staging smoke"}[kind]
+    what = (f"The early check of {kind[len(_ELSEWHERE):]}" if _is_elsewhere(kind) else
+            {"final": "The final combined check", PUBLISH_KIND: "Publication", DEPLOY_KIND: "The staging deploy",
+             SMOKE_KIND: "The staging smoke"}[kind])
     last = rounds[-1]["reason"] if rounds else None
     runs.record_question(ctx.conn, ctx.run_id, f"delivery_blocked:{kind}:{sha}", (
         f"{what} of {sha[:12]} could not run after {len(rounds)} tries"
@@ -339,7 +369,7 @@ def _step(ctx: runs.RunStepContext, kind: str, sha: str, digest: str,
         if ctx.now < (rounds[-1]["settled_at"] or 0) + wait:
             return None
     round_ = len(rounds) + 1
-    ctx.reserve("verify" if kind == "final" else kind, inputs={**inputs(), "sha": sha, "round": round_},
+    ctx.reserve("verify" if _is_check(kind) else kind, inputs={**inputs(), "sha": sha, "round": round_},
                 expected_head=sha, key=step_key(kind, sha, round_))
     return None
 
@@ -355,7 +385,6 @@ def _image(conn: sqlite3.Connection, run_id: str) -> Optional[str]:
 
 def _final_check(ctx: runs.RunStepContext, sha: str, snapshot: Snapshot) -> bool:
     """True once a final combined check passed on ``sha``; else advance it (and ask on failure)."""
-    from hermes_cli.kanban_run_verify import _board_root
     issues = [r["issue_id"] for r in required_issues(ctx.conn, ctx.run_id)]
     rounds = _rounds(ctx.conn, ctx.run_id, "final", sha)
     ran = [r for r in rounds if r["status"] == "accepted" and r["outcome"] == "succeeded"
@@ -370,11 +399,68 @@ def _final_check(ctx: runs.RunStepContext, sha: str, snapshot: Snapshot) -> bool
         if created:
             ctx.event("final_check_failed", {"sha": sha, "failed": verdict.get("failed")}, action_id=ran[-1]["id"])
         return False
-    _step(ctx, "final", sha, snapshot.digest, lambda: {
-        "repo": _repo_path(ctx.run), "issues": issues, "snapshot": str(snapshot.path),
-        "probe_digest": snapshot.digest, "image": _image(ctx.conn, ctx.run_id),
-        "board_root": _board_root(ctx.conn)})
+    _step(ctx, "final", sha, snapshot.digest, lambda: _check_inputs(ctx, issues, snapshot))
     return False
+
+
+def _check_inputs(ctx: runs.RunStepContext, issues: list[str], snapshot: Snapshot) -> dict:
+    from hermes_cli.kanban_run_verify import _board_root
+    return {"repo": _repo_path(ctx.run), "issues": issues, "snapshot": str(snapshot.path),
+            "probe_digest": snapshot.digest, "image": _image(ctx.conn, ctx.run_id),
+            "board_root": _board_root(ctx.conn)}
+
+
+# --------------------------------------------------------------------------
+# A verify-elsewhere issue releases its dependants (hermes-agent-dkt.50)
+# --------------------------------------------------------------------------
+
+def verified_elsewhere(conn: sqlite3.Connection, run: sqlite3.Row, issue_id: str) -> list[str]:
+    """The SHAs, newest first, on which a passing final combined check (the full one or an early
+    check) ran ``issue_id``'s checkout probes with the run's probe digest. Read-only."""
+    snapshot = get_snapshot(conn, run["id"])
+    if snapshot is None:
+        return []
+    out: list[str] = []
+    for action in conn.execute(
+            "SELECT * FROM epic_run_actions WHERE run_id = ? AND kind = 'verify' AND status = 'accepted' "
+            "AND outcome = 'succeeded' AND action_key LIKE ? ORDER BY id DESC", (run["id"], f"{FINAL_CHECK_PREFIX}%")):
+        sha, verdict = runs.action_inputs(action).get("sha"), runs.action_result(action)
+        if (sha and verdict.get("passed") is True and verdict.get("sha") == sha
+                and verdict.get("probe_digest") == snapshot.digest and issue_id in (verdict.get("issues") or [])
+                and sha not in out):
+            out.append(str(sha))
+    return out
+
+
+def _check_elsewhere(ctx: runs.RunStepContext, sha: str, snapshot: Snapshot) -> None:
+    """Run the early check of each verify-elsewhere issue that a waiting dependant needs, on ``sha``,
+    unless a passing check already covers it in the head; ask once if it fails."""
+    from hermes_cli import kanban_run_release as release
+    rows = release._required_rows(ctx.conn, ctx.run_id)
+    lineage = release.head_lineage(ctx.conn, ctx.run)
+    needed = sorted({dep for issue, r in rows.items() if r["status"] != VERIFY_ELSEWHERE and not r["integrated_sha"]
+                     for dep in release.prerequisites(ctx.conn, ctx.run, issue, rows)
+                     if rows[dep]["status"] == VERIFY_ELSEWHERE})
+    for issue in needed:
+        card = ctx.conn.execute("SELECT status FROM tasks WHERE id = ?", (rows[issue]["task_id"],)).fetchone()
+        if card is not None and card["status"] == "running":
+            continue  # its card is still running: nothing to verify until it stops
+        if any(release.in_head(ctx.run, s, lineage) for s in verified_elsewhere(ctx.conn, ctx.run, issue)):
+            continue
+        kind = f"{_ELSEWHERE}{issue}"
+        ran = [r for r in _rounds(ctx.conn, ctx.run_id, kind, sha) if r["status"] == "accepted"
+               and r["outcome"] == "succeeded" and _valid(ctx, kind, r, sha, snapshot.digest) is None]
+        if ran:  # it ran on this SHA and did not pass
+            verdict = runs.action_result(ran[-1])
+            _, created = runs.record_question(ctx.conn, ctx.run_id, f"verify_elsewhere_failed:{issue}:{sha}", (
+                f"Required issue {issue}, closed outside the run, fails its checks on the integrated revision "
+                f"{sha[:12]}: {verdict.get('reason') or verdict.get('failed') or 'a check failed'}. "
+                "The issues that depend on it keep waiting."), task_id=rows[issue]["task_id"], issue_id=issue)
+            if created:
+                ctx.event("verify_elsewhere_failed", {"issue_id": issue, "sha": sha, "failed": verdict.get("failed")},
+                          action_id=ran[-1]["id"])
+            continue
+        _step(ctx, kind, sha, snapshot.digest, lambda: _check_inputs(ctx, [issue], snapshot))
 
 
 def staging_holder(conn: sqlite3.Connection, target: str, run_id: str) -> Optional[str]:
@@ -563,6 +649,8 @@ def delivery_phase(ctx: runs.RunStepContext) -> None:
     _ask_closed_elsewhere(ctx)
     _withdraw_stale(ctx, ctx.run["expected_head"])
     sha, snapshot = ctx.run["expected_head"], get_snapshot(ctx.conn, ctx.run_id)
+    if sha and snapshot is not None:
+        _check_elsewhere(ctx, sha, snapshot)
     if not sha or snapshot is None or publish_blockers(ctx.conn, ctx.run):
         return
     if missing_evidence(ctx.conn, ctx.run, snapshot.digest) and not _final_check(ctx, sha, snapshot):
@@ -676,9 +764,9 @@ def install() -> None:
 
 
 __all__ = [
-    "DELIVERED", "DELIVERED_EVENT", "DEPLOY_KIND", "DROPPED", "FINAL_CHECK_PREFIX", "MAX_ROUNDS",
-    "OBSERVATION_KIND", "PUBLISH_KIND", "SMOKE_KIND", "VERIFY_ELSEWHERE", "consume_closed_elsewhere",
+    "DELIVERED", "DELIVERED_EVENT", "DEPLOY_KIND", "DROPPED", "ELSEWHERE_CHECK_PREFIX", "FINAL_CHECK_PREFIX",
+    "MAX_ROUNDS", "OBSERVATION_KIND", "PUBLISH_KIND", "SMOKE_KIND", "VERIFY_ELSEWHERE", "consume_closed_elsewhere",
     "criteria", "delivery_phase", "delivery_ref", "deploy_granted", "install", "is_final_check",
     "missing_evidence", "publish_blockers", "register_delivered_hook", "required_issues", "run_final_check",
-    "staging_holder", "staging_target", "step_key", "unregister_delivered_hook",
+    "staging_holder", "staging_target", "step_key", "unregister_delivered_hook", "verified_elsewhere",
 ]

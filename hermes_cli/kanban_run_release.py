@@ -10,7 +10,11 @@ kickoff terms, ``terms["required"][*]["depends_on"]``) that are in the run's req
 issues of any parent cards of the same run. Repair rows (``repair_of`` set) are never counted: the
 original issue is the unit, and a repair card waits on its original's prerequisites. A requirement
 dropped from the required set (the closed-elsewhere "drop" answer) is no prerequisite: it will never
-be integrated, so its dependants stop waiting on it, and status names it (hermes-agent-dkt.48).
+be integrated, so its dependants stop waiting on it, and status names it (hermes-agent-dkt.48). A
+requirement answered "verify" (``verify_elsewhere``) is never integrated either: it is met once a
+passing final combined check named it on a revision the head contains
+(:func:`~hermes_cli.kanban_run_delivery.verified_elsewhere`; delivery runs an early check of it while
+a dependant waits), and not before (hermes-agent-dkt.50).
 
 "In the current head" is read from the run's own records first. Every head move records
 ``head_moved`` with the head it moved ``from``. An integration's move, or one whose caller vouched
@@ -176,6 +180,23 @@ def dropped_prerequisites(conn: sqlite3.Connection, run: sqlite3.Row, issue_id: 
     return sorted(d for d in recorded_depends_on(run).get(issue_id, []) if d in dropped)
 
 
+def _verify_elsewhere() -> str:
+    from hermes_cli.kanban_run_delivery import VERIFY_ELSEWHERE
+    return VERIFY_ELSEWHERE
+
+
+def _verified_unmet(conn: sqlite3.Connection, run: sqlite3.Row, dep: str, lineage: list[str]) -> Optional[str]:
+    """Why a verify-elsewhere prerequisite is unmet, or None once its verification passed in the head."""
+    from hermes_cli.kanban_run_delivery import verified_elsewhere
+    shas = verified_elsewhere(conn, run, dep)
+    if not shas:
+        return f"{dep} was closed outside the run and its verification has not passed yet"
+    if any(in_head(run, sha, lineage) for sha in shas):
+        return None
+    return (f"the run's head {str(run['expected_head'])[:12]} does not contain the revision {shas[0][:12]} "
+            f"{dep} was verified on")
+
+
 def _parked(conn: sqlite3.Connection, run_id: str, issue_id: str) -> bool:
     """The issue's card, or a repair card of it, is parked ``blocked`` (hermes-agent-dkt.24)."""
     return conn.execute(
@@ -193,7 +214,10 @@ def unmet(conn: sqlite3.Connection, run: sqlite3.Row, issue_id: str, *,
     waiting = []
     for dep in prerequisites(conn, run, issue_id, rows):
         sha = rows[dep]["integrated_sha"]
-        if not sha:
+        if not sha and rows[dep]["status"] == _verify_elsewhere():
+            why = _verified_unmet(conn, run, dep, lineage)
+            waiting.extend([why] if why else [])
+        elif not sha:
             waiting.append(f"parked {dep}" if _parked(conn, run["id"], dep) else f"{dep} is not integrated yet")
         elif not in_head(run, sha, lineage):
             waiting.append(f"the run's head {str(run['expected_head'])[:12]} does not contain "

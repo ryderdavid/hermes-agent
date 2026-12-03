@@ -79,23 +79,33 @@ def _start_point(repo_root: Path, card: sqlite3.Row) -> str:
     return found.stdout.strip()
 
 
-def prerequisites(conn: sqlite3.Connection, task_id: str, run_id: str) -> list[sqlite3.Row]:
+def prerequisites(conn: sqlite3.Connection, task_id: str, run_id: str) -> list[dict]:
     """The card's parents that are cards of the same run: ``issue_id``, ``task_id`` and
     ``integrated_sha`` (None until integrated). A requirement dropped from the required set is no
-    prerequisite (hermes-agent-dkt.48)."""
+    prerequisite (hermes-agent-dkt.48). For a requirement answered "verify" (closed outside the run),
+    ``integrated_sha`` is the newest revision a passing final combined check verified it on, None
+    until one has (hermes-agent-dkt.50)."""
     from hermes_cli import kanban_db as kb
-    from hermes_cli.kanban_run_delivery import DROPPED
+    from hermes_cli.kanban_epic_runs import get_run
+    from hermes_cli.kanban_run_delivery import DROPPED, VERIFY_ELSEWHERE, verified_elsewhere
     parents = kb.parent_ids(conn, task_id)
     if not parents:
         return []
-    return conn.execute(
-        "SELECT issue_id, task_id, integrated_sha FROM epic_run_requirements "
+    out = []
+    for row in conn.execute(
+        "SELECT issue_id, task_id, integrated_sha, status FROM epic_run_requirements "
         f"WHERE run_id = ? AND task_id IN ({','.join('?' * len(parents))}) AND status != ? ORDER BY id",
         (run_id, *parents, DROPPED),
-    ).fetchall()
+    ).fetchall():
+        sha = row["integrated_sha"]
+        if not sha and row["status"] == VERIFY_ELSEWHERE:
+            run = get_run(conn, run_id)
+            sha = next(iter(verified_elsewhere(conn, run, row["issue_id"])), None) if run is not None else None
+        out.append({"issue_id": row["issue_id"], "task_id": row["task_id"], "integrated_sha": sha})
+    return out
 
 
-def _check_prerequisites(repo_root: Path, base: str, prereqs: list[sqlite3.Row]) -> None:
+def _check_prerequisites(repo_root: Path, base: str, prereqs: list[dict]) -> None:
     for req in prereqs:
         sha = req["integrated_sha"]
         if not sha:
@@ -140,7 +150,7 @@ def _recorded_base(conn: sqlite3.Connection, task_id: str, attempt: int) -> Opti
 
 
 def _record_checkout(conn: sqlite3.Connection, task_id: str, attempt: int, checkout: Path, branch: str,
-                     base: str, prereqs: list[sqlite3.Row]) -> None:
+                     base: str, prereqs: list[dict]) -> None:
     from hermes_cli import kanban_db as kb
     with kb.write_txn(conn):
         kb._append_event(conn, task_id, CHECKOUT_EVENT, {
