@@ -318,6 +318,7 @@ def _run_worker_turns(agent, frame, history):
     from hermes_cli.turn_exit import credential_failure_flags, turn_exit_code
     from hermes_cli import kanban_provider_outages as outages
     code, last_output, provider_error = 1, '', None
+    _install_test_fault(agent, frame, context)
     try:
         result = _run_task_turns(agent, frame, history, context)
         code = turn_exit_code(result, kanban_worker=True)
@@ -331,6 +332,17 @@ def _run_worker_turns(agent, frame, history):
         raise
     finally:
         _record_worker_result(context, code, last_output, provider_error)
+
+
+def _install_test_fault(agent, frame, context):
+    """A test-only provider fault the worker's profile explicitly asked for (live acceptance of a
+    provider outage, ``hermes_cli.kanban_route_test_fault``). Never fails the worker."""
+    try:
+        from hermes_cli.kanban_route_test_fault import install_for_worker
+        install_for_worker(agent, frame, context)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception('kanban test fault: not installed')
 
 
 def record_start_failure(frame, exc):
