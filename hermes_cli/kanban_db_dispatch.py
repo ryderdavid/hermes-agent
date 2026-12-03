@@ -2208,10 +2208,12 @@ def _dispatch_lane_task(
         else:
             workspace = _kbw.resolve_workspace(claimed, board=board)
     except Exception as exc:
+        from hermes_cli.kanban_run_checkouts import CheckoutNotReady
+        # A run card whose prerequisite is not yet in the integration head waits, uncharged.
         if _record_task_failure(
             conn, claimed.id, f"workspace: {exc}",
             outcome="spawn_failed", failure_limit=failure_limit, release_claim=True, end_run=True,
-            attempt=attempt,
+            infrastructure=isinstance(exc, CheckoutNotReady), attempt=attempt,
         ):
             result.auto_blocked.append(claimed.id)
         return False

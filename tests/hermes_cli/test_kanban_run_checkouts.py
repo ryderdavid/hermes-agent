@@ -139,3 +139,77 @@ def test_ordinary_worktree_card_control(conn, repo):
     _fail_attempt(conn, task_id)
     assert kb.archive_task(conn, task_id)
     assert not first.exists()  # clean ordinary worktrees are still removed
+
+
+# --- Expected base (hermes-agent-dkt.14, task 2.6) -------------------------------------------
+# Spec: beads-epic-runner Decision 4; requirement "Work starts from the right code and the right
+# owner", scenario "A dependent issue starts".
+
+def _dependent_run(conn, repo, base):
+    """Issues A and B of one run; B's card depends on A's."""
+    run_id = runs.create_run(conn, epic_id="bd-epic", base_sha=base, repo=str(repo))
+    with kb.write_txn(conn):
+        for issue in ("bd-A", "bd-B"):
+            conn.execute("INSERT INTO epic_run_requirements (run_id, issue_id, title, created_at, updated_at) "
+                         "VALUES (?, ?, ?, 1, 1)", (run_id, issue, issue))
+    a = rc.create_run_card(conn, run_id=run_id, issue_id="bd-A", title="A", assignee="elias",
+                           workspace_kind="worktree", workspace_path=str(repo))
+    b = rc.create_run_card(conn, run_id=run_id, issue_id="bd-B", title="B", assignee="elias",
+                           workspace_kind="worktree", workspace_path=str(repo), parents=[a])
+    return run_id, a, b
+
+
+def _integrate(conn, run_id, task_id, checkout, filename):
+    """Stand-in for bead 4.2: commit the card's work, record it integrated, release dependants."""
+    (checkout / filename).write_text("prerequisite work\n")
+    _git(checkout, "add", filename)
+    _git(checkout, "commit", "-m", f"integrate {filename}")
+    sha = _git(checkout, "rev-parse", "HEAD")
+    with kb.write_txn(conn):
+        conn.execute("UPDATE tasks SET status = 'done', claim_lock = NULL, current_run_id = NULL WHERE id = ?",
+                     (task_id,))
+        conn.execute("UPDATE epic_run_requirements SET status = 'integrated', integrated_sha = ? "
+                     "WHERE run_id = ? AND task_id = ?", (sha, run_id, task_id))
+    kb.recompute_ready(conn)
+    return sha
+
+
+def test_a_dependent_issues_checkout_contains_its_integrated_prerequisite(conn, repo, monkeypatch):
+    repo, base = repo
+    monkeypatch.setattr(kb, "_resolve_rate_limit_cooldown_seconds", lambda: 0)
+    run_id, a, b = _dependent_run(conn, repo, base)
+    a_checkout = _dispatch(conn)
+    assert kb.get_task(conn, b).status == "todo"
+    integrated = _integrate(conn, run_id, a, a_checkout, "a.txt")
+    assert kb.get_task(conn, b).status == "ready"
+
+    # The integration head has not moved yet: B's checkout would miss A, so B waits, uncharged.
+    spawned = []
+    kbd.dispatch_once(conn, spawn_fn=lambda task, workspace, board=None: spawned.append(workspace) or 1)
+    assert spawned == []
+    card = kb.get_task(conn, b)
+    assert "does not contain integrated prerequisite bd-A" in (card.last_failure_error or "")
+    assert card.status == "ready" and card.consecutive_failures == 0
+
+    # The head moves to include A: B's fresh checkout starts there, read at spawn.
+    runs.set_expected_head(conn, run_id, integrated)
+    b_checkout = _dispatch(conn)
+    head = _git(b_checkout, "rev-parse", "HEAD")
+    assert head == integrated
+    subprocess.run(["git", "-C", str(b_checkout), "merge-base", "--is-ancestor", integrated, head], check=True)
+    assert (b_checkout / "a.txt").read_text() == "prerequisite work\n"
+    event = conn.execute("SELECT payload FROM task_events WHERE task_id = ? AND kind = 'run_checkout' "
+                         "ORDER BY id DESC LIMIT 1", (b,)).fetchone()
+    assert integrated in event["payload"] and '"bd-A"' in event["payload"]
+
+
+def test_checkout_is_verified_against_its_expected_base_before_the_first_write(conn, repo):
+    repo, base = repo
+    task_id = _run_card(conn, repo, base)
+    # A stale branch of the attempt's name, left pointing at another commit.
+    attempt = int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM task_runs").fetchone()[0]) + 1
+    _git(repo, "branch", f"wt/{task_id}-r{attempt}", "main")
+    spawned = []
+    kbd.dispatch_once(conn, spawn_fn=lambda task, workspace, board=None: spawned.append(workspace) or 1)
+    assert spawned == []
+    assert "not its expected base" in (kb.get_task(conn, task_id).last_failure_error or "")

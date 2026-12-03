@@ -284,8 +284,9 @@ class GatewayKanbanWatchersMixin:
         # settles actions a previous process left running; the executor then
         # runs reserved run actions outside the board lock after each tick.
         from gateway.epic_run_executor import EpicRunExecutor
-        from gateway import epic_run_beads_health
+        from gateway import epic_run_beads_health, epic_run_beads_claims
         epic_run_beads_health.install()
+        epic_run_beads_claims.install()
         run_executor = EpicRunExecutor(
             dispatcher._board_slugs,
             skip_board=lambda slug: slug in dispatcher.disabled_corrupt_boards,
