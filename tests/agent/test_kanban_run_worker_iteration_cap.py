@@ -26,6 +26,8 @@ from tests.gateway.test_kanban_run_worker_policy import CONFIG, _build, kanban_h
 from tests.gateway.test_managed_turn_contract import assignment
 from tests.gateway.test_managed_worker_route_key import _execute
 
+pytestmark = pytest.mark.usefixtures("epic_beads_healthy")
+
 CAP = 5
 SAFETY = 40  # an uncapped loop is stopped here, failing the test instead of hanging it
 
@@ -102,6 +104,7 @@ def test_a_looping_run_worker_stops_at_the_cap_and_the_attempt_is_charged(tmp_pa
             assert phase["phase"] == WAITING and f"attempt 1 {reason}" in phase["detail"]
 
             second = kb.claim_task(conn, task.id)
+            assert second is not None
         _pin_attempt(monkeypatch, second)
         _result, calls = _looping_attempt(frame, task.workspace_path, monkeypatch)
         assert calls == CAP
