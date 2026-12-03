@@ -1166,6 +1166,18 @@ CREATE TABLE IF NOT EXISTS epic_run_discoveries (
     settled_at       INTEGER
 );
 
+-- One writer per worktree (``hermes_cli.kanban_attempt_tree``): the processes each attempt's
+-- worker started, recorded while it lived, keyed by the attempt (``task_runs.id``). A silent
+-- worker's claim is held until none of them is alive; rows go once the run has ended.
+CREATE TABLE IF NOT EXISTS kanban_attempt_processes (
+    run_id      INTEGER NOT NULL,
+    task_id     TEXT NOT NULL,
+    pid         INTEGER NOT NULL,
+    create_time REAL NOT NULL,
+    recorded_at INTEGER NOT NULL,
+    PRIMARY KEY (run_id, pid, create_time)
+);
+
 CREATE INDEX IF NOT EXISTS idx_epic_runs_status      ON epic_runs(status);
 CREATE INDEX IF NOT EXISTS idx_epic_run_discoveries  ON epic_run_discoveries(run_id, status);
 CREATE INDEX IF NOT EXISTS idx_epic_run_handoffs     ON epic_run_handoffs(task_id, status);
@@ -2605,6 +2617,10 @@ def release_stale_claims(
             _extend_live_stale_claim(conn, row, now)
             continue
 
+        if host_local:
+            # What the worker started, recorded before it is signalled (one writer per worktree).
+            from hermes_cli import kanban_attempt_tree
+            kanban_attempt_tree.record(conn, row["id"], row["current_run_id"], row["worker_pid"], started_at)
         termination = _terminate_reclaimed_worker(
             row["worker_pid"], row["claim_lock"], signal_fn=signal_fn, started_at=started_at,
         )
@@ -2612,8 +2628,11 @@ def release_stale_claims(
         if _worker_survived_termination(termination):
             _defer_reclaim_for_live_worker(
                 conn, row["id"], row["claim_lock"], now, termination,
-                reason="ttl_expired_worker_alive",
+                reason="ttl_expired_worker_alive", run_id=row["current_run_id"],
             )
+            continue
+        # So must an attempt whose worker is gone while a process it started still runs.
+        if _hold_for_attempt_tree(conn, row, now, termination, reason="ttl_expired_processes_alive"):
             continue
         with write_txn(conn):
             # Again under the write lock: an interpreter that bound since the check above
@@ -4485,6 +4504,7 @@ from hermes_cli.kanban_db_dispatch import (
     DispatchResult,
     _clear_failure_counter,
     _defer_reclaim_for_live_worker,
+    _hold_for_attempt_tree,
     _pid_alive,
     _record_task_failure,
     _terminate_reclaimed_worker,
