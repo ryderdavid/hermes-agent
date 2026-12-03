@@ -1424,9 +1424,14 @@ def _pre_exec_block(
 ) -> None:
     """Raise :class:`_Rejected` with the blocked-result JSON when the command must not run.
 
-    Order matters: gateway lifecycle first (protects the running gateway),
-    then the dangerous-workdir check, then the self-repo guard (local only).
+    Order matters: an epic-run worker's fixed hard denies first (``force`` cannot skip
+    them), then gateway lifecycle (protects the running gateway), then the
+    dangerous-workdir check, then the self-repo guard (local only).
     """
+    from tools.run_worker_policy import command_fixed_deny
+    run_worker_refusal = command_fixed_deny(command)
+    if run_worker_refusal is not None:
+        raise _Rejected(_error_json(run_worker_refusal, status="blocked"))
     blocked = gateway_lifecycle_block(
         command=command, env=env, env_type=env_type, cwd=cwd, workdir=workdir, session_key=session_key,
     )

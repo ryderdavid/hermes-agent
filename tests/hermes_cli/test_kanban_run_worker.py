@@ -214,6 +214,23 @@ def test_boundary_records_paths_before_the_worker_and_pins_the_terminal(conn, ka
         _restore_writable(shot.path)
 
 
+def test_boundary_carries_the_goals_never_list(conn, kanban_home, repo):
+    """hermes-agent-dkt.7: the confirmed terms' never list reaches the worker's environment."""
+    from tools.run_worker_denies import NEVER_ENV
+    repo, base = repo
+    run_id, shot, checkout, task_id = _run_card(conn, kanban_home, repo, base)
+    try:
+        with kb.write_txn(conn):
+            conn.execute("UPDATE epic_runs SET terms = ? WHERE id = ?",
+                         (json.dumps({"never": ["make release"]}), run_id))
+        b = rw.prepare_boundary(conn, board_root=kanban_home, task_id=task_id, attempt=1,
+                                checkout=checkout, image="img")
+        assert b.never == ("make release",)
+        assert json.loads(rw.worker_env(b)[NEVER_ENV]) == ["make release"]
+    finally:
+        _restore_writable(shot.path)
+
+
 def test_boundary_fails_closed_without_a_valid_snapshot(conn, kanban_home, repo):
     repo, base = repo
     _run_id, shot, checkout, task_id = _run_card(conn, kanban_home, repo, base)

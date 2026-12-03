@@ -371,6 +371,11 @@ def _cleanup_workspace(conn: sqlite3.Connection, task_id: str) -> None:
             return
         kind: Optional[str] = row["workspace_kind"]
         path: Optional[str] = row["workspace_path"]
+        from hermes_cli.kanban_run_checkouts import preserve_checkout
+        if path and preserve_checkout(conn, task_id):
+            # Epic-run cards' checkouts (every attempt's) are the run's record; never removed here.
+            _kb._log.debug("Preserving run card %s checkout at %s", task_id, path)
+            return
         if kind not in _REMOVABLE_KINDS or not path:
             # Not removable itself, but completing may still unblock a deferred
             # parent scratch cleanup (e.g. a 'dir' child of a scratch parent).

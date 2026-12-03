@@ -63,13 +63,17 @@ class RunWorkerBoundary:
     attempt_dir: str
     web_cache: str
     image: str
+    # The goal's never list (``epic_runs.terms["never"]``): commands the worker may never run.
+    never: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> RunWorkerBoundary:
-        return cls(**{k: data[k] for k in cls.__dataclass_fields__})
+        fields = {k: data[k] for k in cls.__dataclass_fields__ if k in data}
+        fields["never"] = tuple(fields.get("never") or ())
+        return cls(**fields)
 
 
 def run_card(conn: sqlite3.Connection, task_id: str) -> Optional[sqlite3.Row]:
@@ -77,13 +81,26 @@ def run_card(conn: sqlite3.Connection, task_id: str) -> Optional[sqlite3.Row]:
     from hermes_cli.kanban_epic_runs import OPEN_RUN_STATUSES
     try:
         return conn.execute(
-            "SELECT q.run_id, q.issue_id, r.base_sha, r.repo FROM epic_run_requirements q "
+            "SELECT q.run_id, q.issue_id, r.base_sha, r.expected_head, r.repo, r.terms "
+            "FROM epic_run_requirements q "
             "JOIN epic_runs r ON r.id = q.run_id WHERE q.task_id = ? AND r.status IN (?, ?) "
             "ORDER BY q.id DESC LIMIT 1",
             (task_id, *OPEN_RUN_STATUSES),
         ).fetchone()
     except sqlite3.OperationalError:  # a board created before the run tables existed
         return None
+
+
+def never_list(terms: Optional[str]) -> tuple[str, ...]:
+    """The goal's never list from a run's confirmed terms (``{"never": ["<command>", ...]}``)."""
+    try:
+        data = json.loads(terms) if terms else {}
+    except ValueError:
+        return ()
+    never = data.get("never") if isinstance(data, dict) else None
+    if not isinstance(never, list):
+        return ()
+    return tuple(x.strip() for x in never if isinstance(x, str) and x.strip())
 
 
 def attempt_dir(board_root: os.PathLike | str, run_id: str, task_id: str, attempt: int) -> Path:
@@ -123,6 +140,7 @@ def prepare_boundary(
         git_common_dir=_git_path(checkout, "--git-common-dir"),
         snapshot=str(snapshot.path), snapshot_digest=snapshot.digest,
         attempt_dir=str(folder), web_cache=str(web_cache), image=image,
+        never=never_list(card["terms"]),
     )
 
 
@@ -171,13 +189,15 @@ def terminal_scope(boundary: RunWorkerBoundary, base: Optional[dict[str, str]] =
 
 def worker_env(boundary: RunWorkerBoundary) -> dict[str, str]:
     """Process env the run card's worker interpreter binds (``bind_worker_context``)."""
+    from tools.run_worker_denies import NEVER_ENV
     from tools.run_worker_policy import (RUN_WORKER_ATTEMPT_DIR_ENV, RUN_WORKER_BOUNDARY_ENV,
                                          RUN_WORKER_ENV, RUN_WORKER_WEB_CACHE_ENV)
     # The boundary rides along so the run handoff can save it on the board with the request:
     # the runner commits with the Git dirs recorded before the worker ran (hermes-agent-dkt.17).
     return {RUN_WORKER_ENV: "1", RUN_WORKER_ATTEMPT_DIR_ENV: boundary.attempt_dir,
             RUN_WORKER_WEB_CACHE_ENV: boundary.web_cache,
-            RUN_WORKER_BOUNDARY_ENV: json.dumps(boundary.as_dict(), sort_keys=True)}
+            RUN_WORKER_BOUNDARY_ENV: json.dumps(boundary.as_dict(), sort_keys=True),
+            NEVER_ENV: json.dumps(list(boundary.never))}
 
 
 def run_worker_image(config: Optional[dict], base_scope: dict[str, str]) -> str:
