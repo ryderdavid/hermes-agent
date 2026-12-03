@@ -55,6 +55,9 @@ HOST_LIMIT = "host_limit"
 BOARD_LIMIT = "board_limit"
 PROFILE_LIMIT = "profile_limit"
 MEMORY_PRESSURE = "memory_pressure"
+# Beads claims (bead 2.6): another actor holds the issue, or the run's claim is not confirmed yet.
+OWNER_CLAIM = "owner_claim"
+CLAIM_UNCONFIRMED = "claim_unconfirmed"
 # Status-only reasons: dispatcher gates that hold a card before any claim is tried.
 DEPENDENCY = "dependency"
 COOLDOWN = "cooldown"
@@ -170,6 +173,9 @@ def _install_default_checks() -> None:
     if _BEADS_HEALTH not in _CHECKS:
         from hermes_cli.kanban_epic_run_beads_health import install_admission_check
         install_admission_check()
+    # A run card waits until its issue's Beads claim is confirmed (bead 2.6).
+    from hermes_cli.kanban_epic_run_beads_claims import install_admission_checks
+    install_admission_checks()
 
 
 def _registered_checks() -> list[tuple[str, str, AdmissionCheck]]:
