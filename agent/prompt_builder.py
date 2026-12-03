@@ -29,6 +29,7 @@ from agent.skill_utils import (
     skill_matches_platform, skill_matches_platform_list,
 )
 from tools.threat_patterns import scan_for_threats as _scan_for_threats
+from hermes_cli.kanban_run_cards import RUN_HANDOFF_TOOL
 from utils import atomic_json_write, file_cache_version
 
 logger = logging.getLogger(__name__)
@@ -276,7 +277,7 @@ COORDINATOR_MODE_GUIDANCE = (
     "each is doing and what is still outstanding (delegate_task(action='list') shows live threads)."
 )
 
-KANBAN_GUIDANCE = (
+_KANBAN_GUIDANCE_HEAD = (
     "# Kanban task execution protocol\n"
     "You have been assigned ONE task from the shared board at `~/.hermes/kanban.db`. Your task id is in "
     "`$HERMES_KANBAN_TASK`; your workspace is `$HERMES_KANBAN_WORKSPACE`. The `kanban_*` tools in your schema are your "
@@ -298,6 +299,8 @@ KANBAN_GUIDANCE = (
     "4. **Block on genuine ambiguity.** If you need a human decision you cannot infer (missing credentials, UX choice, "
     "paywalled source, peer output you need first), call `kanban_block(reason=\"...\")` and stop. Don't guess. The "
     "user will unblock with context and the dispatcher will respawn you.\n"
+)
+_KANBAN_GUIDANCE_FINISH = (
     "5. **Finish with the review model encoded by the task graph.** Always include the structured handoff (`summary`, "
     "`metadata`) on the lifecycle transition itself; never put secrets, tokens, or raw PII in these durable fields. If "
     "`kanban_show()` lists child IDs, inspect those cards with `kanban_show(task_id=...)` before choosing the terminal "
@@ -312,6 +315,8 @@ KANBAN_GUIDANCE = (
     "6. **If follow-up work appears, create it; don't do it.** Use `kanban_create(title=..., assignee=<right-profile>, "
     "parents=[your-task-id])` to spawn a child task for the appropriate specialist profile instead of scope-creeping "
     "into the next thing.\n"
+)
+_KANBAN_GUIDANCE_TAIL = (
     "7. **Flag collision hotspots; don't pile on.** If your change keeps colliding with sibling branches in one file, "
     "or a file your diff touches shows up in other cards' recent comments, do not silently add more to it: leave a "
     "`kanban_comment` starting with `hotspot: <path> — <one-line reason>` on your card and repeat the flag in your "
@@ -356,6 +361,26 @@ KANBAN_GUIDANCE = (
     "- Do not call `delegate_task` as a board substitute. `delegate_task` is for short reasoning subtasks inside your "
     "own run; board tasks are for cross-agent handoffs that outlive one API loop."
 )
+KANBAN_GUIDANCE = _KANBAN_GUIDANCE_HEAD + _KANBAN_GUIDANCE_FINISH + _KANBAN_GUIDANCE_TAIL
+
+# Run cards (hermes-agent-dkt.16) replace steps 5 and 6: they never call kanban_complete or
+# kanban_create (both are refused) and hand off through the run handoff instead.
+_KANBAN_RUN_CARD_FINISH = (
+    "5. **Finish with the run handoff.** This card belongs to an epic run. End your attempt by requesting the run "
+    f"handoff (`{RUN_HANDOFF_TOOL}`) with your summary and per-criterion evidence. Do not commit; the runner "
+    "commits your changes, verifies them and moves the card. `kanban_complete` and `kanban_create` are refused for "
+    "run cards, and anything below that tells you to call them does not apply to this card.\n"
+    "6. **Report discoveries; don't create cards.** List follow-up work, regressions and other discoveries in the run "
+    "handoff instead of creating cards or scope-creeping into them.\n"
+)
+KANBAN_RUN_CARD_GUIDANCE = _KANBAN_GUIDANCE_HEAD + _KANBAN_RUN_CARD_FINISH + _KANBAN_GUIDANCE_TAIL
+
+
+def kanban_worker_guidance(task_id: str) -> str:
+    """The worker protocol for ``task_id``: the run-card version for a run card."""
+    from hermes_cli.kanban_run_cards import is_run_card
+    return KANBAN_RUN_CARD_GUIDANCE if is_run_card(task_id) else KANBAN_GUIDANCE
+
 
 TOOL_USE_ENFORCEMENT_GUIDANCE = (
     "# Tool-use enforcement\n"

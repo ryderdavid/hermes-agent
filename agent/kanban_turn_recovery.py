@@ -293,18 +293,32 @@ def _truncate(text: str, limit: int = 300) -> str:
 
 
 def build_recovery_nudge(result: Any, *, attempt: int, max_attempts: int,
-                         task_id: Optional[str] = None) -> str:
+                         task_id: Optional[str] = None, run_card: Optional[bool] = None) -> str:
     """The synthetic user turn sent after a failed worker turn.
 
     Mirrors the stop-nudge contract (agent/kanban_stop.py): plain text is not a
     terminal state; the worker must finish with ``kanban_complete`` /
     ``kanban_block``. Emphasises "same session, do not start over" so the model
     reuses everything it already read/wrote instead of re-doing the work.
+    A run card (``run_card``; ``None`` reads the board) finishes with the run
+    handoff instead, never ``kanban_complete`` (hermes-agent-dkt.16).
     """
     error = ""
     if isinstance(result, dict):
         error = _truncate(str(result.get("error") or result.get("final_response") or ""))
-    task_id = _resolve_task_id(task_id) or "this task"
+    resolved = _resolve_task_id(task_id)
+    if run_card is None:
+        from hermes_cli.kanban_run_cards import is_run_card
+        run_card = is_run_card(resolved)
+    task_id = resolved or "this task"
+    if run_card:
+        from hermes_cli.kanban_run_cards import RUN_HANDOFF_TOOL
+        finish = (f"3. End by requesting the run handoff (`{RUN_HANDOFF_TOOL}`) if the work is done, "
+                  "or `kanban_block(reason=...)` if you are blocked. This is a run card: do not call "
+                  "`kanban_complete` or `kanban_create`; report discoveries in the handoff.]")
+    else:
+        finish = ("3. End with a terminal `kanban_complete(summary=..., artifacts=[...])` if the work "
+                  "is done, or `kanban_block(reason=...)` if you are blocked.]")
     return (
         "[System: the previous turn ended UNFINISHED — the API call failed after "
         f"all retries and the turn was interrupted (recovery attempt {attempt}/{max_attempts}). "
@@ -315,8 +329,7 @@ def build_recovery_nudge(result: Any, *, attempt: int, max_attempts: int,
         "1. If the interrupted turn was mid tool-call, re-check the on-disk state of "
         "whatever it was writing before continuing (the action may not have executed).\n"
         "2. Continue the task from where it stopped and finish any remaining deliverable.\n"
-        "3. End with a terminal `kanban_complete(summary=..., artifacts=[...])` if the work "
-        "is done, or `kanban_block(reason=...)` if you are blocked.]"
+        + finish
     )
 
 
@@ -342,6 +355,7 @@ def recover_failed_kanban_turns(
     emit: Optional[Callable[[str], None]] = None,
     claim_check: Optional[Callable[[], bool]] = None,
     task_id: Optional[str] = None,
+    run_card: Optional[bool] = None,
 ) -> int:
     """Retry an authorised kanban worker turn in place; returns attempts made.
 
@@ -355,7 +369,7 @@ def recover_failed_kanban_turns(
     if the lease expires while sleeping, the re-proof fails and the attempt is
     not made. ``task_id`` carries the worker identity explicitly (owner-side
     workers pass their bound frame's task); such callers must also pass a
-    ``claim_check`` built from the same explicit carrier.
+    ``claim_check`` built from the same explicit carrier, and ``run_card``.
     """
     attempts = 0
     check = claim_check or worker_claim_is_live
@@ -387,7 +401,7 @@ def recover_failed_kanban_turns(
             _emit_recovery_skipped(emit, task_id)
             return attempts
         turn_fn(build_recovery_nudge(result, attempt=attempts, max_attempts=max_recovery_attempts(),
-                                     task_id=task_id))
+                                     task_id=task_id, run_card=run_card))
 
 
 __all__ = [
