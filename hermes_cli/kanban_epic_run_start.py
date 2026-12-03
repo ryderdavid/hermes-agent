@@ -625,6 +625,9 @@ def confirm_proposal(
         _remove_branch(created)
         _remove_run_dir(board_root, run_id)
         raise
+    # Step the new run now (its Beads health check), not on the next tick (hermes-agent-dkt.61).
+    from hermes_cli.kanban_run_wake import request_wake
+    request_wake("run_confirmed")
     return run_id
 
 

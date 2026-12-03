@@ -14,6 +14,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from dataclasses import field
@@ -205,6 +206,13 @@ _recent_worker_exits: dict[int, tuple[int, float]] = {}
 # here (Windows only) and ``reap_worker_zombies`` polls it. Entry: ``pid -> Popen``.
 _live_worker_procs: dict[int, subprocess.Popen] = {}
 
+# POSIX workers this process spawned, watched by :func:`poll_worker_exits` so the gateway can
+# step a run as soon as its worker exits instead of on the next tick (hermes-agent-dkt.61).
+# Insertion-ordered so the oldest entries go first if it ever fills.
+_SPAWNED_WORKER_PIDS_MAX = 4096
+_spawned_worker_pids: dict[int, None] = {}
+_spawned_worker_lock = threading.Lock()
+
 
 def _wait_status_from_returncode(returncode: int) -> int:
     """Encode a ``Popen.returncode`` in the wait-status layout the registry stores."""
@@ -307,10 +315,47 @@ def reap_worker_zombies() -> list[int]:
             if pid == 0:
                 break
             _record_worker_exit(pid, status)
+            with _spawned_worker_lock:
+                _spawned_worker_pids.pop(pid, None)
             reaped.append(pid)
     except Exception:
         pass
     return reaped
+
+
+def _note_spawned_worker(pid: Optional[int]) -> None:
+    if _kb._IS_WINDOWS or not pid or pid <= 0:
+        return
+    with _spawned_worker_lock:
+        _spawned_worker_pids[int(pid)] = None
+        while len(_spawned_worker_pids) > _SPAWNED_WORKER_PIDS_MAX:
+            _spawned_worker_pids.pop(next(iter(_spawned_worker_pids)), None)
+
+
+def poll_worker_exits() -> list[int]:
+    """PIDs of workers this process spawned that have exited since the last call (POSIX).
+
+    Peeks with ``WNOWAIT``: nothing is reaped, so the exit status stays for
+    :func:`reap_worker_zombies` and the dead-worker sweep. A PID that is no longer our child
+    (reaped elsewhere) has exited too. Windows returns nothing; the tick covers it there.
+    """
+    exited: list[int] = []
+    with _spawned_worker_lock:
+        pids = list(_spawned_worker_pids)
+    for pid in pids:
+        try:
+            info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except ChildProcessError:
+            info = True
+        except (OSError, AttributeError, ValueError):
+            continue
+        if info is None:
+            continue
+        exited.append(pid)
+    with _spawned_worker_lock:
+        for pid in exited:
+            _spawned_worker_pids.pop(pid, None)
+    return exited
 
 
 def _pid_alive(pid: Optional[int]) -> bool:
@@ -3035,6 +3080,7 @@ def _default_spawn(task: Task, workspace: str, *, board: Optional[str] = None) -
     # the OS-level FD stays open in the child until it exits.
     if _kb._IS_WINDOWS:
         _live_worker_procs[proc.pid] = proc
+    _note_spawned_worker(proc.pid)
     return proc.pid
 
 

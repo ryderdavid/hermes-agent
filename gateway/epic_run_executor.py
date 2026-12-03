@@ -218,6 +218,7 @@ class EpicRunExecutor:
         executor_id: str = runs.EXECUTOR_INSTANCE_ID,
         skip_board: Callable[[str], bool] = lambda _slug: False,
         is_corrupt_board_error: Callable[[Exception], bool] = lambda _exc: False,
+        on_recorded: Optional[Callable[[ExecutorAction, ActionOutcome], None]] = None,
     ) -> None:
         self._board_slugs = board_slugs
         # The dispatcher owns board quarantine: a board it disabled as corrupt is
@@ -231,6 +232,9 @@ class EpicRunExecutor:
         self._max_verify = max(1, int(max_verify_per_run))
         self._connect = connect
         self.executor_id = executor_id
+        # Called once a result is on the action row, so the dispatcher can step the run now
+        # instead of on its next tick (hermes-agent-dkt.61).
+        self._on_recorded = on_recorded
         self._pool = ThreadPoolExecutor(max_workers=self._max_workers, thread_name_prefix="epic-run-exec")
         self._inflight: dict[int, Future] = {}
         self._lock = threading.Lock()
@@ -323,6 +327,12 @@ class EpicRunExecutor:
         except Exception:
             # The row stays ``running``; startup recovery settles it after a restart.
             logger.exception("epic run executor: could not record action %s", action.id)
+            return
+        if recorded and self._on_recorded is not None:
+            try:
+                self._on_recorded(action, outcome)
+            except Exception:
+                logger.exception("epic run executor: wake after action %s failed", action.id)
 
     def inflight(self) -> list[int]:
         with self._lock:

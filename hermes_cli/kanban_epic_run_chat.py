@@ -356,6 +356,8 @@ def set_status_from_chat(conn: sqlite3.Connection, run_id: str, status: str) -> 
     if want == "paused":
         return (f"Run {run_id} is paused. No new work is admitted by any path; "
                 "cards already running finish their attempt. /epic resume restarts it.")
+    from hermes_cli.kanban_run_wake import request_wake
+    request_wake("run_resumed")  # admit ready work now, not on the next tick (hermes-agent-dkt.61)
     return f"Run {run_id} is active again; ready work is admitted on the next dispatcher tick."
 
 
@@ -406,6 +408,8 @@ def answer_question(
             "question_id": int(question["id"]), "question_key": question["question_key"],
             "issue_id": question["issue_id"], "by": CHAT_AUTHOR,
         })
+    from hermes_cli.kanban_run_wake import request_wake
+    request_wake("question_answered")  # its consumer runs on a prompt step (hermes-agent-dkt.61)
     return {"outcome": "applied", "question": question}
 
 
