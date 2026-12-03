@@ -19,6 +19,7 @@ The defaults are placeholders, to be tuned from acceptance data.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Iterable, Mapping, Optional, Sequence
 
@@ -28,6 +29,10 @@ DEFAULT_CARD_MAX_TURNS = 20  # equals hermes_cli.goals.DEFAULT_MAX_TURNS: ordina
 DEFAULT_CARD_MAX_RUNTIME_SECONDS = 2 * 60 * 60
 DEFAULT_ISSUE_ELAPSED_CAP_SECONDS = 8 * 60 * 60
 DEFAULT_MAX_ATTEMPTS_WITHOUT_PROGRESS = 2
+# Model calls (tool rounds) one run-card attempt may make (hermes-agent-dkt.76). Acceptance runs used
+# 7-10 per attempt. Independent of the profile's chat ``agent.max_turns``, which is unlimited by default.
+DEFAULT_RUN_WORKER_MAX_ITERATIONS = 100
+_ITERATION_CAP_ERROR = re.compile(r"stopped after \d+ model calls without a handoff")
 
 # Seam for bead 1.2 (hermes-agent-dkt.3), which defines what makes an interruption confirmed.
 # Until then an attempt-end record marks a free interruption with ``confirmed_restart=True`` or
@@ -99,6 +104,24 @@ def card_limits(kanban_config: Optional[Mapping] = None, *, card_max_turns=None,
                                            DEFAULT_MAX_ATTEMPTS_WITHOUT_PROGRESS))
 
 
+def run_worker_max_iterations(kanban_config: Optional[Mapping] = None, *, route_max_iterations=None) -> int:
+    """The model-call cap of one run-card attempt: the route's ``kanban.run_routes.<route>.max_iterations``,
+    else ``kanban.run_worker.max_iterations``, else :data:`DEFAULT_RUN_WORKER_MAX_ITERATIONS`."""
+    cfg = kanban_config if isinstance(kanban_config, Mapping) else {}
+    section = cfg.get('run_worker') if isinstance(cfg.get('run_worker'), Mapping) else {}
+    return (_positive_int(route_max_iterations) or _positive_int(section.get('max_iterations'))
+            or DEFAULT_RUN_WORKER_MAX_ITERATIONS)
+
+
+def iteration_cap_error(max_iterations: int) -> str:
+    """How a run-card attempt stopped at its model-call cap reads to the owner."""
+    return f"stopped after {max_iterations} model calls without a handoff"
+
+
+def is_iteration_cap_error(text) -> bool:
+    return isinstance(text, str) and _ITERATION_CAP_ERROR.fullmatch(text) is not None
+
+
 def charged(history: Iterable[Attempt]) -> list:
     return [attempt for attempt in history if not attempt.free]
 
@@ -140,5 +163,6 @@ def elapsed_cap_reached(history: Sequence[Attempt], now: float, cap_seconds: int
     return bool(starts) and now - min(starts) >= cap_seconds
 
 
-__all__ = ['FREE_END_CAUSES', 'Attempt', 'CardLimits', 'Progress', 'assess_progress',
-           'attempts_without_progress', 'card_limits', 'charged', 'elapsed_cap_reached']
+__all__ = ['DEFAULT_RUN_WORKER_MAX_ITERATIONS', 'FREE_END_CAUSES', 'Attempt', 'CardLimits', 'Progress',
+           'assess_progress', 'attempts_without_progress', 'card_limits', 'charged', 'elapsed_cap_reached',
+           'is_iteration_cap_error', 'iteration_cap_error', 'run_worker_max_iterations']

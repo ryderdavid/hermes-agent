@@ -111,7 +111,22 @@ def _waiting(conn: sqlite3.Connection, card: sqlite3.Row, handoff: Optional[sqli
         detail = f"its card is {card['status']}"
     if handoff is not None and handoff["status"] == "rejected" and handoff["reason"]:
         detail += f"; attempt {handoff_attempt}'s handoff was rejected: {handoff['reason']}"
+    capped = _capped_attempt(conn, card["task_id"])
+    if capped is not None:
+        detail += f"; attempt {capped[0]} {capped[1]}"
     return detail
+
+
+def _capped_attempt(conn: sqlite3.Connection, task_id: str) -> Optional[tuple[int, str]]:
+    """``(attempt, why)`` when the card's newest ended attempt stopped at its model-call cap
+    (hermes-agent-dkt.76), else None."""
+    from hermes_cli.kanban_budget import is_iteration_cap_error
+    from hermes_cli.kanban_run_cards import card_attempt
+    last = conn.execute("SELECT id, outcome, error FROM task_runs WHERE task_id = ? AND ended_at IS NOT NULL "
+                        "ORDER BY id DESC LIMIT 1", (task_id,)).fetchone()
+    if last is None or last["outcome"] != "timed_out" or not is_iteration_cap_error(last["error"]):
+        return None
+    return card_attempt(conn, task_id, last["id"]), last["error"]
 
 
 def issue_phase(conn: sqlite3.Connection, run: sqlite3.Row, row: sqlite3.Row,
