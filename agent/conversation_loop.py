@@ -1804,9 +1804,9 @@ def _run_conversation_turn(
         if _rs.action == "continue":
             continue
 
-        # Set only while the tool round runs: an exception escaping it is a local failure that
-        # re-sending the provider request cannot fix (hermes-agent-dkt.63).
-        _in_tool_round = False
+        # Set only while the tool round or the text reply runs: an exception escaping either is a
+        # local failure that re-sending the provider request cannot fix (hermes-agent-dkt.63, .66).
+        _in_tool_round = _in_text_reply = False
         try:
             _ri = _run_phase(normalize_model_response, agent, s)
             if _ri.action == "return":
@@ -1814,6 +1814,7 @@ def _run_conversation_turn(
             if _ri.action == "continue":
                 continue
             _in_tool_round = bool(s.assistant_message.tool_calls)
+            _in_text_reply = not _in_tool_round
             _v = _run_phase(run_tool_round if _in_tool_round else finish_text_response, agent, s)
             if _v.action == "return":
                 return _v.result
@@ -1822,7 +1823,8 @@ def _run_conversation_turn(
             if _v.action == "continue":
                 continue
         except Exception as e:
-            if _run_phase(handle_outer_loop_error, agent, s, e=e, in_tool_round=_in_tool_round).action == "break":
+            if _run_phase(handle_outer_loop_error, agent, s, e=e, in_tool_round=_in_tool_round,
+                          in_text_reply=_in_text_reply).action == "break":
                 break
 
     result = _finalize_from_state(agent, s)

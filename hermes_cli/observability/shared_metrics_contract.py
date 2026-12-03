@@ -1660,6 +1660,7 @@ _EXIT_REASON_FAILURE_CLASSES = (
     ("context_compression", "context_compression"), ("compaction_", "context_compression"),
     ("ollama_runtime_context", "context_compression"),
     ("local_processing_error", "local_error"), ("tool_round_error", "local_error"),
+    ("text_reply_error", "local_error"),
     ("repeated_outer_errors", "repeated_errors"),
     ("error_near_max_iterations", "repeated_errors"), ("session_persistence", "persistence"),
     ("redirect_restart_limit", "restart_limit"), ("rebuilt_restart_limit", "restart_limit"),
