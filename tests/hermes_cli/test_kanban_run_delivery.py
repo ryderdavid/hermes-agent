@@ -356,7 +356,7 @@ def test_one_run_holds_the_staging_target_through_an_owner_observation(world, ad
 
     (question,) = world.question("observation:")
     chat.answer_question(world.conn, world.run_id, "confirmed", question_id=question["id"])
-    world.drive(2)
+    world.drive(3)  # the second run deploys, then smokes the target (4.4: every deploy is smoked)
     assert world.run()["status"] == rd.DELIVERED
     assert [r.run_id for r in adapters.deployer.calls] == [world.run_id, other]
     assert runs.get_run(world.conn, other)["status"] == rd.DELIVERED
@@ -538,7 +538,8 @@ def test_handlers_map_adapter_results_failures_and_unknowns():
     deployer = FakeDeployer()
     outcome = gwd.make_deploy_handler(deployer)(action)
     assert (outcome.outcome, outcome.result) == ("succeeded", {
-        "deployed_revision": "abc", "operation_id": "er_1/deploy:abc:1", "staging_target": TARGET, "repeated": False})
+        "deployed_revision": "abc", "operation_id": "er_1/deploy:abc:1", "staging_target": TARGET, "repeated": False,
+        "target_operation_id": None})
 
     class Refusing(FakeDeployer):
         def deploy(self, req):
@@ -569,7 +570,7 @@ def test_handlers_map_adapter_results_failures_and_unknowns():
         id=3, board="b", run_id="er_1", kind="publish", key="publish:abc:1", expected_head="abc",
         inputs={"sha": "abc", "fork_branch": "epic/x", "ref": "refs/heads/epic/x"}, attempt=1))
     assert publish.result == {"published_ref": "refs/heads/epic/x", "published_sha": "abc",
-                              "pr_url": "https://example.invalid/pr/7", "pr_number": 7}
+                              "pr_url": "https://example.invalid/pr/7", "pr_number": 7, "no_pr_reason": None}
 
 
 def test_the_gateway_install_without_adapters_registers_the_phase_and_no_handler():

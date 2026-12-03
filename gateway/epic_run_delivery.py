@@ -1,5 +1,5 @@
 """The ``publish``, ``deploy`` and ``smoke`` action kinds for the epic-run executor: the handler
-contract (hermes-agent-dkt.23, task 4.2a). Bead 4.4 supplies the real adapters.
+contract (hermes-agent-dkt.23, task 4.2a). The real adapters are :mod:`gateway.epic_run_adapters` (4.4).
 
 The board side (:mod:`hermes_cli.kanban_run_delivery`) reserves each action keyed to the run's
 integrated SHA. Here each kind is a thin handler around an **adapter**:
@@ -64,6 +64,7 @@ class PublishRequest:
     title: str
     issues: tuple[str, ...] = ()
     follow_ups: tuple[str, ...] = ()
+    publish_branch: Optional[str] = None  # the PR branch named in terms; default: the integration branch
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,7 @@ class PublishResult:
     published_sha: str
     pr_url: str
     pr_number: Optional[int] = None
+    no_pr_reason: Optional[str] = None  # the fork has no pull requests (not GitHub): the branch alone
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -114,6 +116,7 @@ class DeployResult:
     operation_id: str
     staging_target: Optional[str] = None
     repeated: bool = False  # the target saw this operation ID before and did not redeploy
+    target_operation_id: Optional[str] = None  # the ID as the target's command line received it
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -161,7 +164,7 @@ def publish_request(run_id: str, operation_id: str, inputs: dict) -> PublishRequ
         run_id=run_id, operation_id=operation_id, sha=str(inputs.get("sha") or ""), ref=inputs.get("ref"),
         fork_branch=inputs.get("fork_branch"), repo=inputs.get("repo"), fork_identity=inputs.get("fork_identity"),
         epic_id=inputs.get("epic_id"), title=str(inputs.get("title") or ""), issues=_tuple(inputs.get("issues")),
-        follow_ups=_tuple(inputs.get("follow_ups")))
+        follow_ups=_tuple(inputs.get("follow_ups")), publish_branch=inputs.get("publish_branch"))
 
 
 def deploy_request(run_id: str, operation_id: str, inputs: dict) -> DeployRequest:

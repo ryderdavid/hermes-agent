@@ -1917,6 +1917,10 @@ DEFAULT_CONFIG = {
         # confirmation from the base SHA (hermes_cli/kanban_run_branches.py). Publication publishes
         # from it to the fork branch, which the run itself never moves.
         "run_integration_prefix": "epic/",
+        # Staging targets an epic run may deploy to, keyed by the name a run's terms give
+        # (gateway/epic_run_adapters.py documents an entry: path, deploy/revision/health/smoke
+        # commands, fetch). Empty = a granted deploy fails and the run asks.
+        "run_staging_targets": {},
         # Worker stdout/stderr log rotation at spawn time (2 MiB + one backup). Raise to keep more
         # early failure evidence from long-running workers.
         "worker_log_rotate_bytes": 2 * 1024 * 1024,
