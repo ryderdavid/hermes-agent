@@ -122,7 +122,7 @@
 - [ ] 6.4 Claude on the subscription: fix replayed tool-call IDs rejected with HTTP 400 (hermes-agent-ejg), then qualify `claude-subscription-directsdk-experimental` in the host-tools lane.
 - [ ] 6.5 Antigravity in the host-tools lane: install `antigravity-subscription-directsdk`, run `agy` under OS confinement limited to the checkout (unless a denial before execution is shown), and qualify. Verify that a forced native `agy` tool step cannot write outside the checkout.
 - [ ] 6.6 Antigravity-only ACP adapter, built on the existing Antigravity ACP client (a general-purpose ACP adapter is deferred): start in the checkout with a prompt file, read JSON events, cancel the whole tree, provide one Hermes MCP server offering only the run handoff, `web_search` and `web_extract`, use a signed-in private configuration home with credential stores out of reach of the agent's tools, and have the runner commit. Bring in the Antigravity ACP fixes: hermes-agent-jtg (6d21a9e2dc), hermes-agent-2lh (548eb13f5b), and hermes-agent-oeo (find and fix the cause without weakening no-replay). Then qualify Antigravity through `agy acp`.
-- [ ] 6.7 Local LM Studio and Ollama in the host-tools lane: qualify with a loaded model that supports tool calls, and record the model.
+- [x] 6.7 Local LM Studio and Ollama in the host-tools lane: qualify with a loaded model that supports tool calls, and record the model.
 
 ## 7. Acceptance
 
