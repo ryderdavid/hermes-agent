@@ -346,6 +346,10 @@ def _build_child_agent(
     # reference), and no parent teardown can close it out from under a background child (#81267).
     child_session_ref["session_id"] = getattr(child, "session_id", "") or ""
     child._progress_identity_ref = child_session_ref
+    # Steps, running calls and title for the worker thread (hermes-agent-1ag.13-.15): its tool rows store
+    # their step like a main session's, and every relayed event reads the live state through the ref.
+    from tools.delegate_tool_activity import attach_worker_activity
+    child_session_ref["_activity"] = attach_worker_activity(child)
     child._delegate_depth, child._delegate_role = child_depth, effective_role  # post-degrade role
     # Plugins see one conversation per delegation tree.
     from agent.prompt_cache_scope import conversation_id

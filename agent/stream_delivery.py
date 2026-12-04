@@ -209,8 +209,14 @@ class StreamDeliveryMixin:
     def _deliver_interim(self, visible: str, *, already_streamed: bool, record: list[str]) -> None:
         """Hand ``visible`` to ``interim_assistant_callback`` and mark ``record`` delivered; swallows callback errors.
         Commentary is model text ``transform_llm_output`` never sees, so a held turn drops it."""
-        cb = None if getattr(self, "_hold_stream", False) else getattr(self, "interim_assistant_callback", None)
+        held = getattr(self, "_hold_stream", False)
+        cb = None if held else getattr(self, "interim_assistant_callback", None)
         if cb is None:
+            if not held and getattr(self, "_subagent_id", None):
+                # A worker has no interim callback, but its sentence still names its step for the
+                # worker thread view (hermes-agent-1ag.13).
+                from agent.step_narration import note_interim
+                note_interim(self, visible)
             return
         try:
             cb(visible, already_streamed=already_streamed)
