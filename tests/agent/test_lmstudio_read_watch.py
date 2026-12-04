@@ -18,6 +18,26 @@ from agent import lmstudio_progress as lp
 from agent import lmstudio_read_watch as rw
 
 
+def _server(content, level="info"):
+    return json.dumps({"timestamp": 1, "data": {"type": "server.log", "content": content, "level": level}})
+
+
+def _launch(task, slot=1):
+    return _server(f"[2026-12-03 22:52:00][DEBUG] 27.18.597.760 I slot launch_slot_: id  {slot} | task {task} "
+                   "| processing task, is_child = 0", "debug")
+
+
+def _timing(task, n=2048, slot=1):
+    return _server(f"[2026-12-03 22:52:07][DEBUG] 27.25.472.074 I slot print_timing: id  {slot} | task {task} "
+                   f"| prompt processing, n_tokens =   {n}, progress = 0.50, t =   5.59 s / 58.10 tokens per second",
+                   "debug")
+
+
+def _release(task, slot=1):
+    return _server(f"[2026-12-03 22:52:35][DEBUG] 27.53.707.548 I slot      release: id  {slot} | task {task} "
+                   "| stop processing: n_tokens = 573, truncated = 0", "debug")
+
+
 def _line(model, pct, level="INFO"):
     content = f"[2026-12-03 22:18:28][{level}][{model}] Prompt processing progress: {pct}%"
     return json.dumps({"timestamp": 1, "data": {"type": "server.log", "content": content, "level": level.lower()}})
@@ -38,6 +58,7 @@ class _Stdout:
 class _FakeProc:
     def __init__(self, argv):
         self.argv, self.stdout, self.returncode, self.pid = argv, _Stdout(), None, 4242
+        self.stdout.lines.put("Streaming logs from LM Studio")
 
     def poll(self):
         return self.returncode
@@ -105,6 +126,13 @@ def test_ignores_every_other_line(line):
     assert rw.parse_line(line) is None
 
 
+def test_parses_request_start_and_end():
+    assert rw.parse_task(_launch(7058, slot=2)) == ("start", 7058)
+    assert rw.parse_task(_timing(7059, slot=3)) == ("start", 7059)
+    assert rw.parse_task(_release(7058, slot=2)) == ("end", 7058)
+    assert rw.parse_task(_line("m", "40")) is None
+
+
 def test_only_loopback_endpoints_use_the_local_cli():
     assert rw.on_this_machine("http://127.0.0.1:1234/v1")
     assert rw.on_this_machine("http://localhost:1234/v1")
@@ -152,6 +180,49 @@ def test_a_new_read_before_the_idle_stop_keeps_the_process(watcher, popen):
     watcher.subscribe(["a"], lambda v: None)
     time.sleep(0.15)
     assert len(popen.procs) == 1 and popen.procs[0].returncode is None
+
+
+def test_a_side_request_never_lends_its_progress_to_the_turn(watcher, popen):
+    """The 2026-12-03 22:52 log, replayed: a 325-token title request beside a 30k-token turn. Its
+    98.8% used to reach the turn, whose bar then sat at 99% while the real read was at 5%."""
+    seen = []
+    watcher.subscribe(["ornith"], seen.append)
+    proc = popen.procs[0]
+    for line in (_launch(7058, 2), _launch(7059, 3), _line("ornith", "0.0"), _line("ornith", "0.0"),
+                 _timing(7058, 325, 2), _line("ornith", "98.8"), _line("ornith", "5.6"), _timing(7059, 1723, 3),
+                 _line("ornith", "100.0"), _timing(7059, 3767, 3), _line("ornith", "12.3"),
+                 _release(7058, 2),  # the title request is done: one request left
+                 _timing(7059, 5814, 3), _line("ornith", "19.0"), _line("ornith", "25.6")):
+        proc.write(line)
+    assert _wait_for(lambda: seen == [0.19, 0.256]), seen
+
+
+def test_a_request_seen_only_by_its_timing_line_still_counts(watcher, popen):
+    """A launch line can predate the stream's connection; the request's timing lines still mark it."""
+    seen = []
+    watcher.subscribe(["m"], seen.append)
+    proc = popen.procs[0]
+    for line in (_timing(1, 2048), _launch(2), _line("m", "40"), _release(2), _timing(2, 4096),
+                 _line("m", "50"), _release(1), _line("m", "60")):
+        proc.write(line)
+    assert _wait_for(lambda: seen == [0.5, 0.6]), seen  # 40% came while both ran
+
+
+def test_waits_for_the_stream_to_connect_before_returning(popen):
+    class _Silent(_Popen):
+        def __call__(self, argv, **kwargs):
+            proc = super().__call__(argv, **kwargs)
+            proc.stdout.lines.queue.clear()  # no banner yet
+            return proc
+
+    slow = _Silent()
+    w = rw.ReadProgressWatcher(lms_path=lambda: "/fake/lms", popen=slow, idle_stop=0.05)
+    done = threading.Event()
+    threading.Thread(target=lambda: (w.subscribe(["m"], lambda v: None), done.set()), daemon=True).start()
+    assert not done.wait(0.2), "subscribe returned before the stream connected"
+    slow.procs[0].write("Streaming logs from LM Studio")
+    assert done.wait(2)
+    w.stop()
 
 
 def test_no_cli_means_no_subscription():

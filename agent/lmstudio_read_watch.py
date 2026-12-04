@@ -10,8 +10,13 @@ The percentage covers the part of the prompt LM Studio has not cached. ``lms log
 turn is waiting on LM Studio, hands each line to the subscriber reading on that model, and stops the
 CLI after a quiet minute.
 
-Lines carry no request id. When two subscribers read on the same model at once, neither gets values
-(it could be either request's progress). A missing ``lms`` CLI or a stream that dies returns
+Progress lines carry no request id, so a value is passed on only while LM Studio is serving exactly
+one request: its llama.cpp lines mark each request (task) starting (``slot launch_slot_``), reading
+(``slot print_timing``) and ending (``slot release``). On 2026-12-03 a title request (325 tokens)
+ran beside a 30k-token turn; its 98.8% reached the turn, whose bar then sat at 99% (the bar never
+goes back) while the real read went 5%, 12%, 19%... While requests overlap, nothing is passed on and
+the read shows without a percent. A fresh CLI is waited for (its banner) before the caller's request
+goes out, so no request start is missed. A missing ``lms`` CLI or a stream that dies returns
 nothing: callers keep their plain start/end bracket. ``HERMES_LMSTUDIO_READ_PROGRESS=0`` turns the
 watcher off.
 """
@@ -34,6 +39,10 @@ from urllib.parse import urlsplit
 logger = logging.getLogger(__name__)
 
 _PROGRESS = re.compile(r"\]\[INFO\]\[(?P<model>[^\]]+)\] Prompt processing progress: (?P<pct>\d+(?:\.\d+)?)%")
+_TASK = re.compile(r"\bslot +(?P<kind>launch_slot_|print_timing|release): id +\d+ \| task (?P<task>\d+) \|")
+_BANNER = "Streaming logs from LM Studio"
+#: How long a fresh CLI may take to connect before the caller's request goes out (0.3 s measured).
+READY_WAIT_SECONDS = 3.0
 #: Keep the CLI up this long after the last subscriber leaves (a turn makes several calls).
 IDLE_STOP_SECONDS = 60.0
 #: After the CLI fails to start or dies, wait this long before trying again.
@@ -66,20 +75,33 @@ def find_lms() -> Optional[str]:
     return None
 
 
-def parse_line(line: str) -> Optional[tuple[str, float]]:
-    """``(model, progress 0..1)`` from one ``lms log stream --json`` line, else None."""
+def _content(line: str) -> Optional[str]:
     try:
         event = json.loads(line)
     except ValueError:
         return None
     data = event.get("data") if isinstance(event, dict) else None
     content = data.get("content") if isinstance(data, dict) else None
-    if not isinstance(content, str):
-        return None
-    match = _PROGRESS.search(content)
+    return content if isinstance(content, str) else None
+
+
+def parse_line(line: str) -> Optional[tuple[str, float]]:
+    """``(model, progress 0..1)`` from one ``lms log stream --json`` line, else None."""
+    content = _content(line)
+    match = _PROGRESS.search(content) if content else None
     if match is None:
         return None
     return match.group("model"), min(1.0, max(0.0, float(match.group("pct")) / 100.0))
+
+
+def parse_task(line: str) -> Optional[tuple[str, int]]:
+    """``("start" | "end", task id)`` from a llama.cpp slot line, else None. A ``print_timing`` line
+    counts as a start too, in case the launch line came before the stream connected."""
+    content = _content(line)
+    match = _TASK.search(content) if content else None
+    if match is None:
+        return None
+    return ("end" if match.group("kind") == "release" else "start"), int(match.group("task"))
 
 
 class Subscription:
@@ -108,6 +130,9 @@ class ReadProgressWatcher:
         self._proc: Any = None
         self._idle_timer: Optional[threading.Timer] = None
         self._retry_at = 0.0
+        self._ready = threading.Event()
+        self._active: set[int] = set()  # LM Studio tasks started and not yet released
+        self._ended: set[int] = set()   # released ones, so a late timing line cannot revive them
 
     # ── subscribers ──
 
@@ -123,7 +148,11 @@ class ReadProgressWatcher:
                 return None
             sub = Subscription(self, names, callback)
             self._subs.append(sub)
-            return sub
+            ready = self._ready
+        # Outside the lock: the reader thread sets it on the CLI's banner.
+        if not ready.wait(READY_WAIT_SECONDS):
+            logger.debug("LM Studio log stream not connected after %.1fs", READY_WAIT_SECONDS)
+        return sub
 
     def _unsubscribe(self, sub: Subscription) -> None:
         with self._lock:
@@ -135,12 +164,24 @@ class ReadProgressWatcher:
                 self._idle_timer = timer
                 timer.start()
 
+    def task_event(self, kind: str, task: int) -> None:
+        with self._lock:
+            if kind == "end":
+                self._active.discard(task)
+                self._ended.add(task)
+                if len(self._ended) > 256:
+                    self._ended = set(sorted(self._ended)[-128:])
+            elif task not in self._ended:
+                self._active.add(task)
+
     def dispatch(self, model: str, progress: float) -> None:
-        """Hand one progress value to the only subscriber reading on ``model``."""
+        """Hand one progress value to the only subscriber reading on ``model``, and only while LM
+        Studio serves a single request (the line names no request, so with two it could be either)."""
         key = model.strip().lower()
         with self._lock:
             matching = [s for s in self._subs if key in s.models]
-        if len(matching) != 1:  # nobody waiting, or two reads on one model: whose line is it?
+            overlapping = len(self._active) > 1
+        if len(matching) != 1 or overlapping:
             return
         try:
             matching[0].callback(progress)
@@ -161,24 +202,35 @@ class ReadProgressWatcher:
             return False
         try:
             proc = self._popen([path, "log", "stream", "-s", "server", "--json"], stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
         except Exception as exc:
             logger.info("LM Studio log stream did not start: %s", exc)
             self._retry_at = self._clock() + self._retry_after
             return False
         self._proc = proc
-        threading.Thread(target=self._read, args=(proc,), name="lmstudio-read-progress", daemon=True).start()
+        self._ready = threading.Event()
+        self._active, self._ended = set(), set()
+        threading.Thread(target=self._read, args=(proc, self._ready), name="lmstudio-read-progress",
+                         daemon=True).start()
         logger.debug("LM Studio log stream started (pid %s)", getattr(proc, "pid", "?"))
         return True
 
-    def _read(self, proc: Any) -> None:
+    def _read(self, proc: Any, ready: threading.Event) -> None:
         try:
             for line in proc.stdout:
+                if not ready.is_set() and _BANNER in line:
+                    ready.set()
+                    continue
+                task = parse_task(line)
+                if task is not None:
+                    self.task_event(*task)
+                    continue
                 parsed = parse_line(line)
                 if parsed is not None:
                     self.dispatch(*parsed)
         except Exception:
             logger.debug("LM Studio log stream read failed", exc_info=True)
+        ready.set()  # never leave a subscriber waiting on a stream that ended
         with self._lock:
             if self._proc is proc:  # died on its own (not stopped by us): back off before retrying
                 self._proc = None
