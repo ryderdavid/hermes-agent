@@ -30,3 +30,13 @@ def test_an_update_without_a_title_keeps_its_call_name():
 
 def test_other_tools_are_not_hermes_calls():
     assert acp._hermes_tool_calls([LIVE_EVENTS[-1]]) == {}
+
+
+def test_a_completed_call_of_the_agents_own_counts_as_ran():
+    assert acp._ran_tools(LIVE_EVENTS) == ["Run git status"]
+
+
+def test_calls_through_the_hermes_server_and_unfinished_calls_do_not_count_as_ran():
+    events = [LIVE_EVENTS[1], LIVE_EVENTS[3],
+              {"sessionUpdate": "tool_call", "toolCallId": "t3", "title": "Run git push origin HEAD", "status": "failed"}]
+    assert acp._ran_tools(events) == []
