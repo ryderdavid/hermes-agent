@@ -186,11 +186,13 @@ def test_warm_call_streams_read_only(warm_server):
     assert timings["read_seconds"] is not None
 
 
-def test_custom_provider_pointing_at_lmstudio_is_an_lmstudio_route(warm_server):
-    """Ryder's ``local-lmstudio`` entry resolves to the bare ``custom`` provider."""
+@pytest.mark.parametrize("provider", ["custom", "local-lmstudio"])
+def test_a_local_provider_pointing_at_lmstudio_is_an_lmstudio_route(warm_server, provider):
+    """A custom provider, or a named local entry such as Ryder's ``local-lmstudio`` (which the live
+    agent keeps under that name rather than ``custom``), counts when its local endpoint is LM Studio."""
     rec = _Recorder()
     with lp.turn_scope(rec):
-        call = lp.begin_call(_route_agent(warm_server.base_url, provider="custom"))
+        call = lp.begin_call(_route_agent(warm_server.base_url, provider=provider))
     assert call is not None and rec.events == [("read", 0.0, "Tiny 3B")]
 
 
@@ -200,8 +202,9 @@ def test_no_turn_scope_means_no_traffic(cold_server):
 
 
 def test_other_providers_are_untouched(cold_server):
+    """A hosted provider's endpoint is not local, so it is never probed and never reports."""
     rec = _Recorder()
-    agent = _route_agent(cold_server.base_url, provider="openrouter")
+    agent = _route_agent("https://openrouter.ai/api/v1", provider="openrouter")
     with lp.turn_scope(rec) as turn:
         assert lp.begin_call(agent) is None
     assert rec.events == [] and cold_server.requests == [] and turn.timings() is None

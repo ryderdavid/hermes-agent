@@ -139,15 +139,16 @@ def current_turn(agent: Any) -> Optional[TurnProgress]:
 
 
 def is_lmstudio_route(agent: Any) -> bool:
-    """A chat-completions route served by LM Studio: the ``lmstudio`` provider, or a named custom
-    provider whose local endpoint fingerprints as LM Studio (``detect_local_server_type``, cached)."""
+    """A chat-completions route served by LM Studio: the ``lmstudio`` provider, or any other provider
+    (``custom`` or a named entry like ``local-lmstudio``) whose local endpoint fingerprints as LM
+    Studio (``detect_local_server_type``, cached)."""
     if str(getattr(agent, "api_mode", "") or "") not in ("", "chat_completions"):
         return False
     provider = str(getattr(agent, "provider", "") or "").strip().lower()
     if provider == "lmstudio":
         return True
-    if provider != "custom":
-        return False
+    # Any other provider (``custom``, or a named entry such as ``local-lmstudio``) counts only when
+    # its endpoint is local and fingerprints as LM Studio; hosted providers never reach the probe.
     base_url = str(getattr(agent, "base_url", "") or "")
     try:
         from agent.model_metadata import detect_local_server_type, is_local_endpoint
