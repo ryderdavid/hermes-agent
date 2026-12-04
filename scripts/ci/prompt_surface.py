@@ -23,6 +23,7 @@ the same bytes. ``diff`` is stdlib-only: the PR job runs it on two snapshot dire
 from __future__ import annotations
 
 import argparse
+import contextlib
 import difflib
 import json
 import logging
@@ -79,6 +80,12 @@ def _pin_environment() -> None:
     socket.socket.connect = refuse  # type: ignore[method-assign]
     socket.create_connection = refuse  # type: ignore[assignment]
     socket.getaddrinfo = refuse  # type: ignore[assignment]
+    # Read the host's build config before the platform is faked: on macOS a later sysconfig read would
+    # look for ``_sysconfigdata__linux_darwin`` and fail.
+    import sysconfig
+    sysconfig.get_config_vars()
+    with contextlib.suppress(ImportError):
+        import psutil  # picks its platform module now, not under the faked one
     sys.platform = "linux"  # skills index ``platforms:`` gate
 
     import hermes_time

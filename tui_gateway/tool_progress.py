@@ -245,7 +245,16 @@ def _tool_activity_tracker(sid: str):
     # A refined label is tool chrome: it follows display.tool_progress like the row it updates.
     # The tracker publishes nothing but ``tool.purpose``.
     return tracker_for(agent, publish=lambda _event, payload, _sid=sid: (
-        _tool_progress_enabled(_sid) and _emit("tool.purpose", _sid, payload)))
+        _tool_progress_enabled(_sid) and _emit("tool.purpose", _sid, payload)
+        and _step_from_purpose(_sid, payload.get("purpose"))))
+
+
+def _step_from_purpose(sid: str, purpose) -> None:
+    """A purpose label is the current step while the model is quiet (``tui_gateway.step_status``)."""
+    from tui_gateway.step_status import on_purpose
+
+    if purpose:
+        on_purpose(_sessions.get(sid), lambda payload: _emit("status.update", sid, payload), purpose)
 
 
 def _tool_activity_start(sid: str, tool_call_id: str, name: str, args: dict) -> dict:
@@ -334,6 +343,7 @@ def _on_tool_start(sid: str, tool_call_id: str, name: str, args: dict):
         if _session_verbose(sid) and (args_text := _tool_args_text(args)):
             payload["args_text"] = args_text
         _emit_tool_lifecycle("tool.start", sid, name, args, payload)
+        _step_from_purpose(sid, activity.get("purpose"))
 
 
 def _prepare_tool_result_metadata(sid: str, tool_call_id: str, name: str, args: dict, result: str) -> dict:

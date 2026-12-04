@@ -4,12 +4,13 @@
   "parameters": {
     "properties": {
       "action": {
-        "description": "Default 'spawn'. Live control of running children: 'list' = ids/goals/status/transcripts; 'steer' = queue course-correction text into one child (subagent_id + message) without stopping it; 'stop' = end one child early (subagent_id; partial result still returns). Control actions return immediately; goal/tasks are ignored unless spawning.",
+        "description": "Default 'spawn'. Live control of running children: 'list' = ids/goals/status/transcripts; 'steer' = queue course-correction text into one child (subagent_id + message) without stopping it; 'stop' = end one child early (subagent_id; partial result still returns); 'reply' = answer the question a child is waiting on (subagent_id + message). Control actions return immediately; goal/tasks are ignored unless spawning.",
         "enum": [
           "spawn",
           "list",
           "steer",
-          "stop"
+          "stop",
+          "reply"
         ],
         "type": "string"
       },
@@ -18,7 +19,7 @@
         "type": "string"
       },
       "subagent_id": {
-        "description": "Target for action='steer'/'stop' (ids from the spawn response or action='list').",
+        "description": "Target for action='steer'/'stop'/'reply' (ids from the spawn response or action='list').",
         "type": "string"
       },
       "tasks": {
@@ -43,6 +44,38 @@
             "output_schema": {
               "description": "Optional JSON Schema this child's final answer must validate against (told to the child up front; parent validates with one bounded correction retry; result gains schema_valid, plus schema_errors on failure — the child's raw text is still returned as summary, never discarded). Keep it forgiving — require only fields you will read.",
               "properties": {},
+              "required": [],
+              "type": "object"
+            },
+            "reasoning_effort": {
+              "description": "Optional reasoning effort for this task only (e.g. low, medium, high). Overrides the route default; an unsupported value is refused, never downgraded. Omit to keep the default.",
+              "type": "string"
+            },
+            "visual_targets": {
+              "additionalProperties": false,
+              "description": "For requested visual deliverables, let this first-level worker publish directly in this chat. Give it the same identifiers in its brief. Omit on ordinary code tasks.",
+              "properties": {
+                "artifact_id": {
+                  "description": "Assigned Open Design document id; requires project_id.",
+                  "type": "string"
+                },
+                "canvas": {
+                  "description": "Assigned canvas name (lowercase snake_case, different from card).",
+                  "type": "string"
+                },
+                "card": {
+                  "description": "Assigned A2UI card name (lowercase snake_case, e.g. release_plan); also delivers visual file references.",
+                  "type": "string"
+                },
+                "project_id": {
+                  "description": "Assigned Open Design project id.",
+                  "type": "string"
+                },
+                "restore_n": {
+                  "description": "Optional older revision the user chose as the base.",
+                  "type": "integer"
+                }
+              },
               "required": [],
               "type": "object"
             }

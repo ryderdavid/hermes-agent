@@ -794,6 +794,10 @@ def _invoke_agent(
         if getattr(agent, "_mute_notification_reply", False):
             return
         _emit("message.interim", sid, {"text": text, "already_streamed": already_streamed})
+        from tui_gateway.step_status import on_interim
+        on_interim(session, lambda payload: _emit("status.update", sid, payload), text)
+    from tui_gateway.step_status import end_turn as _end_step_status
+    _end_step_status(session)
     agent.interim_assistant_callback = (
         _interim_assistant_cb if _load_interim_assistant_messages() else None)
     # A synthesized turn is typed at turn START so a crash persist writes a timeline event,
