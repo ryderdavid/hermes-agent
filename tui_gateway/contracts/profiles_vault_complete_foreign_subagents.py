@@ -14,8 +14,10 @@ from typing import Literal
 from pydantic import Field
 
 from .base import JsonValue, Params, Result, WireEnum
-from .common import OpenModel, ProfileParams, SessionParams, SubagentPlanStep, SubagentStatus, WorkerRuntime
+from .common import (OpenModel, ProfileParams, SessionParams, SubagentPlanStep, SubagentStatus, TranscriptMessage,
+                     WorkerRuntime)
 from .config_free_tier_control import ModelOptionProvider
+from .events import ToolStep
 from .registry import method
 
 # ── completions / paste / model keys (methods_complete) ───────────────────────────────────────
@@ -801,6 +803,44 @@ class SubagentTailResult(Result):
 
 method("subagent.tail", params=SubagentIdParams, result=SubagentTailResult,
        doc="Last 16KB of an owned child's live transcript.")
+
+
+class SubagentLiveTool(Result):
+    """A call the worker started whose result row is not stored yet (``tools/delegate_tool_activity.py``)."""
+
+    tool_id: str
+    name: str
+    context: str = ""
+    args: dict[str, JsonValue] | None = None
+    purpose: str | None = None
+    step: ToolStep | None = None
+
+
+class SubagentTranscriptLive(Result):
+    """Running workers only: the step its current batch belongs to and its running calls."""
+
+    step: ToolStep | None = None
+    tools: list[SubagentLiveTool] = Field(default_factory=list)
+
+
+class SubagentTranscriptResult(Result):
+    """``messages`` is ``session.history``'s projection of the worker's stored rows (tool rows carry ``purpose``,
+    ``purpose_done`` and ``step``). ``available`` is false, with empty lists, when nothing can be read: an unknown
+    or foreign worker, or one with no stored session yet. ``title`` is the generated title, null until there is
+    one."""
+
+    subagent_id: str
+    available: bool = False
+    status: Literal["running", "completed", "failed", "interrupted"] | None = None
+    title: str | None = None
+    child_session_id: str | None = None
+    messages: list[TranscriptMessage] = Field(default_factory=list)
+    live: SubagentTranscriptLive = Field(default_factory=SubagentTranscriptLive)
+
+
+method("subagent.transcript", params=SubagentIdParams, result=SubagentTranscriptResult,
+       doc="A worker's projected transcript plus its running calls: running workers by the subagent.tail rule, "
+           "finished ones among this session's finished rows. Advertised as threads.transcript.")
 
 
 class ReplyAuthor(WireEnum):

@@ -59,6 +59,7 @@ Each key means these calls/shapes exist:
 | `threads.continue` | `subagent.continue`, `queued` in `subagent.list`, `subagent_id` in completion annotations |
 | `threads.approvals` | `subagent_id` + `goal` on `approval` server requests raised for a thread |
 | `coordinator_mode` | `session.mode.set`, `session.info.coordinator_mode` |
+| `threads.transcript` | `subagent.transcript`: a worker's projected rows (the `session.history` shape) plus its running calls |
 
 Note on naming: in this gateway the per-chat roster is `subagent.list`
 (`{session_id}` → live threads of that chat). `subagent.roster` is an app-wide

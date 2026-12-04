@@ -296,5 +296,80 @@ def _(rid, params):
     return _ok(rid, {**result, "available": True, "text": text, "truncated": size > _SUBAGENT_TAIL_BYTES})
 
 
+_TRANSCRIPT_STATUSES = {"running": "running", "completed": "completed", "interrupted": "interrupted",
+                        "failed": "failed", "error": "failed", "timeout": "failed"}
+
+
+def _stored_worker_title(db, child_session_id):
+    """The worker session's model-made (or user-set) title; None for the ``Subagent: …`` placeholder."""
+    try:
+        if db.get_session_title_source(child_session_id) not in ("llm", "user"):
+            return None
+        title = db.get_session_title(child_session_id)
+    except Exception:
+        return None
+    return title if isinstance(title, str) and title.strip() else None
+
+
+def _worker_rows_db(owner, child):
+    """A context manager for the store a worker's rows are in: this session's profile store, or the running
+    child's own handle when a profile route put the child in another store."""
+    child_db = getattr(child, "_session_db", None) if child is not None else None
+    if child_db is not None and _store_path(child) and _store_path(child) != _store_path(owner.get("agent")):
+        return contextlib.nullcontext(child_db)
+    return _session_db(owner)
+
+
+@method("subagent.transcript")
+def _(rid, params):
+    """A worker's projected rows (``session.history``'s shape) plus the calls it has started whose results are
+    not stored yet. Running workers follow ``subagent.tail``'s read rule; a finished one must be among this
+    session's ``finished`` rows (hermes-agent-1ag.14)."""
+    from tools.delegate_tool_activity import activity_of
+
+    session_id = _str_param(params, "session_id")
+    subagent_id = _str_param(params, "subagent_id")
+    if not subagent_id:
+        return _err(rid, 4000, "subagent_id required")
+    transport, owner = _current_session_steer_authority(session_id)
+    if transport is None or owner is None:
+        return _err(rid, 4001, "session not found or not owned by this transport")
+    result = {"subagent_id": subagent_id, "available": False, "status": None, "title": None,
+              "child_session_id": None, "messages": [], "live": {"step": None, "tools": []}}
+    record = _tail_subagent_record(session_id, transport, owner, subagent_id)
+    child = record.get("agent") if record else None
+    activity = activity_of(child)
+    if record is not None:
+        status, child_sid = record.get("status") or "running", _child_session_id(record)
+        title = (activity.title if activity is not None else None) or record.get("title")
+    else:
+        row = next((r for r in _finished_workers(session_id, owner) if r.get("subagent_id") == subagent_id), None)
+        if row is None:
+            return _ok(rid, result)
+        status, child_sid, title = row.get("status"), row.get("child_session_id"), row.get("title")
+    result.update(status=_TRANSCRIPT_STATUSES.get(str(status or "").lower()), child_session_id=child_sid,
+                  title=title)
+    if not child_sid:
+        return _ok(rid, result)
+    try:
+        with _session_home_scope(owner), _worker_rows_db(owner, child) as db:
+            if db is None:
+                return _ok(rid, result)
+            tip = db.get_compression_tip(child_sid) or child_sid
+            history = db.get_messages_as_conversation(tip, include_ancestors=True, include_row_ids=True)
+            result["title"] = result["title"] or _stored_worker_title(db, tip)
+    except Exception:
+        # A store read can race a child's start or end; the next poll answers.
+        logger.debug("subagent.transcript: read failed for %s", subagent_id, exc_info=True)
+        return _ok(rid, result)
+    messages = _history_to_messages(history, profile_home=owner.get("profile_home"))
+    live = {"step": None, "tools": []}
+    if record is not None and activity is not None and result["status"] == "running":
+        stored_ids = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}
+        live = {"step": activity.step(),
+                "tools": [t for t in activity.running_tools() if t["tool_id"] not in stored_ids]}
+    return _ok(rid, {**result, "available": True, "messages": messages, "live": live})
+
+
 def register(server):
     bind_module(globals(), server)

@@ -2653,6 +2653,65 @@ export interface SubagentTailResult {
   text?: string
   truncated?: boolean
 }
+/** ``messages`` is ``session.history``'s projection of the worker's stored rows (tool rows carry ``purpose``, ``purpose_done`` and ``step``). ``available`` is false, with empty lists, when nothing can be read: an unknown or foreign worker, or one with no stored session yet. ``title`` is the generated title, null until there is one. */
+export interface SubagentTranscriptResult {
+  subagent_id: string
+  available?: boolean
+  status?: 'running' | 'completed' | 'failed' | 'interrupted' | null
+  title?: string | null
+  child_session_id?: string | null
+  messages?: TranscriptMessage[]
+  live?: SubagentTranscriptLive
+}
+/** One transcript row as the gateway PROJECTS it for renderers (``session_history._project_history``): ``text``, display-only ``timestamp`` / ``display_kind`` / ``display_metadata``, the durable ``row_id`` rewind targets, and for tool rows raw ``content``, ``tool_call_id``, ``name``, ``context`` and ``args``. Assistant detail sidecars (``reasoning``, …) ride as extra keys. */
+export interface TranscriptMessage {
+  role: string
+  text?: string | null
+  content?: unknown | null
+  tool_call_id?: string | null
+  timestamp?: number | null
+  row_id?: number | null
+  display_kind?: string | null
+  display_metadata?: unknown | null
+  name?: string | null
+  context?: string | null
+  args?: Record<string, unknown> | null
+  labels?: ToolLabel[] | null
+  reasoning?: string | null
+  [key: string]: unknown
+}
+/** ``tools.tool_labels.ToolLabel`` — what one call executed through the tool_search bridge is, in words. Clients render ``text`` (or ``app``/``action`` in their own columns) and never parse the tool name themselves. */
+export interface ToolLabel {
+  kind: ToolLabelKind
+  app: string
+  action: string
+  emoji: string
+  text: string
+  name: string
+  preview?: string
+}
+/** Which surface one inner call of a bridged ``tool_call`` runs on. */
+export type ToolLabelKind = 'connector' | 'mcp' | 'tool'
+/** Running workers only: the step its current batch belongs to and its running calls. */
+export interface SubagentTranscriptLive {
+  step?: ToolStep | null
+  tools?: SubagentLiveTool[]
+}
+/** ``agent.step_narration.current_step``: the step a call belongs to. A step starts with the model's one-sentence narration (``text``, absent when it wrote none) and holds every call until the next one; ``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it). */
+export interface ToolStep {
+  id: string
+  text?: string | null
+  calls: number
+}
+/** A call the worker started whose result row is not stored yet (``tools/delegate_tool_activity.py``). */
+export interface SubagentLiveTool {
+  tool_id: string
+  name: string
+  context?: string
+  args?: Record<string, unknown> | null
+  purpose?: string | null
+  step?: ToolStep | null
+}
 export interface SubagentReplyParams {
   session_id: string
   profile?: string | null
@@ -3571,35 +3630,6 @@ export interface SessionCreateResult {
   messages: TranscriptMessage[]
   info: SessionLiveInfo
 }
-/** One transcript row as the gateway PROJECTS it for renderers (``session_history._project_history``): ``text``, display-only ``timestamp`` / ``display_kind`` / ``display_metadata``, the durable ``row_id`` rewind targets, and for tool rows raw ``content``, ``tool_call_id``, ``name``, ``context`` and ``args``. Assistant detail sidecars (``reasoning``, …) ride as extra keys. */
-export interface TranscriptMessage {
-  role: string
-  text?: string | null
-  content?: unknown | null
-  tool_call_id?: string | null
-  timestamp?: number | null
-  row_id?: number | null
-  display_kind?: string | null
-  display_metadata?: unknown | null
-  name?: string | null
-  context?: string | null
-  args?: Record<string, unknown> | null
-  labels?: ToolLabel[] | null
-  reasoning?: string | null
-  [key: string]: unknown
-}
-/** ``tools.tool_labels.ToolLabel`` — what one call executed through the tool_search bridge is, in words. Clients render ``text`` (or ``app``/``action`` in their own columns) and never parse the tool name themselves. */
-export interface ToolLabel {
-  kind: ToolLabelKind
-  app: string
-  action: string
-  emoji: string
-  text: string
-  name: string
-  preview?: string
-}
-/** Which surface one inner call of a bridged ``tool_call`` runs on. */
-export type ToolLabelKind = 'connector' | 'mcp' | 'tool'
 export interface SessionBranchStoredParams {
   profile?: string | null
   parent_session_id: string
@@ -6564,12 +6594,6 @@ export interface ToolStartPayload {
   action_category?: string | null
   step?: ToolStep | null
 }
-/** ``agent.step_narration.current_step``: the step a call belongs to. A step starts with the model's one-sentence narration (``text``, absent when it wrote none) and holds every call until the next one; ``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it). */
-export interface ToolStep {
-  id: string
-  text?: string | null
-  calls: number
-}
 /** ``tool_progress._on_tool_complete``; ``todos``/``revision`` merged in for the todo tools. */
 export interface ToolCompletePayload {
   tool_id: string
@@ -7376,6 +7400,8 @@ export interface RpcMethods {
   'subagent.steer': { params: SubagentSteerParams; result: SubagentSteerResult }
   /** Last 16KB of an owned child's live transcript. */
   'subagent.tail': { params: SubagentIdParams; result: SubagentTailResult }
+  /** A worker's projected transcript plus its running calls: running workers by the subagent.tail rule, finished ones among this session's finished rows. Advertised as threads.transcript. */
+  'subagent.transcript': { params: SubagentIdParams; result: SubagentTranscriptResult }
   /** Schedule a downgrade / same-price change or a period-end cancellation. */
   'subscription.change': { params: SubscriptionChangeParams; result: BillingPendingChangeResult }
   /** Chargeless quote of what a plan change would do (billing:manage). */
@@ -7696,6 +7722,7 @@ export const RPC_METHODS = [
   'subagent.roster',
   'subagent.steer',
   'subagent.tail',
+  'subagent.transcript',
   'subscription.change',
   'subscription.preview',
   'subscription.resume',

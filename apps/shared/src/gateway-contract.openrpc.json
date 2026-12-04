@@ -4309,6 +4309,24 @@
       }
     },
     {
+      "name": "subagent.transcript",
+      "summary": "A worker's projected transcript plus its running calls: running workers by the subagent.tail rule, finished ones among this session's finished rows. Advertised as threads.transcript.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/SubagentIdParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SubagentTranscriptResult"
+        }
+      }
+    },
+    {
       "name": "subscription.change",
       "summary": "Schedule a downgrade / same-price change or a period-end cancellation.",
       "params": [
@@ -47343,6 +47361,67 @@
         "title": "SubagentListResult",
         "type": "object"
       },
+      "SubagentLiveTool": {
+        "additionalProperties": false,
+        "description": "A call the worker started whose result row is not stored yet (``tools/delegate_tool_activity.py``).",
+        "properties": {
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "context": {
+            "default": "",
+            "title": "Context",
+            "type": "string"
+          },
+          "args": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Args"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Purpose"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolStep"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "tool_id",
+          "name"
+        ],
+        "title": "SubagentLiveTool",
+        "type": "object"
+      },
       "SubagentMessagePayload": {
         "additionalProperties": false,
         "description": "``tools/async_delegation_messages.py::thread_message_annotation``: a running child's ``message_parent``\ndelivered as a parent turn. The same object is that turn's user-row ``display_metadata`` (its\n``display_kind`` is ``async_delegation_message``).",
@@ -48016,6 +48095,104 @@
           "subagent_id"
         ],
         "title": "SubagentTailResult",
+        "type": "object"
+      },
+      "SubagentTranscriptLive": {
+        "additionalProperties": false,
+        "description": "Running workers only: the step its current batch belongs to and its running calls.",
+        "properties": {
+          "step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolStep"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/SubagentLiveTool"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "title": "SubagentTranscriptLive",
+        "type": "object"
+      },
+      "SubagentTranscriptResult": {
+        "additionalProperties": false,
+        "description": "``messages`` is ``session.history``'s projection of the worker's stored rows (tool rows carry ``purpose``,\n``purpose_done`` and ``step``). ``available`` is false, with empty lists, when nothing can be read: an unknown\nor foreign worker, or one with no stored session yet. ``title`` is the generated title, null until there is\none.",
+        "properties": {
+          "subagent_id": {
+            "title": "Subagent Id",
+            "type": "string"
+          },
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "running",
+                  "completed",
+                  "failed",
+                  "interrupted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Title"
+          },
+          "child_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Child Session Id"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/TranscriptMessage"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "live": {
+            "$ref": "#/components/schemas/SubagentTranscriptLive"
+          }
+        },
+        "required": [
+          "subagent_id"
+        ],
+        "title": "SubagentTranscriptResult",
         "type": "object"
       },
       "SubscriptionChangeEffect": {

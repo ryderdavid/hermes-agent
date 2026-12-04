@@ -10,7 +10,7 @@ method = _registry.method
 # Feature keys of this gateway, reported as ``session.info.capabilities``.
 THREAD_CAPABILITIES = (
     "threads.roster", "threads.steer", "threads.messages", "threads.continue", "threads.approvals", "coordinator_mode",
-    "threads.external_workers",
+    "threads.external_workers", "threads.transcript",
 )
 # ``sessions.model_config`` key: conversation-wide, copied onto compression continuations.
 _COORDINATOR_CONFIG_KEY = "coordinator_mode"
