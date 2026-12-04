@@ -2684,6 +2684,178 @@ export interface SubagentContinueResult {
   error?: string | null
 }
 export type ContinueStatus = 'dispatched' | 'queued' | 'rejected'
+export interface ProjectBoardParams {
+  profile?: string | null
+  id: string
+}
+export interface ProjectBeadsResult {
+  project_id: string
+  read_at: number
+  beads_present: boolean
+  issues: BeadRow[]
+  done_total: number
+  truncated: boolean
+}
+export interface BeadRow {
+  id: string
+  title: string
+  status: string
+  board_status: string
+  priority: number | null
+  issue_type: string | null
+  labels: string[]
+  assignee: string | null
+  waiting_on: number
+  unlocks: number
+  updated_at: string | null
+  closed_at: string | null
+}
+export interface ProjectBeadsIssueParams {
+  profile?: string | null
+  id: string
+  issue_id: string
+}
+export interface ProjectBeadsIssueResult {
+  project_id: string
+  issue: BeadDetail
+}
+export interface BeadDetail {
+  id: string
+  title: string
+  status: string
+  board_status: string
+  priority: number | null
+  issue_type: string | null
+  labels: string[]
+  assignee: string | null
+  waiting_on: number
+  unlocks: number
+  updated_at: string | null
+  closed_at: string | null
+  description: string | null
+  design: string | null
+  acceptance_criteria: string | null
+  acceptance_items: string[]
+  notes: string | null
+  created_at: string | null
+  close_reason: string | null
+  comment_count: number
+  waiting_on_issues: BeadLink[]
+  unlocks_issues: BeadLink[]
+  parent: BeadLink | null
+}
+export interface BeadLink {
+  id: string
+  title: string | null
+  status: string | null
+}
+export interface EpicRunsLiveResult {
+  project_id: string
+  runs: EpicRunSummary[]
+  cards: EpicRunCard[]
+  cursor: number
+}
+export interface EpicRunSummary {
+  run_id: string
+  epic_id: string
+  status: string
+  total: number
+  done: number
+  live: number
+  needs_you: number
+}
+export interface EpicRunCard {
+  run_id: string
+  issue_id: string
+  task_id: string | null
+  phase: string
+  phase_label: string
+  detail: string | null
+  attempt: number | null
+  live: boolean
+  needs_you: boolean
+  route: RunRoute | null
+  attempt_started_at: number | null
+}
+export interface RunRoute {
+  provider: string
+  model: string
+}
+export interface EpicRunCardParams {
+  profile?: string | null
+  id: string
+  run_id: string
+  issue_id: string
+}
+export interface EpicRunCardResult {
+  run_id: string
+  issue_id: string
+  task_id: string | null
+  phase: string
+  phase_label: string
+  detail: string | null
+  attempt: number | null
+  live: boolean
+  needs_you: boolean
+  route: RunRoute | null
+  attempt_started_at: number | null
+  picked_up: PickedUp
+  attempts: Attempt[]
+  handoff: Handoff
+  verification: Verification
+  landing: Landing
+  closed_in_beads: JourneyStep
+  cursor: number
+}
+export interface PickedUp {
+  state: string
+  at?: number | null
+  route?: RunRoute | null
+  base_sha?: string | null
+}
+export interface Attempt {
+  n: number
+  status: string
+  outcome: string | null
+  started_at: number
+  ended_at: number | null
+  error: string | null
+  route: RunRoute | null
+}
+export interface Handoff {
+  state: string
+  at?: number | null
+  handoff_id?: string | null
+  status?: string | null
+  summary?: string | null
+  evidence?: Evidence[]
+  changed_paths?: number | null
+}
+export interface Evidence {
+  criterion: string
+  evidence: string
+}
+export interface Verification {
+  state: string
+  checks?: Check[]
+  probes?: Probe[]
+  reason?: string | null
+}
+export interface Check {
+  name: string
+  passed: boolean
+}
+export interface Probe {
+  criterion: string
+  passed: boolean | null
+}
+export interface Landing {
+  state: string
+  sha?: string | null
+}
+export interface JourneyStep {
+  state: string
+}
 /** ``methods_projects._projects_payload``: every project (archived included) + the active id. */
 export interface ProjectsPayload {
   projects: ProjectInfo[]
@@ -6819,6 +6991,10 @@ export interface RpcMethods {
   'display.switchSandboxImage': { params: DisplaySwitchSandboxImageParams; result: DisplaySwitchSandboxImageResult }
   /** One JPEG grab of the bot's screen; read-only, never changes the lease. */
   'display.thumbnail': { params: ProfileParams; result: DisplayThumbnailResult }
+  /** One required issue's journey in an epic run: picked up, attempts, handoff, verification, landing, closure. */
+  'epic_runs.card': { params: EpicRunCardParams; result: EpicRunCardResult }
+  /** The open epic runs on a project's repository and each required issue's current phase. */
+  'epic_runs.live': { params: ProjectBoardParams; result: EpicRunsLiveResult }
   /** Stage a non-image file into the session workspace and hand back its @file: ref. */
   'file.attach': { params: FileAttachParams; result: FileAttachResult }
   /** Mark the one-time availability notice as shown on the free-tier identity. */
@@ -7021,6 +7197,10 @@ export interface RpcMethods {
   'projects.add_folder': { params: ProjectsAddFolderParams; result: ProjectResult }
   /** Archive (or with ``restore`` un-archive) a project; answers the full listing. */
   'projects.archive': { params: ProjectsArchiveParams; result: ProjectsPayload }
+  /** One project's Beads issues for its board, read with bd in the project's primary folder. */
+  'projects.beads': { params: ProjectBoardParams; result: ProjectBeadsResult }
+  /** One Beads issue in full, with what it waits on and what it unlocks. */
+  'projects.beads.issue': { params: ProjectBeadsIssueParams; result: ProjectBeadsIssueResult }
   /** Create a project from a name + folders; duplicate primary paths are refused (5063). */
   'projects.create': { params: ProjectsCreateParams; result: OptionalProjectResult }
   /** Delete a project and its folders; answers the full listing. */
@@ -7318,6 +7498,8 @@ export const RPC_METHODS = [
   'display.stop',
   'display.switchSandboxImage',
   'display.thumbnail',
+  'epic_runs.card',
+  'epic_runs.live',
   'file.attach',
   'free_tier.ack_notice',
   'free_tier.challenge_result',
@@ -7419,6 +7601,8 @@ export const RPC_METHODS = [
   'project.facts',
   'projects.add_folder',
   'projects.archive',
+  'projects.beads',
+  'projects.beads.issue',
   'projects.create',
   'projects.delete',
   'projects.discover_repos',

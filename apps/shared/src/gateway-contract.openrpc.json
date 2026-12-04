@@ -943,6 +943,42 @@
       }
     },
     {
+      "name": "epic_runs.card",
+      "summary": "One required issue's journey in an epic run: picked up, attempts, handoff, verification, landing, closure.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/EpicRunCardParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/EpicRunCardResult"
+        }
+      }
+    },
+    {
+      "name": "epic_runs.live",
+      "summary": "The open epic runs on a project's repository and each required issue's current phase.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ProjectBoardParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/EpicRunsLiveResult"
+        }
+      }
+    },
+    {
       "name": "file.attach",
       "summary": "Stage a non-image file into the session workspace and hand back its @file: ref.",
       "params": [
@@ -2757,6 +2793,42 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/ProjectsPayload"
+        }
+      }
+    },
+    {
+      "name": "projects.beads",
+      "summary": "One project's Beads issues for its board, read with bd in the project's primary folder.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ProjectBoardParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ProjectBeadsResult"
+        }
+      }
+    },
+    {
+      "name": "projects.beads.issue",
+      "summary": "One Beads issue in full, with what it waits on and what it unlocks.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ProjectBeadsIssueParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ProjectBeadsIssueResult"
         }
       }
     },
@@ -6050,6 +6122,77 @@
         "title": "AttachedImageResult",
         "type": "object"
       },
+      "Attempt": {
+        "additionalProperties": false,
+        "properties": {
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "integer"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunRoute"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "n",
+          "status",
+          "outcome",
+          "started_at",
+          "ended_at",
+          "error",
+          "route"
+        ],
+        "title": "Attempt",
+        "type": "object"
+      },
       "AutoContinue": {
         "additionalProperties": false,
         "description": "A crash-interrupted turn was scheduled to continue right after this resume.",
@@ -6090,6 +6233,370 @@
         ],
         "title": "BatteryCategory",
         "type": "string"
+      },
+      "BeadDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "board_status": {
+            "title": "Board Status",
+            "type": "string"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "issue_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Type"
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "assignee": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee"
+          },
+          "waiting_on": {
+            "title": "Waiting On",
+            "type": "integer"
+          },
+          "unlocks": {
+            "title": "Unlocks",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "design": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design"
+          },
+          "acceptance_criteria": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acceptance Criteria"
+          },
+          "acceptance_items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Acceptance Items",
+            "type": "array"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "close_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Reason"
+          },
+          "comment_count": {
+            "title": "Comment Count",
+            "type": "integer"
+          },
+          "waiting_on_issues": {
+            "items": {
+              "$ref": "#/components/schemas/BeadLink"
+            },
+            "title": "Waiting On Issues",
+            "type": "array"
+          },
+          "unlocks_issues": {
+            "items": {
+              "$ref": "#/components/schemas/BeadLink"
+            },
+            "title": "Unlocks Issues",
+            "type": "array"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BeadLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status",
+          "board_status",
+          "priority",
+          "issue_type",
+          "labels",
+          "assignee",
+          "waiting_on",
+          "unlocks",
+          "updated_at",
+          "closed_at",
+          "description",
+          "design",
+          "acceptance_criteria",
+          "acceptance_items",
+          "notes",
+          "created_at",
+          "close_reason",
+          "comment_count",
+          "waiting_on_issues",
+          "unlocks_issues",
+          "parent"
+        ],
+        "title": "BeadDetail",
+        "type": "object"
+      },
+      "BeadLink": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status"
+        ],
+        "title": "BeadLink",
+        "type": "object"
+      },
+      "BeadRow": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "board_status": {
+            "title": "Board Status",
+            "type": "string"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "issue_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Type"
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "assignee": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee"
+          },
+          "waiting_on": {
+            "title": "Waiting On",
+            "type": "integer"
+          },
+          "unlocks": {
+            "title": "Unlocks",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status",
+          "board_status",
+          "priority",
+          "issue_type",
+          "labels",
+          "assignee",
+          "waiting_on",
+          "unlocks",
+          "updated_at",
+          "closed_at"
+        ],
+        "title": "BeadRow",
+        "type": "object"
       },
       "BillingAutoReload": {
         "additionalProperties": false,
@@ -12677,6 +13184,25 @@
         "title": "ChangeSignalPayload",
         "type": "object"
       },
+      "Check": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "passed"
+        ],
+        "title": "Check",
+        "type": "object"
+      },
       "ClarifyLockParams": {
         "additionalProperties": false,
         "properties": {
@@ -19242,6 +19768,354 @@
         "title": "EmptyRequestParams",
         "type": "object"
       },
+      "EpicRunCard": {
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "issue_id": {
+            "title": "Issue Id",
+            "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "phase": {
+            "title": "Phase",
+            "type": "string"
+          },
+          "phase_label": {
+            "title": "Phase Label",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt"
+          },
+          "live": {
+            "title": "Live",
+            "type": "boolean"
+          },
+          "needs_you": {
+            "title": "Needs You",
+            "type": "boolean"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunRoute"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempt_started_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Started At"
+          }
+        },
+        "required": [
+          "run_id",
+          "issue_id",
+          "task_id",
+          "phase",
+          "phase_label",
+          "detail",
+          "attempt",
+          "live",
+          "needs_you",
+          "route",
+          "attempt_started_at"
+        ],
+        "title": "EpicRunCard",
+        "type": "object"
+      },
+      "EpicRunCardParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "run_id": {
+            "minLength": 1,
+            "title": "Run Id",
+            "type": "string"
+          },
+          "issue_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Issue Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "run_id",
+          "issue_id"
+        ],
+        "title": "EpicRunCardParams",
+        "type": "object"
+      },
+      "EpicRunCardResult": {
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "issue_id": {
+            "title": "Issue Id",
+            "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "phase": {
+            "title": "Phase",
+            "type": "string"
+          },
+          "phase_label": {
+            "title": "Phase Label",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt"
+          },
+          "live": {
+            "title": "Live",
+            "type": "boolean"
+          },
+          "needs_you": {
+            "title": "Needs You",
+            "type": "boolean"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunRoute"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempt_started_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Started At"
+          },
+          "picked_up": {
+            "$ref": "#/components/schemas/PickedUp"
+          },
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/Attempt"
+            },
+            "title": "Attempts",
+            "type": "array"
+          },
+          "handoff": {
+            "$ref": "#/components/schemas/Handoff"
+          },
+          "verification": {
+            "$ref": "#/components/schemas/Verification"
+          },
+          "landing": {
+            "$ref": "#/components/schemas/Landing"
+          },
+          "closed_in_beads": {
+            "$ref": "#/components/schemas/JourneyStep"
+          },
+          "cursor": {
+            "title": "Cursor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "issue_id",
+          "task_id",
+          "phase",
+          "phase_label",
+          "detail",
+          "attempt",
+          "live",
+          "needs_you",
+          "route",
+          "attempt_started_at",
+          "picked_up",
+          "attempts",
+          "handoff",
+          "verification",
+          "landing",
+          "closed_in_beads",
+          "cursor"
+        ],
+        "title": "EpicRunCardResult",
+        "type": "object"
+      },
+      "EpicRunSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "epic_id": {
+            "title": "Epic Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "live": {
+            "title": "Live",
+            "type": "integer"
+          },
+          "needs_you": {
+            "title": "Needs You",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "epic_id",
+          "status",
+          "total",
+          "done",
+          "live",
+          "needs_you"
+        ],
+        "title": "EpicRunSummary",
+        "type": "object"
+      },
+      "EpicRunsLiveResult": {
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/EpicRunSummary"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/EpicRunCard"
+            },
+            "title": "Cards",
+            "type": "array"
+          },
+          "cursor": {
+            "title": "Cursor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id",
+          "runs",
+          "cards",
+          "cursor"
+        ],
+        "title": "EpicRunsLiveResult",
+        "type": "object"
+      },
       "ErrorPayload": {
         "additionalProperties": false,
         "description": "Every ``_emit(\"error\", \u2026)`` site sets exactly ``message``.",
@@ -19327,6 +20201,25 @@
           "retryable"
         ],
         "title": "ErrorSurface",
+        "type": "object"
+      },
+      "Evidence": {
+        "additionalProperties": false,
+        "properties": {
+          "criterion": {
+            "title": "Criterion",
+            "type": "string"
+          },
+          "evidence": {
+            "title": "Evidence",
+            "type": "string"
+          }
+        },
+        "required": [
+          "criterion",
+          "evidence"
+        ],
+        "title": "Evidence",
         "type": "object"
       },
       "FailedDelegation": {
@@ -22028,6 +22921,88 @@
         "title": "GroupsStopResult",
         "type": "object"
       },
+      "Handoff": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "At"
+          },
+          "handoff_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Handoff Id"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Summary"
+          },
+          "evidence": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "changed_paths": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Changed Paths"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "Handoff",
+        "type": "object"
+      },
       "HandoffFailParams": {
         "additionalProperties": false,
         "properties": {
@@ -23047,6 +24022,20 @@
         "title": "InterruptStatus",
         "type": "string"
       },
+      "JourneyStep": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "JourneyStep",
+        "type": "object"
+      },
       "KanbanRunParams": {
         "additionalProperties": false,
         "properties": {
@@ -23507,6 +24496,32 @@
           "timestamp"
         ],
         "title": "KanbanTranscriptRow",
+        "type": "object"
+      },
+      "Landing": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sha"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "Landing",
         "type": "object"
       },
       "LanguageOption": {
@@ -29522,6 +30537,55 @@
         "title": "PetThumbResult",
         "type": "object"
       },
+      "PickedUp": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "At"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunRoute"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "base_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Base Sha"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "PickedUp",
+        "type": "object"
+      },
       "PingParams": {
         "additionalProperties": false,
         "properties": {},
@@ -31345,6 +32409,32 @@
         "title": "PreviewVaultOperation",
         "type": "object"
       },
+      "Probe": {
+        "additionalProperties": false,
+        "properties": {
+          "criterion": {
+            "title": "Criterion",
+            "type": "string"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          }
+        },
+        "required": [
+          "criterion",
+          "passed"
+        ],
+        "title": "Probe",
+        "type": "object"
+      },
       "ProcessEntry": {
         "additionalProperties": true,
         "description": "``tools/process_registry.py::list_sessions`` row plus the gateway's ``output_tail``.",
@@ -33060,6 +34150,127 @@
           "asset"
         ],
         "title": "ProfilesSetAssetResult",
+        "type": "object"
+      },
+      "ProjectBeadsIssueParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "issue_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Issue Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "issue_id"
+        ],
+        "title": "ProjectBeadsIssueParams",
+        "type": "object"
+      },
+      "ProjectBeadsIssueResult": {
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "issue": {
+            "$ref": "#/components/schemas/BeadDetail"
+          }
+        },
+        "required": [
+          "project_id",
+          "issue"
+        ],
+        "title": "ProjectBeadsIssueResult",
+        "type": "object"
+      },
+      "ProjectBeadsResult": {
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "read_at": {
+            "title": "Read At",
+            "type": "integer"
+          },
+          "beads_present": {
+            "title": "Beads Present",
+            "type": "boolean"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/BeadRow"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "done_total": {
+            "title": "Done Total",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id",
+          "read_at",
+          "beads_present",
+          "issues",
+          "done_total",
+          "truncated"
+        ],
+        "title": "ProjectBeadsResult",
+        "type": "object"
+      },
+      "ProjectBoardParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "ProjectBoardParams",
         "type": "object"
       },
       "ProjectFacts": {
@@ -37610,6 +38821,25 @@
           "idempotent"
         ],
         "title": "RoomTombstone",
+        "type": "object"
+      },
+      "RunRoute": {
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model"
+        ],
+        "title": "RunRoute",
         "type": "object"
       },
       "RuntimeDescribeParams": {
@@ -50998,6 +52228,48 @@
           "name"
         ],
         "title": "VaultUnlockResult",
+        "type": "object"
+      },
+      "Verification": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "checks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Check"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "probes": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Probe"
+            },
+            "title": "Probes",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "Verification",
         "type": "object"
       },
       "VerificationEvidenceRow": {
