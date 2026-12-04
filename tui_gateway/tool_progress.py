@@ -522,6 +522,13 @@ def _plan_or_skip(v):
     return steps or None
 
 
+def _step_or_skip(v):
+    """A worker's step ``{"id", "text"?, "calls"}`` (``agent.step_narration.current_step``), else omitted."""
+    if not isinstance(v, dict) or not isinstance(v.get("id"), str) or not isinstance(v.get("calls"), int):
+        return None
+    return {"id": v["id"], "calls": v["calls"], **({"text": v["text"]} if isinstance(v.get("text"), str) else {})}
+
+
 # Optional subagent.* payload fields in WIRE ORDER: (source key, present-when, coerce). Identity fields
 # are all optional: older emitters omit them and the TUI spawn tree falls back to flat rendering.
 # `tool_name`/`text` are fed from the positional name/preview; `output_tail` is a list of dicts.
@@ -535,6 +542,9 @@ _SUBAGENT_FIELDS = (
     ("duration_seconds", _not_none, float),
     # The worker's runtime identity (the subagent.list row's ``runtime``) and its own reported plan.
     ("runtime", bool, _dict_or_skip), ("plan", bool, _plan_or_skip),
+    # The worker thread's generated title, current step, running call and one-line outcome (hermes-agent-1ag.15).
+    ("title", bool, str), ("step", bool, _step_or_skip), ("running_purpose", bool, str),
+    ("result_line", bool, str),
 )
 
 

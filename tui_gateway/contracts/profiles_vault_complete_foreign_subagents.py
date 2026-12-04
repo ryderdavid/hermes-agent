@@ -706,6 +706,12 @@ class SubagentSnapshot(Result):
     runtime: WorkerRuntime | None = None
     #: External-runtime workers only: the latest plan the worker reported; absent until it reports one.
     plan: list[SubagentPlanStep] | None = None
+    #: The worker's model-made title (hermes-agent-1ag.15); absent until generated.
+    title: str | None = None
+    #: Running only: the step the worker's current batch belongs to; absent before its first batch.
+    step: ToolStep | None = None
+    #: Running only: the present-tense purpose of the call running now; absent between calls.
+    running_purpose: str | None = None
 
 
 class FailedDelegation(Result):
@@ -739,6 +745,10 @@ class FinishedWorker(Result):
     started_at: float | None = None
     completed_at: float | None = None
     child_session_id: str | None = None
+    #: The worker session's model-made title (hermes-agent-1ag.15); absent while it has only the placeholder.
+    title: str | None = None
+    #: The first sentence of the worker's final summary (at most 140 chars); absent without a summary.
+    result_line: str | None = None
 
 
 class QueuedContinuation(Result):

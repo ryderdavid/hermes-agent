@@ -179,6 +179,31 @@ and transcript rows.
 `delegation.status` rows (`active[]`) carry the same `pending_question` object
 (there the key is absent until the thread first asks, then `null` when closed).
 
+Worker thread view (hermes-agent-1ag.15). Each field is absent until known:
+
+- `title`: the worker's title from the same generator main chats use, made
+  from its goal once, off the worker's path (`title_source: llm` on its
+  session). Never the `Subagent: …` placeholder. On `subagents[]`, on
+  `finished[]` and on every `subagent.*` event of that worker.
+- `step` `{id, text?, calls}`: the step the worker's current batch belongs to
+  (the main chat's `tool.start` step). Running rows and running events only.
+- `running_purpose`: present-tense purpose of the call running now. Running
+  rows and running events only; absent between calls.
+- `result_line`: the first sentence of the worker's final summary, at most 140
+  characters. On `finished[]` rows and `subagent.complete`.
+
+### `subagent.transcript`
+
+`{"method": "subagent.transcript", "params": {"session_id", "subagent_id"}}`
+(capability `threads.transcript`) returns the worker's stored rows in the
+`session.history` shape (`messages`; tool rows carry `purpose`,
+`purpose_done` and `step`) plus `live: {step, tools}`, the calls it started
+whose result row is not stored yet (`tool_id`, `name`, `context`, `args`,
+`purpose`, `step`). Also `status` (`running|completed|failed|interrupted`),
+`title` (null until generated) and `child_session_id`. A running worker is
+readable by the `subagent.tail` rule; a finished one when it is among this
+chat's `finished` rows. Otherwise `available: false` with empty lists.
+
 ## 4. Thread messages (`message_parent`)
 
 ### The child tool

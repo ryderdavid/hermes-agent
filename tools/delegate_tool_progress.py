@@ -338,11 +338,22 @@ class _ChildProgressRelay:
         kw["tool_count"] = self.tool_count
         return kw
 
+    def _live_kwargs(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        """This worker's title, step and running call (hermes-agent-1ag.15), absent until known. Never on a
+        descendant's event forwarded through here: those carry their own."""
+        activity = self.session_ref.get("_activity")
+        if activity is None or kwargs.get("subagent_id", self.subagent_id) != self.subagent_id:
+            return {}
+        with _quiet("worker live fields failed: %s"):
+            return activity.live_fields()
+        return {}
+
     def _relay(self, event_type: str, tool_name: str | None = None, preview: str | None = None, args=None, **kwargs):
         if self.parent_cb:
             # kwargs override identity (e.g. status, duration_seconds).
             with _quiet("Parent callback failed: %s"):
-                self.parent_cb(event_type, tool_name, preview, args, **{**self._identity_kwargs(), **kwargs})
+                self.parent_cb(event_type, tool_name, preview, args,
+                               **{**self._identity_kwargs(), **self._live_kwargs(kwargs), **kwargs})
 
     def _tree_line(self, text: str) -> None:
         """Print one tree-view line above the CLI spinner (no-op without a spinner)."""
@@ -382,7 +393,8 @@ class _ChildProgressRelay:
                 platform=getattr(parent, "_notification_platform", getattr(parent, "platform", "cli")),
                 user_config=getattr(parent, "_notification_config", None),
             )
-        self._relay("subagent.complete", preview=preview, **kwargs)
+        # A finished worker has no step or running call (None drops the field on every surface).
+        self._relay("subagent.complete", preview=preview, **{"step": None, "running_purpose": None, **kwargs})
 
     def _on_text(self, tool_name, preview, args, kwargs):
         # Streamed child reply text, relayed verbatim for gateway watch windows;
@@ -426,7 +438,10 @@ class _ChildProgressRelay:
             short = _short(preview, 35) if preview else ""
             self._tree_line(f'{line}  "{short}"' if short else line)
         if self.parent_cb:
-            self._relay("subagent.tool", tool_name, preview, args)
+            # This call is the running one: the child's start hook fires just after this event.
+            from agent.tool_activity import activity_fields
+            purpose = activity_fields(tool_name or "", args).get("purpose")
+            self._relay("subagent.tool", tool_name, preview, args, **({"running_purpose": purpose} if purpose else {}))
             self.batch.append(tool_name or "")
             if len(self.batch) >= self._BATCH_SIZE:
                 self._flush()

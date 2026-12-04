@@ -2549,6 +2549,9 @@ export interface SubagentSnapshot {
   worker_state?: WorkerState | null
   runtime?: WorkerRuntime | null
   plan?: SubagentPlanStep[] | null
+  title?: string | null
+  step?: ToolStep | null
+  running_purpose?: string | null
 }
 /** Lifecycle of one delegated child (``tools/delegate_tool_child_run.py``); ``failed`` / ``error`` / ``timeout`` / ``interrupted`` / ``completed`` are terminal. */
 export type SubagentStatus = 'queued' | 'running' | 'completed' | 'failed' | 'error' | 'timeout' | 'interrupted'
@@ -2597,6 +2600,12 @@ export interface SubagentPlanStep {
   text: string
   [key: string]: unknown
 }
+/** ``agent.step_narration.current_step``: the step a call belongs to. A step starts with the model's one-sentence narration (``text``, absent when it wrote none) and holds every call until the next one; ``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it). */
+export interface ToolStep {
+  id: string
+  text?: string | null
+  calls: number
+}
 /** ``async_delegation.failed_delegations_for_session`` row: one failed task of an async delegation. */
 export interface FailedDelegation {
   delegation_id: string
@@ -2628,6 +2637,8 @@ export interface FinishedWorker {
   started_at?: number | null
   completed_at?: number | null
   child_session_id?: string | null
+  title?: string | null
+  result_line?: string | null
 }
 export interface SubagentRosterResult {
   sessions?: SubagentRosterEntry[]
@@ -2696,12 +2707,6 @@ export type ToolLabelKind = 'connector' | 'mcp' | 'tool'
 export interface SubagentTranscriptLive {
   step?: ToolStep | null
   tools?: SubagentLiveTool[]
-}
-/** ``agent.step_narration.current_step``: the step a call belongs to. A step starts with the model's one-sentence narration (``text``, absent when it wrote none) and holds every call until the next one; ``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it). */
-export interface ToolStep {
-  id: string
-  text?: string | null
-  calls: number
 }
 /** A call the worker started whose result row is not stored yet (``tools/delegate_tool_activity.py``). */
 export interface SubagentLiveTool {
@@ -6737,6 +6742,10 @@ export interface SubagentEventPayload {
   tool_preview?: string | null
   runtime?: WorkerRuntime | null
   plan?: SubagentPlanStep[] | null
+  title?: string | null
+  step?: ToolStep | null
+  running_purpose?: string | null
+  result_line?: string | null
 }
 /** ``tools/delegate_tool_results.py::_extract_output_tail`` row. */
 export interface SubagentOutputTailEntry {

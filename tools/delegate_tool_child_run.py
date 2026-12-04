@@ -1164,6 +1164,10 @@ class _ChildRun:
             "files_written": sorted({p for tid, paths in _files_written_map.items() if tid == self.child_task_id for p in paths})[:40],
             "output_tail": _extract_output_tail(result, max_entries=8, max_chars=600),
         }
+        if summary:
+            # The worker thread's one-line outcome (hermes-agent-1ag.15), the same line its finished row carries.
+            from agent.step_narration import step_line
+            complete_kwargs["result_line"] = step_line(summary)
         if entry.get("failure_reason"):
             # Classified verdict rides the event so every surface glosses the failure the same way.
             complete_kwargs["failure_reason"] = entry["failure_reason"]

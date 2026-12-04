@@ -754,6 +754,15 @@ class SubagentEventPayload(Payload):
     #: External-runtime workers: the worker's own reported plan. On ``subagent.progress`` (whose ``text`` is the
     #: one-line ``plan: [status] text; ...`` note) when it changes; on ``subagent.complete`` its latest.
     plan: list[SubagentPlanStep] | None = None
+    #: The worker's model-made title (hermes-agent-1ag.15); absent until the title thread stored it.
+    title: str | None = None
+    #: Running workers: the step the worker's current batch belongs to; absent before its first batch and on
+    #: ``subagent.complete``.
+    step: ToolStep | None = None
+    #: Running workers: the present-tense purpose of the call running now; absent between calls.
+    running_purpose: str | None = None
+    #: ``subagent.complete``: the first sentence of the worker's final summary (at most 140 chars).
+    result_line: str | None = None
 
 
 for _name, _doc in (

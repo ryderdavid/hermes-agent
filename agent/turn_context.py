@@ -212,7 +212,7 @@ def append_notes_to_multimodal_content(content: Any, notes: Optional[str]) -> bo
 
 
 # Cron sessions are never auto-titled: cron names its own session and its opener is a delivery hint.
-# Subagent runs get a cheap ``Subagent: <goal>`` title instead of a model call (apply_subagent_title).
+# Subagent runs get a cheap ``Subagent: <goal>`` title at once and the model title on a thread (maybe_title_subagent).
 _UNTITLED_PLATFORMS = frozenset({"cron"})
 
 
@@ -229,7 +229,7 @@ def _maybe_title_session_at_turn_start(
         return
     try:
         from agent.message_content import flatten_message_text
-        from agent.title_generator import apply_subagent_title, maybe_auto_title
+        from agent.title_generator import maybe_auto_title, maybe_title_subagent
 
         # Turn's user message as text; image-only turns yield "" and are skipped.
         user_text = ""
@@ -253,9 +253,6 @@ def _maybe_title_session_at_turn_start(
                 ensure()
             if not getattr(agent, "_session_db_created", False):
                 return
-        if platform == "subagent":
-            apply_subagent_title(session_db, session_id, user_text)
-            return
         # Snapshot runtime identity so the background titler can skip if the user
         # switches models before it fires.
         # ``session_id`` rides along so the background titler's OpenCode request carries the
@@ -264,6 +261,13 @@ def _maybe_title_session_at_turn_start(
             k: getattr(agent, k, None)
             for k in ("model", "provider", "base_url", "api_key", "api_mode", "session_id")
         }
+        if platform == "subagent":
+            # The placeholder now, the model title off the worker's path (hermes-agent-1ag.15).
+            upgrade = maybe_title_subagent(session_db, session_id, user_text, main_runtime=main_runtime,
+                                           title_callback=getattr(agent, "_on_session_title", None))
+            if upgrade is not None and upgrade.ident is None:
+                agent._deferred_title_upgrade = upgrade
+            return
         # See #19027.
         upgrade = maybe_auto_title(
             session_db,

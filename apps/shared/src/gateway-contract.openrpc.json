@@ -20533,6 +20533,30 @@
             ],
             "default": null,
             "title": "Child Session Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Title"
+          },
+          "result_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Result Line"
           }
         },
         "required": [
@@ -47265,6 +47289,53 @@
             ],
             "default": null,
             "title": "Plan"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Title"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolStep"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "running_purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Running Purpose"
+          },
+          "result_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Result Line"
           }
         },
         "required": [
@@ -47973,6 +48044,41 @@
             ],
             "default": null,
             "title": "Plan"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Title"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolStep"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "running_purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Running Purpose"
           }
         },
         "required": [

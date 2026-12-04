@@ -110,12 +110,25 @@ def _(rid, params):
     live_ids = {r.get("subagent_id") for r in live}
     return _ok(rid, {
         "subagents": [{**{key: r.get(key) for key in _SUBAGENT_SNAPSHOT_FIELDS},
-                       **worker_row_fields(r), "child_session_id": _child_session_id(r)} for r in live],
+                       **worker_row_fields(r), **_live_row_fields(r), "child_session_id": _child_session_id(r)}
+                      for r in live],
         "delegations": _failed_delegations(session_id, owner),
         "queued": _queued_continuations(owner),
         # Ended workers from the durable rows; a continued worker that runs again is only in ``subagents``.
         "finished": [row for row in _finished_workers(session_id, owner) if row["subagent_id"] not in live_ids],
     })
+
+
+def _live_row_fields(record):
+    """A running worker's ``title``, ``step`` and ``running_purpose`` (hermes-agent-1ag.15); each absent until
+    known, and ``step`` / ``running_purpose`` only while it runs."""
+    from tools.delegate_tool_activity import activity_of
+
+    activity = activity_of(record.get("agent"))
+    fields = activity.live_fields(running=record.get("status") == "running") if activity is not None else {}
+    if "title" not in fields and isinstance(record.get("title"), str) and record["title"]:
+        fields["title"] = record["title"]
+    return fields
 
 
 def _queued_continuations(owner):
@@ -238,10 +251,29 @@ def _finished_workers(session_id, owner):
     agent_session_id = _durable_session_id(owner)
     try:
         with _session_home_scope(owner):
-            return finished_workers_for_session(session_id, agent_session_id)
+            rows = finished_workers_for_session(session_id, agent_session_id)
     except Exception:
         logger.debug("subagent.list: finished-worker read failed for %s", session_id, exc_info=True)
         return []
+    return _with_stored_titles(rows, owner)
+
+
+def _with_stored_titles(rows, owner):
+    """Each finished row's ``title``: its worker session's model title (hermes-agent-1ag.15), absent while it
+    has only the ``Subagent: …`` placeholder. A store error leaves the rows untitled."""
+    if not any(row.get("child_session_id") for row in rows):
+        return rows
+    try:
+        with _session_home_scope(owner), _session_db(owner) as db:
+            if db is None:
+                return rows
+            for row in rows:
+                if child_sid := row.get("child_session_id"):
+                    if title := _stored_worker_title(db, db.get_compression_tip(child_sid) or child_sid):
+                        row["title"] = title
+    except Exception:
+        logger.debug("subagent.list: finished-worker titles unreadable", exc_info=True)
+    return rows
 
 
 @method("subagent.interrupt")

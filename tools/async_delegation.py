@@ -835,8 +835,11 @@ def finished_workers_for_session(
     until the completion report was opened, and could not open the worker's transcript. Every stored task
     result that names its worker (``subagent_id``) is one entry: ``subagent_id``, ``delegation_id``,
     ``task_index``, ``goal``, ``status``, ``tool_count``, ``duration_seconds``, ``model``, ``started_at`` (the
-    unit's dispatch), ``completed_at`` and ``child_session_id`` (the stored transcript; None for a result written
-    before it was recorded). A continued worker has one row per run; only its newest run is returned."""
+    unit's dispatch), ``completed_at``, ``child_session_id`` (the stored transcript; None for a result written
+    before it was recorded) and ``result_line`` (the summary's first sentence, absent without a summary). A
+    continued worker has one row per run; only its newest run is returned."""
+    from agent.step_narration import step_line
+
     finished: list[dict[str, Any]] = []
     seen: set[str] = set()
     for delegation_id, state, dispatched_at, completed_at, task, result in _ended_delegation_rows(
@@ -852,6 +855,8 @@ def finished_workers_for_session(
             trace = entry.get("tool_trace")
             duration = entry.get("duration_seconds")
             child_session_id = entry.get("child_session_id")
+            summary = entry.get("summary")
+            result_line = step_line(summary) if isinstance(summary, str) else ""
             finished.append({
                 "subagent_id": subagent_id, "delegation_id": delegation_id, "task_index": index,
                 "goal": str((goals[index] if 0 <= index < len(goals) else goals[0]) or ""),
@@ -861,6 +866,8 @@ def finished_workers_for_session(
                 "model": entry.get("model") if isinstance(entry.get("model"), str) else None,
                 "started_at": dispatched_at, "completed_at": completed_at,
                 "child_session_id": child_session_id if isinstance(child_session_id, str) and child_session_id else None,
+                # First sentence of the worker's final summary (hermes-agent-1ag.15); absent without one.
+                **({"result_line": result_line} if result_line else {}),
             })
     return finished[:limit]
 

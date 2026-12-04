@@ -11,7 +11,8 @@ hooks the child's stable-id tool callbacks:
   (``_history_to_messages``) shows the worker's rows with ``purpose``, ``purpose_done`` and ``step``;
 - ``tool_complete_callback`` (fired after the row is stored) drops the running call.
 
-It also holds the worker's model-generated ``title`` once the title thread has stored it. Display only:
+It also holds the worker's model-generated ``title`` once the title thread has stored it (the child's
+``_on_session_title``, which ``agent.title_generator.maybe_title_subagent`` calls). Display only:
 nothing here reaches the child's model context, and a failure never reaches its run.
 """
 
@@ -84,6 +85,31 @@ class WorkerActivity:
         return [{**e, **({"args": dict(e["args"])} if "args" in e else {}),
                  **({"step": dict(e["step"])} if "step" in e else {})} for e in entries]
 
+    def on_title(self, title: Any, _source: Any = None) -> None:
+        """The title thread stored the worker's model title: keep it here and on its registry record."""
+        if not isinstance(title, str) or not title.strip():
+            return
+        self.title = title
+        agent = self._agent()
+        subagent_id = getattr(agent, "_subagent_id", None)
+        if not subagent_id:
+            return
+        from tools.delegate_tool_registry import _active_subagents, _active_subagents_lock
+        with _active_subagents_lock:
+            record = _active_subagents.get(subagent_id)
+            if record is not None and record.get("agent") is agent:
+                record["title"] = title
+
+    def live_fields(self, *, running: bool = True) -> dict[str, Any]:
+        """``title`` always (once there is one); ``step`` and ``running_purpose`` only while ``running``."""
+        out: dict[str, Any] = {"title": self.title} if self.title else {}
+        if running:
+            if (step := self.step()) is not None:
+                out["step"] = step
+            if purpose := self.running_purpose():
+                out["running_purpose"] = purpose
+        return out
+
     def running_purpose(self) -> Optional[str]:
         """Purpose of the newest running call that has one; None between calls."""
         with self._lock:
@@ -125,5 +151,6 @@ def attach_worker_activity(agent: Any) -> WorkerActivity:
         return merged
 
     agent.tool_result_metadata_callback = result_metadata
+    agent._on_session_title = _chain(activity.on_title, getattr(agent, "_on_session_title", None))
     setattr(agent, ATTR, activity)
     return activity
