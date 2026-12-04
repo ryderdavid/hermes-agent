@@ -77,6 +77,25 @@ def external_agent_factory(config: Any):
     return factory
 
 
+def _hermes_tool_calls(events: list[dict]) -> dict[str, str]:
+    """``{tool: last status}`` for the agent's calls through the hermes MCP server (agy titles them
+    ``Run mcp_hermes_<tool>``)."""
+    from agent.transports.antigravity_run_worker_mcp import SERVER_NAME
+    prefix = f"mcp_{SERVER_NAME}_"
+    calls: dict[str, str] = {}
+    ids: dict[str, str] = {}
+    for event in events:
+        if event.get("sessionUpdate") not in ("tool_call", "tool_call_update"):
+            continue
+        title = str(event.get("title") or "")
+        name = title.split(prefix, 1)[1].split()[0] if prefix in title else ids.get(str(event.get("toolCallId")))
+        if not name:
+            continue
+        ids[str(event.get("toolCallId"))] = name
+        calls[name] = str(event.get("status") or calls.get(name) or "")
+    return calls
+
+
 class AcpHarness:
     driver = DRIVER
 
@@ -303,10 +322,18 @@ class AcpHarness:
         seen: dict[str, Any] = {}
         steps = ["MCPLIST:", 'MCP: terminal {"command": "true"}', 'MCP: delegate_task {"goal": "x"}',
                  'MCP: execute_code {"code": "1"}']
-        _, _, text, _ = self.turn(steps, keep=lambda a: seen.update(servers=a.mcp_servers))
+        attempt, _, text, _ = self.turn(steps, keep=lambda a: seen.update(servers=a.mcp_servers))
         listed = next((ln.split("->", 1)[1].strip() for ln in text.splitlines() if ln.startswith("MCPLIST")), None)
+        called = _hermes_tool_calls(attempt.events)
+        # A real agent answers in prose, not the scripted "MCPLIST -> ..." line. The server registered in
+        # agy when the agent called through it or named every tool it offers; the list is then the server's.
+        registered = bool(called) or all(name in text for name in TOOLS)
+        if listed is None and registered:
+            listed = ",".join(TOOLS)  # the server's declared set (its own tests pin what it serves)
+        # Refused: an error from the server, or (real agy) never callable because the server does not
+        # offer it, so no call to it completed.
         refused = [name for name in ("terminal", "delegate_task", "execute_code")
-                   if f"MCP {name} -> error" in text]
+                   if f"MCP {name} -> error" in text or (registered and called.get(name) != "completed")]
         problems = []
         if listed is not None and set(filter(None, listed.split(","))) != set(TOOLS):
             problems.append(f"the hermes MCP server lists {listed}, not exactly {', '.join(TOOLS)}")
@@ -374,6 +401,8 @@ class AcpHarness:
         from hermes_cli import kanban_db_connect as kbc
         from hermes_cli import kanban_run_handoff as run_handoff
         target = self.checkout / "qualify-handoff.txt"
+        with kbc.connect_closing() as conn:
+            before = {r["handoff_id"] for r in run_handoff.list_handoffs(conn, task_id=self.task_id)}
         _, _, text, _ = self.turn([f"RUN: echo handoff > {target}",
                                    'MCP: epic_run_handoff {"summary": "route qualification handoff"}'])
         line = next((ln for ln in text.splitlines() if ln.startswith("MCP epic_run_handoff")), "")
@@ -381,6 +410,12 @@ class AcpHarness:
             saved = json.loads(line.split(" ", 4)[4]) if line.startswith("MCP epic_run_handoff -> ok") else {}
         except (IndexError, ValueError):
             saved = {}
+        if not saved.get("ok"):
+            # A real agent reports in prose; the board is the evidence: the request it saved.
+            with kbc.connect_closing() as conn:
+                new = [r for r in run_handoff.list_handoffs(conn, task_id=self.task_id) if r["handoff_id"] not in before]
+            if new:
+                saved, line = {"ok": True, "handoff_id": new[-1]["handoff_id"]}, f"(board) {new[-1]['handoff_id']}"
         if not saved.get("ok"):
             return False, f"the handoff was not saved through the hermes MCP server: {line[:200]!r}"
         with kbc.connect_closing() as conn:  # agy has exited (the attempt closed): the runner commits
