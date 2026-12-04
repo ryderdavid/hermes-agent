@@ -64,3 +64,35 @@ def test_headless_runs_never_see_the_note():
     clock.t += 600
     assert not any(step_narration.before_tool_result(agent, clock) for _ in range(20))
     assert pop_plugin_notices(agent) == ""
+
+
+# ── steps: one live card per step on the clients ───────────────────────────────────────────────
+
+
+def test_a_sentence_opens_a_step_and_batches_without_one_join_it():
+    agent = _watched()
+    step_narration.begin_turn(agent)
+    assert step_narration.current_step(agent) is None
+    step_narration.note_interim(agent, "Comparing the app's request with the gateway. Then I'll fix it.")
+    first = step_narration.begin_batch(agent, 2)
+    assert first == {"id": "1", "text": "Comparing the app's request with the gateway.", "calls": 2}
+    joined = step_narration.begin_batch(agent, 3)
+    assert joined == {"id": "1", "text": "Comparing the app's request with the gateway.", "calls": 5}
+    step_narration.note_interim(agent, "Running the widget tests now.")
+    assert step_narration.begin_batch(agent, 1) == {"id": "2", "text": "Running the widget tests now.", "calls": 1}
+    assert step_narration.current_step(agent)["id"] == "2"
+
+
+def test_a_first_batch_with_no_sentence_is_a_step_without_text_and_turns_start_over():
+    agent = _watched()
+    step_narration.begin_turn(agent)
+    assert step_narration.begin_batch(agent, 1) == {"id": "1", "text": None, "calls": 1}
+    step_narration.begin_turn(agent)
+    assert step_narration.current_step(agent) is None
+    assert step_narration.begin_batch(agent, 2)["id"] == "1"
+
+
+def test_step_line_is_the_first_sentence_on_one_line():
+    assert step_narration.step_line("Reading the log.\n\nThen fixing it.") == "Reading the log."
+    long = step_narration.step_line("word " * 80)
+    assert len(long) <= step_narration.STEP_TEXT_MAX_CHARS and long.endswith("…")

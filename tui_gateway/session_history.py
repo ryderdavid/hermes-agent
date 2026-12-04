@@ -294,6 +294,23 @@ def _remember_tool_call_args(tool_calls: list, tool_call_args: dict) -> None:
             tool_call_args[tc_id] = (fn["name"], args)
 
 
+def _stored_tool_step(display_metadata) -> dict:
+    """``{"step": …}`` from a tool row's stored ``tool_step``, or nothing when it has none."""
+    import json  # local: bind_module rebinds bodies onto server.py's globals
+
+    meta = display_metadata
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except ValueError:
+            return {}
+    step = meta.get("tool_step") if isinstance(meta, dict) else None
+    if not isinstance(step, dict) or not isinstance(step.get("id"), str) or not isinstance(step.get("calls"), int):
+        return {}
+    text = step.get("text")
+    return {"step": {"id": step["id"], "calls": step["calls"], **({"text": text} if isinstance(text, str) else {})}}
+
+
 def _history_to_messages(history: list[dict], *, profile_home=None, image_urls: bool = True) -> list[dict]:
     """``image_urls=False`` is the ``inline_images=false`` projection (#116511): image parts render ``[image]``
     so a remote client's history read stays kilobytes instead of re-transmitting every stored attachment."""
@@ -340,6 +357,8 @@ def _history_to_messages(history: list[dict], *, profile_home=None, image_urls: 
             messages.append({"role": "tool", "name": name, "context": _tool_ctx(name, args),
                              # Flat purpose/action_category, the same value the live tool.* frames carried.
                              **projected_activity(name, args, m.get("display_metadata")),
+                             # The step the call belonged to (agent.step_narration), as live tool.* sent it.
+                             **_stored_tool_step(m.get("display_metadata")),
                              # Edit cards need the original result; other tool outputs
                              # remain omitted from this compact display projection.
                              **({"content": m.get("content")} if name in {"write_file", "patch", "skill_manage"} else {}),

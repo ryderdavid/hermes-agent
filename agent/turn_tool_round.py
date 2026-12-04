@@ -168,6 +168,9 @@ def run_tool_round(
     from agent.prepared_compaction import maybe_prepare
     maybe_prepare(agent, messages, origin="tool-batch")
 
+    # One live card per step on the clients: this batch joins the step its interim sentence opened.
+    from agent.step_narration import begin_batch
+    begin_batch(agent, len(assistant_message.tool_calls or ()))
     agent._execute_tool_calls(assistant_message, messages, effective_task_id, api_call_count)
     from hermes_cli.observability.shared_metrics_harness import finish_tool_round
 

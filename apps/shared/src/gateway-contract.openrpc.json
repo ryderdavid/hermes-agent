@@ -49995,6 +49995,18 @@
             "default": null,
             "title": "Purpose"
           },
+          "purpose_done": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Purpose Done"
+          },
           "action_category": {
             "anyOf": [
               {
@@ -50006,6 +50018,17 @@
             ],
             "default": null,
             "title": "Action Category"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolStep"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -50199,6 +50222,18 @@
             "title": "Purpose",
             "type": "string"
           },
+          "purpose_done": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Purpose Done"
+          },
           "action_category": {
             "title": "Action Category",
             "type": "string"
@@ -50342,6 +50377,18 @@
             "default": null,
             "title": "Purpose"
           },
+          "purpose_done": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Purpose Done"
+          },
           "action_category": {
             "anyOf": [
               {
@@ -50353,6 +50400,17 @@
             ],
             "default": null,
             "title": "Action Category"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolStep"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -50360,6 +50418,38 @@
           "name"
         ],
         "title": "ToolStartPayload",
+        "type": "object"
+      },
+      "ToolStep": {
+        "additionalProperties": false,
+        "description": "``agent.step_narration.current_step``: the step a call belongs to. A step starts with the model's\none-sentence narration (``text``, absent when it wrote none) and holds every call until the next one;\n``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it).",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Text"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "calls"
+        ],
+        "title": "ToolStep",
         "type": "object"
       },
       "ToolsAction": {

@@ -217,7 +217,7 @@ class StreamDeliveryMixin:
             for part in record:
                 self._record_delivered_interim_text(part)
             from agent.step_narration import note_interim
-            note_interim(self)
+            note_interim(self, visible)
         except Exception:
             logger.debug("interim_assistant_callback error", exc_info=True)
 

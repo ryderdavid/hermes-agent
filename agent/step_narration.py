@@ -8,12 +8,17 @@ queue (``agent.plugin_live_notes``): appended to a new row before it is flushed,
 and the system prompt stays the same. One note per silence: interim text resets the count.
 
 Headless runs (cron, Kanban workers, API calls) have no interim callback, so they never see the note.
+
+Steps (``current_step``): clients show one live card per step. A step opens with the model's interim
+sentence and keeps every tool call until the next sentence; a batch the model sent without a new sentence
+joins the step it is in. Each call's ``tool.start`` carries the step it belongs to.
 """
 
 from __future__ import annotations
 
+import re
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 from agent.plugin_live_notes import queue_plugin_notice
 
@@ -25,16 +30,67 @@ NOTE = ("[note from Hermes: the user is watching and has had no update for {wait
         "for each call.]")
 
 _STATE = "_step_narration_state"
+_STEP = "_step_narration_step"
+STEP_TEXT_MAX_CHARS = 140
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+def step_line(text: Any) -> str:
+    """The first sentence of ``text`` on one line, at most ``STEP_TEXT_MAX_CHARS`` characters."""
+    flat = " ".join(str(text or "").split())
+    if not flat:
+        return ""
+    first = _SENTENCE_END.split(flat, maxsplit=1)[0]
+    if len(first) <= STEP_TEXT_MAX_CHARS:
+        return first
+    return first[: STEP_TEXT_MAX_CHARS - 1].rstrip() + "\u2026"
 
 
 def begin_turn(agent: Any, now: Callable[[], float] = time.monotonic) -> None:
     """Start the silence clock with the turn: the user's message is the last thing they saw answered."""
     setattr(agent, _STATE, {"calls": 0, "since": now(), "nudged": False})
+    setattr(agent, _STEP, {"seq": 0, "current": None, "pending": None})
 
 
-def note_interim(agent: Any, now: Callable[[], float] = time.monotonic) -> None:
-    """The model told the user something: the silence ends here."""
+def note_interim(agent: Any, text: Any = None, now: Callable[[], float] = time.monotonic) -> None:
+    """The model told the user something: the silence ends here, and its first sentence names the next
+    step (the batch it is about to send)."""
     setattr(agent, _STATE, {"calls": 0, "since": now(), "nudged": False})
+    line = step_line(text)
+    if line:
+        steps = _steps(agent)
+        steps["pending"] = line
+
+
+def _steps(agent: Any) -> dict:
+    steps = getattr(agent, _STEP, None)
+    if not isinstance(steps, dict):
+        steps = {"seq": 0, "current": None, "pending": None}
+        setattr(agent, _STEP, steps)
+    return steps
+
+
+def begin_batch(agent: Any, calls: int) -> Optional[dict]:
+    """A batch of ``calls`` tool calls is about to run: open a step when the model wrote a new sentence
+    (or this is the turn's first batch), else add the calls to the step it is in. Returns the step."""
+    steps = _steps(agent)
+    calls = max(int(calls or 0), 0)
+    current = steps.get("current")
+    pending = steps.get("pending")
+    if current is None or pending:
+        steps["seq"] = int(steps.get("seq", 0)) + 1
+        current = {"id": str(steps["seq"]), "text": pending or None, "calls": calls}
+    else:
+        current = {**current, "calls": int(current.get("calls", 0)) + calls}
+    steps["current"], steps["pending"] = current, None
+    return dict(current)
+
+
+def current_step(agent: Any) -> Optional[dict]:
+    """The step the running batch belongs to: ``{"id", "text", "calls"}`` (``text`` None when the model
+    wrote no sentence for it), or None before the turn's first batch."""
+    current = _steps(agent).get("current") if agent is not None else None
+    return dict(current) if isinstance(current, dict) else None
 
 
 def _wait_text(seconds: float) -> str:

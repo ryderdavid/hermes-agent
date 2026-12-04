@@ -10,23 +10,14 @@ State lives on the session record, so it resets with the session and costs nothi
 
 from __future__ import annotations
 
-import re
 import time
 from typing import Any, Callable, Optional
 
+from agent.step_narration import STEP_TEXT_MAX_CHARS as MAX_CHARS
+from agent.step_narration import step_line
+
 INTERIM_HOLD_SECONDS = 90.0
-MAX_CHARS = 140
 _KEY = "step_status"
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
-
-
-def step_line(text: Any) -> str:
-    """The first sentence of ``text`` on one line, at most ``MAX_CHARS`` characters."""
-    flat = " ".join(str(text or "").split())
-    if not flat:
-        return ""
-    first = _SENTENCE_END.split(flat, maxsplit=1)[0]
-    return first if len(first) <= MAX_CHARS else first[: MAX_CHARS - 1].rstrip() + "…"
 
 
 def _send(session: Optional[dict], emit: Callable[[dict], Any], line: str, source: str, now: float) -> bool:

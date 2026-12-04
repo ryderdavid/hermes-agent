@@ -325,6 +325,11 @@ def _on_tool_start(sid: str, tool_call_id: str, name: str, args: dict):
             if snapshot is not None:
                 session.setdefault("edit_snapshots", {})[tool_call_id] = snapshot
         session.setdefault("tool_started_at", {})[tool_call_id] = time.time()
+        # The step this call belongs to (agent.step_narration): sent on tool.start and tool.complete and
+        # stored on the tool row, so a client can show one card per step, live and after a reopen.
+        from agent.step_narration import current_step
+        if (step := current_step(session.get("agent"))) is not None:
+            session.setdefault("tool_steps", {})[tool_call_id] = step
         # A preview prepared for an earlier call whose completion never fired (failed
         # flush) must not attach to a provider that reuses the same call id.
         session.setdefault("tool_result_metadata", {}).pop(tool_call_id, None)
@@ -336,6 +341,8 @@ def _on_tool_start(sid: str, tool_call_id: str, name: str, args: dict):
         if (labels := _tool_labels(name, args)) is not None:
             payload["labels"] = labels
         payload.update(activity)
+        if session is not None and (step := session.get("tool_steps", {}).get(tool_call_id)) is not None:
+            payload["step"] = step
         # Full args (not just the 80-char `context` preview) so the desktop's expanded tool row is complete
         # while the tool runs. args.todos may be a partial merge — tool.complete is the truth.
         if args:
@@ -362,7 +369,10 @@ def _prepare_tool_result_metadata(sid: str, tool_call_id: str, name: str, args: 
             metadata["inline_diff"] = "\n".join(rendered)
     if session is not None:
         session.setdefault("tool_result_metadata", {})[tool_call_id] = metadata
-    return {"tool_result_metadata": metadata} if metadata else {}
+    out = {"tool_result_metadata": metadata} if metadata else {}
+    if session is not None and (step := session.get("tool_steps", {}).get(tool_call_id)) is not None:
+        out["tool_step"] = step
+    return out
 
 
 def _on_tool_complete(sid: str, tool_call_id: str, name: str, args: dict, result: str):
@@ -376,6 +386,8 @@ def _on_tool_complete(sid: str, tool_call_id: str, name: str, args: dict, result
     if (labels := _tool_labels(name, args)) is not None:
         payload["labels"] = labels
     payload.update(_tool_activity_complete(sid, tool_call_id, name, args))
+    if session is not None and (step := session.setdefault("tool_steps", {}).pop(tool_call_id, None)) is not None:
+        payload["step"] = step
     if metadata is None:
         # Native runtimes may emit lifecycle callbacks without the tool executor.
         metadata = _prepare_tool_result_metadata(sid, tool_call_id, name, args, result).get("tool_result_metadata", {})

@@ -114,9 +114,11 @@ class _ImportFailures(logging.Handler):
 
 def _scrub(text: str, home: Path) -> str:
     import platform as _platform
+    # ``home`` is resolved; the prompt may print the unresolved form too (macOS: /tmp -> /private/tmp).
+    homes = {str(home), os.environ.get("HOME", str(home))}
+    tokens = {f"{h}/.hermes": "<HERMES_HOME>" for h in homes} | {h: "<HOME>" for h in homes}
     for raw, token in sorted({
-        str(home / ".hermes"): "<HERMES_HOME>",
-        str(home): "<HOME>",
+        **tokens,
         f"{_platform.system()} ({_platform.release()})": "<HOST_OS>",
     }.items(), key=lambda kv: -len(kv[0])):
         text = text.replace(raw, token)

@@ -450,6 +450,16 @@ event("agent.print", AgentPrintPayload, doc="A status line the agent printed dur
 # ── tools ─────────────────────────────────────────────────────────────────────────────────────
 
 
+class ToolStep(Payload):
+    """``agent.step_narration.current_step``: the step a call belongs to. A step starts with the model's
+    one-sentence narration (``text``, absent when it wrote none) and holds every call until the next one;
+    ``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it)."""
+
+    id: str
+    text: str | None = None
+    calls: int
+
+
 class ToolStartPayload(Payload):
     """``tool_progress._on_tool_start`` (+ ``agent_callbacks._mirror_subagent_to_child`` rows with
     ``preview`` and empty ``args``). ``todos``/``revision`` are NOT set by the emitter; kept optional
@@ -463,7 +473,9 @@ class ToolStartPayload(Payload):
     preview: str | None = None
     labels: list[ToolLabel] | None = None
     purpose: str | None = None  # agent.tool_activity: what the call is trying to do, display only
+    purpose_done: str | None = None  # the same purpose in the past tense, for the finished row
     action_category: str | None = None  # agent.tool_activity.ACTION_CATEGORIES; absent/unknown = tool icon
+    step: ToolStep | None = None
 
 
 event("tool.start", ToolStartPayload, doc="A tool call began (stable id + full args).")
@@ -485,7 +497,9 @@ class ToolCompletePayload(Payload):
     labels: list[ToolLabel] | None = None
     image_path: str | None = None  # local image the call produced or looked at (agent.terminal_image.tool_image_path)
     purpose: str | None = None
+    purpose_done: str | None = None
     action_category: str | None = None
+    step: ToolStep | None = None
 
 
 event("tool.complete", ToolCompletePayload, doc="A tool call finished: parsed result, summary, optional diff / todo snapshot.")
@@ -505,6 +519,7 @@ class ToolPurposePayload(Payload):
     tool_id: str
     name: str
     purpose: str
+    purpose_done: str | None = None
     action_category: str
 
 
@@ -1017,7 +1032,7 @@ __all__ = [
     "StreamDeltaPayload", "SubagentEventPayload", "SubagentOutputTailEntry", "TerminalClosePayload",
     "TerminalOutputPayload", "TipShowPayload", "TodoUpdatedPayload", "ToolCompletePayload",
     "ToolGeneratingPayload", "ToolLabel", "ToolLabelKind", "ToolOutputRiskPayload", "ToolProgressPayload",
-    "ToolPurposePayload", "ToolStartPayload",
+    "ToolPurposePayload", "ToolStartPayload", "ToolStep",
     "TurnStatus", "VoicePartialPayload", "VoiceStatusPayload",
     "VoiceTranscriptPayload", "WakeDetectedPayload",
 ]

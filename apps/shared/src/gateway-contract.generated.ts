@@ -6560,7 +6560,15 @@ export interface ToolStartPayload {
   preview?: string | null
   labels?: ToolLabel[] | null
   purpose?: string | null
+  purpose_done?: string | null
   action_category?: string | null
+  step?: ToolStep | null
+}
+/** ``agent.step_narration.current_step``: the step a call belongs to. A step starts with the model's one-sentence narration (``text``, absent when it wrote none) and holds every call until the next one; ``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it). */
+export interface ToolStep {
+  id: string
+  text?: string | null
+  calls: number
 }
 /** ``tool_progress._on_tool_complete``; ``todos``/``revision`` merged in for the todo tools. */
 export interface ToolCompletePayload {
@@ -6577,13 +6585,16 @@ export interface ToolCompletePayload {
   labels?: ToolLabel[] | null
   image_path?: string | null
   purpose?: string | null
+  purpose_done?: string | null
   action_category?: string | null
+  step?: ToolStep | null
 }
 /** ``agent.tool_activity.ToolActivityTracker``: a fast-route refinement of a running or finished call's label, sent once, after its ``tool.start``. Clients update the row with that ``tool_id`` in place; the same value is stored on the tool row and replayed by history. */
 export interface ToolPurposePayload {
   tool_id: string
   name: string
   purpose: string
+  purpose_done?: string | null
   action_category: string
 }
 /** ``agent_callbacks`` tool_gen_callback. */

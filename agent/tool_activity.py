@@ -105,6 +105,12 @@ def _classify_command(command: str) -> Optional[dict[str, str]]:
 
 
 def activity_fields(name: str, args: Any) -> dict[str, str]:
+    """The deterministic label, plus its finished form (``purpose_done``) when there is one."""
+    from agent.tool_purpose_tense import with_done
+    return with_done(_activity_fields(name, args))
+
+
+def _activity_fields(name: str, args: Any) -> dict[str, str]:
     """Deterministic ``{purpose?, action_category?}`` for one call; ``{}`` for an unknown tool (the
     client keeps its own fallback). Pure: the history projection recomputes the same value."""
     args = args if isinstance(args, dict) else {}
@@ -145,7 +151,8 @@ def stored_activity(display_metadata: Any) -> dict[str, str]:
 
 def projected_activity(name: str, args: Any, display_metadata: Any = None) -> dict[str, str]:
     """What live and history both ship: the persisted enrichment over the deterministic label."""
-    return {**activity_fields(name, args), **stored_activity(display_metadata)}
+    from agent.tool_purpose_tense import with_done
+    return with_done({**_activity_fields(name, args), **stored_activity(display_metadata)})
 
 
 # ── validation ──────────────────────────────────────────────────────────────────────────────
@@ -379,7 +386,8 @@ class ToolActivityTracker:
             enriched = self._open.pop(call_id, None)
         if enriched:
             self._persist(call_id, name, enriched)
-        return {**activity_fields(name, args), **(enriched or {})}
+        from agent.tool_purpose_tense import with_done
+        return with_done({**_activity_fields(name, args), **(enriched or {})})
 
     def _persist(self, call_id: str, name: str, fields: dict) -> bool:
         db = getattr(self._agent, "_session_db", None)
@@ -398,7 +406,8 @@ class ToolActivityTracker:
         if not running:  # the row is already stored
             self._persist(call_id, name, fields)
         if self.publish is not None:
-            self.publish("tool.purpose", {"tool_id": call_id, "name": name, **fields})
+            from agent.tool_purpose_tense import with_done
+            self.publish("tool.purpose", {"tool_id": call_id, "name": name, **with_done(fields)})
 
 
 def tracker_for(agent: Any, publish: Optional[Callable[[str, dict], Any]] = None) -> Optional[ToolActivityTracker]:
