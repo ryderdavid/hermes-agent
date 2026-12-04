@@ -425,6 +425,9 @@ def _hermetic_environment(tmp_path, tmp_path_factory, monkeypatch):
     # makes ensure() raise FeatureUnavailable immediately instead.
     # extras tests override this var in both directions.
     monkeypatch.setenv("HERMES_DISABLE_LAZY_INSTALLS", "1")
+    # LM Studio read progress tails the real ``lms log stream`` on this machine; tests that want it
+    # turn it back on with a fake process (tests/agent/test_lmstudio_read_watch.py).
+    monkeypatch.setenv("HERMES_LMSTUDIO_READ_PROGRESS", "0")
 
     # 5. Reset plugin singleton so tests don't leak plugins from
     #    ~/.hermes/plugins/ (which, per step 3, is now empty — but the

@@ -26868,7 +26868,7 @@
       },
       "ModelProgressPayload": {
         "additionalProperties": false,
-        "description": "``agent/lmstudio_progress.py`` via ``prompt_turn`` / ``TurnRunner``. Each phase opens at 0 and\nends at 1, at most ~5 updates a second between. ``read`` has no values between 0 and 1 (LM\nStudio's tool-capable routes report none): the first token ends it. ``model`` is LM Studio's\ndisplay name.",
+        "description": "``agent/lmstudio_progress.py`` via ``prompt_turn`` / ``TurnRunner``. Each phase opens at 0 and\nends at 1, at most ~5 updates a second between. ``read`` carries real values between 0 and 1\nwhen LM Studio runs on the gateway's machine (its live server log); otherwise it goes straight\nfrom 0 to 1. Either way the first token ends it. ``model`` is LM Studio's display name.",
         "properties": {
           "session_id": {
             "title": "Session Id",

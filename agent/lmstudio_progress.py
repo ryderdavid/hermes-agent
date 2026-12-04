@@ -4,8 +4,11 @@ LM Studio's OpenAI-compatible stream (the one a Hermes turn uses, since only it 
 tools) sends nothing before the first token. Its native ``POST /api/v1/chat`` stream reports model
 load progress but takes no client tools, so a turn cannot run on it. Hermes therefore loads a cold
 model first through a one-token native request and relays its real ``model_load.progress``, then
-sends the turn as before. Prompt reading has no progress on any tool-capable route: the read phase
-is bracketed (0 when the request goes out, 1 at the first streamed chunk) and timed, never guessed.
+sends the turn as before. The read phase opens at 0 when the request goes out and ends at 1 with the
+first streamed chunk. Between them, the real percentages come from LM Studio's live server log
+(``agent/lmstudio_read_watch.py``) when it runs on this machine; each one also counts as a sign of
+life for the stale-stream detector, so a long read that is still moving is not cut off. Without the
+log, the read stays a timed 0-then-1 bracket, never a guess.
 
 A gateway opens :func:`turn_scope` around one turn with an ``emit(phase, progress, model)`` sink;
 outside a scope every hook here is a no-op. The scope belongs to the first agent that reports into
@@ -277,11 +280,48 @@ class CallProgress:
     model_label: str
     sent_at: float
     first_chunk_at: Optional[float] = None
+    #: The streaming call, whose ``last_chunk_time`` a read update refreshes (stale detector).
+    liveness: Any = None
+    agent: Any = None
+    subscription: Any = None
 
 
-def begin_call(agent: Any) -> Optional[CallProgress]:
+def _instance_ids(entry: Optional[dict]) -> list[str]:
+    instances = entry.get("loaded_instances") if isinstance(entry, dict) else None
+    return [i["id"] for i in instances or [] if isinstance(i, dict) and isinstance(i.get("id"), str)]
+
+
+def _on_read(call: CallProgress, value: float) -> None:
+    """One real reading percentage from LM Studio's log, before the first chunk."""
+    if call.first_chunk_at is not None or not 0.0 < value < 1.0:
+        return  # 1 belongs to the first chunk; 0 opens another prompt's read
+    call.turn.throttle.update(PHASE_READ, value, call.model_label)
+    clock = getattr(call.liveness, "last_chunk_time", None)
+    if isinstance(clock, dict):
+        clock["t"] = time.time()  # reading is progress: not a stalled stream
+    touch = getattr(call.agent, "_touch_activity", None)
+    if callable(touch):
+        with contextlib.suppress(Exception):
+            touch("reading the prompt")
+
+
+def _watch_read(agent: Any, call: CallProgress, entry: Optional[dict]) -> None:
+    from agent import lmstudio_read_watch as read_watch
+
+    if not read_watch.enabled() or not read_watch.on_this_machine(str(getattr(agent, "base_url", "") or "")):
+        return
+    names = [str(getattr(agent, "model", "") or ""), *_instance_ids(entry)]
+    try:
+        call.subscription = read_watch.watcher().subscribe(names, lambda value: _on_read(call, value))
+    except Exception:
+        logger.debug("LM Studio read-progress watch failed", exc_info=True)
+
+
+def begin_call(agent: Any, liveness: Any = None) -> Optional[CallProgress]:
     """Before an LM Studio request of a gateway turn: load a cold model with progress, then open
-    the read phase. None (and no traffic) outside a turn scope or on another route."""
+    the read phase (with real percentages from LM Studio's log when it is on this machine).
+    ``liveness`` is the streaming call whose stale clock a read update refreshes. None (and no
+    traffic) outside a turn scope or on another route. Pair with :func:`finish_call`."""
     turn = current_turn(agent)
     if turn is None or not is_lmstudio_route(agent):
         return None
@@ -299,7 +339,22 @@ def begin_call(agent: Any) -> Optional[CallProgress]:
         load_with_progress(agent, turn, label, context)
     turn.calls += 1
     turn.throttle.start(PHASE_READ, label)
-    return CallProgress(turn, label, time.monotonic())
+    call = CallProgress(turn, label, time.monotonic(), liveness=liveness, agent=agent)
+    _watch_read(agent, call, entry)
+    return call
+
+
+def _close_watch(call: CallProgress) -> None:
+    sub, call.subscription = call.subscription, None
+    if sub is not None:
+        with contextlib.suppress(Exception):
+            sub.close()
+
+
+def finish_call(call: Optional[CallProgress]) -> None:
+    """The call is over, however it ended: stop listening for its read progress."""
+    if call is not None:
+        _close_watch(call)
 
 
 def first_chunk(call: Optional[CallProgress]) -> None:
@@ -307,6 +362,7 @@ def first_chunk(call: Optional[CallProgress]) -> None:
     if call is None or call.first_chunk_at is not None:
         return
     call.first_chunk_at = time.monotonic()
+    _close_watch(call)
     call.turn.throttle.end(PHASE_READ, call.model_label)
     if call.turn.read_seconds is None:
         call.turn.read_seconds = call.first_chunk_at - call.sent_at

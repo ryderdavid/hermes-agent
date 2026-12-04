@@ -3975,8 +3975,11 @@ def interruptible_streaming_api_call(agent, api_kwargs: dict, *, on_first_delta=
     _check_stale_giveup(agent)
     call = _StreamingCall(agent, api_kwargs, on_first_delta)
     # LM Studio in a gateway turn: load a cold model with progress, then time the prompt read.
-    call.model_progress = lmstudio_progress.begin_call(agent)
-    response = call.run()
+    call.model_progress = lmstudio_progress.begin_call(agent, liveness=call)
+    try:
+        response = call.run()
+    finally:
+        lmstudio_progress.finish_call(call.model_progress)
     lmstudio_progress.end_call(call.model_progress, response)
     return response
 

@@ -6315,7 +6315,7 @@ export interface ModelTimings {
   tokens_per_second: number | null
   cold_start: boolean
 }
-/** ``agent/lmstudio_progress.py`` via ``prompt_turn`` / ``TurnRunner``. Each phase opens at 0 and ends at 1, at most ~5 updates a second between. ``read`` has no values between 0 and 1 (LM Studio's tool-capable routes report none): the first token ends it. ``model`` is LM Studio's display name. */
+/** ``agent/lmstudio_progress.py`` via ``prompt_turn`` / ``TurnRunner``. Each phase opens at 0 and ends at 1, at most ~5 updates a second between. ``read`` carries real values between 0 and 1 when LM Studio runs on the gateway's machine (its live server log); otherwise it goes straight from 0 to 1. Either way the first token ends it. ``model`` is LM Studio's display name. */
 export interface ModelProgressPayload {
   session_id: string
   phase: ModelPhase
