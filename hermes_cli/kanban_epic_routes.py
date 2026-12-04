@@ -482,11 +482,34 @@ def route_credentials(spec: RouteSpec, model: str) -> dict:
     return {"api_key": resolved.get("api_key"), "credential_pool": resolved.get("credential_pool")}
 
 
+#: How the external-agent lane resolves, by adapter. Its vendor agent is not a Hermes provider (the
+#: provider resolver has never heard of ``antigravity-acp``): it runs as ``agy acp`` in the sealed
+#: private home and signs in there (hermes-agent-0ee.9).
+EXTERNAL_AGENT_RUNTIME: dict[str, dict[str, str]] = {
+    "antigravity_acp": {"base_url": "acp://agy", "source": "agy"},
+}
+
+
+def _external_agent_runtime(spec: RouteSpec) -> Mapping[str, Any]:
+    runtime = EXTERNAL_AGENT_RUNTIME.get(spec.adapter)
+    if runtime is None:
+        raise ValueError(f"the external-agent lane has no runtime for adapter {spec.adapter}")
+    from agent.transports.antigravity_acp_seal import available
+    why = available()
+    if why:
+        raise RuntimeError(why)
+    return dict(runtime)
+
+
 def check_runtime(spec: RouteSpec, model: str) -> Optional[str]:
     """None when the route resolves to its approved endpoint from an approved credential source
-    (and api_mode, when the entry names one); otherwise why not."""
+    (and api_mode, when the entry names one); otherwise why not. An external-agent route resolves
+    from its adapter (:data:`EXTERNAL_AGENT_RUNTIME`) unless a test replaced the resolver."""
     try:
-        runtime = _RESOLVER(spec.provider, model) or {}
+        if spec.lane == "external-agent" and _RESOLVER is _resolve_runtime:
+            runtime = _external_agent_runtime(spec)
+        else:
+            runtime = _RESOLVER(spec.provider, model) or {}
     except Exception as exc:  # an unresolvable route admits nothing
         return f"route {spec.name} ({spec.provider}/{model}) does not resolve: {exc}"
     endpoint = str(runtime.get("base_url") or "").rstrip("/")
