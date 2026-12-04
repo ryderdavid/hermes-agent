@@ -39,6 +39,8 @@ SERVER_NAME = "hermes"
 TOOLS = (RUN_HANDOFF_TOOL, "web_search", "web_extract")
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 RELAY = "/usr/bin/nc"
+#: How long a first launch under a new Hermes home may take to prepare its environment.
+WARM_TIMEOUT_SECONDS = 300.0
 
 
 # --------------------------------------------------------------------------- the server
@@ -133,6 +135,26 @@ class McpBridge:
         self._closed = False
         self._thread = threading.Thread(target=self._accept, daemon=True, name="agy-acp-mcp-bridge")
         self._thread.start()
+
+    def warm(self, timeout: float = WARM_TIMEOUT_SECONDS) -> Optional[str]:
+        """Start the server once with no input, before agy connects; None when it came up cleanly,
+        else why not. A Hermes home a process has not run under before gets its own dependency
+        environment on first launch (about 16 s and 800 MB on 2026-12-03); agy gives the session's
+        MCP servers 10 s, so a cold home lost the hermes server and the agent saw no tools
+        (hermes-agent-0ee.10). Warm, the server answers in under a second."""
+        log = open(self.log_path, "ab") if self.log_path else subprocess.DEVNULL
+        cwd = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        try:
+            done = subprocess.run(self.argv, input=b"", stdout=subprocess.DEVNULL, stderr=log, env=self.env,
+                                  cwd=cwd, timeout=timeout, check=False)
+        except subprocess.TimeoutExpired:
+            return f"the hermes MCP server did not come up within {int(timeout)}s"
+        except OSError as exc:
+            return f"the hermes MCP server did not start: {exc}"
+        finally:
+            if log is not subprocess.DEVNULL:
+                log.close()
+        return None if done.returncode == 0 else f"the hermes MCP server exited with {done.returncode} on start"
 
     def relay_server(self) -> dict:
         """The ``session/new`` MCP server entry: agy runs the relay, nothing else."""

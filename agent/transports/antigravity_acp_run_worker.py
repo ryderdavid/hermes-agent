@@ -26,6 +26,7 @@ Hermes enforces and can check.
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import re
 from dataclasses import dataclass, field, replace
@@ -36,6 +37,8 @@ from agent.transports import antigravity_acp_seal as seal_mod
 from agent.transports.antigravity_acp import AntigravityWorkerError
 from agent.transports.antigravity_acp_options import Requested
 from agent.transports.antigravity_acp_session import AntigravitySession, Launch, TurnOutcome
+
+logger = logging.getLogger(__name__)
 
 ADAPTER = "antigravity_acp"
 BINDING_KEYS = ("HERMES_KANBAN_DB", "HERMES_KANBAN_TASK", "HERMES_KANBAN_RUN_ID", "HERMES_KANBAN_CLAIM_LOCK")
@@ -129,6 +132,9 @@ class AcpRunAttempt:
         profile = seal_mod.write_profile(self.seal(), self.acp_dir / "seal.sb")
         seal_mod.sealed_argv([self.executable], profile)  # fail before spawning when the seal cannot run
         self.bridge = McpBridge(self._server_env(), log_path=str(self.acp_dir / "mcp-server.log"))
+        why = self.bridge.warm()  # before agy: it waits only 10 s for the session's MCP servers
+        if why:
+            logger.warning("Antigravity attempt: %s", why)
         self.mcp_servers = (self.bridge.relay_server(),)
         return Launch(wrap=lambda argv: seal_mod.sealed_argv(argv, profile), child_env=self._child_env,
                       mcp_servers=self.mcp_servers)
