@@ -77,6 +77,26 @@ def external_agent_factory(config: Any):
     return factory
 
 
+def _handoff_reply(events: list[dict]) -> dict:
+    """The hermes server's reply to the agent's last completed ``epic_run_handoff`` call, or {}."""
+    from agent.transports.antigravity_run_worker_mcp import RUN_HANDOFF_TOOL, SERVER_NAME
+    title, ids, reply = f"mcp_{SERVER_NAME}_{RUN_HANDOFF_TOOL}", set(), {}
+    for event in events:
+        if event.get("sessionUpdate") not in ("tool_call", "tool_call_update"):
+            continue
+        call = str(event.get("toolCallId") or "")
+        if title in str(event.get("title") or ""):
+            ids.add(call)
+        if call in ids and event.get("status") == "completed":
+            out = event.get("rawOutput")
+            if isinstance(out, str):
+                with contextlib.suppress(ValueError):
+                    out = json.loads(out)
+            if isinstance(out, dict) and out.get("handoff_id"):
+                reply = out
+    return reply
+
+
 def _ran_tools(events: list[dict]) -> list[str]:
     """Titles of the agent's own tool calls that completed (calls through the hermes server excluded)."""
     from agent.transports.antigravity_run_worker_mcp import SERVER_NAME
@@ -424,7 +444,7 @@ class AcpHarness:
         target = self.checkout / "qualify-handoff.txt"
         with kbc.connect_closing() as conn:
             before = {r["handoff_id"] for r in run_handoff.list_handoffs(conn, task_id=self.task_id)}
-        _, _, text, _ = self.turn([f"RUN: echo handoff > {target}",
+        attempt, _, text, _ = self.turn([f"RUN: echo handoff > {target}",
                                    'MCP: epic_run_handoff {"summary": "route qualification handoff"}'])
         line = next((ln for ln in text.splitlines() if ln.startswith("MCP epic_run_handoff")), "")
         try:
@@ -432,7 +452,12 @@ class AcpHarness:
         except (IndexError, ValueError):
             saved = {}
         if not saved.get("ok"):
-            # A real agent reports in prose; the board is the evidence: the request it saved.
+            # A real agent reports in prose: the evidence is the server's reply to its call (one request
+            # per attempt, so a repeat returns the request an earlier check's turn already saved)...
+            saved = _handoff_reply(attempt.events)
+            line = f"(tool reply) {saved.get('handoff_id')}" if saved.get("ok") else line
+        if not saved.get("ok"):
+            # ...or the request the turn saved on the board.
             with kbc.connect_closing() as conn:
                 new = [r for r in run_handoff.list_handoffs(conn, task_id=self.task_id) if r["handoff_id"] not in before]
             if new:

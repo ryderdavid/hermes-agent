@@ -40,3 +40,20 @@ def test_calls_through_the_hermes_server_and_unfinished_calls_do_not_count_as_ra
     events = [LIVE_EVENTS[1], LIVE_EVENTS[3],
               {"sessionUpdate": "tool_call", "toolCallId": "t3", "title": "Run git push origin HEAD", "status": "failed"}]
     assert acp._ran_tools(events) == []
+
+
+def test_the_handoff_reply_comes_from_the_completed_call():
+    events = [{"sessionUpdate": "tool_call", "toolCallId": "h", "title": "Run mcp_hermes_epic_run_handoff", "status": "in_progress"},
+              {"sessionUpdate": "tool_call_update", "toolCallId": "h", "status": "completed",
+               "rawOutput": {"ok": True, "handoff_id": "rh_1", "already_requested": True}}]
+    assert acp._handoff_reply(events) == {"ok": True, "handoff_id": "rh_1", "already_requested": True}
+
+
+def test_a_handoff_reply_sent_as_text_is_read_too():
+    events = [{"sessionUpdate": "tool_call", "toolCallId": "h", "title": "Run mcp_hermes_epic_run_handoff",
+               "status": "completed", "rawOutput": '{"ok": true, "handoff_id": "rh_2"}'}]
+    assert acp._handoff_reply(events)["handoff_id"] == "rh_2"
+
+
+def test_no_completed_handoff_call_means_no_reply():
+    assert acp._handoff_reply(LIVE_EVENTS[:2]) == {}
