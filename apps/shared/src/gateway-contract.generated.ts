@@ -6252,6 +6252,7 @@ export interface MessageCompletePayload {
   error_surface?: ErrorSurface | null
   partial?: boolean | null
   persisted_turn?: PersistedTurn | null
+  timings?: ModelTimings | null
 }
 /** ``prompt_turn._result_status``. */
 export type TurnStatus = 'complete' | 'error' | 'interrupted'
@@ -6307,6 +6308,22 @@ export interface PersistedTurn {
   user_row_ids?: number[] | null
   submission_id?: string | null
 }
+/** ``agent/lmstudio_progress.py::TurnProgress.timings`` — how an LM Studio turn spent its wait: the cold load (null when the model was already up), the read of the first request (send to first streamed chunk), and the output rate over the turn's streamed generation (null when unmeasured). */
+export interface ModelTimings {
+  load_seconds: number | null
+  read_seconds: number | null
+  tokens_per_second: number | null
+  cold_start: boolean
+}
+/** ``agent/lmstudio_progress.py`` via ``prompt_turn`` / ``TurnRunner``. Each phase opens at 0 and ends at 1, at most ~5 updates a second between. ``read`` has no values between 0 and 1 (LM Studio's tool-capable routes report none): the first token ends it. ``model`` is LM Studio's display name. */
+export interface ModelProgressPayload {
+  session_id: string
+  phase: ModelPhase
+  progress: number
+  model: string
+}
+/** ``agent/lmstudio_progress.py``: ``load`` (cold start only), then ``read`` (the prompt). */
+export type ModelPhase = 'load' | 'read'
 /** ``server._status_update`` and the direct emitters (goal / loop / heartbeat / process). */
 export interface StatusUpdatePayload {
   kind: string
@@ -7796,6 +7813,8 @@ export interface BackendGatewayEventMap {
   'moa.progress': MoaProgressPayload
   /** One MoA reference model's output. */
   'moa.reference': MoaReferencePayload
+  /** A local model's preparation before the first token: loading it (cold start), then reading the prompt. */
+  'model.progress': ModelProgressPayload
   /** Informational one-liner for the session (capabilities refreshed). */
   notice: NoticePayload
   /** Withdraw the notice with this key. */
@@ -7946,6 +7965,7 @@ export const GATEWAY_EVENT_TYPES = [
   'moa.phase',
   'moa.progress',
   'moa.reference',
+  'model.progress',
   'notice',
   'notification.clear',
   'notification.show',

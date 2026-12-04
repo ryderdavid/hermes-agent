@@ -507,6 +507,7 @@ class _TurnRun:
     prompt_text: str = ""
     marker_key: str = ""
     receipt_attempted: bool = False
+    model_progress: Any = None  # agent/lmstudio_progress.TurnProgress of an LM Studio turn
 
 
 def _adopt_out_of_band_turns(session: dict) -> None:
@@ -829,7 +830,10 @@ def _invoke_agent(
     _usage_stop, _usage_thread = _start_usage_ticker(sid, agent)
     try:
         from agent.notification_presentation import notification_turn, event_presentation_muted
-        with notification_turn(agent, muted=event_presentation_muted("message.delta", sid), session_id=sid):
+        from agent.lmstudio_progress import turn_scope
+        with notification_turn(agent, muted=event_presentation_muted("message.delta", sid), session_id=sid), \
+                turn_scope(lambda phase, progress, model: _emit("model.progress", sid, {
+                    "session_id": sid, "phase": phase, "progress": progress, "model": model})) as st.model_progress:
             st.result = agent.run_conversation(run_message, **st.run_kwargs)
             # A held last line that never became a marker is part of the reply: deliver it.
             if hold is not None and (rest := hold.finish()) and not getattr(agent, "_mute_notification_reply", False):
@@ -957,6 +961,8 @@ def _complete_turn_payload(session: dict, st: _TurnRun, status_note: str | None,
     payload = {"text": raw, "usage": _get_usage(agent), "status": status}
     if receipt:
         payload["persisted_turn"] = receipt
+    if (model_progress := getattr(st, "model_progress", None)) is not None and (timings := model_progress.timings()):
+        payload["timings"] = timings
     if last_reasoning:
         payload["reasoning"] = last_reasoning
     if status_note:

@@ -25741,6 +25741,17 @@
               }
             ],
             "default": null
+          },
+          "timings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelTimings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "title": "MessageCompletePayload",
@@ -26773,6 +26784,15 @@
         "title": "ModelOptionsResult",
         "type": "object"
       },
+      "ModelPhase": {
+        "description": "``agent/lmstudio_progress.py``: ``load`` (cold start only), then ``read`` (the prompt).",
+        "enum": [
+          "load",
+          "read"
+        ],
+        "title": "ModelPhase",
+        "type": "string"
+      },
       "ModelPricing": {
         "additionalProperties": false,
         "description": "``hermes_cli/inventory.py::_apply_pricing`` \u2014 formatted $/Mtok strings (``\"\"`` unknown,\n``\"free\"``); the sale fields are Nous Portal-only.",
@@ -26846,6 +26866,35 @@
         "title": "ModelPricing",
         "type": "object"
       },
+      "ModelProgressPayload": {
+        "additionalProperties": false,
+        "description": "``agent/lmstudio_progress.py`` via ``prompt_turn`` / ``TurnRunner``. Each phase opens at 0 and\nends at 1, at most ~5 updates a second between. ``read`` has no values between 0 and 1 (LM\nStudio's tool-capable routes report none): the first token ends it. ``model`` is LM Studio's\ndisplay name.",
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/ModelPhase"
+          },
+          "progress": {
+            "title": "Progress",
+            "type": "number"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "phase",
+          "progress",
+          "model"
+        ],
+        "title": "ModelProgressPayload",
+        "type": "object"
+      },
       "ModelSaveKeyParams": {
         "additionalProperties": false,
         "properties": {
@@ -26888,6 +26937,57 @@
           "provider"
         ],
         "title": "ModelSaveKeyResult",
+        "type": "object"
+      },
+      "ModelTimings": {
+        "additionalProperties": false,
+        "description": "``agent/lmstudio_progress.py::TurnProgress.timings`` \u2014 how an LM Studio turn spent its wait:\nthe cold load (null when the model was already up), the read of the first request (send to first\nstreamed chunk), and the output rate over the turn's streamed generation (null when unmeasured).",
+        "properties": {
+          "load_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Load Seconds"
+          },
+          "read_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Seconds"
+          },
+          "tokens_per_second": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Per Second"
+          },
+          "cold_start": {
+            "title": "Cold Start",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "load_seconds",
+          "read_seconds",
+          "tokens_per_second",
+          "cold_start"
+        ],
+        "title": "ModelTimings",
         "type": "object"
       },
       "NoticePayload": {
@@ -54352,6 +54452,18 @@
           "name": "payload",
           "schema": {
             "$ref": "#/components/schemas/MoaReferencePayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "model.progress",
+      "summary": "A local model's preparation before the first token: loading it (cold start), then reading the prompt.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/ModelProgressPayload"
           }
         }
       ]
