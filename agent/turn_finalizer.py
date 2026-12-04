@@ -53,27 +53,48 @@ def _record_kanban_budget_exhausted(
     consecutive-failure circuit breaker. Idempotent via the ``_end_run`` CAS
     (``WHERE ended_at IS NULL``), so safe from multiple exit paths.
 
+    Bound to this worker's attempt (``HERMES_KANBAN_RUN_ID`` + ``HERMES_KANBAN_CLAIM_LOCK``):
+    once a later attempt holds the card this write does nothing, and a worker that cannot
+    name its attempt records nothing rather than end a run it may not own.
+
     This is a bounded fallback (#87096): the CAS invariant in ``_end_run`` (``WHERE ended_at IS NULL``)
     guarantees idempotence — if another path already closed the run this is a no-op — so it is safe to call
     from multiple exit paths.
     """
     try:
-        from hermes_cli import kanban_db as _kb
         from hermes_cli import kanban_db_connect as _kbc
         from hermes_cli import kanban_db_dispatch as _kbd
+        from hermes_cli.kanban_attempt import binding_from_worker_env
+        attempt = binding_from_worker_env(kanban_task)
+        if attempt is None:
+            logger.warning(
+                "Budget exhausted for task %s but this worker has no run id / claim to bind the "
+                "terminal write to; not recording it", kanban_task,
+            )
+            return
+        error = (
+            f"Iteration budget exhausted ({api_call_count}/{max_iterations}) — "
+            "task could not complete within the allowed iterations"
+        )
+        from tools.run_worker_policy import run_worker_active
+        if run_worker_active():
+            # A run card's attempt ends only through its handoff; the owner reads this as the
+            # attempt's end (``/epic status``, the park reason). Charged like a timeout (hermes-agent-dkt.76).
+            from hermes_cli.kanban_budget import iteration_cap_error
+            error = iteration_cap_error(max_iterations)
         _conn = _kbc.connect()
         try:
             _kbd._record_task_failure(
                 _conn,
                 kanban_task,
-                error=(
-                    f"Iteration budget exhausted ({api_call_count}/{max_iterations}) — "
-                    "task could not complete within the allowed iterations"
-                ),
+                error=error,
                 outcome="timed_out",
+                # The configured ``kanban.failure_limit``; the card's own ``max_retries`` still wins.
+                failure_limit=_kbd.configured_failure_limit(),
                 release_claim=True,
                 end_run=True,
                 event_payload_extra={"budget_used": api_call_count, "budget_max": max_iterations},
+                attempt=attempt,
             )
         finally:
             with suppress(Exception):

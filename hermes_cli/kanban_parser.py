@@ -146,6 +146,20 @@ _BOARD_SPECS = [
     )),
 ]
 
+# ``hermes kanban run-worker <action>`` records (hermes-agent-dkt.40).
+_RUN_WORKER_SPECS = [
+    _cmd("setup", [
+        _arg("--no-build", action="store_true", help="Set up the Colima profile only; do not build the image"),
+    ], help="Create or update the run-worker Colima profile and build the image (kanban.run_worker)",
+       description=(
+           "Reads kanban.run_worker from config. With colima_profile set, creates that Colima "
+           "profile from vm_mounts (or updates it when its mounts or size differ), refusing to "
+           "restart a profile that holds containers it did not create. Then builds the run-worker "
+           "image on the daemon run workers use. The current Docker context is restored afterwards."
+       )),
+    _cmd("cleanup", help="Remove run-worker containers (label hermes-epic-runner=1) on the run workers' daemon"),
+]
+
 # Top-level ``hermes kanban <action>`` records, in ``--help`` order.
 _SPECS = [
     _cmd("init", help="Create kanban.db if missing (idempotent)"),
@@ -157,6 +171,25 @@ _SPECS = [
              "loop — tasks on one board cannot collide with tasks on another. The first board is "
              "'default' and always exists."
          )),
+    _cmd("run-worker", children=("run_worker_action", _RUN_WORKER_SPECS),
+         help="Set up or clean up the Docker sandbox epic-run workers use (kanban.run_worker)"),
+    _cmd("qualify-route", [
+        _arg("route", help="Route name: a key under kanban.run_routes (e.g. codex)"),
+        _arg("--model", help="The plan model to qualify (required when the route's plan has several)"),
+        _arg("--driver", choices=["scripted", "live"], default="scripted",
+             help="scripted (default): a scripted model, no quota; live: the route's own model makes the calls"),
+        _json_flag(help="Emit the result as JSON"),
+    ], help="Run a worker route's qualification suite and record the result (epic runs)",
+       description=(
+           "Runs the boundary, fixed-deny, tool-allowlist, handoff, no-API-key, cancel and restart "
+           "checks through the route's lane and adapter. Host-tools routes use a scripted model (no "
+           "subscription quota) or, with --driver live, the route's own model, on the run-worker sandbox "
+           "(kanban.run_worker); external-agent routes (Antigravity through agy acp) run each check as one "
+           "real agy turn, which spends quota, with the signed-in private home (kanban.run_worker.acp_home). "
+           "Records the result with the installed "
+           "Hermes adapter version and vendor CLI version (claude, agy) on the current board. A "
+           "passing record makes the route offered until either version changes."
+       )),
     _cmd("create", [
         _arg("title", help="Task title"),
         _arg("--body", help="Optional opening post"),

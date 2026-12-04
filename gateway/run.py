@@ -1656,11 +1656,22 @@ def _cron_tick_profile_homes(config: object) -> list[tuple[str, Path]]:
     profile: ``profiles_to_serve`` lists default + every live named profile, but a ``--profile
     <name>`` gateway's own profile may sit outside ``profiles/`` (custom HERMES_HOME). One host
     process ticks all of them regardless of ``gateway.multiplex_profiles``. Adapter startup
-    already skips ``active``."""
-    from hermes_cli.profiles import get_active_profile_name, get_profile_dir
+    already skips ``active``.
 
-    homes = _multiplex_profile_homes(config)
+    A ``gateway.standalone: true`` launch profile opted out of the host: it ticks ONLY its own
+    store. Visiting ``default`` (and every other profile) from a test or side gateway would race
+    the host gateway for those jobs whenever the host's liveness probe misses (restart window)."""
+    from hermes_cli.profiles import get_active_profile_name, get_profile_dir, profile_is_standalone
+
     active = get_active_profile_name() or "default"  # launch profile, pre-identity (ticker boot)
+    if active != "default":
+        try:
+            own_home = get_profile_dir(active)
+            if profile_is_standalone(own_home):
+                return [(active, own_home)]
+        except Exception:
+            logger.debug("standalone check failed for cron profile %s", active, exc_info=True)
+    homes = _multiplex_profile_homes(config)
     if any(name == active for name, _home in homes):
         return homes
     try:

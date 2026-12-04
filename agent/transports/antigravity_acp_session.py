@@ -1,0 +1,490 @@
+"""One Antigravity ACP worker session: spawn ``agy acp``, handshake, option selection, prompt turns,
+cancel and teardown.
+
+Hermes is an unmodified ACP client here: ``initialize`` advertises no client capabilities (no file
+system, no terminal), ``session/new`` gets the owning workspace and no MCP servers (unless a
+:class:`Launch` names them: the epic-run adapter's one Hermes server), and a prompt is the task
+text only. The worker's own agent loop, tools, sign-in and billing stay Antigravity's.
+Every failure raises :class:`AntigravityWorkerError` naming the stage; nothing is retried elsewhere.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, NoReturn, Optional
+
+from agent.transports.antigravity_acp import (
+    AntigravityACPClient, AntigravityACPError, AntigravityACPTransportError, AntigravityWorkerError,
+)
+from agent.transports.antigravity_acp_options import Requested, select_options
+
+SUPPORTED_PROTOCOL_VERSIONS = frozenset({1})
+AUTH_REQUIRED_CODE = -32000
+AUTH_FIX = "Run `agy` or `agy acp --login` once in a terminal to sign in, then retry."
+
+#: Google/Gemini credentials agy would otherwise pick up instead of its own cached sign-in.
+GOOGLE_KEY_STRIP = frozenset({
+    "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT",
+    "GOOGLE_CLOUD_LOCATION",
+})
+GOOGLE_KEY_STRIP_PREFIXES = ("GOOGLE_GENAI_",)
+
+#: agy versions whose mid-turn ``session/prompt`` steering was verified by the live release smoke.
+#: Empty until that smoke passes (docs/releases); steering is refused for every other version.
+VERIFIED_STEER_VERSIONS: frozenset[str] = frozenset()
+
+PermissionHandler = Callable[[dict], Optional[str]]  # request params -> "once" | "deny" | None (no answer)
+
+
+@dataclass(frozen=True)
+class Launch:
+    """How a caller other than delegation starts ``agy acp`` (the epic-run ACP adapter): a wrapper
+    around the argv (OS confinement), the child environment, and the MCP servers ``session/new``
+    offers. Delegation passes none: plain argv, the scrubbed env and no MCP servers."""
+
+    wrap: Callable[[list[str]], list[str]]
+    child_env: Callable[[dict[str, str]], dict[str, str]]
+    mcp_servers: tuple[dict, ...] = ()
+
+    def argv(self, argv: list[str]) -> list[str]:
+        return self.wrap(list(argv))
+
+    def env(self, env: dict[str, str]) -> dict[str, str]:
+        return self.child_env(dict(env))
+
+
+def worker_env(owner_home: Optional[str]) -> dict[str, str]:
+    """The ``agy acp`` child environment: the served profile's scrubbed env (no Hermes secrets, no
+    provider credentials), minus Google/Gemini keys, with the delegated-child marker."""
+    from agent.delegation_context import DELEGATED_CHILD_ENV_MARKER, delegated_child_subprocess_env
+    from tools.environments.local import served_profile_child_env
+    env = served_profile_child_env(target_home=owner_home, inherit_credentials=False)
+    for key in list(env):
+        upper = key.upper()
+        if upper in GOOGLE_KEY_STRIP or upper.startswith(GOOGLE_KEY_STRIP_PREFIXES):
+            del env[key]
+    env[DELEGATED_CHILD_ENV_MARKER] = "1"
+    return delegated_child_subprocess_env(env)
+
+
+def build_argv(path: str, settings: Any) -> list[str]:
+    argv = [path, "acp"]
+    if settings.sandbox:
+        argv.append("--sandbox")
+    for directory in settings.add_dirs:
+        argv += ["--add-dir", str(directory)]
+    if settings.agent:
+        argv += ["--agent", settings.agent]
+    return argv
+
+
+# -- crash-orphan records ---------------------------------------------------------------------------
+
+def _orphan_dir() -> Path:
+    from hermes_constants import get_hermes_home
+    return Path(get_hermes_home()) / "cache" / "external-workers"
+
+
+def write_orphan_record(pid: int, argv: list[str], owner_home: Optional[str]) -> Optional[Path]:
+    try:
+        import psutil
+        create_time = psutil.Process(pid).create_time()
+    except Exception:
+        return None
+    directory = _orphan_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(directory, 0o700)
+    path = directory / f"antigravity-{pid}.json"
+    path.write_text(json.dumps({"pid": pid, "create_time": create_time, "argv": argv,
+                                "owner_home": owner_home}), encoding="utf-8")
+    return path
+
+
+def reap_orphan_records() -> list[int]:
+    """Terminate recorded worker processes left by a crashed Hermes, only when pid, start time and
+    the full argv all match the record. Returns the reaped pids; every record is removed."""
+    directory = _orphan_dir()
+    if not directory.is_dir():
+        return []
+    import psutil
+
+    from agent.transports.process_tree import reap_snapshotted, snapshot_descendants
+    reaped: list[int] = []
+    for record_path in directory.glob("antigravity-*.json"):
+        proc = None
+        try:
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            candidate = psutil.Process(int(record["pid"]))
+            if (abs(candidate.create_time() - float(record["create_time"])) < 0.01
+                    and candidate.cmdline() == list(record["argv"])):
+                proc = candidate
+        except Exception:
+            proc = None
+        if proc is not None:
+            descendants = snapshot_descendants(proc.pid)
+            with contextlib.suppress(Exception):
+                proc.terminate()
+                proc.wait(timeout=3)
+            with contextlib.suppress(Exception):
+                if proc.is_running():
+                    proc.kill()
+            reap_snapshotted(descendants)
+            reaped.append(proc.pid)
+        with contextlib.suppress(OSError):
+            record_path.unlink()
+    return reaped
+
+
+# -- session ----------------------------------------------------------------------------------------
+
+@dataclass
+class TurnOutcome:
+    status: str  # completed | interrupted | error | timeout
+    stop_reason: Optional[str] = None
+    forced_termination: bool = False
+    error: Optional[str] = None
+    stage: Optional[str] = None
+
+
+@dataclass
+class _OpenPermission:
+    request: dict
+    answer: list = field(default_factory=list)
+    done: threading.Event = field(default_factory=threading.Event)
+
+
+class AntigravitySession:
+    """A live ``agy acp`` process holding one ACP session for one worker."""
+
+    def __init__(self, settings: Any, executable: str, agent_version: Optional[str], *, cwd: str,
+                 owner_home: Optional[str] = None, on_update: Optional[Callable[[dict], None]] = None,
+                 on_permission: Optional[PermissionHandler] = None,
+                 on_permission_cancel: Optional[Callable[[dict], None]] = None,
+                 on_state: Optional[Callable[[str], None]] = None,
+                 launch: Optional[Launch] = None) -> None:
+        self.settings = settings
+        self.launch = launch
+        self.executable = executable
+        self.agent_version = agent_version
+        self.cwd = cwd
+        self.owner_home = owner_home
+        self.on_update = on_update
+        self.on_permission = on_permission
+        self.on_permission_cancel = on_permission_cancel
+        self.on_state = on_state
+        self.client: Optional[AntigravityACPClient] = None
+        self.protocol_version: Optional[int] = None
+        self.agent_capabilities: dict = {}
+        self.session_id: Optional[str] = None
+        self.config_options: list[dict] = []
+        self.legacy_models: list[dict] = []
+        self.model: Optional[dict] = None
+        self.effort: Optional[dict] = None
+        self.state = "starting"
+        self.terminal_reason: Optional[str] = None
+        self.forced_termination = False
+        self._prompted = False
+        self._turn_lock = threading.Lock()
+        self._record: Optional[Path] = None
+        self._open_permissions: dict[Any, _OpenPermission] = {}
+        self._active_pending: Any = None
+
+    # -- state --------------------------------------------------------------------------------
+    def _set_state(self, state: str) -> None:
+        self.state = state
+        if self.on_state:
+            with contextlib.suppress(Exception):
+                self.on_state(state)
+
+    @property
+    def accepting_steer(self) -> bool:
+        return self.agent_version in VERIFIED_STEER_VERSIONS and self.state in ("active", "waiting")
+
+    def provenance(self) -> dict[str, Any]:
+        """Runtime identity for results, transcripts and roster rows (no secrets: ids and versions only)."""
+        prov: dict[str, Any] = {
+            "kind": "external", "agent": "antigravity", "agent_version": self.agent_version,
+            "protocol_version": self.protocol_version, "acp_session_id": self.session_id,
+        }
+        if self.model is not None:
+            prov["model"] = dict(self.model)
+        if self.effort is not None:
+            prov["effort"] = dict(self.effort)
+        if self.terminal_reason:
+            prov["terminal_reason"] = self.terminal_reason
+        if self.forced_termination:
+            prov["forced_termination"] = True
+        return prov
+
+    # -- startup ------------------------------------------------------------------------------
+    def start(self) -> None:
+        """Spawn ``agy acp``, ``initialize`` and ``session/new`` within the startup timeout."""
+        argv = inner = build_argv(self.executable, self.settings)
+        env = worker_env(self.owner_home)
+        mcp_servers: list[dict] = []
+        if self.launch is not None:
+            argv, env, mcp_servers = self.launch.argv(argv), self.launch.env(env), list(self.launch.mcp_servers)
+        deadline = time.monotonic() + float(self.settings.startup_timeout_seconds)
+        try:
+            self.client = AntigravityACPClient(argv, env=env, cwd=self.cwd)
+        except OSError as exc:
+            self._fail("startup", f"Could not start Antigravity CLI ({self.executable} acp): {exc}.")
+        # A wrapper (``sandbox-exec``) execs agy in place, so the live process's argv is ``inner``.
+        self._record = write_orphan_record(self.client.pid, inner, self.owner_home)
+        try:
+            init = self._startup_request("initialize", {
+                "protocolVersion": 1, "clientCapabilities": {},
+                "clientInfo": {"name": "hermes-agent", "title": "Hermes Agent", "version": _hermes_version()},
+            }, deadline)
+            version = init.get("protocolVersion")
+            if version not in SUPPORTED_PROTOCOL_VERSIONS:
+                self._fail("handshake", (
+                    f"Antigravity ACP handshake failed: server speaks protocol version {version!r}, Hermes "
+                    f"supports {sorted(SUPPORTED_PROTOCOL_VERSIONS)}. Update Hermes or agy."))
+            self.protocol_version = version
+            self.agent_capabilities = init.get("agentCapabilities") or {}
+            agent_info = init.get("agentInfo") or {}
+            self.agent_version = str(agent_info.get("version") or self.agent_version or "") or None
+            new = self._startup_request("session/new", {"cwd": self.cwd, "mcpServers": mcp_servers}, deadline)
+        except AntigravityACPError as exc:
+            if exc.code == AUTH_REQUIRED_CODE and not isinstance(exc, AntigravityACPTransportError):
+                self._fail("auth", f"Antigravity is not signed in (ACP error -32000: {exc.message}). {AUTH_FIX} "
+                           "Hermes never signs in for you or uses other credentials.")
+            self._fail("handshake", f"Antigravity ACP handshake failed: {exc}.{self._stderr_hint()}")
+        self.session_id = str(new.get("sessionId") or "") or None
+        if not self.session_id:
+            self._fail("handshake", "Antigravity ACP handshake failed: session/new returned no sessionId.")
+        self.config_options = list(new.get("configOptions") or [])
+        legacy = new.get("models")
+        self.legacy_models = list(legacy.get("availableModels") or []) if isinstance(legacy, dict) else []
+        self._set_state("idle")
+
+    def _startup_request(self, method: str, params: dict, deadline: float) -> dict:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            self._fail("handshake", self._timeout_text(method))
+        try:
+            return self.client.request(method, params, timeout=remaining)  # type: ignore[union-attr]
+        except TimeoutError:
+            self._fail("handshake", self._timeout_text(method))
+
+    def _timeout_text(self, method: str) -> str:
+        return (f"Antigravity ACP handshake failed: no reply to {method} within the "
+                f"{self.settings.startup_timeout_seconds:g}s startup timeout.{self._stderr_hint()}")
+
+    def select(self, model: Requested, effort: Requested) -> None:
+        """Set and confirm the requested model and thinking level (before the first prompt only)."""
+        if self._prompted:
+            raise AntigravityWorkerError("model_selection", (
+                "Model and thinking level are fixed for the life of an Antigravity worker session; they can "
+                "be chosen only before its first prompt. Start a new worker to use different values."))
+        try:
+            self.model, self.effort, self.config_options = select_options(
+                self._request, self.session_id or "", self.config_options, model, effort,
+                legacy_models=self.legacy_models)
+        except AntigravityWorkerError:
+            self.close("selection_failed")
+            raise
+
+    def _request(self, method: str, params: dict) -> dict:
+        return self.client.request(method, params, timeout=float(self.settings.startup_timeout_seconds))  # type: ignore[union-attr]
+
+    def _fail(self, stage: str, message: str) -> NoReturn:
+        self.close(f"{stage}_failed")
+        raise AntigravityWorkerError(stage, message)
+
+    def _stderr_hint(self) -> str:
+        if self.client is None:
+            return ""
+        from agent.redact import redact_sensitive_text
+        tail = " | ".join(self.client.stderr_tail(5))
+        return f" agy stderr: {redact_sensitive_text(tail)[:400]}" if tail else ""
+
+    # -- turns --------------------------------------------------------------------------------
+    def prompt(self, text: str, *, interrupted: Callable[[], bool] = lambda: False,
+               timeout: Optional[float] = None) -> TurnOutcome:
+        """Send one ``session/prompt`` and pump its updates and permission requests until it ends."""
+        if self.client is None or self.state == "terminal":
+            raise AntigravityWorkerError("turn", "Antigravity worker session ended; it cannot take another prompt.")
+        with self._turn_lock:
+            self._prompted = True
+            self._set_state("active")
+            try:
+                pending = self.client.send_request("session/prompt", {
+                    "sessionId": self.session_id, "prompt": [{"type": "text", "text": text}]})
+            except AntigravityACPTransportError as exc:
+                return self._turn_failure("turn", f"Antigravity ACP transport lost while sending the prompt: {exc}")
+            self._active_pending = pending
+            try:
+                outcome = self._pump(pending, interrupted, timeout)
+            finally:
+                self._active_pending = None
+            if outcome.status == "completed":
+                self._set_state("idle")
+            return outcome
+
+    def steer(self, text: str) -> None:
+        """A concurrent ``session/prompt`` into the running turn (verified versions only)."""
+        if not self.accepting_steer or self.client is None:
+            raise AntigravityWorkerError("turn", (
+                f"Steering is not verified for Antigravity CLI {self.agent_version}; send a follow-up after "
+                "this turn ends instead."))
+        self.client.send_request("session/prompt", {
+            "sessionId": self.session_id, "prompt": [{"type": "text", "text": text}]})
+
+    def _pump(self, pending: Any, interrupted: Callable[[], bool], timeout: Optional[float]) -> TurnOutcome:
+        client = self.client
+        assert client is not None
+        deadline = None if not timeout else time.monotonic() + float(timeout)
+        while True:
+            self._drain(client)
+            try:
+                result = pending.poll(timeout=0.05)
+            except AntigravityACPTransportError:
+                self._drain(client)
+                return self._turn_failure("turn", self._lost_text(client))
+            except AntigravityACPError as exc:
+                return self._turn_failure("turn", f"Antigravity turn failed: {exc}.")
+            if result is not None:
+                self._drain(client)
+                return self._finish_turn(result)
+            if interrupted():
+                return self.cancel()
+            if deadline is not None and time.monotonic() > deadline:
+                outcome = self.cancel()
+                return TurnOutcome("timeout", outcome.stop_reason, outcome.forced_termination, (
+                    f"Antigravity turn exceeded the {timeout:g}s turn timeout and was cancelled."), "turn")
+            if not client.is_alive():
+                self._drain(client)
+                return self._turn_failure("turn", self._lost_text(client))
+
+    def _finish_turn(self, result: dict) -> TurnOutcome:
+        stop = result.get("stopReason")
+        if stop == "cancelled":
+            return TurnOutcome("interrupted", stop)
+        if stop in ("refusal",):
+            return TurnOutcome("error", stop, error="Antigravity refused the request (stopReason: refusal).",
+                               stage="turn")
+        return TurnOutcome("completed", stop)
+
+    def _lost_text(self, client: AntigravityACPClient) -> str:
+        return (f"Antigravity worker process ended during the turn (exit code {client.returncode()}); "
+                f"the ACP transport was lost.{self._stderr_hint()} No replacement worker was started.")
+
+    def _turn_failure(self, stage: str, message: str) -> TurnOutcome:
+        self.close(f"{stage}_error")
+        return TurnOutcome("error", error=message, stage=stage)
+
+    def _drain(self, client: AntigravityACPClient) -> None:
+        self._drain_updates(client)
+        while (req := client.take_agent_request()) is not None:
+            self._on_agent_request(client, req)
+        for rid, open_perm in list(self._open_permissions.items()):
+            if open_perm.done.is_set():
+                self._open_permissions.pop(rid, None)
+                client.respond(rid, {"outcome": _permission_outcome(open_perm.request, open_perm.answer[0])})
+                if not self._open_permissions and self.state == "waiting":
+                    self._set_state("active")
+
+    def _on_agent_request(self, client: AntigravityACPClient, req: dict) -> None:
+        if req.get("method") != "session/request_permission":
+            client.respond_error(req.get("id"), -32601, "Method not supported by Hermes")
+            return
+        params = req.get("params") or {}
+        open_perm = _OpenPermission(params)
+        self._open_permissions[req.get("id")] = open_perm
+        self._set_state("waiting")
+
+        def ask() -> None:
+            try:
+                answer = self.on_permission(params) if self.on_permission else None
+            except Exception:
+                answer = None
+            open_perm.answer.append(answer)
+            open_perm.done.set()
+        threading.Thread(target=ask, daemon=True, name="agy-acp-permission").start()
+
+    # -- cancel / close -----------------------------------------------------------------------
+    def cancel(self) -> TurnOutcome:
+        """``session/cancel``, withdraw open permissions, wait up to the cancel timeout for the turn to
+        end, else terminate the process tree. The turn ends ``interrupted`` either way."""
+        client = self.client
+        if client is None:
+            return TurnOutcome("interrupted", forced_termination=False)
+        for rid, open_perm in list(self._open_permissions.items()):
+            self._open_permissions.pop(rid, None)
+            with contextlib.suppress(AntigravityACPError):
+                client.respond(rid, {"outcome": {"outcome": "cancelled"}})
+            if self.on_permission_cancel:
+                with contextlib.suppress(Exception):
+                    self.on_permission_cancel(open_perm.request)
+        with contextlib.suppress(AntigravityACPError):
+            client.notify("session/cancel", {"sessionId": self.session_id})
+        deadline = time.monotonic() + float(self.settings.cancel_timeout_seconds)
+        pending = self._active_pending
+        while pending is not None and time.monotonic() < deadline and client.is_alive():
+            self._drain_updates(client)
+            try:
+                result = pending.poll(timeout=0.05)
+            except AntigravityACPError:
+                break
+            if result is not None:
+                self.close("interrupted")
+                return TurnOutcome("interrupted", result.get("stopReason"))
+        if pending is None or not client.is_alive():
+            self.close("interrupted")
+            return TurnOutcome("interrupted")
+        self.forced_termination = True
+        self.close("interrupted")
+        return TurnOutcome("interrupted", None, True, "Antigravity did not end the turn within the "
+                           f"{self.settings.cancel_timeout_seconds:g}s cancel timeout; the process was terminated.")
+
+    def _drain_updates(self, client: AntigravityACPClient) -> None:
+        while (note := client.take_notification()) is not None:
+            if self.on_update and note.get("method") == "session/update":
+                with contextlib.suppress(Exception):
+                    self.on_update((note.get("params") or {}).get("update") or {})
+
+    def close(self, reason: str = "closed") -> bool:
+        """Close the ACP session and tear the process tree down (idempotent). True when forced."""
+        if self.state == "terminal":
+            return self.forced_termination
+        self.terminal_reason = self.terminal_reason or reason
+        client = self.client
+        if client is not None:
+            if client.is_alive() and self.session_id and "close" in (
+                    self.agent_capabilities.get("sessionCapabilities") or {}):
+                with contextlib.suppress(Exception):
+                    client.request("session/close", {"sessionId": self.session_id}, timeout=2.0)
+            forced = client.terminate(grace=2.0)
+            self.forced_termination = self.forced_termination or forced
+        if self._record is not None:
+            with contextlib.suppress(OSError):
+                self._record.unlink()
+        self._set_state("terminal")
+        return self.forced_termination
+
+
+def _permission_outcome(request: dict, answer: Optional[str]) -> dict:
+    """``once`` → the server's ``allow_once`` option; anything else → ``reject_once``. ``allow_always`` /
+    ``reject_always`` are never selected. No identifiable one-time option → ``cancelled``."""
+    kind = "allow_once" if answer == "once" else "reject_once"
+    for option in request.get("options") or []:
+        if isinstance(option, dict) and option.get("kind") == kind and option.get("optionId"):
+            return {"outcome": "selected", "optionId": option["optionId"]}
+    return {"outcome": "cancelled"}
+
+
+def _hermes_version() -> str:
+    try:
+        from hermes_cli import __version__
+        return str(__version__)
+    except Exception:
+        return "unknown"

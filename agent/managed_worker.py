@@ -339,7 +339,7 @@ def execute(frame, channel):
     if adopted['owner_epoch'] != scope['epoch']:
         raise RuntimeError('stale_epoch')
     store = RuntimeSessionStore(rpc, scope, outbox_dir(frame['home'], scope['execution_id']), adopted)
-    from gateway.session_kanban import bind_worker_context
+    from gateway.session_kanban import bind_worker_context, worker_max_iterations
     bind_worker_context(frame)
     # Background processes a previous admission of this session started outlive that worker
     # (F24); adopt them so process_manage in this turn can poll and kill them.
@@ -366,7 +366,9 @@ def execute(frame, channel):
                 api_key=frame['api_key'], session_db=store, session_id=scope['session_id'],
                 # delegate_task stays offered: each child is reserved by the owner under this
                 # execution (agent/runtime_session_child.py) and retires with it.
-                enabled_toolsets=list(policy.toolsets), max_iterations=policy.max_turns,
+                enabled_toolsets=list(policy.toolsets),
+                # A run card's frozen model-call cap; any other session keeps its agent.max_turns.
+                max_iterations=worker_max_iterations(frame, policy.max_turns),
                 reasoning_config=policy.reasoning_config,
                 # ``tool`` / ``oneshot`` are storage labels for a CLI-surface agent (session_policy.SURFACES).
                 platform=policy.platform if policy.source in ('tool', 'oneshot') else policy.source,

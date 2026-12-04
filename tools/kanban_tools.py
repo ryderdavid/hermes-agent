@@ -186,6 +186,33 @@ def _reject_delegated_child_mutation(tool_name: str) -> None:
             "configured Kanban orchestrator must perform board mutations.")
 
 
+def _refuse_run_card_call(tool_name: str, args: dict) -> None:
+    """Run cards hand off through the run handoff (hermes-agent-dkt.16): refuse ``tool_name``
+    for a run card's worker or anything running under it (``HERMES_KANBAN_TASK`` names a run
+    card: delegated children and in-process cron runs inherit it), and refuse
+    ``kanban_complete`` aimed at a run card. Membership is read from the board, never args."""
+    env_tid = (os.environ.get("HERMES_KANBAN_TASK") or "").strip()
+    target = str(args.get("task_id") or "").strip() if tool_name == "kanban_complete" else ""
+    candidates = [t for t in dict.fromkeys((env_tid, target)) if t]
+    if not candidates:
+        return
+    from hermes_cli.kanban_run_cards import RUN_HANDOFF_POINTER, RUN_HANDOFF_TOOL, run_membership
+    with _board(args.get("board")) as (_kb, conn):
+        for tid in candidates:
+            member = run_membership(conn, tid)
+            if member is None:
+                continue
+            if tid == env_tid and not _is_dispatcher_owned_worker():
+                raise _Reject(
+                    f"{tool_name} refused: this agent runs under run card {tid}, and work under a "
+                    "run card may not create or complete Kanban cards. Return your findings to the "
+                    f"parent agent, which reports them in its run handoff (`{RUN_HANDOFF_TOOL}`). "
+                    "Nothing changed.")
+            raise _Reject(
+                f"{tool_name} refused: {tid} is a run card (run {member['run_id']}), and run cards "
+                f"do not create or complete Kanban cards. {RUN_HANDOFF_POINTER} Nothing changed.")
+
+
 def _default_task_id(arg: Any) -> Optional[str]:
     """Resolve ``task_id`` arg or fall back to the env var the dispatcher set."""
     if arg is not None:
@@ -258,6 +285,13 @@ def _enforce_worker_task_ownership(tid: str) -> None:
     """
     env_tid = os.environ.get("HERMES_KANBAN_TASK")
     if env_tid and tid != env_tid:
+        from hermes_cli.kanban_run_cards import RUN_HANDOFF_TOOL, is_run_card
+        if is_run_card(env_tid, db_path=os.environ.get("HERMES_KANBAN_DB") or None):
+            # Run cards never create cards (kanban_create is refused for them).
+            raise _Reject(
+                f"worker is scoped to run card {env_tid}; refusing to mutate {tid}. Use "
+                f"kanban_comment to hand off information to other tasks, and report follow-up "
+                f"work as discoveries in your run handoff (`{RUN_HANDOFF_TOOL}`).")
         raise _Reject(
             f"worker is scoped to task {env_tid}; refusing to mutate {tid}. Use kanban_comment "
             f"to hand off information to other tasks, or kanban_create to spawn follow-up work.")
@@ -725,6 +759,7 @@ def _handle_list(args: dict, **kw) -> str:
 @_kanban_handler("kanban_complete")
 def _handle_complete(args: dict, **kw) -> str:
     """Mark the current task done with a structured handoff."""
+    _refuse_run_card_call("kanban_complete", args)
     tid = _worker_guard("kanban_complete", args)
     summary = _redact_opt(args.get("summary"))
     result = _redact_opt(args.get("result"))
@@ -1094,6 +1129,7 @@ def _persisted_session_id(session_id: Optional[str]) -> Optional[str]:
 @_kanban_handler("kanban_create")
 def _handle_create(args: dict, **kw) -> str:
     """Create a (child) task; orchestrator workers use this to fan out."""
+    _refuse_run_card_call("kanban_create", args)
     _reject_delegated_child_mutation("kanban_create")
     title = _require_text(args, "title")
     assignee = args.get("assignee")
@@ -1130,23 +1166,35 @@ def _handle_create(args: dict, **kw) -> str:
         if project_id is None and workspace_kind is None and workspace_path is None:
             if self_task is not None and self_task.project_id:
                 project_id, project_source_task_id = self_task.project_id, self_task.id
-        new_tid = kb.create_task(
-            conn, title=str(title).strip(), body=args.get("body"), assignee=str(assignee),
-            parents=tuple(parents), tenant=args.get("tenant") or os.environ.get("HERMES_TENANT"),
-            priority=_opt_int(args.get("priority"), 0),
-            workspace_kind=workspace_kind, workspace_path=workspace_path, project_id=project_id,
-            # Board-project inheritance must read the board this call opened, not the
-            # session's current board.
-            board=args.get("board"),
-            project_source_task_id=project_source_task_id, triage=triage,
-            creator_task_id=self_tid,
-            idempotency_key=args.get("idempotency_key"),
-            max_runtime_seconds=_opt_int(args.get("max_runtime_seconds")), skills=skills,
-            model_override=model_override, provider_override=provider_override,
-            goal_mode=goal_mode, goal_max_turns=_opt_int(args.get("goal_max_turns")),
-            completion_contract=args.get("completion_contract"),
-            initial_status=str(args.get("initial_status") or "running"),
-            created_by=_persisted_identity(), session_id=session_id)
+        # A chat's own agent launching a card links it to that chat's Threads, in the creating
+        # transaction. Only the dispatcher-injected ``kw['session_id']`` names the chat; the
+        # model-reachable ``args['session_id']`` provenance override never does. Kanban workers'
+        # own cards are not chat-launched.
+        origin = _persisted_session_id(kw.get("session_id")) if self_tid is None else None
+        with kb.write_txn(conn):
+            from hermes_cli import kanban_chat_threads as chat_threads
+            mark = chat_threads.last_event_id(conn) if origin else 0
+            new_tid = kb.create_task(
+                conn, title=str(title).strip(), body=args.get("body"), assignee=str(assignee),
+                parents=tuple(parents), tenant=args.get("tenant") or os.environ.get("HERMES_TENANT"),
+                priority=_opt_int(args.get("priority"), 0),
+                workspace_kind=workspace_kind, workspace_path=workspace_path, project_id=project_id,
+                # Board-project inheritance must read the board this call opened, not the
+                # session's current board.
+                board=args.get("board"),
+                project_source_task_id=project_source_task_id, triage=triage,
+                creator_task_id=self_tid,
+                idempotency_key=args.get("idempotency_key"),
+                max_runtime_seconds=_opt_int(args.get("max_runtime_seconds")), skills=skills,
+                model_override=model_override, provider_override=provider_override,
+                goal_mode=goal_mode, goal_max_turns=_opt_int(args.get("goal_max_turns")),
+                completion_contract=args.get("completion_contract"),
+                initial_status=str(args.get("initial_status") or "running"),
+                created_by=_persisted_identity(), session_id=session_id)
+            if origin:
+                from hermes_constants import get_hermes_home
+                chat_threads.record_chat_origin(conn, new_tid, session_id=origin,
+                                                home=str(get_hermes_home().resolve()), after_event_id=mark)
         landed = _fields(kb.get_task(conn, new_tid), _CREATED_FIELDS)
         wait = [e for e in kb.list_events(conn, new_tid) if e.kind == "dependency_wait"]
         gate = {"gated": True, "gated_by": wait[-1].payload["parent"]} if wait else {"gated": False}

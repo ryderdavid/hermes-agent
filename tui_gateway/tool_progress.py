@@ -238,6 +238,40 @@ def _tool_labels(name: str, args: dict) -> list[dict] | None:
     return [label.as_payload() for label in tool_labels_for_call(name, args)] or None
 
 
+def _tool_activity_tracker(sid: str):
+    from agent.tool_activity import tracker_for
+
+    agent = (_sessions.get(sid) or {}).get("agent")
+    # A refined label is tool chrome: it follows display.tool_progress like the row it updates.
+    # The tracker publishes nothing but ``tool.purpose``.
+    return tracker_for(agent, publish=lambda _event, payload, _sid=sid: (
+        _tool_progress_enabled(_sid) and _emit("tool.purpose", _sid, payload)
+        and _step_from_purpose(_sid, payload.get("purpose"))))
+
+
+def _step_from_purpose(sid: str, purpose) -> None:
+    """A purpose label is the current step while the model is quiet (``tui_gateway.step_status``)."""
+    from tui_gateway.step_status import on_purpose
+
+    if purpose:
+        on_purpose(_sessions.get(sid), lambda payload: _emit("status.update", sid, payload), purpose)
+
+
+def _tool_activity_start(sid: str, tool_call_id: str, name: str, args: dict) -> dict:
+    """Flat ``purpose``/``action_category``; schedules a fast refinement for an ambiguous call."""
+    from agent.tool_activity import activity_fields
+
+    tracker = _tool_activity_tracker(sid)
+    return tracker.start(tool_call_id, name, args) if tracker else activity_fields(name, args)
+
+
+def _tool_activity_complete(sid: str, tool_call_id: str, name: str, args: dict) -> dict:
+    from agent.tool_activity import activity_fields
+
+    tracker = _tool_activity_tracker(sid)
+    return tracker.complete(tool_call_id, name, args) if tracker else activity_fields(name, args)
+
+
 def _connector_tool_lifecycle(name: str, args: dict) -> bool:
     from tools.connectors import is_connector_name
 
@@ -291,14 +325,24 @@ def _on_tool_start(sid: str, tool_call_id: str, name: str, args: dict):
             if snapshot is not None:
                 session.setdefault("edit_snapshots", {})[tool_call_id] = snapshot
         session.setdefault("tool_started_at", {})[tool_call_id] = time.time()
+        # The step this call belongs to (agent.step_narration): sent on tool.start and tool.complete and
+        # stored on the tool row, so a client can show one card per step, live and after a reopen.
+        from agent.step_narration import current_step
+        if (step := current_step(session.get("agent"))) is not None:
+            session.setdefault("tool_steps", {})[tool_call_id] = step
         # A preview prepared for an earlier call whose completion never fired (failed
         # flush) must not attach to a provider that reuses the same call id.
         session.setdefault("tool_result_metadata", {}).pop(tool_call_id, None)
+    # Scheduled even when the row is not drawn live: the stored row still gets the refined label.
+    activity = _tool_activity_start(sid, tool_call_id, name, args)
     if (_tool_progress_enabled(sid) or _tool_lifecycle_required_for_ui(name)
             or _connector_tool_lifecycle(name, args)):
         payload: dict[str, object] = {"tool_id": tool_call_id, "name": name, "context": _tool_ctx(name, args)}
         if (labels := _tool_labels(name, args)) is not None:
             payload["labels"] = labels
+        payload.update(activity)
+        if session is not None and (step := session.get("tool_steps", {}).get(tool_call_id)) is not None:
+            payload["step"] = step
         # Full args (not just the 80-char `context` preview) so the desktop's expanded tool row is complete
         # while the tool runs. args.todos may be a partial merge — tool.complete is the truth.
         if args:
@@ -306,6 +350,7 @@ def _on_tool_start(sid: str, tool_call_id: str, name: str, args: dict):
         if _session_verbose(sid) and (args_text := _tool_args_text(args)):
             payload["args_text"] = args_text
         _emit_tool_lifecycle("tool.start", sid, name, args, payload)
+        _step_from_purpose(sid, activity.get("purpose"))
 
 
 def _prepare_tool_result_metadata(sid: str, tool_call_id: str, name: str, args: dict, result: str) -> dict:
@@ -324,7 +369,10 @@ def _prepare_tool_result_metadata(sid: str, tool_call_id: str, name: str, args: 
             metadata["inline_diff"] = "\n".join(rendered)
     if session is not None:
         session.setdefault("tool_result_metadata", {})[tool_call_id] = metadata
-    return {"tool_result_metadata": metadata} if metadata else {}
+    out = {"tool_result_metadata": metadata} if metadata else {}
+    if session is not None and (step := session.get("tool_steps", {}).get(tool_call_id)) is not None:
+        out["tool_step"] = step
+    return out
 
 
 def _on_tool_complete(sid: str, tool_call_id: str, name: str, args: dict, result: str):
@@ -337,6 +385,9 @@ def _on_tool_complete(sid: str, tool_call_id: str, name: str, args: dict, result
     payload = {"tool_id": tool_call_id, "name": name, "args": args}
     if (labels := _tool_labels(name, args)) is not None:
         payload["labels"] = labels
+    payload.update(_tool_activity_complete(sid, tool_call_id, name, args))
+    if session is not None and (step := session.setdefault("tool_steps", {}).pop(tool_call_id, None)) is not None:
+        payload["step"] = step
     if metadata is None:
         # Native runtimes may emit lifecycle callbacks without the tool executor.
         metadata = _prepare_tool_result_metadata(sid, tool_call_id, name, args, result).get("tool_result_metadata", {})
@@ -458,6 +509,19 @@ def _int_or_skip(v):
         return None
 
 
+def _dict_or_skip(v):
+    return dict(v) if isinstance(v, dict) else None
+
+
+def _plan_or_skip(v):
+    """An external worker's reported plan: ``[{"status", "text"}]`` strings only, else the field is omitted."""
+    if not isinstance(v, list):
+        return None
+    steps = [{"status": str(s.get("status") or "pending"), "text": str(s.get("text") or "")}
+             for s in v if isinstance(s, dict)]
+    return steps or None
+
+
 # Optional subagent.* payload fields in WIRE ORDER: (source key, present-when, coerce). Identity fields
 # are all optional: older emitters omit them and the TUI spawn tree falls back to flat rendering.
 # `tool_name`/`text` are fed from the positional name/preview; `output_tail` is a list of dicts.
@@ -469,6 +533,8 @@ _SUBAGENT_FIELDS = (
     ("files_read", bool, _str_list), ("files_written", bool, _str_list), ("output_tail", bool, list),
     ("tool_name", bool, str), ("text", bool, str), ("status", bool, str), ("summary", bool, str),
     ("duration_seconds", _not_none, float),
+    # The worker's runtime identity (the subagent.list row's ``runtime``) and its own reported plan.
+    ("runtime", bool, _dict_or_skip), ("plan", bool, _plan_or_skip),
 )
 
 

@@ -21,7 +21,7 @@ from agent.delegation_context import owned_kanban_task
 from agent.prompt_cache_scope import conversation_id
 from agent.prompt_builder import (
     DEFAULT_AGENT_IDENTITY, EXECUTION_GUIDANCE_MODELS, GOOGLE_MODEL_OPERATIONAL_GUIDANCE,
-    HERMES_AGENT_HELP_GUIDANCE, HERMES_AGENT_HELP_GUIDANCE_NO_SKILLS, KANBAN_GUIDANCE,
+    HERMES_AGENT_HELP_GUIDANCE, HERMES_AGENT_HELP_GUIDANCE_NO_SKILLS,
     PARALLEL_TOOL_CALL_GUIDANCE, PLATFORM_HINTS, SESSION_SEARCH_GUIDANCE,
     SKILLS_GUIDANCE, STEER_CHANNEL_NOTE, TASK_COMPLETION_GUIDANCE, TELEGRAM_RICH_MESSAGES_HINT,
     TOOL_USE_ENFORCEMENT_GUIDANCE, TOOL_USE_ENFORCEMENT_MODELS, drain_truncation_warnings,
@@ -294,11 +294,12 @@ def _tool_guidance_block(agent: Any) -> Optional[str]:
     # fallback paths must also limit task protocol guidance to dispatcher workers.
     _kanban_guidance = getattr(agent, "_kanban_worker_guidance", None)
     if _kanban_guidance is None and "kanban_show" in names and owned_kanban_task():
-        _kanban_guidance = KANBAN_GUIDANCE
+        _kanban_guidance = _pb.kanban_worker_guidance(owned_kanban_task())
     tool_guidance = [
         memory_guidance,
         SESSION_SEARCH_GUIDANCE if "session_search" in names else None,
         SKILLS_GUIDANCE if "skill_manage" in names else None,
+        _pb.EPIC_RUN_START_GUIDANCE if "epic_run_propose" in names else None,
         _kanban_guidance,
     ]
     return " ".join(g for g in tool_guidance if g) or None
@@ -562,6 +563,20 @@ def _identity_parts(agent: Any, ctx_len: Optional[int]) -> tuple[list[str], bool
     return ([_soul_content], True) if _soul_content else ([DEFAULT_AGENT_IDENTITY], False)
 
 
+def _design_deferred_names(agent: Any) -> frozenset:
+    """Tools the Open Design gate may count although they are not direct: only for a session that has
+    ``design_artifact_export`` and the ``tool_call`` bridge, and only names inside the session's own toolset
+    scope (the same set the bridge's dispatch and the executor unwrap enforce)."""
+    direct = set(agent.valid_tool_names or ())
+    if "design_artifact_export" not in direct:
+        return frozenset()
+    from tools.tool_search_catalog import TOOL_CALL_NAME
+    if TOOL_CALL_NAME not in direct:
+        return frozenset()
+    from agent.tool_executor import _tool_search_scoped_names
+    return _tool_search_scoped_names(agent)
+
+
 def _guidance_parts(agent: Any) -> list[str]:
     """Universal + tool-aware + model-gated guidance blocks, each gated by its config.yaml key."""
     parts: list[str] = []
@@ -576,7 +591,7 @@ def _guidance_parts(agent: Any) -> list[str]:
     if {"ui_render", "canvas_edit"} & set(agent.valid_tool_names or ()):
         # Tools only a session with a surface-drawing client has (toolsets.VIEWER_NEGOTIATED_TOOLSETS).
         from ui_surfaces.guidance import prompt_section
-        parts.append(prompt_section(agent.valid_tool_names))
+        parts.append(prompt_section(agent.valid_tool_names, _design_deferred_names(agent)))
     if not agent.valid_tool_names:
         return parts
     # Steering only lands inside tool results, so only reachable with tools; a one-shot has nobody to steer it.

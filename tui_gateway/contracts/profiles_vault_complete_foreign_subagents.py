@@ -14,7 +14,7 @@ from typing import Literal
 from pydantic import Field
 
 from .base import JsonValue, Params, Result, WireEnum
-from .common import OpenModel, ProfileParams, SessionParams, SubagentStatus
+from .common import OpenModel, ProfileParams, SessionParams, SubagentPlanStep, SubagentStatus, WorkerRuntime
 from .config_free_tier_control import ModelOptionProvider
 from .registry import method
 
@@ -668,6 +668,18 @@ class PendingThreadQuestion(Result):
     expires_at: float
 
 
+class WorkerState(WireEnum):
+    """An external-runtime worker's observed state (``agent/antigravity_worker.py``), alongside the unchanged
+    ``status``: an idle worker is ``status: completed`` + ``worker_state: idle`` until its session closes."""
+
+    unavailable = "unavailable"
+    starting = "starting"
+    active = "active"
+    waiting = "waiting"
+    idle = "idle"
+    terminal = "terminal"
+
+
 class SubagentSnapshot(Result):
     """``methods_subagents._SUBAGENT_SNAPSHOT_FIELDS`` projection of one live child record."""
 
@@ -686,6 +698,12 @@ class SubagentSnapshot(Result):
     child_session_id: str | None = None
     #: Set while the child waits for an answer: the thread "needs you".
     pending_question: PendingThreadQuestion | None = None
+    #: External-runtime workers only: observed state next to the unchanged ``status``.
+    worker_state: WorkerState | None = None
+    #: Runtime identity and model/effort provenance (external workers and native children).
+    runtime: WorkerRuntime | None = None
+    #: External-runtime workers only: the latest plan the worker reported; absent until it reports one.
+    plan: list[SubagentPlanStep] | None = None
 
 
 class FailedDelegation(Result):
@@ -698,6 +716,27 @@ class FailedDelegation(Result):
     error: str | None = None
     dispatched_at: float | None = None
     completed_at: float | None = None
+    #: The worker, when its stored result names it: a client folds this row into that thread (hmy-7djd).
+    subagent_id: str | None = None
+    child_session_id: str | None = None
+
+
+class FinishedWorker(Result):
+    """``async_delegation.finished_workers_for_session`` row: one ended worker of this session, newest run only
+    (hmy-7djd). ``started_at`` is the run's dispatch; ``child_session_id`` is its stored transcript (None for a
+    result written before the locator was recorded)."""
+
+    subagent_id: str
+    delegation_id: str
+    task_index: int = 0
+    goal: str = ""
+    status: str
+    tool_count: int = 0
+    duration_seconds: float | None = None
+    model: str | None = None
+    started_at: float | None = None
+    completed_at: float | None = None
+    child_session_id: str | None = None
 
 
 class QueuedContinuation(Result):
@@ -710,11 +749,13 @@ class QueuedContinuation(Result):
 
 class SubagentListResult(Result):
     """``delegations``: recently failed async delegation tasks for the session (durable store), newest first.
-    ``queued``: this session's ``subagent.continue`` follow-ups still waiting for a slot, oldest first."""
+    ``queued``: this session's ``subagent.continue`` follow-ups still waiting for a slot, oldest first.
+    ``finished``: this session's ended workers (durable store, newest first), excluding any listed live."""
 
     subagents: list[SubagentSnapshot] = Field(default_factory=list)
     delegations: list[FailedDelegation] = Field(default_factory=list)
     queued: list[QueuedContinuation] = Field(default_factory=list)
+    finished: list[FinishedWorker] = Field(default_factory=list)
 
 
 method("subagent.list", params=SessionParams, result=SubagentListResult,

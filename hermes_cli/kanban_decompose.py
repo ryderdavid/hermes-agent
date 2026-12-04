@@ -26,6 +26,7 @@ from hermes_cli import kanban_db as kb
 from hermes_cli.kanban_db_graph import decompose_triage_task
 from hermes_cli import kanban_db_connect as kbc
 from hermes_cli import profiles as profiles_mod
+from hermes_cli.kanban_run_cards import run_membership
 from hermes_cli.kanban_specify import (
     _call_aux, _extract_json_blob, _load_triage_task, _task_prompt_fields, _title_body,
 )
@@ -312,6 +313,8 @@ def decompose_task(
     task, reason = _load_triage_task(task_id)
     if task is None:
         return DecomposeOutcome(task_id, False, reason)
+    if _is_run_card(task_id):
+        return DecomposeOutcome(task_id, False, "epic-run card: its run owns its scope")
 
     routing = _load_routing(root_assignee=task.assignee)
     raw, reason = _call_aux(
@@ -336,8 +339,13 @@ def decompose_task(
     return _apply_fanout(task_id, parsed, routing, audit_author)
 
 
+def _is_run_card(task_id: str) -> bool:
+    with kbc.connect_closing() as conn:
+        return run_membership(conn, task_id) is not None
+
+
 def list_triage_ids(*, tenant: Optional[str] = None) -> list[str]:
-    """Return task ids currently in the triage column."""
+    """Return ids of the triage tasks the decomposer may take (never epic-run cards)."""
     with kbc.connect_closing() as conn:
         rows = kb.list_tasks(conn, status="triage", tenant=tenant, limit=1000)
-    return [row.id for row in rows]
+        return [row.id for row in rows if run_membership(conn, row.id) is None]

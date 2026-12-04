@@ -30,6 +30,8 @@ _HERMES_CORE_TOOLS = [
     "kanban_comment", "kanban_create", "kanban_link",
     "kanban_unblock",
     "kanban_attach", "kanban_attach_url", "kanban_attachments",
+    # The owner's chat proposes and confirms an epic run (gated off for every worker).
+    "epic_run_propose", "epic_run_confirm",
     "computer_use",
     # Service-gated connector account status and authorization links.
     "manage_connections",
@@ -67,7 +69,9 @@ _CODING_TOOLS = _core_without("image_generate", "text_to_speech", "cronjob_manag
 CLIENT_SURFACE_TOOLSETS = frozenset({"project", "desktop_ui", "catalog"})
 # Toolsets a session gets only when an attached viewer advertised the capability
 # (tui_gateway/methods_surfaces.py); never by source, so not part of the set above.
-VIEWER_NEGOTIATED_TOOLSETS = frozenset({"ui_surfaces", "ui_canvas"})
+VIEWER_NEGOTIATED_TOOLSETS = frozenset({
+    "ui_surfaces", "ui_canvas", "ui_ask_only", "ui_render_only", "design_artifact_export_only",
+})
 
 # Core toolset definitions: individual tools or references to other toolsets.
 TOOLSETS = {
@@ -153,10 +157,14 @@ TOOLSETS = {
     # Folded in per SESSION, only where an attached client advertised that it draws surfaces
     # (tui_gateway/methods_surfaces.py); on no platform default, like desktop_ui.
     "ui_surfaces": _ts("Draw interactive cards in the chat (clients that advertise surface support only)",
-                       ["ui_render", "ui_ask"]),
+                       ["ui_render", "ui_ask", "design_artifact_export"]),
     # The canvas half of the same negotiation: only where a viewer advertised renderer ``canvas``.
     "ui_canvas": _ts("Edit a shared canvas in the chat (clients that advertise the canvas renderer only)",
                      ["canvas_edit"]),
+    # Single-tool sets let delegation subtract individual tools inside the mixed bundle.
+    "ui_ask_only": _ts("Await a response to a chat form", ["ui_ask"]),
+    "ui_render_only": _ts("Draw a chat card", ["ui_render"]),
+    "design_artifact_export_only": _ts("Publish a numbered design revision", ["design_artifact_export"]),
     "clarify": _ts("Ask the user clarifying questions (multiple-choice or open-ended)", ["clarify"]),
     "code_execution": _ts("Run Python scripts that call tools programmatically (reduces LLM round trips)", ["execute_code"]),
     "delegation": _ts("Spawn subagents with isolated context for complex subtasks", ["delegate_task"]),
@@ -172,6 +180,16 @@ TOOLSETS = {
         "block for human input, heartbeat during long ops, comment on threads, attach "
         "files, and (for orchestrators) list, unblock, and fan out tasks.",
         [t for t in _HERMES_CORE_TOOLS if t.startswith("kanban_")],
+    ),
+    "epic_run": _ts(
+        "Epic-run worker handoff: end a run card's attempt; the runner commits the checkout "
+        "afterwards. Only active for epic-run workers (HERMES_EPIC_RUN_WORKER=1).",
+        ["epic_run_handoff"],
+    ),
+    "epic_run_start": _ts(
+        "Start an epic run from the owner's chat: propose it, show the proposal, and confirm the "
+        "person's yes against its digest. Never offered to workers.",
+        ["epic_run_propose", "epic_run_confirm"],
     ),
     "discord": _ts("Discord read and participate tools (fetch messages, search members, create threads)", ["discord"]),
     "discord_admin": _ts("Discord server management (list channels/roles, pin messages, assign roles)", ["discord_admin"]),

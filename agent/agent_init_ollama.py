@@ -11,6 +11,10 @@ def _configure_ollama_num_ctx(agent, _model_cfg, _config_context_length):
     # model.ollama_num_ctx overrides; model.context_length caps the detected value (VRAM).
     agent._ollama_num_ctx: int | None = None
     _override = _model_cfg.get("ollama_num_ctx") if isinstance(_model_cfg, dict) else None
+    # An epic-run route's cap describes this exact runtime; the model section describes the
+    # default model, so its num_ctx override gives way to the route's cap.
+    if getattr(agent, "_route_context_length", None):
+        _override = None
     if _override is not None:
         try:
             agent._ollama_num_ctx = int(_override)
@@ -34,8 +38,10 @@ def _configure_ollama_num_ctx(agent, _model_cfg, _config_context_length):
         and agent._ollama_num_ctx > _config_context_length
     ):
         _ra().logger.info(
-            "Ollama num_ctx capped: %d -> %d (model.context_length override)",
+            "Ollama num_ctx capped: %d -> %d (%s)",
             agent._ollama_num_ctx, _config_context_length,
+            "run route context_length" if getattr(agent, "_route_context_length", None)
+            else "model.context_length override",
         )
         agent._ollama_num_ctx = _config_context_length
     if agent._ollama_num_ctx and not agent.quiet_mode:

@@ -14,6 +14,7 @@ from . import (
     liveness,
     machine,
     profiles_vault_complete_foreign_subagents,
+    project_board,
     projects_pets,
     prompt_voice,
     server_requests,

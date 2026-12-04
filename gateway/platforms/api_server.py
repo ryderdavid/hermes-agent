@@ -2477,8 +2477,14 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         safe_keys = (
             "id", "session_id", "role", "content", "tool_call_id", "tool_calls", "tool_name",
             "timestamp", "token_count", "finish_reason", "reasoning", "reasoning_content",
-            "display_kind") + (("display_metadata",) if message.get("display_kind") == "ui_surface" else ())
-        return {key: message.get(key) for key in safe_keys if key in message}
+            "display_kind") + (("display_metadata",) if message.get("display_kind") in (
+                "ui_surface", "review_summary") else ())
+        out = {key: message.get(key) for key in safe_keys if key in message}
+        if message.get("role") == "tool":
+            # Only the vetted flat purpose/action_category, never the raw tool-row metadata.
+            from agent.tool_activity import stored_activity
+            out.update(stored_activity(message.get("display_metadata")))
+        return out
 
     async def _read_json_body(self, request: web.Request) -> tuple[dict[str, Any], Optional[web.Response]]:
         try:
@@ -2753,7 +2759,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         # Compression lineage: return root→tip messages, matching the REST router (#51058).
         messages = await asyncio.to_thread(
             db.get_messages, resolved_id, limit=limit, offset=offset, latest=latest_page,
-            include_compacted=include_compacted, include_ancestors=True)
+            include_compacted=include_compacted, include_ancestors=True, include_display_rows=True)
         return web.json_response({
             "object": "list", "session_id": resolved_id,
             "data": [self._message_response(m) for m in messages],
@@ -3036,6 +3042,40 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             logger.info("Session SSE client disconnected while a live Bot Chat held the turn")
         return response
 
+    async def _session_epic_reply(self, ctx: dict[str, Any]) -> Optional[str]:
+        """The reply to ``/epic ...`` typed into this session chat, else None (hermes-agent-dkt.53).
+
+        This surface runs no gateway command: its turns enter the FIFO with ``allow_gateway_control``
+        off, so ``/epic status`` reached the model as text. ``/epic`` only reads and writes the board
+        for the runs this session started, so it is answered here, before any turn is admitted, as
+        ``slash.exec`` answers it in an app chat. A peer's labelled turn may read, not control."""
+        from gateway.epic_run_chat import epic_command_args, handle_session_epic_command
+        if epic_command_args(ctx["user_message"]) is None:
+            return None
+        return await handle_session_epic_command(
+            self.gateway_runner, ctx["session_id"], ctx["user_message"],
+            may_control=ctx["run_kwargs"].get("turn_author") is None)
+
+    async def _stream_session_epic_reply(self, request: web.Request, ctx: dict[str, Any], reply: str) -> web.StreamResponse:
+        """``_session_epic_reply``'s answer as the stream route's events: one run with one message."""
+        session_id = ctx["session_id"]
+        events = _SessionEventQueue(session_id, f"run_{uuid.uuid4().hex}")
+        response = await self._prepare_sse_response(request, session_id, ctx["gateway_session_key"])
+        message_id = f"msg_{uuid.uuid4().hex}"
+        frames = (
+            ("run.started", {"user_message": {"role": "user", "content": ctx["user_message"]}, "runtime": {}}),
+            ("message.started", {"message": {"id": message_id, "role": "assistant"}}),
+            ("assistant.completed", {"session_id": session_id, "message_id": message_id, "content": reply, "runtime": {}}),
+            ("run.completed", {"session_id": session_id, "message_id": message_id, "usage": {}, "runtime": {}}),
+            ("done", {}))
+        try:
+            for name, payload in frames:
+                name, payload = events.payload(name, payload)
+                await response.write(_sse_frame(payload, event=name, ensure_ascii=False))
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, OSError):
+            logger.info("Session SSE client disconnected before its /epic reply")
+        return response
+
     @_admit_api_agent_request
     async def _handle_session_chat(self, request: web.Request) -> web.Response:
         """POST /api/sessions/{session_id}/chat — one synchronous agent turn (plus the delivery lanes'
@@ -3051,6 +3091,12 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         if err is not None:
             return err
         from gateway.platforms.api_server_openai_routes import _response_status
+        epic = await self._session_epic_reply(ctx)
+        if epic is not None:
+            return web.json_response(
+                {"object": "hermes.session.chat.completion", "status": "completed", "session_id": ctx["session_id"],
+                 "message": {"role": "assistant", "content": epic}, "usage": {}, "runtime": {}},
+                headers=self._session_headers(ctx["session_id"], ctx["gateway_session_key"]))
         handed_off = await self._answer_through_live_bot_chat(ctx)
         if handed_off is not None:
             return handed_off
@@ -3091,6 +3137,9 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         ctx, err = await self._prepare_session_chat(request)
         if err is not None:
             return err
+        epic = await self._session_epic_reply(ctx)
+        if epic is not None:
+            return await self._stream_session_epic_reply(request, ctx, epic)
         handed_off = await self._stream_through_live_bot_chat(request, ctx)
         if handed_off is not None:
             return handed_off

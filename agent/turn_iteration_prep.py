@@ -55,12 +55,13 @@ def _maybe_inject_iteration_budget_warning(agent: Any, messages: Any) -> bool:
         return False
 
     ratio = getattr(agent, "budget_warning_ratio", None)
-    kanban_worker = (
-        bool(os.environ.get("HERMES_KANBAN_TASK"))
-        and is_dispatcher_owned_worker_context()
-        and "kanban_complete" in getattr(agent, "valid_tool_names", ())
-    )
-    if ratio is None and kanban_worker:
+    tool_names = getattr(agent, "valid_tool_names", ())
+    dispatcher_worker = bool(os.environ.get("HERMES_KANBAN_TASK")) and is_dispatcher_owned_worker_context()
+    kanban_worker = dispatcher_worker and "kanban_complete" in tool_names
+    # A run card's worker (hermes-agent-dkt.17) has no kanban toolset; it ends with the run handoff.
+    from tools.run_worker_policy import RUN_HANDOFF_TOOL, run_worker_active
+    run_worker = dispatcher_worker and (RUN_HANDOFF_TOOL in tool_names or run_worker_active())
+    if ratio is None and (kanban_worker or run_worker):
         ratio = 0.9
     budget = getattr(agent, "iteration_budget", None)
     if (
@@ -75,7 +76,13 @@ def _maybe_inject_iteration_budget_warning(agent: Any, messages: Any) -> bool:
     notice = ITERATION_BUDGET_WARNING_TEMPLATE.format(
         used=budget.used, maximum=budget.max_total
     )
-    if kanban_worker:
+    if run_worker:
+        notice += (
+            " While tools are still available, finish the deliverable and call "
+            "epic_run_handoff with your summary and per-criterion evidence when the work is "
+            "verified; do not commit (the runner does) and never call kanban_complete."
+        )
+    elif kanban_worker:
         notice += (
             " While tools are still available, call kanban_complete only if all task "
             "requirements are verified, or kanban_request_review if it is ready for "

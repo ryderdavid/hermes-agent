@@ -44,7 +44,8 @@ def test_session_info_carries_the_surface_keys_and_validates():
     assert all(name in METHODS and name in server._methods
                for name in ("ui.surface.get", "ui.surface.list", "ui.surface.action"))
     from toolsets import TOOLSETS
-    assert TOOLSETS["ui_surfaces"]["tools"] == ["ui_render", "ui_ask"]
+    # design_artifact_export rides the same negotiation, gated again by design_artifacts.enabled.
+    assert TOOLSETS["ui_surfaces"]["tools"] == ["ui_render", "ui_ask", "design_artifact_export"]
 
 
 def test_the_envelope_a_store_produces_matches_its_contract():

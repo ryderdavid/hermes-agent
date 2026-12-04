@@ -120,12 +120,15 @@ _LEGACY_EVENT_MAP: dict[str, DelegateEvent] = {
 # Event → _ChildProgressRelay method name. Lifecycle strings are emitted by the orchestrator itself (not
 # DelegateEvent). Any other DelegateEvent (TASK_TOOL_STARTED and the reserved TASK_* values) takes the tool-started
 # path; None means "recognised but ignored".
-_LIFECYCLE_EVENTS = frozenset({"subagent.spawn_requested", "subagent.start", "subagent.complete", "subagent.text"})
+# ``_plan``: an external worker's own reported plan (note + structured ``plan`` steps), relayed as progress.
+_LIFECYCLE_EVENTS = frozenset({"subagent.spawn_requested", "subagent.start", "subagent.complete", "subagent.text",
+                               "_plan"})
 _EVENT_HANDLERS: dict[Any, Optional[str]] = {
     "subagent.spawn_requested": "_on_spawn_requested",
     "subagent.start": "_on_start",
     "subagent.complete": "_on_complete",
     "subagent.text": "_on_text",
+    "_plan": "_on_plan",
     DelegateEvent.TASK_THINKING: "_on_thinking",
     DelegateEvent.TASK_PROGRESS: "_on_progress",
     DelegateEvent.TASK_TOOL_COMPLETED: None,
@@ -317,7 +320,14 @@ class _ChildProgressRelay:
 
     def _identity_kwargs(self) -> dict[str, Any]:
         kw: dict[str, Any] = {"task_index": self.task_index, "task_count": self.task_count, "goal": self.goal_label}
-        kw.update({k: getattr(self, k) for k in ("subagent_id", "parent_id", "depth", "model") if getattr(self, k) is not None})
+        kw.update({k: getattr(self, k) for k in ("subagent_id", "parent_id", "depth") if getattr(self, k) is not None})
+        # A runtime that learns its model mid-run (an external worker's server-reported one) publishes it here.
+        model = self.session_ref.get("model") if "model" in self.session_ref else self.model
+        if model is not None:
+            kw["model"] = model
+        # ...and its runtime identity, the same object as its ``subagent.list`` row's ``runtime``, once confirmed.
+        if isinstance(self.session_ref.get("runtime"), dict):
+            kw["runtime"] = self.session_ref["runtime"]
         if self.toolsets is not None:
             kw["toolsets"] = list(self.toolsets)
         # child_session_id / delegation_id are filled into the shared ref once
@@ -378,6 +388,13 @@ class _ChildProgressRelay:
         # Streamed child reply text, relayed verbatim for gateway watch windows;
         # inert on CLI/TUI (their progress handlers ignore non-tool events).
         self._relay("subagent.text", preview=preview)
+
+    def _on_plan(self, tool_name, preview, args, kwargs):
+        # A plan is the worker's task list, not its reasoning: it rides subagent.progress (kept with reasoning
+        # hidden) with the structured steps, so clients can tell it from tool-name batches.
+        if preview:
+            self._tree_line(f"📋 {_short(preview, 80)}")
+        self._relay("subagent.progress", preview=preview, plan=kwargs.get("plan"))
 
     # ── DelegateEvent handlers ──
     def _on_thinking(self, tool_name, preview, args, kwargs):

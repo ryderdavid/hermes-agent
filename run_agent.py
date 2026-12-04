@@ -461,12 +461,14 @@ class AIAgent(
         if (getattr(self, "lmstudio_load_mode", "explicit") or "explicit").strip().lower() == "jit":
             logger.debug("LM Studio explicit preload skipped: lmstudio_load_mode=jit")
             return None
+        from agent.lmstudio_progress import preload_progress
         from hermes_cli.models_local import ensure_lmstudio_model_loaded
 
         if config_context_length is None:
             config_context_length = getattr(self, "_config_context_length", None)
         return ensure_lmstudio_model_loaded(
             self.model, self.base_url, getattr(self, "api_key", ""), config_context_length, return_load_result=True,
+            loader=preload_progress(self),  # a gateway turn shows a cold load's progress
         )
 
     switch_model = _forward("agent.agent_runtime_helpers", "switch_model")

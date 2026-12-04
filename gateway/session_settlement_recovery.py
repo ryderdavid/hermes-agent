@@ -103,6 +103,9 @@ def completion_payload(row, settled, response, captured):
     if isinstance(captured_result.get('persisted_turn'), dict):
         complete['persisted_turn'] = {**captured_result['persisted_turn'],
                                       'submission_id': row['request_id']}
+    # An LM Studio turn's load / read / generation timings (agent/lmstudio_progress.py).
+    if isinstance(captured_result.get('model_timings'), dict):
+        complete['timings'] = captured_result['model_timings']
     return complete
 
 

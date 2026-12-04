@@ -69,6 +69,10 @@ def continue_subagent(parent_agent: Any, subagent_id: str, text: str, *, ui_sess
                       owner_transport: Any, owner_session_record: Any) -> dict[str, Any]:
     """Run finished thread *subagent_id* again with *text*: ``{"status": "dispatched" | "queued" | "rejected"}``."""
     from tools.delegate_tool_registry import _active_subagents, _active_subagents_lock, is_spawn_paused
+    external = _external_follow_up(parent_agent, subagent_id, text, ui_session_id=ui_session_id,
+                                   owner_transport=owner_transport, owner_session_record=owner_session_record)
+    if external is not None:
+        return external
     with _active_subagents_lock:
         running = subagent_id in _active_subagents
     if running:
@@ -83,6 +87,57 @@ def continue_subagent(parent_agent: Any, subagent_id: str, text: str, *, ui_sess
         return _rejected(subagent_id, "No stored history for this thread in this chat.")
     return _start(_Continuation(parent_agent, subagent_id, text, goal or text, history, ui_session_id,
                                 owner_transport, owner_session_record))
+
+
+def _external_follow_up(parent_agent: Any, subagent_id: str, text: str, *, ui_session_id: str,
+                        owner_transport: Any, owner_session_record: Any) -> Optional[dict[str, Any]]:
+    """A follow-up for an Antigravity worker goes into its still-open ACP session, never a history replay.
+    None: not an Antigravity worker of this process."""
+    from agent.antigravity_worker import claim_idle, ended_reason, idle_worker
+    from agent.transports.antigravity_acp import AntigravityWorkerError
+    from tools.delegate_tool_registry import _active_subagents, _active_subagents_lock, drop_idle_record
+    worker = idle_worker(subagent_id)
+    if worker is None:
+        reason = ended_reason(subagent_id) or _stored_external_reason(parent_agent, subagent_id)
+        return None if reason is None else _rejected(subagent_id, (
+            f"The Antigravity worker session ended ({reason}); a follow-up cannot reach it and no new session or "
+            "history replay was started. Delegate a new Antigravity task instead."))
+    with _active_subagents_lock:
+        record = dict(_active_subagents.get(subagent_id) or {})
+    if record.get("owner_session_record") is not owner_session_record:
+        return _rejected(subagent_id, "subagent is not owned by this session")
+    try:
+        worker = claim_idle(subagent_id, worker.owner_session_key)
+    except AntigravityWorkerError as exc:
+        return _rejected(subagent_id, str(exc))
+    drop_idle_record(subagent_id, worker.child)
+    request = _Continuation(parent_agent, subagent_id, text, worker.goal or text, [], ui_session_id,
+                            owner_transport, owner_session_record)
+    request.external_worker = worker  # type: ignore[attr-defined]
+    outcome = _start(request)
+    if outcome["status"] == "rejected":
+        from agent.antigravity_worker import close_worker
+        close_worker(worker, "follow_up_rejected")
+    return outcome
+
+
+def _stored_external_reason(parent_agent: Any, subagent_id: str) -> Optional[str]:
+    """The ended reason for a thread whose stored session row names an external runtime (the durable
+    record that survives a restart and a cleared cache), else None."""
+    from gateway.session_ancillary import _compression_lineage
+    from hermes_state_sessions import _parse_model_config
+    from tools.delegate_tool_sessions import EXTERNAL_RUNTIME_KEY, stored_child_session
+    db, parent_sid = getattr(parent_agent, "_session_db", None), str(getattr(parent_agent, "session_id", "") or "")
+    if db is None or not parent_sid:
+        return None
+    try:
+        child_sid = stored_child_session(db, subagent_id, _compression_lineage(db, parent_sid))
+        row = db.get_session(child_sid) if child_sid else None
+    except Exception:
+        logger.warning("Could not read thread %s's stored runtime", subagent_id, exc_info=True)
+        return None
+    runtime = _parse_model_config((row or {}).get("model_config")).get(EXTERNAL_RUNTIME_KEY)
+    return "Hermes restarted; ACP sessions are not resumed" if runtime else None
 
 
 def _rejected(subagent_id: str, error: str) -> dict[str, Any]:
@@ -111,7 +166,8 @@ def _start(request: _Continuation) -> dict[str, Any]:
     if not ad.has_free_slot(max_async):
         return _queue(request)
     cfg = _load_config()
-    task_list = [{"goal": request.goal}]
+    worker = getattr(request, "external_worker", None)
+    task_list = [{"goal": request.goal, **({"worker_runtime": "antigravity"} if worker is not None else {})}]
     routes, err = _routes_for(task_list, cfg, None, parent)
     if err or routes[0].error:
         return _rejected(request.subagent_id, err or routes[0].error)
@@ -124,6 +180,9 @@ def _start(request: _Continuation) -> dict[str, Any]:
     if err:
         return _rejected(request.subagent_id, err)
     child = children[0][2]
+    if worker is not None:  # re-attach the live ACP session: the follow-up is its next prompt
+        worker.child, child._antigravity_worker = child, worker
+        child.model = ((worker.session.model or {}).get("value") if worker.session is not None else None)
     child._delegate_continue = {"history": request.history, "message": request.text}
     # The new segment stores the whole thread, so a later follow-up resumes from it alone.
     child._session_row_replay_pending = child.session_id

@@ -118,6 +118,14 @@ class GatewayKanbanWatchersMixin:
                     ).deliver()
             except Exception as exc:
                 logger.warning("kanban notifier tick failed: %s", exc)
+            try:
+                # Epic-run questions and messages to their originating chat (hermes-agent-dkt.26).
+                from gateway.epic_run_chat import deliver_platform_run_messages, deliver_run_messages
+                await asyncio.to_thread(deliver_run_messages, self)
+                # ...and to a messaging chat's platform, claimed before each send (hermes-agent-dkt.42).
+                await deliver_platform_run_messages(self)
+            except Exception as exc:
+                logger.warning("epic run message delivery failed: %s", exc)
             await self._sleep_between_ticks(interval)
 
     def _kanban_sub_op(self, board: Optional[str], op: str, sub: dict, **extra: Any) -> None:
@@ -280,6 +288,45 @@ class GatewayKanbanWatchersMixin:
         last_warn_at = 0
         results: Optional[list] = None
         dispatcher = _KanbanDispatcher(_kb, settings)
+        # Epic runs: each board's first tick runs the startup run step, which
+        # settles actions a previous process left running; the executor then
+        # runs reserved run actions outside the board lock after each tick.
+        from gateway.epic_run_executor import EpicRunExecutor
+        from gateway.epic_run_install import install_all as install_epic_runs
+        # Every built-in run phase (the same set and order as the dispatcher tick installs), then the
+        # executor's handlers and the real delivery adapters (staging targets read at boot).
+        install_epic_runs(kanban_cfg)
+        # Runs advance on their own events, not only the tick (hermes-agent-dkt.61): an action
+        # recorded, a worker this gateway spawned exiting, a chat confirm/resume/answer here, or
+        # another process's wake file each wake one coalesced step between ticks.
+        from gateway.epic_run_wake import RunWaker, sleep_until_next_tick
+        from hermes_cli import kanban_db_dispatch as _kbd_wake
+        from hermes_cli import kanban_run_wake
+        run_waker = RunWaker(
+            wake_file=kanban_run_wake.wake_file_path(),
+            probes=[("worker_exit", _kbd_wake.poll_worker_exits)],
+        )
+        run_executor = EpicRunExecutor(
+            dispatcher._board_slugs,
+            skip_board=lambda slug: slug in dispatcher.disabled_corrupt_boards,
+            is_corrupt_board_error=dispatcher.is_corrupt_board_db_error,
+            on_recorded=lambda action, _outcome: run_waker.request(f"action:{action.kind}"),
+        )
+        # A board outage's recovery reconciles only actions the executor is no longer running.
+        dispatcher.inflight_actions = run_executor.inflight
+        kanban_run_wake.set_listener(run_waker.request)
+
+        def _wake_step() -> None:
+            # The tick's board work and executor poll, nothing else: the zombie reaper,
+            # auto-decompose and the stuck-queue telemetry stay on the timer.
+            if not _kanban_dispatch_allowed():
+                return
+            _log_spawn_results(dispatcher.tick_once())
+            run_executor.poll_once()
+
+        async def _run_wake_step(reasons: list) -> None:
+            logger.debug("kanban dispatcher: epic run wake (%s)", ", ".join(reasons))
+            await _to_thread_process_service(_wake_step)
 
         logger.info("kanban dispatcher: embedded in gateway (interval=%.1fs)", interval)
         while self._running:
@@ -307,6 +354,10 @@ class GatewayKanbanWatchersMixin:
                         await _to_thread_process_service(dispatcher.auto_decompose_tick, _ad_per_tick)
                     results = await _to_thread_process_service(dispatcher.tick_once)
                     any_spawned = _log_spawn_results(results)
+                    try:
+                        await _to_thread_process_service(run_executor.poll_once)
+                    except Exception:
+                        logger.exception("kanban dispatcher: epic run executor poll failed")
                     ready_pending = await _to_thread_process_service(dispatcher.ready_nonempty)
                     bad_ticks = bad_ticks + 1 if ready_pending and not any_spawned else 0
                 now = int(time.time())
@@ -322,11 +373,23 @@ class GatewayKanbanWatchersMixin:
                     last_warn_at = now
             except asyncio.CancelledError:
                 logger.debug("kanban dispatcher: cancelled")
+                kanban_run_wake.set_listener(None)
+                run_executor.shutdown(wait=False)
                 self._release_kanban_dispatcher_lock()
                 raise
             except Exception:
                 logger.exception("kanban dispatcher: unexpected watcher error")
 
-            await self._sleep_between_ticks(interval)
+            try:
+                await sleep_until_next_tick(interval, run_waker, _run_wake_step,
+                                            running=lambda: self._running)
+            except asyncio.CancelledError:
+                logger.debug("kanban dispatcher: cancelled")
+                kanban_run_wake.set_listener(None)
+                run_executor.shutdown(wait=False)
+                self._release_kanban_dispatcher_lock()
+                raise
 
+        kanban_run_wake.set_listener(None)
+        run_executor.shutdown(wait=False)
         self._release_kanban_dispatcher_lock()

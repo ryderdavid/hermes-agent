@@ -1,0 +1,143 @@
+"""Turn entry point for ``api_mode == "antigravity_acp"`` (parallel to ``codex_runtime.run_codex_app_server_turn``).
+
+The child's whole turn runs in the user's unmodified ``agy acp``: Hermes sends the task text as the
+prompt (no system prompt, no tool bridge, no flattened history), projects the streamed updates into the
+child's messages and progress callbacks, and returns the chat_completions result shape. A failure is a
+terminal error naming its stage; nothing is retried on another model, backend, provider or credential.
+"""
+
+from __future__ import annotations
+
+import logging
+from contextlib import suppress
+from typing import Any
+
+from agent.antigravity_worker import AntigravityWorker, acquire_slot, close_worker, park_idle
+from agent.transports.antigravity_acp import AntigravityWorkerError
+from agent.transports.antigravity_acp_projector import AntigravityACPProjector, ProjectorCallbacks, steps_note
+
+logger = logging.getLogger(__name__)
+
+
+def _guarded(agent: Any, attr: str, *args: Any, **kwargs: Any) -> None:
+    fn = getattr(agent, attr, None)
+    if callable(fn):
+        with suppress(Exception):
+            fn(*args, **kwargs)
+
+
+def _callbacks(agent: Any) -> ProjectorCallbacks:
+    def started(call_id: str, name: str, args: dict, title: str) -> None:
+        _guarded(agent, "tool_progress_callback", "tool.started", name, title, args)
+        _guarded(agent, "tool_start_callback", call_id, name, args)
+
+    def completed(call_id: str, name: str, args: dict, result: str, is_error: bool, duration: float) -> None:
+        _guarded(agent, "tool_progress_callback", "tool.completed", name, None, None,
+                 duration=duration, is_error=is_error, result=result)
+        _guarded(agent, "tool_complete_callback", call_id, name, args, result)
+
+    def plan(steps: list[dict[str, str]]) -> None:
+        # The worker's latest reported plan: the roster row, the result entry and the completion annotation
+        # carry it; the relay publishes it as a progress note with the structured steps (never as reasoning).
+        worker = getattr(agent, "_antigravity_worker", None)
+        if worker is not None:
+            worker.plan = steps
+        _guarded(agent, "tool_progress_callback", "_plan", None, steps_note(steps), None, plan=steps)
+
+    return ProjectorCallbacks(
+        on_text_delta=lambda text: _guarded(agent, "_fire_stream_delta", text),
+        on_thought_delta=lambda text: _guarded(agent, "_fire_reasoning_delta", text),
+        on_tool_started=started, on_tool_completed=completed,
+        on_plan_steps=plan,
+        on_activity=lambda what: _guarded(agent, "_touch_activity", what),
+    )
+
+
+def _ensure_session(agent: Any, worker: AntigravityWorker, projector_ref: dict) -> None:
+    """Spawn, handshake and select once per worker; a follow-up reuses the live session."""
+    if worker.session is not None:
+        return
+    from agent.antigravity_permissions import PermissionRouter
+    from agent.transports.antigravity_acp_session import AntigravitySession
+    acquire_slot(worker)
+    router = PermissionRouter(worker.owner_session_key, worker.subagent_id, worker.goal)
+    worker.session = AntigravitySession(
+        worker.settings, worker.executable, worker.agent_version, cwd=worker.cwd, owner_home=worker.owner_home,
+        on_update=lambda update: projector_ref["p"].feed(update),
+        on_permission=router.ask, on_permission_cancel=router.withdraw,
+        on_state=lambda state: _guarded(agent, "_touch_activity", f"antigravity worker {state}"),
+    )
+    try:
+        worker.session.start()
+        worker.session.select(worker.model, worker.effort)
+    except AntigravityWorkerError:
+        close_worker(worker, "startup_failed")
+        raise
+
+
+def _interrupted(agent: Any) -> bool:
+    return bool(getattr(agent, "_interrupt_requested", False))
+
+
+def _consume_interrupt(agent: Any) -> tuple[bool, Any]:
+    interrupted = _interrupted(agent)
+    message = getattr(agent, "_interrupt_message", None) if interrupted else None
+    if interrupted:
+        _guarded(agent, "clear_interrupt")
+    return interrupted, message
+
+
+def run_antigravity_acp_turn(agent: Any, *, user_message: Any, original_user_message: Any,
+                             messages: list[dict[str, Any]], effective_task_id: str = "",
+                             should_review_memory: bool = False, turn_id: Any = None) -> dict[str, Any]:
+    """Run one turn in the worker's ACP session. ``messages`` already holds the user message."""
+    from agent.message_metadata import append_message
+    worker: AntigravityWorker = agent._antigravity_worker
+    projector_ref = {"p": AntigravityACPProjector(_callbacks(agent))}
+    try:
+        _ensure_session(agent, worker, projector_ref)
+        # Every turn (a follow-up runs on a fresh child): the server-reported identity, never a placeholder.
+        from tools.delegate_tool_worker_rows import publish_runtime_identity
+        publish_runtime_identity(agent, worker)
+        outcome = worker.session.prompt(worker.next_prompt(user_message), interrupted=lambda: _interrupted(agent),
+                                        timeout=worker.settings.turn_timeout_seconds)
+    except AntigravityWorkerError as exc:
+        agent._antigravity_last_error = {"stage": exc.stage, "message": str(exc)}
+        return _result(agent, worker, messages, completed=False, error=str(exc), final_response=str(exc),
+                       status="error")
+    projector = projector_ref["p"]
+    final_text = projector.finish()
+    for message in projector.messages:
+        append_message(messages, message)
+    if getattr(agent, "_session_db", None) is not None:
+        with suppress(Exception):
+            agent._flush_messages_to_session_db(messages)
+    if outcome.status == "completed":
+        park_idle(worker)
+    else:
+        close_worker(worker, outcome.status if outcome.status != "error" else f"{outcome.stage or 'turn'}_error")
+    error = outcome.error if outcome.status in ("error", "timeout") else None
+    if outcome.forced_termination and outcome.error:
+        agent._antigravity_forced_note = outcome.error
+    return _result(agent, worker, messages, completed=outcome.status == "completed", error=error,
+                   final_response=final_text if outcome.status == "completed" else (final_text or error),
+                   status=outcome.status, tool_iterations=projector.tool_iterations)
+
+
+def _result(agent: Any, worker: AntigravityWorker, messages: list, *, completed: bool, error: Any,
+            final_response: Any, status: str, tool_iterations: int = 0) -> dict[str, Any]:
+    interrupted, message = _consume_interrupt(agent)
+    if status == "interrupted":
+        interrupted = True
+    from agent.redact import redact_sensitive_text
+    return {
+        "final_response": redact_sensitive_text(final_response) if isinstance(final_response, str) else final_response,
+        "messages": messages, "api_calls": 1 if worker.prompted else 0, "completed": completed,
+        "partial": not completed, "interrupted": interrupted,
+        **({"interrupt_message": message} if message else {}),
+        "error": redact_sensitive_text(error) if isinstance(error, str) else error,
+        "agent_persisted": getattr(agent, "_session_db", None) is not None,
+        "external_runtime": worker.provenance(), "external_status": status,
+        **({"external_plan": [dict(s) for s in worker.plan]} if worker.plan else {}),
+        "tool_iterations": tool_iterations,
+    }

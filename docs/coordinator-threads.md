@@ -154,6 +154,27 @@ New fields:
   free background slot, oldest first. An entry leaves the list when the thread
   starts (it then appears in `subagents`) or is dropped.
 
+- `subagents[].runtime`: the runtime doing the thread's work (`kind`, and for an
+  external worker `agent`, `agent_version`, `protocol_version`,
+  `acp_session_id`, `model{requested, value, source, confirmed}`,
+  `effort{requested, value, source, state}`, `terminal_reason`). An Antigravity
+  worker's `model` / `effort` values are only ever what its ACP session reported.
+- `subagents[].plan` (external workers): the latest plan the worker itself
+  reported, `[{"status": "<as reported>", "text": "<step>"}]`; absent until it
+  reports one. ACP `plan` entries and agy's `update_steps` tool call both land
+  here. A reconnecting client reads it from the roster.
+
+The same `runtime` object also rides the `subagent.*` events: an external
+worker's events carry it once its ACP session confirmed it (not on
+`subagent.spawn_requested`), and `subagent.complete` carries the result entry's
+final one (with `terminal_reason` when the worker ended) for every child that
+has one. A plan change is a `subagent.progress` event whose `text` is the
+one-line note `plan: [status] text; ...` and whose `plan` is the structured
+steps; it is not reasoning, so it is sent with reasoning display off.
+`subagent.complete` carries the latest `plan`. The worker's real tool calls
+(including the `update_steps` call itself) stay ordinary `subagent.tool` events
+and transcript rows.
+
 `delegation.status` rows (`active[]`) carry the same `pending_question` object
 (there the key is absent until the thread first asks, then `null` when closed).
 
@@ -381,6 +402,11 @@ reports as one message has several).
 | `status` | string | `completed` \| `failed` \| `interrupted` \| `error` \| `timeout` (the child result's status) |
 | `tool_count` | int | tool calls the thread made; for a continued thread, over its whole history |
 | `duration_seconds` | number | wall time of that thread |
+| `runtime` | object | the thread's runtime, same shape as the `subagent.list` row's `runtime` (absent when unknown) |
+| `plan` | array | external workers: the latest plan the worker reported (absent when none) |
+
+`runtime` and `plan` keep a finished thread's confirmed identity and plan on
+replay, after its roster row is gone.
 
 `threads` is absent on a completion that carries no per-thread result (a unit
 that crashed or stalled before any child finished, a replay of a completion

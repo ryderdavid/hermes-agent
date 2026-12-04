@@ -129,6 +129,9 @@ class CanonicalSnapshotInfo(SessionInventoryFields):
     profile_name: str | None = None
     cwd: str | None = None
     edit_approval_policy: Literal['ask', 'workspace_session', 'session'] | None = None
+    # Wire features this session's info may carry, e.g. ``threads.external_workers`` (roster rows
+    # with ``runtime`` / ``worker_state``). Absent from an owner that predates it.
+    capabilities: list[str] | None = None
     launch_request: dict[str, JsonValue] | None = None
     # ``session.info``'s ``client``: create and resume return the same projection.
     client: CanonicalClientLabel | None = None

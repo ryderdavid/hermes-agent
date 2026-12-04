@@ -55,6 +55,10 @@ class PromptSubmitParams(SessionParams):
     confirm_empty_truncate: bool | None = None
     confirm_deep_truncate: bool | None = None  # send when the cut archives >1 user turn (enforced next release)
     rebind_survivor_row_ids: list[int] | None = None
+    # hmy-mf90: client-generated diagnostic id (opaque token, at most 64 chars) the gateway logs with each
+    # phase of this send. Never changes admission. Sent only to a gateway advertising
+    # ``prompt.submit.client_send_id`` (an older one refuses the unknown key).
+    client_send_id: str | None = None
     # In-process only: injected by the hosted-room / bot-relay handlers, never accepted from a
     # client (a client dict for ``_turn_author`` answers 4124). Excluded from the rendered wire.
     hosted_task: JsonValue | None = Field(default=None, exclude=True, alias="_hosted_task")

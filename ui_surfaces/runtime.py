@@ -7,36 +7,42 @@ the snapshot. Without one (a surface the tool was never meant for) the tool repo
 
 from __future__ import annotations
 
-from typing import Callable, Optional
+from typing import Callable, Optional, Protocol
 
 from .service import Rendered
 
-# (args, tool_call_id) -> Rendered; raises service.RenderRefused.
-_renderer: Optional[Callable[[dict, Optional[str]], Rendered]] = None
+class Renderer(Protocol):
+    def __call__(self, args: dict, tool_call_id: str | None, *, worker_target: tuple | None = None,
+                 worker_media: str | None = None, worker_file: str | None = None) -> Rendered: ...
 
 
-def bind_gateway(renderer: Optional[Callable[[dict, Optional[str]], Rendered]]) -> None:
+_renderer: Renderer | None = None
+
+
+def bind_gateway(renderer: Renderer | None) -> None:
     """Install (or clear) the gateway's renderer."""
     global _renderer
     _renderer = renderer
 
 
-def gateway_renderer() -> Optional[Callable[[dict, Optional[str]], Rendered]]:
+def gateway_renderer() -> Renderer | None:
     return _renderer
 
 
-# (args, tool_call_id) -> (canvas_service.Edit, envelope, viewer can draw); raises canvas.CanvasRefused
-# or canvas_service.EditRefused.
-_canvas_editor: Optional[Callable[[dict, Optional[str]], tuple]] = None
+class CanvasEditor(Protocol):
+    def __call__(self, args: dict, tool_call_id: str | None, *, worker_target: tuple | None = None) -> tuple: ...
 
 
-def bind_canvas(editor: Optional[Callable[[dict, Optional[str]], tuple]]) -> None:
+_canvas_editor: CanvasEditor | None = None
+
+
+def bind_canvas(editor: CanvasEditor | None) -> None:
     """Install (or clear) the gateway half of ``canvas_edit``."""
     global _canvas_editor
     _canvas_editor = editor
 
 
-def canvas_editor() -> Optional[Callable[[dict, Optional[str]], tuple]]:
+def canvas_editor() -> CanvasEditor | None:
     return _canvas_editor
 
 

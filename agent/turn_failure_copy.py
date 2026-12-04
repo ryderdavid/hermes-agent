@@ -142,6 +142,11 @@ _EXIT_REASON_FAILURES: tuple[tuple[str, str, bool, bool], ...] = (
     ("interpreter_shutdown", "interpreter_shutdown", False, True),
     # Advisory: a deterministic local bug is not a task failure for the kanban breaker.
     ("local_processing_error", "loop_error", False, False),
+    # A local exception escaping the tool round: fails the turn, never retried in place, so a
+    # broken install cannot re-send the paid provider request (hermes-agent-dkt.63).
+    ("tool_round_error", "loop_error", False, True),
+    # The same for a local exception finishing a text reply (hermes-agent-dkt.66).
+    ("text_reply_error", "loop_error", False, True),
     ("repeated_outer_errors", "loop_error", True, True),
     ("error_near_max_iterations", "loop_error", True, True),
     ("context_compression_timeout", "context_overflow", False, True),
@@ -394,6 +399,17 @@ _ONE_OFF_COPY: dict[str, str] = {
     "local_processing_error": (
         "Hermes hit an internal error while handling the model's reply and stopped this turn. "
         + _NEXT_STEPS_LOOP + "\n\nDetails: {detail}"
+    ),
+    # Rides failure_reason="loop_error" (failed, not retryable): the provider call succeeded
+    # but Hermes could not run the tool round, so nothing was re-sent.
+    "tool_round_error": (
+        "Hermes hit an internal error while running the model's tool calls and stopped this "
+        "turn without asking the model again. " + _NEXT_STEPS_LOOP + "\n\nDetails: {detail}"
+    ),
+    # Same contract for a local error finishing a text reply (hermes-agent-dkt.66).
+    "text_reply_error": (
+        "Hermes hit an internal error while finishing the model's reply and stopped this "
+        "turn without asking the model again. " + _NEXT_STEPS_LOOP + "\n\nDetails: {detail}"
     ),
     "max_iterations_no_summary": (
         "I ran out of steps for this turn ({limit} tool calls) before finishing, and couldn't "

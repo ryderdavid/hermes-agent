@@ -673,7 +673,7 @@ def _persist_session_row_for_submit(rid, session, text=None, display_kind=None):
 
 def _run_after_agent_ready(
     rid, sid, session, text, display_kind, display_metadata, hosted_terminal_callback, turn_author=None,
-    hosted_images=None,
+    hosted_images=None, client_send_id=None,
 ):
     """Turn thread body: patient wait for a deferred build (a slow build must not eat the
     accepted in-flight message), then run."""
@@ -704,7 +704,8 @@ def _run_after_agent_ready(
             return
     _run_prompt_submit(
         rid, sid, session, text, display_kind=display_kind, display_metadata=display_metadata,
-        image_paths=hosted_images, terminal_callback=hosted_terminal_callback, turn_author=turn_author)
+        image_paths=hosted_images, terminal_callback=hosted_terminal_callback, turn_author=turn_author,
+        **({"client_send_id": client_send_id} if client_send_id else {}))
 
 
 _TRUNCATION_PARAMS = (
@@ -816,9 +817,65 @@ def _lock_in_submit_turn(
 # the canonical admission path shares the same set (gateway.session_surface).
 from gateway.session_surface import SURFACES as _CLIENT_SURFACES
 
+# Feature keys of this module, reported in ``session.info.capabilities`` beside the thread keys.
+# ``prompt.submit.client_send_id``: prompt.submit takes ``client_send_id`` (hmy-mf90). Params are
+# extra="forbid", so an older gateway refuses the key with 4000 — clients send it only when advertised.
+PROMPT_CAPABILITIES = ("prompt.submit.client_send_id",)
+
+
+def _client_send_id(params: dict) -> str | None:
+    """The client's diagnostic id for this send, when it is a short opaque token; anything else is
+    dropped (never echoed into a log line). Diagnostics only: it never changes admission."""
+    import re
+    raw = params.get("client_send_id")
+    if isinstance(raw, str) and re.fullmatch(r"[A-Za-z0-9._:-]{1,64}", raw):
+        return raw
+    return None
+
+
+def _log_prompt_send_outcome(send_id: str, sid, response, started: float) -> None:
+    """One INFO record per correlated send: how the admission answered. No prompt content."""
+    elapsed_ms = (time.monotonic() - started) * 1000
+    if isinstance(response, dict) and isinstance(response.get("error"), dict):
+        error = response["error"]
+        data = error.get("data") if isinstance(error.get("data"), dict) else {}
+        logger.info("prompt send: send_id=%s ui_session=%s phase=ack outcome=refused code=%s reason=%s "
+                    "elapsed_ms=%.0f", send_id, sid, error.get("code"), data.get("reason") or "-", elapsed_ms)
+        return
+    result = response.get("result") if isinstance(response, dict) else None
+    if isinstance(result, dict):
+        status = result.get("status") or ("voice_stopped" if result.get("voice_stopped") else "-")
+        logger.info("prompt send: send_id=%s ui_session=%s phase=ack outcome=accepted status=%s "
+                    "user_row=%s elapsed_ms=%.0f", send_id, sid, status,
+                    "yes" if isinstance(result.get("user_row_id"), int) else "no", elapsed_ms)
+        return
+    # A pooled handler writes its own response: the ack is not visible here.
+    logger.info("prompt send: send_id=%s ui_session=%s phase=ack outcome=unknown elapsed_ms=%.0f",
+                send_id, sid, elapsed_ms)
+
 
 @method("prompt.submit")
 def _(rid, params: dict) -> dict:
+    # hmy-mf90: a client-generated ``client_send_id`` ties this send's phases together across the client
+    # and this log (received -> ack -> tui prompt accepted -> tui turn finished), so an unknown client-side
+    # outcome can be matched to what the gateway actually did. Logged as metadata only.
+    send_id = _client_send_id(params)
+    if send_id is None:
+        return _admit_prompt_submit(rid, params)
+    started = time.monotonic()
+    sid = params.get("session_id", "")
+    logger.info("prompt send: send_id=%s ui_session=%s phase=received", send_id, sid)
+    try:
+        response = _admit_prompt_submit(rid, params, client_send_id=send_id)
+    except Exception as exc:
+        logger.warning("prompt send: send_id=%s ui_session=%s phase=ack outcome=exception error=%s",
+                       send_id, sid, type(exc).__name__)
+        raise
+    _log_prompt_send_outcome(send_id, sid, response, started)
+    return response
+
+
+def _admit_prompt_submit(rid, params: dict, client_send_id: str | None = None) -> dict:
     from hermes_cli.input_sanitize import sanitize_user_prompt_text
     sid = params.get("session_id", "")
     raw_text = params.get("text", "")
@@ -966,7 +1023,7 @@ def _(rid, params: dict) -> dict:
     run_thread = threading.Thread(
         target=lambda: _run_after_agent_ready(
             rid, sid, session, text, display_kind, display_metadata, hosted_terminal_callback, turn_author,
-            hosted_images),
+            hosted_images, **({"client_send_id": client_send_id} if client_send_id else {})),
         daemon=True)
     # Handle lets session.interrupt tell a live turn from a stuck `running` flag.
     session["_run_thread"] = run_thread

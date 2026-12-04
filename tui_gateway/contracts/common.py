@@ -210,6 +210,49 @@ TERMINAL_SUBAGENT_STATUSES = frozenset({
 })
 
 
+class WorkerModelProvenance(OpenModel):
+    """Requested and reported model: ``source`` is explicit | route_default | antigravity_default (external) or
+    route (native); ``confirmed`` only when the server reported the requested value as current."""
+
+    requested: str | None = None
+    value: str | None = None
+    source: str | None = None
+    confirmed: bool | None = None
+
+
+class WorkerEffortProvenance(OpenModel):
+    """Requested and selected effort. ``state``: acknowledged (set and echoed by the server, never "applied") |
+    antigravity_default | unavailable (external); sent | default (native, where a sent value is not proof)."""
+
+    requested: str | None = None
+    value: str | None = None
+    source: str | None = None
+    state: str | None = None
+
+
+class WorkerRuntime(OpenModel):
+    """The runtime actually doing a thread's work: ``kind`` external (with ``agent`` antigravity and its ACP
+    identity) or hermes (a native child, with its effort provenance)."""
+
+    kind: str
+    agent: str | None = None
+    agent_version: str | None = None
+    protocol_version: int | None = None
+    acp_session_id: str | None = None
+    model: WorkerModelProvenance | None = None
+    effort: WorkerEffortProvenance | None = None
+    terminal_reason: str | None = None
+    forced_termination: bool | None = None
+
+
+class SubagentPlanStep(OpenModel):
+    """One step of an external worker's own plan, as it reported it: ACP ``plan`` entries (``content``) or agy
+    ``update_steps`` steps (``title``) become ``text``; ``status`` is the reported value (``pending`` when absent)."""
+
+    status: str
+    text: str
+
+
 class PendingApproval(OpenModel):
     """One unresolved ``tools/approval.py`` gateway queue entry as ``server._approval_request_payload``
     renders it (command redacted; ``choices`` precomputed). The key set is owned by the approval tool."""

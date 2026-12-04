@@ -53,6 +53,12 @@ def _is_delegated_child_context() -> bool:
         return False
 
 
+def _run_worker_active() -> bool:
+    """True in an epic-run card's worker process (``HERMES_EPIC_RUN_WORKER=1``)."""
+    from tools.run_worker_policy import run_worker_active
+    return run_worker_active()
+
+
 def _is_dispatcher_owned_worker() -> bool:
     """False when HERMES_KANBAN_* is present but this execution does not own it
     (delegate_task child, or a cron job fired in-process from a worker)."""
@@ -293,7 +299,8 @@ def _tool_defs_cache_key(
         registry.current_scope_key(), frozenset(enabled_toolsets) if enabled_toolsets is not None else None,
         frozenset(disabled_toolsets) if disabled_toolsets else None, registry._generation, cfg_fp,
         bool(os.environ.get("HERMES_KANBAN_TASK")), bool(skip_tool_search_assembly),
-        _is_delegated_child_context(), _is_dispatcher_owned_worker(), profile_scope, check_fn_cache_epoch(),
+        _is_delegated_child_context(), _is_dispatcher_owned_worker(), _run_worker_active(), profile_scope,
+        check_fn_cache_epoch(),
     )
 
 
@@ -337,8 +344,10 @@ def _select_tool_names(enabled_toolsets: Optional[list[str]], disabled_toolsets:
         enabled = list(enabled_toolsets)
         # Dispatcher-spawned kanban workers always get the lifecycle handoff
         # tools, even when the assignee profile restricts its chat toolsets.
+        # A run card's worker hands off with epic_run_handoff instead; its
+        # allowlist refuses every kanban tool, so it is not offered them.
         if (os.environ.get("HERMES_KANBAN_TASK") and not _is_delegated_child_context()
-                and _is_dispatcher_owned_worker() and "kanban" not in enabled):
+                and _is_dispatcher_owned_worker() and "kanban" not in enabled and not _run_worker_active()):
             enabled.append("kanban")
         _apply_toolset_selection(tools, enabled, quiet_mode, disable=False)
     else:
@@ -351,6 +360,8 @@ def _select_tool_names(enabled_toolsets: Optional[list[str]], disabled_toolsets:
     # disabled toolset are strictly stripped out. See issue #17309.
     if disabled_toolsets:
         _apply_toolset_selection(tools, disabled_toolsets, quiet_mode, disable=True)
+    if _run_worker_active():  # hermes-agent-dkt.49: never offer a run card the kanban toolset
+        _apply_toolset_selection(tools, ["kanban"], quiet_mode=True, disable=True)
     return tools
 
 
@@ -545,10 +556,13 @@ def _compute_tool_definitions(enabled_toolsets: Optional[list[str]] = None, disa
     # tool_search/describe/call bridge when the deferrable surface exceeds the
     # configured share of the context window. Core tools are never deferred.
     # Must be the LAST step (after sanitization); idempotent if called twice.
+    # An epic-run worker never defers (hermes-agent-dkt.49): its allowlist judges the literal tool
+    # name and refuses the tool_call bridge, so a deferred epic_run_handoff could never be called.
+    # Its few tools are all offered directly and no bridge tool is.
     try:
         from tools.tool_search import assemble_tool_defs, load_config as _load_ts_config
         ts_cfg = _load_ts_config()
-        if not skip_tool_search_assembly and ts_cfg.enabled != "off":
+        if not skip_tool_search_assembly and ts_cfg.enabled != "off" and not _run_worker_active():
             assembly = assemble_tool_defs(filtered_tools, context_length=_resolve_active_context_length(), config=ts_cfg)
             if assembly.activated and not quiet_mode:
                 print(f"🔎 Tool Search (tier {assembly.tier}): {assembly.deferred_count} "
@@ -915,6 +929,10 @@ def handle_function_call(
         function_args = {}
     trace = list(tool_request_middleware_trace or [])
     function_name = _LEGACY_TOOL_ALIASES.get(function_name, function_name)
+    from tools.run_worker_policy import refuse_if_not_allowed
+    if (run_worker_refusal := refuse_if_not_allowed(function_name, function_args)) is not None:
+        # Direct callers (execute_code RPC, bridges) meet the same epic-run allowlist as the loop.
+        return tool_error(run_worker_refusal)
     ids = _CallIds(task_id, session_id, tool_call_id, turn_id, api_request_id, conversation_id)
     start = time.monotonic()
 

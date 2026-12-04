@@ -468,6 +468,8 @@ def local_session_info(authority, ref):
             'profile_id': authority.profile_id, 'desktop_protocol': CANONICAL_GATEWAY_PROTOCOL,
             # Main's TUI labels a named profile's composer (``alpha ❯``) from this field.
             'profile_name': served_profile_name(authority.profile_id),
+            # Roster rows here may carry external-worker ``runtime`` / ``worker_state`` (session_ancillary.subagent_row).
+            'capabilities': ['threads.external_workers'],
             **({'cwd': policy.cwd} if policy else {}),
             # An ACP session's edit approval policy: every attached surface reads the same one.
             **({'edit_approval_policy': policy.edit_approval_policy} if policy and policy.source == 'acp' else {})}

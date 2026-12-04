@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
 import random
 import re
 import secrets
@@ -976,6 +977,33 @@ def _migrate_add_optional_columns(conn: sqlite3.Connection) -> None:
                     "UPDATE kanban_notify_subs SET delivery_mode = 'notify+wake' "
                     "WHERE platform != 'tui'"
                 )
+
+    # Epic-run declared scope (hermes-agent-dkt.15), on boards made before the column.
+    if _table_exists(conn, "epic_run_requirements") and "scope" not in _column_names(conn, "epic_run_requirements"):
+        _add_column_if_missing(conn, "epic_run_requirements", "scope", "scope TEXT")
+    # Epic-run repair cards (hermes-agent-dkt.21), on boards made before the column.
+    if _table_exists(conn, "epic_run_requirements") and "repair_of" not in _column_names(conn, "epic_run_requirements"):
+        _add_column_if_missing(conn, "epic_run_requirements", "repair_of", "repair_of TEXT")
+
+    # Chat control (hermes-agent-dkt.26): a question's card, issue and answering reply.
+    if _table_exists(conn, "epic_run_questions"):
+        for name in ("task_id", "issue_id", "answer_key"):
+            _add_column_if_missing(conn, "epic_run_questions", name, f"{name} TEXT")
+
+    # At most one unfinished run per epic (hermes-agent-dkt.12). Created here rather than in
+    # SCHEMA_SQL so a board that already holds two unfinished runs of one epic still opens:
+    # the index is then skipped with a warning, and the chat start's own check still refuses.
+    if _table_exists(conn, "epic_runs"):
+        try:
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_epic_runs_one_unfinished "
+                "ON epic_runs(epic_id) WHERE ended_at IS NULL"
+            )
+        except sqlite3.IntegrityError:
+            logging.getLogger(__name__).warning(
+                "kanban: epic_runs holds more than one unfinished run of an epic; "
+                "the one-unfinished-run index was not created"
+            )
 
     if _table_exists(conn, "task_runs"):
         run_cols = _column_names(conn, "task_runs")

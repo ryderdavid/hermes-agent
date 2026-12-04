@@ -345,6 +345,7 @@ export interface SubagentSteerResult {
   status: SteerStatus
   subagent_id: string
   text: string
+  reason?: string | null
 }
 export type SteerStatus = 'queued' | 'rejected'
 export interface HandoffRequestParams {
@@ -2523,11 +2524,12 @@ export interface SessionForeignImportResult {
   session_id: string
   already_imported?: boolean
 }
-/** ``delegations``: recently failed async delegation tasks for the session (durable store), newest first. ``queued``: this session's ``subagent.continue`` follow-ups still waiting for a slot, oldest first. */
+/** ``delegations``: recently failed async delegation tasks for the session (durable store), newest first. ``queued``: this session's ``subagent.continue`` follow-ups still waiting for a slot, oldest first. ``finished``: this session's ended workers (durable store, newest first), excluding any listed live. */
 export interface SubagentListResult {
   subagents?: SubagentSnapshot[]
   delegations?: FailedDelegation[]
   queued?: QueuedContinuation[]
+  finished?: FinishedWorker[]
 }
 /** ``methods_subagents._SUBAGENT_SNAPSHOT_FIELDS`` projection of one live child record. */
 export interface SubagentSnapshot {
@@ -2544,6 +2546,9 @@ export interface SubagentSnapshot {
   accepting_steer?: boolean | null
   child_session_id?: string | null
   pending_question?: PendingThreadQuestion | null
+  worker_state?: WorkerState | null
+  runtime?: WorkerRuntime | null
+  plan?: SubagentPlanStep[] | null
 }
 /** Lifecycle of one delegated child (``tools/delegate_tool_child_run.py``); ``failed`` / ``error`` / ``timeout`` / ``interrupted`` / ``completed`` are terminal. */
 export type SubagentStatus = 'queued' | 'running' | 'completed' | 'failed' | 'error' | 'timeout' | 'interrupted'
@@ -2555,6 +2560,43 @@ export interface PendingThreadQuestion {
   asked_at: number
   expires_at: number
 }
+/** An external-runtime worker's observed state (``agent/antigravity_worker.py``), alongside the unchanged ``status``: an idle worker is ``status: completed`` + ``worker_state: idle`` until its session closes. */
+export type WorkerState = 'unavailable' | 'starting' | 'active' | 'waiting' | 'idle' | 'terminal'
+/** The runtime actually doing a thread's work: ``kind`` external (with ``agent`` antigravity and its ACP identity) or hermes (a native child, with its effort provenance). */
+export interface WorkerRuntime {
+  kind: string
+  agent?: string | null
+  agent_version?: string | null
+  protocol_version?: number | null
+  acp_session_id?: string | null
+  model?: WorkerModelProvenance | null
+  effort?: WorkerEffortProvenance | null
+  terminal_reason?: string | null
+  forced_termination?: boolean | null
+  [key: string]: unknown
+}
+/** Requested and reported model: ``source`` is explicit | route_default | antigravity_default (external) or route (native); ``confirmed`` only when the server reported the requested value as current. */
+export interface WorkerModelProvenance {
+  requested?: string | null
+  value?: string | null
+  source?: string | null
+  confirmed?: boolean | null
+  [key: string]: unknown
+}
+/** Requested and selected effort. ``state``: acknowledged (set and echoed by the server, never "applied") | antigravity_default | unavailable (external); sent | default (native, where a sent value is not proof). */
+export interface WorkerEffortProvenance {
+  requested?: string | null
+  value?: string | null
+  source?: string | null
+  state?: string | null
+  [key: string]: unknown
+}
+/** One step of an external worker's own plan, as it reported it: ACP ``plan`` entries (``content``) or agy ``update_steps`` steps (``title``) become ``text``; ``status`` is the reported value (``pending`` when absent). */
+export interface SubagentPlanStep {
+  status: string
+  text: string
+  [key: string]: unknown
+}
 /** ``async_delegation.failed_delegations_for_session`` row: one failed task of an async delegation. */
 export interface FailedDelegation {
   delegation_id: string
@@ -2564,12 +2606,28 @@ export interface FailedDelegation {
   error?: string | null
   dispatched_at?: number | null
   completed_at?: number | null
+  subagent_id?: string | null
+  child_session_id?: string | null
 }
 /** A ``subagent.continue`` follow-up waiting for a free background slot. */
 export interface QueuedContinuation {
   subagent_id: string
   goal?: string
   queued_at: number
+}
+/** ``async_delegation.finished_workers_for_session`` row: one ended worker of this session, newest run only (hmy-7djd). ``started_at`` is the run's dispatch; ``child_session_id`` is its stored transcript (None for a result written before the locator was recorded). */
+export interface FinishedWorker {
+  subagent_id: string
+  delegation_id: string
+  task_index?: number
+  goal?: string
+  status: string
+  tool_count?: number
+  duration_seconds?: number | null
+  model?: string | null
+  started_at?: number | null
+  completed_at?: number | null
+  child_session_id?: string | null
 }
 export interface SubagentRosterResult {
   sessions?: SubagentRosterEntry[]
@@ -2626,6 +2684,178 @@ export interface SubagentContinueResult {
   error?: string | null
 }
 export type ContinueStatus = 'dispatched' | 'queued' | 'rejected'
+export interface ProjectBoardParams {
+  profile?: string | null
+  id: string
+}
+export interface ProjectBeadsResult {
+  project_id: string
+  read_at: number
+  beads_present: boolean
+  issues: BeadRow[]
+  done_total: number
+  truncated: boolean
+}
+export interface BeadRow {
+  id: string
+  title: string
+  status: string
+  board_status: string
+  priority: number | null
+  issue_type: string | null
+  labels: string[]
+  assignee: string | null
+  waiting_on: number
+  unlocks: number
+  updated_at: string | null
+  closed_at: string | null
+}
+export interface ProjectBeadsIssueParams {
+  profile?: string | null
+  id: string
+  issue_id: string
+}
+export interface ProjectBeadsIssueResult {
+  project_id: string
+  issue: BeadDetail
+}
+export interface BeadDetail {
+  id: string
+  title: string
+  status: string
+  board_status: string
+  priority: number | null
+  issue_type: string | null
+  labels: string[]
+  assignee: string | null
+  waiting_on: number
+  unlocks: number
+  updated_at: string | null
+  closed_at: string | null
+  description: string | null
+  design: string | null
+  acceptance_criteria: string | null
+  acceptance_items: string[]
+  notes: string | null
+  created_at: string | null
+  close_reason: string | null
+  comment_count: number
+  waiting_on_issues: BeadLink[]
+  unlocks_issues: BeadLink[]
+  parent: BeadLink | null
+}
+export interface BeadLink {
+  id: string
+  title: string | null
+  status: string | null
+}
+export interface EpicRunsLiveResult {
+  project_id: string
+  runs: EpicRunSummary[]
+  cards: EpicRunCard[]
+  cursor: number
+}
+export interface EpicRunSummary {
+  run_id: string
+  epic_id: string
+  status: string
+  total: number
+  done: number
+  live: number
+  needs_you: number
+}
+export interface EpicRunCard {
+  run_id: string
+  issue_id: string
+  task_id: string | null
+  phase: string
+  phase_label: string
+  detail: string | null
+  attempt: number | null
+  live: boolean
+  needs_you: boolean
+  route: RunRoute | null
+  attempt_started_at: number | null
+}
+export interface RunRoute {
+  provider: string
+  model: string
+}
+export interface EpicRunCardParams {
+  profile?: string | null
+  id: string
+  run_id: string
+  issue_id: string
+}
+export interface EpicRunCardResult {
+  run_id: string
+  issue_id: string
+  task_id: string | null
+  phase: string
+  phase_label: string
+  detail: string | null
+  attempt: number | null
+  live: boolean
+  needs_you: boolean
+  route: RunRoute | null
+  attempt_started_at: number | null
+  picked_up: PickedUp
+  attempts: Attempt[]
+  handoff: Handoff
+  verification: Verification
+  landing: Landing
+  closed_in_beads: JourneyStep
+  cursor: number
+}
+export interface PickedUp {
+  state: string
+  at?: number | null
+  route?: RunRoute | null
+  base_sha?: string | null
+}
+export interface Attempt {
+  n: number
+  status: string
+  outcome: string | null
+  started_at: number
+  ended_at: number | null
+  error: string | null
+  route: RunRoute | null
+}
+export interface Handoff {
+  state: string
+  at?: number | null
+  handoff_id?: string | null
+  status?: string | null
+  summary?: string | null
+  evidence?: Evidence[]
+  changed_paths?: number | null
+}
+export interface Evidence {
+  criterion: string
+  evidence: string
+}
+export interface Verification {
+  state: string
+  checks?: Check[]
+  probes?: Probe[]
+  reason?: string | null
+}
+export interface Check {
+  name: string
+  passed: boolean
+}
+export interface Probe {
+  criterion: string
+  passed: boolean | null
+}
+export interface Landing {
+  state: string
+  sha?: string | null
+}
+export interface JourneyStep {
+  state: string
+}
 /** ``methods_projects._projects_payload``: every project (archived included) + the active id. */
 export interface ProjectsPayload {
   projects: ProjectInfo[]
@@ -2981,6 +3211,7 @@ export interface PromptSubmitParams {
   confirm_empty_truncate?: boolean | null
   confirm_deep_truncate?: boolean | null
   rebind_survivor_row_ids?: number[] | null
+  client_send_id?: string | null
 }
 /** What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b). */
 export interface SurfaceContext {
@@ -3658,6 +3889,7 @@ export interface SessionBranchParams {
   profile?: string | null
   name?: string | null
   count?: number | null
+  through_message_id?: number | null
   idempotency_key?: string | null
 }
 export interface SessionBranchResult {
@@ -3668,6 +3900,7 @@ export interface SessionBranchResult {
   message_count: number
   messages: TranscriptMessage[]
   info: SessionLiveInfo
+  through_message_id?: number | null
 }
 export interface SessionBranchWholeParams {
   session_id: string
@@ -5424,6 +5657,7 @@ export interface CanonicalSnapshotInfo {
   profile_name?: string | null
   cwd?: string | null
   edit_approval_policy?: 'ask' | 'workspace_session' | 'session' | null
+  capabilities?: string[] | null
   launch_request?: Record<string, unknown> | null
   client?: CanonicalClientLabel | null
   reasoning_effort?: string | null
@@ -5768,6 +6002,64 @@ export interface StoredTranscriptRow {
   compacted_messages?: number | null
   truncated?: boolean | null
   [key: string]: unknown
+}
+export interface KanbanThreadsParams {
+  profile?: string | null
+  session_id: string
+  cursor?: string | null
+  limit?: number
+}
+export interface KanbanThreadsResult {
+  session_id: string
+  threads: KanbanThread[]
+  next_cursor: string | null
+}
+export interface KanbanThread {
+  task_id: string
+  board: string
+  title: string
+  status: 'running' | 'queued' | 'blocked' | 'review' | 'done'
+  board_status: string
+  block_kind: string | null
+  update: string | null
+  update_kind: 'block' | 'progress' | 'result' | null
+  created_at: number
+  updated_at: number
+  current_run_id: number | null
+  runs: KanbanThreadRun[]
+  runs_total: number
+}
+export interface KanbanThreadRun {
+  run_id: number
+  status: string
+  outcome: string | null
+  started_at: number
+  ended_at: number | null
+  summary: string | null
+  transcript: boolean
+}
+export interface KanbanThreadTranscriptParams {
+  profile?: string | null
+  session_id: string
+  board: string
+  task_id: string
+  run_id?: number | null
+  limit?: number
+}
+export interface KanbanThreadTranscriptResult {
+  session_id: string
+  board: string
+  task_id: string
+  run_id: number | null
+  available: boolean
+  running: boolean
+  rows: KanbanTranscriptRow[]
+  truncated: boolean
+}
+export interface KanbanTranscriptRow {
+  role: 'assistant'
+  text: string
+  timestamp: number | null
 }
 /** Open: the plugin's handler owns every other key. ``session_id`` names the session the call acts in and passes that session's authorization first. */
 export interface PluginRpcParams {
@@ -6132,6 +6424,7 @@ export interface MessageCompletePayload {
   error_surface?: ErrorSurface | null
   partial?: boolean | null
   persisted_turn?: PersistedTurn | null
+  timings?: ModelTimings | null
 }
 /** ``prompt_turn._result_status``. */
 export type TurnStatus = 'complete' | 'error' | 'interrupted'
@@ -6187,6 +6480,22 @@ export interface PersistedTurn {
   user_row_ids?: number[] | null
   submission_id?: string | null
 }
+/** ``agent/lmstudio_progress.py::TurnProgress.timings`` — how an LM Studio turn spent its wait: the cold load (null when the model was already up), the read of the first request (send to first streamed chunk), and the output rate over the turn's streamed generation (null when unmeasured). */
+export interface ModelTimings {
+  load_seconds: number | null
+  read_seconds: number | null
+  tokens_per_second: number | null
+  cold_start: boolean
+}
+/** ``agent/lmstudio_progress.py`` via ``prompt_turn`` / ``TurnRunner``. Each phase opens at 0 and ends at 1, at most ~5 updates a second between. ``read`` carries real values between 0 and 1 when LM Studio runs on the gateway's machine (its live server log); otherwise it goes straight from 0 to 1. Either way the first token ends it. ``model`` is LM Studio's display name. */
+export interface ModelProgressPayload {
+  session_id: string
+  phase: ModelPhase
+  progress: number
+  model: string
+}
+/** ``agent/lmstudio_progress.py``: ``load`` (cold start only), then ``read`` (the prompt). */
+export type ModelPhase = 'load' | 'read'
 /** ``server._status_update`` and the direct emitters (goal / loop / heartbeat / process). */
 export interface StatusUpdatePayload {
   kind: string
@@ -6229,9 +6538,13 @@ export interface SessionTitlePayload {
 export interface ReactionPayload {
   kind: string
 }
-/** ``server`` background_review_callback. */
+/** ``server`` background_review_callback. ``text`` is the legacy receipt every client renders; ``agent.review_lesson`` adds the stable ``review_id`` and, when the applied change supports one, a ``headline`` + ``explanation``. The same record is stored as a ``review_summary`` display row. */
 export interface ReviewSummaryPayload {
   text: string
+  review_id?: string | null
+  headline?: string | null
+  explanation?: string | null
+  receipt?: string[] | null
 }
 /** A session-authority local-viewer turn: one line the agent printed through ``_print_fn`` (subagent completion, compaction, errors, budget notices), which main's classic CLI rendered through ``_agent_status_print``. */
 export interface AgentPrintPayload {
@@ -6246,6 +6559,16 @@ export interface ToolStartPayload {
   args_text?: string | null
   preview?: string | null
   labels?: ToolLabel[] | null
+  purpose?: string | null
+  purpose_done?: string | null
+  action_category?: string | null
+  step?: ToolStep | null
+}
+/** ``agent.step_narration.current_step``: the step a call belongs to. A step starts with the model's one-sentence narration (``text``, absent when it wrote none) and holds every call until the next one; ``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it). */
+export interface ToolStep {
+  id: string
+  text?: string | null
+  calls: number
 }
 /** ``tool_progress._on_tool_complete``; ``todos``/``revision`` merged in for the todo tools. */
 export interface ToolCompletePayload {
@@ -6261,6 +6584,18 @@ export interface ToolCompletePayload {
   revision?: number | null
   labels?: ToolLabel[] | null
   image_path?: string | null
+  purpose?: string | null
+  purpose_done?: string | null
+  action_category?: string | null
+  step?: ToolStep | null
+}
+/** ``agent.tool_activity.ToolActivityTracker``: a fast-route refinement of a running or finished call's label, sent once, after its ``tool.start``. Clients update the row with that ``tool_id`` in place; the same value is stored on the tool row and replayed by history. */
+export interface ToolPurposePayload {
+  tool_id: string
+  name: string
+  purpose: string
+  purpose_done?: string | null
+  action_category: string
 }
 /** ``agent_callbacks`` tool_gen_callback. */
 export interface ToolGeneratingPayload {
@@ -6376,6 +6711,8 @@ export interface SubagentEventPayload {
   summary?: string | null
   duration_seconds?: number | null
   tool_preview?: string | null
+  runtime?: WorkerRuntime | null
+  plan?: SubagentPlanStep[] | null
 }
 /** ``tools/delegate_tool_results.py::_extract_output_tail`` row. */
 export interface SubagentOutputTailEntry {
@@ -6665,6 +7002,10 @@ export interface RpcMethods {
   'display.switchSandboxImage': { params: DisplaySwitchSandboxImageParams; result: DisplaySwitchSandboxImageResult }
   /** One JPEG grab of the bot's screen; read-only, never changes the lease. */
   'display.thumbnail': { params: ProfileParams; result: DisplayThumbnailResult }
+  /** One required issue's journey in an epic run: picked up, attempts, handoff, verification, landing, closure. */
+  'epic_runs.card': { params: EpicRunCardParams; result: EpicRunCardResult }
+  /** The open epic runs on a project's repository and each required issue's current phase. */
+  'epic_runs.live': { params: ProjectBoardParams; result: EpicRunsLiveResult }
   /** Stage a non-image file into the session workspace and hand back its @file: ref. */
   'file.attach': { params: FileAttachParams; result: FileAttachResult }
   /** Mark the one-time availability notice as shown on the free-tier identity. */
@@ -6867,6 +7208,10 @@ export interface RpcMethods {
   'projects.add_folder': { params: ProjectsAddFolderParams; result: ProjectResult }
   /** Archive (or with ``restore`` un-archive) a project; answers the full listing. */
   'projects.archive': { params: ProjectsArchiveParams; result: ProjectsPayload }
+  /** One project's Beads issues for its board, read with bd in the project's primary folder. */
+  'projects.beads': { params: ProjectBoardParams; result: ProjectBeadsResult }
+  /** One Beads issue in full, with what it waits on and what it unlocks. */
+  'projects.beads.issue': { params: ProjectBeadsIssueParams; result: ProjectBeadsIssueResult }
   /** Create a project from a name + folders; duplicate primary paths are refused (5063). */
   'projects.create': { params: ProjectsCreateParams; result: OptionalProjectResult }
   /** Delete a project and its folders; answers the full listing. */
@@ -7164,6 +7509,8 @@ export const RPC_METHODS = [
   'display.stop',
   'display.switchSandboxImage',
   'display.thumbnail',
+  'epic_runs.card',
+  'epic_runs.live',
   'file.attach',
   'free_tier.ack_notice',
   'free_tier.challenge_result',
@@ -7265,6 +7612,8 @@ export const RPC_METHODS = [
   'project.facts',
   'projects.add_folder',
   'projects.archive',
+  'projects.beads',
+  'projects.beads.issue',
   'projects.create',
   'projects.delete',
   'projects.discover_repos',
@@ -7430,6 +7779,10 @@ export interface CanonicalRpcMethods {
   'image.attach_bytes': { params: ImageAttachBytesParams; result: CanonicalAttachedImageResult }
   /** Native-owner only: admit the dispatcher's current claim on a kanban task. */
   'kanban.run': { params: KanbanRunParams; result: KanbanRunResult }
+  /** A linked card's worker transcript for one run (default: its newest run this owner admitted), read only: the worker's newest `limit` (1-200) replies. Any card or run this chat cannot read is `available: false`. Refusals: invalid_params, not_found, permission_denied, profile_mismatch. */
+  'kanban.thread.transcript': { params: KanbanThreadTranscriptParams; result: KanbanThreadTranscriptResult }
+  /** The Kanban cards this chat's own agent launched with `kanban_create`, newest first, read only: title, status (`running`, `queued`, `blocked`, `review`, `done`), the latest update or block reason and the newest runs. A card is linked only by the durable origin written when it was created; titles, projects and task ids are never matched. `limit` 1-100 rows; pass `next_cursor` for older ones. Refusals: invalid_params, not_found, permission_denied, profile_mismatch. */
+  'kanban.threads': { params: KanbanThreadsParams; result: KanbanThreadsResult }
   'profiles.list': { params: CanonicalProfilesParams; result: CanonicalProfilesResult }
   /** Retire a queued admission; a started one is interrupted in the same call. */
   'prompt.cancel': { params: PromptCancelParams; result: AdmissionStatus }
@@ -7505,6 +7858,8 @@ export const CANONICAL_RPC_METHODS = [
   'groups.retry',
   'image.attach_bytes',
   'kanban.run',
+  'kanban.thread.transcript',
+  'kanban.threads',
   'profiles.list',
   'prompt.cancel',
   'prompt.receipt',
@@ -7653,6 +8008,8 @@ export interface BackendGatewayEventMap {
   'moa.progress': MoaProgressPayload
   /** One MoA reference model's output. */
   'moa.reference': MoaReferencePayload
+  /** A local model's preparation before the first token: loading it (cold start), then reading the prompt. */
+  'model.progress': ModelProgressPayload
   /** Informational one-liner for the session (capabilities refreshed). */
   notice: NoticePayload
   /** Withdraw the notice with this key. */
@@ -7747,6 +8104,8 @@ export interface BackendGatewayEventMap {
   'tool.output_risk': ToolOutputRiskPayload
   /** Live progress of a running tool call (MCP notifications/progress). */
   'tool.progress': ToolProgressPayload
+  /** A refined purpose label for an existing tool row (same tool_id). */
+  'tool.purpose': ToolPurposePayload
   /** A tool call began (stable id + full args). */
   'tool.start': ToolStartPayload
   /** Changed facts of a watched canvas's live cards, by element id. Partial; never part of the document. */
@@ -7801,6 +8160,7 @@ export const GATEWAY_EVENT_TYPES = [
   'moa.phase',
   'moa.progress',
   'moa.reference',
+  'model.progress',
   'notice',
   'notification.clear',
   'notification.show',
@@ -7848,6 +8208,7 @@ export const GATEWAY_EVENT_TYPES = [
   'tool.generating',
   'tool.output_risk',
   'tool.progress',
+  'tool.purpose',
   'tool.start',
   'ui.canvas.facts',
   'ui.canvas.hint',

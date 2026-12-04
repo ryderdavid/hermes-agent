@@ -212,6 +212,14 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
                 session_id, generation, event_type, self._stamp_segment(generation, event_type, payload))
         return False
 
+    def _model_progress_sink(self):
+        """``model.progress`` for a turn with an owning session authority (agent/lmstudio_progress.py)."""
+        if self._approval_owner is None:
+            return None
+        session_id = self._approval_owner[1]
+        return lambda phase, progress, model: self._publish_execution("model.progress", {
+            "session_id": session_id, "phase": phase, "progress": progress, "model": model})
+
     def _stamp_segment(self, generation, event_type, payload):
         """The turn's wire identity on its reply frames (tui_gateway/stream_segments.py), so a viewer
         upserts a re-sent delta or seal instead of painting a second copy (#144609). The same
@@ -399,7 +407,8 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
                 authority, session_id, _generation = owner
                 live = authority.sessions.get(session_id)
                 if live is not None:
-                    live.event_stream.publish(session_id, {"text": str(message)}, event_type="review.summary")
+                    from agent.review_lesson import review_summary_payload
+                    live.event_stream.publish(session_id, review_summary_payload(message), event_type="review.summary")
                 return
             if self._status_live():
                 self._send_status_text(
@@ -1227,7 +1236,12 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
             else:
                 scope.enter_context(api_policy_scope())
                 bind_turn_workspace(policy, self._ctx.session_id)
+                from agent.lmstudio_progress import turn_scope
+                model_progress = scope.enter_context(turn_scope(self._model_progress_sink()))
                 result = self._run_sync_scoped()
+                timings = model_progress.timings() if model_progress is not None else None
+                if timings is not None and isinstance(result, dict):
+                    result["model_timings"] = timings  # message.complete ``timings`` (session_settlement_recovery)
             from gateway.session_results import execution_result
             captured = execution_result.get()
             if captured is not None:

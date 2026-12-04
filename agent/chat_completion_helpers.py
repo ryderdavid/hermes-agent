@@ -51,6 +51,7 @@ from agent.message_sanitization import (
 from agent.reasoning_summaries import (
     append_streamed_reasoning_detail, separate_glued_reasoning_blocks, streamed_reasoning_detail_text)
 from agent.local_prompt_progress import prompt_progress, with_prompt_progress
+from agent import lmstudio_progress
 from agent.repetition_guard import RunawayStreamWatch, is_repetition_dominated
 from agent.stream_single_writer import claim_stream_writer, stream_writer_is_current
 from tools.terminal_tool_lifecycle import is_persistent_env
@@ -2700,6 +2701,7 @@ class _StreamingCall(StreamingWaitMonitor):
         # Last REAL chunk; the monitor detects SSE-ping-only connections with it.
         self.last_chunk_time = {"t": time.time()}
         self.prompt_progress = {"progress": None, "t": 0.0}  # latest llama-server prompt progress
+        self.model_progress = None  # LM Studio read phase of a gateway turn (agent/lmstudio_progress.py)
         # Shared by the socket read timeout (``_stream_timeouts``) and the stale
         # detector (``_resolve_stale_timeout``); None until resolved.
         self._stream_stale_timeout = None
@@ -2842,6 +2844,7 @@ class _StreamingCall(StreamingWaitMonitor):
             diag["chunks"] = int(diag.get("chunks", 0)) + 1
             if diag.get("first_chunk_at") is None:
                 diag["first_chunk_at"] = self.last_chunk_time["t"]
+                lmstudio_progress.first_chunk(self.model_progress)
             # Delta-length estimate: ~3x cheaper than repr() per chunk.
             diag["bytes"] = int(diag.get("bytes", 0)) + _estimate_chunk_bytes(chunk)
 
@@ -3970,7 +3973,15 @@ def interruptible_streaming_api_call(agent, api_kwargs: dict, *, on_first_delta=
         return _BedrockStream(agent, api_kwargs, on_first_delta).run()
     # Cross-turn stale-stream circuit breaker (see ``_stale_streak()``).
     _check_stale_giveup(agent)
-    return _StreamingCall(agent, api_kwargs, on_first_delta).run()
+    call = _StreamingCall(agent, api_kwargs, on_first_delta)
+    # LM Studio in a gateway turn: load a cold model with progress, then time the prompt read.
+    call.model_progress = lmstudio_progress.begin_call(agent, liveness=call)
+    try:
+        response = call.run()
+    finally:
+        lmstudio_progress.finish_call(call.model_progress)
+    lmstudio_progress.end_call(call.model_progress, response)
+    return response
 
 
 __all__ = [

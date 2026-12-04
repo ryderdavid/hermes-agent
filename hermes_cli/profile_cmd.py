@@ -198,6 +198,7 @@ def _profile_create(args):
     clone_from = getattr(args, "clone_from", None)
     clone_channels = getattr(args, "clone_channels", False)
     sync_imports = getattr(args, "sync_imports", False)
+    standalone = getattr(args, "standalone", False)
     clone_config = clone or clone_from is not None
     cloned = clone_config or clone_all
     source_label = clone_from or get_active_profile_name()
@@ -205,9 +206,9 @@ def _profile_create(args):
         profile_dir = create_profile(
             name=name, clone_from=clone_from, clone_all=clone_all, clone_config=clone_config,
             no_alias=no_alias, no_skills=no_skills, description=getattr(args, "description", None),
-            clone_channels=clone_channels, sync_imports=sync_imports,
+            clone_channels=clone_channels, sync_imports=sync_imports, standalone=standalone,
         )
-    except (ValueError, FileExistsError, FileNotFoundError) as e:
+    except (ValueError, FileExistsError, FileNotFoundError, RuntimeError) as e:
         _die(f"Error: {e}")
     print(f"\nProfile '{name}' created at {profile_dir}")
     if cloned:
@@ -274,7 +275,10 @@ def _profile_create(args):
     from hermes_cli.gateway_multiplex_served import live_default_gateway_pid, recorded_served_profiles
     from hermes_cli.profiles import normalize_profile_name
     served = recorded_served_profiles() if live_default_gateway_pid() is not None else None
-    if served is not None and normalize_profile_name(name) in {normalize_profile_name(p) for p in served}:
+    if standalone:
+        print(f"  {name} gateway start      Standalone (gateway.standalone: true): never served by the "
+              "multiplexed gateway")
+    elif served is not None and normalize_profile_name(name) in {normalize_profile_name(p) for p in served}:
         print("  (served now by the running multiplexed gateway — add its bot token and it connects)")
     elif served is not None:
         # The multiplexer did not pick the profile up (older gateway or the signal failed): a restart serves it.

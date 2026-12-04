@@ -6,6 +6,15 @@ from unittest.mock import ANY, MagicMock
 import pytest
 
 from agent.turn_finalizer import finalize_turn
+from hermes_cli.kanban_attempt import AttemptBinding
+
+
+@pytest.fixture(autouse=True)
+def _dispatcher_pinned_attempt(monkeypatch):
+    """The dispatcher pins every worker's attempt (run id + claim) into its env; the
+    budget-exhaustion write is bound to it."""
+    monkeypatch.setenv("HERMES_KANBAN_RUN_ID", "7")
+    monkeypatch.setenv("HERMES_KANBAN_CLAIM_LOCK", "host:worker")
 
 
 class _LimitAgent:
@@ -187,10 +196,27 @@ def test_pending_response_records_kanban_timeout(monkeypatch):
         "task-123",
         error=ANY,
         outcome="timed_out",
+        failure_limit=2,  # the configured kanban.failure_limit (the default here)
         release_claim=True,
         end_run=True,
         event_payload_extra={"budget_used": 60, "budget_max": 60},
+        attempt=AttemptBinding(7, "host:worker"),
     )
+
+
+def test_unbound_worker_records_no_kanban_timeout(monkeypatch):
+    """A worker that cannot name its attempt must not end a run it may not own."""
+    monkeypatch.setattr("hermes_cli.plugins.invoke_hook", lambda *_a, **_kw: [])
+    monkeypatch.setenv("HERMES_KANBAN_TASK", "task-123")
+    monkeypatch.delenv("HERMES_KANBAN_RUN_ID")
+    record = MagicMock(name="record_task_failure")
+    monkeypatch.setattr("hermes_cli.kanban_db_connect.connect", lambda: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr("hermes_cli.kanban_db_dispatch._record_task_failure", record)
+
+    _finalize(_LimitAgent(), final_response=None, exit_reason="unknown",
+              pending_verification_response="composed report")
+
+    record.assert_not_called()
 
 
 def test_published_pending_candidate_is_not_duplicated_by_finalizer(monkeypatch):

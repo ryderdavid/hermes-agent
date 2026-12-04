@@ -1250,12 +1250,18 @@ def _run_review_fork(
     st.review_agent = None
 
 
-def _publish_review_summary(agent: Any, actions: list[str]) -> None:
+def _publish_review_summary(agent: Any, actions: list[str], review_messages: Optional[list[dict]] = None,
+                            prior_snapshot: Optional[list[dict]] = None) -> None:
+    """Print the receipt, then hand clients one stored record (``agent.review_lesson``): the receipt as
+    ``text`` plus a stable ``review_id`` and, when the applied changes support one, the lesson."""
     summary = " · ".join(dict.fromkeys(actions))
     agent._safe_print(t("display.review.summary_cli", summary=summary))
     if agent.background_review_callback:
+        from agent.review_lesson import prepare_review_summary
+        message = prepare_review_summary(agent, t("display.review.summary_callback", summary=summary), list(actions),
+                                         review_messages or [], prior_snapshot or [])
         with suppress(Exception):
-            agent.background_review_callback(t("display.review.summary_callback", summary=summary))
+            agent.background_review_callback(message)
 
 
 def _run_review_in_thread(
@@ -1324,7 +1330,7 @@ def _run_review_in_thread(
             actions = []
         _log_review_completion(st.review_usage, _classify_review_result(actions))
         if actions:
-            _publish_review_summary(agent, actions)
+            _publish_review_summary(agent, actions, st.review_messages, messages_snapshot)
     except Exception as e:
         logger.warning("Background memory/skill review failed: %s", e)
         if st.review_usage:

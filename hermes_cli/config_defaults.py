@@ -4,7 +4,7 @@ Pure-data leaf module — must not import from hermes_cli.config. Comments are t
 docs of config.yaml.
 """
 
-from hermes_cli.config_defaults_auxiliary import _aux
+from hermes_cli.config_defaults_auxiliary import _ACTIVITY_SUMMARY, _aux
 
 #: Image every container terminal backend (docker/modal/daytona, the singularity plugin) uses unless the
 #: user pins one. LEGACY_SANDBOX_IMAGES are the plain defaults that preceded the desktop stack
@@ -769,7 +769,7 @@ DEFAULT_CONFIG = {
             "reasoning_effort": "",
             "language": "",
         },
-        "memory_query_rewrite": _aux(8, reasoning_effort=False),
+        "activity_summary": _ACTIVITY_SUMMARY, "memory_query_rewrite": _aux(8, reasoning_effort=False),
         "tts_audio_tags": _aux(30),
         "voice_chat": {**_aux(120), "reasoning_effort": "none"},  # agent/voice_turn_route.py; off = lowest valid
         # Kanban: triage_specifier expands a Triage one-liner into a spec; kanban_decomposer a JSON graph.
@@ -1884,6 +1884,54 @@ DEFAULT_CONFIG = {
         # Auto-block after this many consecutive non-success attempts (spawn_failed, timed_out,
         # crashed) for the same task/profile. Reassignment resets the streak.
         "failure_limit": 2,
+        # Explicit per-card budget carried in every card's policy (hermes_cli/kanban_budget.py).
+        # A card's own --goal-max-turns / --max-runtime wins. Placeholders, to be tuned from
+        # epic-run acceptance data; keep in sync with the DEFAULT_* constants there.
+        "card_max_turns": 20,
+        "card_max_runtime_seconds": 2 * 60 * 60,
+        # Epic runs park an issue at this wall-clock time since its first attempt, across retries,
+        # or after this many charged attempts in a row with no newly passing check or newly
+        # reproduced failure. Confirmed restarts are free and never count.
+        "issue_elapsed_cap_seconds": 8 * 60 * 60,
+        "max_attempts_without_progress": 2,
+        # Where epic-run worker containers run (hermes_cli/kanban_run_worker_sandbox.py). Empty =
+        # the environment's Docker, the profile's sandbox image, and the board's folder for run
+        # checkouts, snapshots and attempt folders. `hermes kanban run-worker setup` creates the
+        # Colima profile from vm_mounts ([{path, writable}]) and builds the image.
+        "run_worker": {
+            "docker_host": "",
+            "docker_context": "",
+            "colima_profile": "",
+            "image": "",
+            "run_artifacts_root": "",
+            "vm_mounts": [],
+            "vm_cpus": None,
+            "vm_memory_gib": None,
+            "vm_disk_gib": None,
+            # Model calls (tool rounds) one run-card attempt may make before it stops, charged like a
+            # timeout. Independent of agent.max_turns; a route's own `max_iterations` wins. Frozen with
+            # the attempt. Keep in sync with DEFAULT_RUN_WORKER_MAX_ITERATIONS (kanban_budget.py).
+            "max_iterations": 100,
+        },
+        # Epic-run worker routes: the allowlist of approved subscription and local routes, keyed by
+        # a route name (hermes_cli/kanban_epic_routes.py documents an entry). Empty = no route is
+        # offered at kickoff. A route also needs a passing qualification record. An entry's optional
+        # `context_length` caps its worker's window (Ollama num_ctx, LM Studio load, compression);
+        # a local http(s) route defaults to 65536 and a hosted one is uncapped unless it sets one.
+        # Changing it withdraws the route until requalified. Ollama ignores num_ctx on /v1, so an
+        # Ollama route's plan model must load at the cap by itself: a variant made with
+        # `PARAMETER num_ctx <cap>` (e.g. ornith:9b-ctx64k), or OLLAMA_CONTEXT_LENGTH on the server;
+        # qualification loads it once and refuses any other window (hermes-agent-dkt.70). An entry's
+        # optional `max_iterations` overrides run_worker.max_iterations for that route's workers.
+        "run_routes": {},
+        # Prefix of the branch each epic run owns and integrates onto, `<prefix><run id>`, created at
+        # confirmation from the base SHA (hermes_cli/kanban_run_branches.py). Publication publishes
+        # from it to the fork branch, which the run itself never moves.
+        "run_integration_prefix": "epic/",
+        # Staging targets an epic run may deploy to, keyed by the name a run's terms give
+        # (gateway/epic_run_adapters.py documents an entry: path, deploy/revision/health/smoke
+        # commands, fetch). Empty = a granted deploy fails and the run asks.
+        "run_staging_targets": {},
         # Worker stdout/stderr log rotation at spawn time (2 MiB + one backup). Raise to keep more
         # early failure evidence from long-running workers.
         "worker_log_rotate_bytes": 2 * 1024 * 1024,

@@ -270,7 +270,7 @@ class CompressionSettings(SimpleNamespace):
 
 _EXPLICIT_API_MODES = {
     "chat_completions", "codex_responses", "anthropic_messages", "bedrock_converse",
-    "codex_app_server",
+    "codex_app_server", "antigravity_acp",
 }
 
 
@@ -934,6 +934,9 @@ def _build_client(agent, api_key, base_url, fallback_model):
     _provider_timeout = get_provider_request_timeout(agent.provider, agent.model)
     if agent.api_mode == "anthropic_messages":
         _init_anthropic_client(agent, api_key, base_url, _provider_timeout)
+    elif agent.api_mode == "antigravity_acp":
+        # The worker's own agent loop runs in agy acp: Hermes holds no inference client for it.
+        agent.client, agent._client_kwargs = None, {}
     elif agent.provider == "moa":
         _init_moa_client(agent, api_key)
     elif agent.api_mode == "bedrock_converse":
@@ -1023,9 +1026,10 @@ def _load_tools(agent, enabled_toolsets, disabled_toolsets):
     # expose kanban_show interactively, and children/cron runs inherit the env var, without
     # owning a task.
     from agent.delegation_context import owned_kanban_task
-    from agent.prompt_builder import KANBAN_GUIDANCE
+    from agent.prompt_builder import kanban_worker_guidance
+    owned_task = owned_kanban_task()
     agent._kanban_worker_guidance = (
-        KANBAN_GUIDANCE if owned_kanban_task() and "kanban_show" in agent.valid_tool_names else ""
+        kanban_worker_guidance(owned_task) if owned_task and "kanban_show" in agent.valid_tool_names else ""
     )
     if agent.quiet_mode:
         return
@@ -1625,6 +1629,10 @@ def config_context_length_for_runtime(agent, config=None) -> Optional[int]:
     Reuses construction's own scoping (``_scope_context_length_to_default_runtime``): the pin describes
     the configured default route, so an unrelated runtime never inherits it.
     """
+    from agent.route_context_cap import route_context_length
+    _route_cap = route_context_length(getattr(agent, "base_url", ""), getattr(agent, "model", ""))
+    if _route_cap is not None:
+        return _route_cap
     try:
         from hermes_cli.config import get_compatible_custom_providers, load_config
         _agent_cfg = config if isinstance(config, dict) else load_config()
@@ -1730,6 +1738,13 @@ def _resolve_context_length(agent, _agent_cfg, base_url):
                 _config_context_length = int(_cp_ctx_resolved)
         if _config_context_length is None:
             _warn_invalid_custom_provider_context_length(agent, _custom_providers)
+
+    # An epic-run route's cap (kanban.run_routes.<route>.context_length, registered by the run
+    # worker or the qualification suite) is the explicit window for that endpoint and model.
+    from agent.route_context_cap import route_context_length
+    agent._route_context_length = route_context_length(agent.base_url, agent.model)
+    if agent._route_context_length is not None:
+        _config_context_length = agent._route_context_length
 
     # Persisted for switch_model / fallback AFTER the custom_providers branch (per-model overrides).
     agent._config_context_length = _config_context_length

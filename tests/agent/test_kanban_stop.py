@@ -160,3 +160,73 @@ def test_nudge_still_fires_for_non_terminal_kanban_tool(clear_kanban_env):
     # The nudge offers every worker exit, not just close-out; a card that must go
     # through review must never be steered to ``kanban_complete`` alone.
     assert "kanban_request_review" in nudge and "kanban_block" in nudge
+
+
+def test_run_card_nudge_points_to_the_run_handoff(clear_kanban_env):
+    """hermes-agent-dkt.17: a run card's worker is never told to call kanban_complete."""
+    clear_kanban_env.setenv("HERMES_KANBAN_TASK", "t_run")
+    clear_kanban_env.setenv("HERMES_EPIC_RUN_WORKER", "1")
+    nudge = build_kanban_stop_nudge(messages=[])
+    assert "epic_run_handoff" in nudge and "kanban_complete(" not in nudge
+    handed_off = [{"role": "assistant", "tool_calls": [{"function": {"name": "epic_run_handoff"}}]}]
+    assert session_called_kanban_terminal(handed_off)
+    assert build_kanban_stop_nudge(messages=handed_off) is None
+
+
+def test_ordinary_card_nudge_is_unchanged(clear_kanban_env):
+    clear_kanban_env.setenv("HERMES_KANBAN_TASK", "t_plain")
+    clear_kanban_env.delenv("HERMES_EPIC_RUN_WORKER", raising=False)
+    clear_kanban_env.setenv("HERMES_KANBAN_DB", "/nonexistent/kanban.db")
+    nudge = build_kanban_stop_nudge(messages=[])
+    assert "kanban_complete(summary=" in nudge and "epic_run_handoff" not in nudge
+
+
+def test_run_card_status_line_names_the_run_handoff(clear_kanban_env):
+    """hermes-agent-dkt.56: the diagnostic shown when the nudge fires names epic_run_handoff for a
+    run card, not the kanban_complete it is refused."""
+    from agent.kanban_stop import kanban_stop_status_line
+
+    clear_kanban_env.setenv("HERMES_KANBAN_TASK", "t_run")
+    clear_kanban_env.setenv("HERMES_EPIC_RUN_WORKER", "1")
+    line = kanban_stop_status_line()
+    assert "epic_run_handoff" in line and "kanban_complete" not in line
+
+
+def test_ordinary_card_status_line_is_unchanged(clear_kanban_env):
+    from agent.kanban_stop import kanban_stop_status_line
+
+    clear_kanban_env.setenv("HERMES_KANBAN_TASK", "t_plain")
+    clear_kanban_env.delenv("HERMES_EPIC_RUN_WORKER", raising=False)
+    clear_kanban_env.setenv("HERMES_KANBAN_DB", "/nonexistent/kanban.db")
+    assert kanban_stop_status_line() == (
+        "⚠️ Kanban worker tried to exit without a terminal board call "
+        "(kanban_complete/kanban_request_review/kanban_block) — nudging to finish")
+
+
+@pytest.mark.parametrize("run_card", [True, False])
+def test_stop_gate_emits_the_status_line_for_the_card(clear_kanban_env, run_card):
+    """The turn-stop gate shows the run-card status for a run card and the old one otherwise."""
+    from types import SimpleNamespace
+
+    from agent.turn_stop_gates import apply_stop_gates
+
+    clear_kanban_env.setenv("HERMES_VERIFY_ON_STOP", "0")
+    clear_kanban_env.setenv("HERMES_KANBAN_TASK", "t_gate")
+    clear_kanban_env.setenv("HERMES_KANBAN_DB", "/nonexistent/kanban.db")
+    if run_card:
+        clear_kanban_env.setenv("HERMES_EPIC_RUN_WORKER", "1")
+    else:
+        clear_kanban_env.delenv("HERMES_EPIC_RUN_WORKER", raising=False)
+    shown = []
+    agent = SimpleNamespace(session_id="S", _turn_file_mutation_paths=set(), _lsp_turn_end_notes=99,
+                            _emit_diagnostic_status=shown.append,
+                            _interim_content_was_streamed=lambda _t: False)
+    verdict = apply_stop_gates(agent, {"role": "assistant", "content": "done"}, final_response="done",
+                               messages=[], conversation_history=[], pending_verification_response=None,
+                               pending_verification_response_previewed=False)
+    assert verdict.continue_turn is True
+    (line,) = shown
+    if run_card:
+        assert "epic_run_handoff" in line and "kanban_complete" not in line
+    else:
+        assert "kanban_complete/kanban_request_review/kanban_block" in line

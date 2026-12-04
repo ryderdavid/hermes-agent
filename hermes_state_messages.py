@@ -57,6 +57,9 @@ _BUMP_GENERATION_SQL = """
 _TURN_LEASE_ROW_SQL = "SELECT holder, expires_at FROM session_turn_leases WHERE conversation_id = ?"
 _DELETE_COMPRESSION_LOCK_SQL = "DELETE FROM compression_locks WHERE session_id = ? AND holder = ?"
 _DISPLAY_ACTIVE_CLAUSE = " AND (active = 1 OR compacted = 1)"
+# Display-only kinds a live (non-compacted) client read still shows: rows nobody said, never model turns
+# (review cards; worker-published or user-created surfaces anchored by append_display_row).
+_LIVE_DISPLAY_ONLY_KINDS = ("review_summary", "ui_surface")
 # Model-only rows (see MODEL_ONLY_DISPLAY_METADATA_KEY) never enter a display projection. Unqualified on
 # purpose: inside a correlated subquery it binds to the innermost ``messages`` alias.
 DISPLAY_VISIBLE_SQL = (
@@ -1385,7 +1388,8 @@ class SessionMessagesMixin(SessionDetachedResultsMixin, SessionDisplayAnnotation
 
     def get_messages(self, session_id: str, include_inactive: bool = False, include_compacted: bool = False,
                      limit: Optional[int] = None, offset: int = 0, latest: bool = False,
-                     after_id: Optional[int] = None, include_ancestors: bool = False) -> list[dict[str, Any]]:
+                     after_id: Optional[int] = None, include_ancestors: bool = False,
+                     include_display_rows: bool = False) -> list[dict[str, Any]]:
         """Load messages in insertion order (id, never timestamp: clocks regress). ``include_inactive``:
         rewind rows too; ``include_compacted``: compaction-archived display history (not rewind rows).
         ``latest`` pages back from the newest but returns chronological order; ``after_id``: keyset paging.
@@ -1401,6 +1405,11 @@ class SessionMessagesMixin(SessionDetachedResultsMixin, SessionDisplayAnnotation
         if after_id is not None and include_ancestors:
             raise ValueError("after_id is incompatible with include_ancestors (merged-lineage reads use offset paging)")
         active_clause = self._active_clause(include_inactive, include_compacted)
+        if include_display_rows and not include_inactive and not include_compacted:
+            # Display-only rows (append_display_row: active = 0, compacted = 1) that a live read should still
+            # show; compaction-archived model turns stay excluded.
+            active_clause = (" AND (active = 1 OR (compacted = 1 AND display_kind IN ("
+                             + ", ".join(f"'{k}'" for k in _LIVE_DISPLAY_ONLY_KINDS) + ")))")
         # Ancestor expansion uses the resume lineage (explicit /branch copies stay single-session).
         session_ids = self._resume_lineage_ids(session_id) if include_ancestors else [session_id]
         if len(session_ids) > 1:

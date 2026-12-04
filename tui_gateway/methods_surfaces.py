@@ -187,14 +187,17 @@ def _surface_tool_session() -> tuple[str, dict | None]:
                      if key and record.get("session_key") == key), ("", None))
 
 
-def _surface_tool_render(args: dict, tool_call_id: str | None):
+def _surface_tool_render(args: dict, tool_call_id: str | None, *, worker_target=None, worker_media: str | None = None,
+                         worker_file: str | None = None):
     """``ui_render`` for the session whose turn is calling: render, store, send the snapshot."""
     from ui_surfaces import a2ui, asks, capabilities, service
-    sid, session = _surface_tool_session()
+    sid, session = worker_target[:2] if worker_target is not None else _surface_tool_session()
     if session is None:
         raise service.RenderRefused("no_session", ["This chat cannot show surfaces. Answer in text."])
     support = capabilities.viewer_support(_session_live_transports(session), a2ui.RENDERER, a2ui.VERSION)
     with _surface_store(session) as (db, store, conversation, transcript):
+        if worker_target is not None and (_sessions.get(sid) is not session or conversation != worker_target[3]):
+            raise service.RenderRefused("worker_scope", ["The worker's originating conversation changed."])
         if db is None:
             raise service.RenderRefused("storage_unavailable", [
                 "The surface could not be stored. Answer in text."])
@@ -204,7 +207,12 @@ def _surface_tool_render(args: dict, tool_call_id: str | None):
             raise service.RenderRefused("ask_pending", [
                 f"{existing.name} is a form still waiting for the user's answer. It cannot be redrawn until "
                 "it is answered or its ui_ask call ends."])
-        rendered = service.render(db, transcript, args, support, tool_call_id=tool_call_id, session_id=sid)
+        rendered = service.render(db, transcript, args, support, tool_call_id=tool_call_id, session_id=sid,
+                                  worker=worker_target is not None, worker_file=worker_file)
+        if worker_target is not None:
+            from dataclasses import replace
+            rendered = replace(rendered, surface=service.anchor_worker_surface(
+                db, str(transcript), rendered.surface, worker_target[2], media=worker_media))
     _publish_surface_snapshot(sid, rendered.surface)
     return rendered
 

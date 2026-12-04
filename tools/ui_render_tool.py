@@ -80,25 +80,42 @@ UI_RENDER_SCHEMA = {
             "data": {"type": "string", "description": (
                 "Optional. A JSON object as a string; its keys become the card's data model (the values "
                 "`$/path` bindings read).")},
+            "base_revision": {"type": "integer", "description": "Required for a worker updating an existing card."},
+            "visual_file": {"type": "string", "description": "Worker only: deliver one local visual file instead of A2UI. "
+                            "Use an interactive preview first; send stills only if it fails."},
         },
-        "required": ["name", "title", "fallback_text", "a2ui"],
+        "required": ["name", "title", "fallback_text"],
     },
 }
 
 
-def ui_render_tool(args: dict) -> str:
+def ui_render_tool(args: dict, *, task_id: str | None = None) -> str:
     """Render through the gateway serving this session; every refusal is a tool error the model can act on."""
     from agent.delegation_context import is_delegated_child_context
     from tools.approval_context import _approval_tool_call_id
     from ui_surfaces.runtime import gateway_renderer
     from ui_surfaces.service import RenderRefused
 
-    if is_delegated_child_context():
-        return tool_error("ui_render draws in the user's chat; a background thread has none. Report in text.")
     if (renderer := gateway_renderer()) is None:
         return tool_error("This chat cannot show surfaces. Answer in text.")
     try:
-        rendered = renderer(args, _approval_tool_call_id.get() or None)
+        if is_delegated_child_context():
+            from tools.design_artifact_store import ExportRejected
+            from tools.worker_visuals import file_card, stage_visual, worker_destination
+            destination = worker_destination(task_id)
+            if destination is None or not destination[0].card or args.get("name") != destination[0].card:
+                return tool_error("A background thread may only publish to its assigned card in the originating chat.")
+            published_path = None
+            if "visual_file" in args:
+                try:
+                    path = stage_visual(args["visual_file"], destination[1][2])
+                except ExportRejected as refused:
+                    return tool_error(refused.message, reason=refused.code)
+                published_path = str(path)
+                args = {**args, "a2ui": file_card(args["name"], str(args.get("title") or "Visual"), published_path)["a2ui"]}
+            rendered = renderer(args, None, worker_target=destination[1], worker_file=published_path)
+        else:
+            rendered = renderer(args, _approval_tool_call_id.get() or None)
     except RenderRefused as refused:
         return tool_error(" ".join(refused.messages), reason=refused.code)
     surface = rendered.surface
@@ -117,5 +134,5 @@ def ui_render_tool(args: dict) -> str:
 
 registry.register(
     name="ui_render", toolset="ui_surfaces", schema=UI_RENDER_SCHEMA,
-    handler=lambda args, **kw: ui_render_tool(args), emoji="🧩",
+    handler=lambda args, **kw: ui_render_tool(args, task_id=kw.get("task_id")), emoji="🧩",
 )

@@ -69,6 +69,20 @@ def _is_xai_entitlement_text(lower: str) -> bool:
     )
 
 
+def _decorate_native_override_refusal(detail: str) -> str:
+    """Say how to fix the Claude subscription plugin's refusal of inherited backend overrides.
+
+    The plugin names the variables (``ANTHROPIC_BASE_URL``, ``CLAUDE_CODE_USE_*``) but not where they
+    come from or what to do (hermes-agent-3x8). Idempotent."""
+    from hermes_cli.claude_code_env import NATIVE_OVERRIDE_REFUSAL, native_override_hint
+
+    if NATIVE_OVERRIDE_REFUSAL not in detail or "Hermes passes its own environment" in detail:
+        return detail
+    from hermes_constants import display_hermes_home
+
+    return f"{detail}{native_override_hint(display_hermes_home())}"
+
+
 def _http_prefix(error: Exception) -> str:
     status_code = getattr(error, "status_code", None)
     return f"HTTP {status_code}: " if status_code else ""
@@ -245,7 +259,8 @@ class ApiErrorSummaryMixin:
                 return redact_sensitive_text(f"{prefix}{snippet[:300]}")
 
         # Fallback: truncate the raw string but give more room than 200 chars
-        return ApiErrorSummaryMixin._decorate_xai_entitlement_error(f"{prefix}{raw[:500]}")
+        detail = ApiErrorSummaryMixin._decorate_xai_entitlement_error(f"{prefix}{raw[:500]}")
+        return _decorate_native_override_refusal(detail)
 
     def _mask_api_key_for_logs(self, key: Any) -> Optional[str]:
         # Azure Foundry Entra ID bearer providers are callables — never invoke them in log

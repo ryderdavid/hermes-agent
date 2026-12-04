@@ -54,6 +54,67 @@ def test_claim_freezes_task_policy_and_rejects_forgery(tmp_path, monkeypatch):
         build_policy({'source': 'kanban', 'cwd': str(workspace)}, config)
 
 
+def test_explicit_limits_reach_the_dispatched_card_policy(tmp_path, monkeypatch):
+    """hermes-agent-dkt.6: every card's policy carries explicit turn/runtime limits and the
+    per-issue elapsed cap: the card's override, else ``kanban.*`` config, else the placeholders."""
+    from contextlib import closing
+    from hermes_cli import kanban_db as kb
+    from hermes_cli.kanban_budget import card_limits
+    from hermes_cli.kanban_db_connect import connect
+    from gateway.session_contract import SessionActor
+    from gateway.session_kanban import build_kanban_policy
+    monkeypatch.setenv('HERMES_KANBAN_HOME', str(tmp_path))
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path))
+    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
+    monkeypatch.delenv('HERMES_KANBAN_DB', raising=False)
+    monkeypatch.delenv('HERMES_DELEGATED_CHILD', raising=False)
+    monkeypatch.setattr('hermes_cli.profiles.resolve_profile_env', lambda name: str(tmp_path) if name == 'default' else str(tmp_path / name))
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    kb.create_board('owned')
+    with closing(connect(board='owned')) as conn:
+        overridden = kb.create_task(conn, title='Own limits', assignee='default', workspace_kind='dir',
+            workspace_path=str(workspace), goal_mode=True, goal_max_turns=3, max_runtime_seconds=900,
+            model_override='loop-model', provider_override='custom')
+        plain = kb.create_task(conn, title='Config limits', assignee='default', workspace_kind='dir',
+            workspace_path=str(workspace), goal_mode=True,
+            model_override='loop-model', provider_override='custom')
+        kb.recompute_ready(conn)
+        claims = {tid: kb.claim_task(conn, tid) for tid in (overridden, plain)}
+    actor = SessionActor('owner', str(tmp_path), frozenset({'session:create'}), 'transport')
+    connection = SimpleNamespace(authority=SimpleNamespace(profile_id=str(tmp_path)), actor=actor, native_owner=True)
+    base = {'model': {'default': 'loop-model', 'provider': 'custom'}, 'platform_toolsets': {'cli': ['terminal']}}
+    kanban = {'card_max_turns': 7, 'card_max_runtime_seconds': 1200, 'issue_elapsed_cap_seconds': 5000,
+              'max_attempts_without_progress': 4}
+
+    def limits(tid, config):
+        task = claims[tid]
+        params = dict(board='owned', task_id=tid, run_id=task.current_run_id, claim_lock=task.claim_lock)
+        policy, _ = build_kanban_policy(connection, params, config)
+        return json.loads(policy.kanban_json)['limits']
+    assert limits(overridden, base | {'kanban': kanban}) == {'max_turns': 3, 'max_runtime_seconds': 900,
+        'issue_elapsed_cap_seconds': 5000, 'max_attempts_without_progress': 4}
+    assert limits(plain, base | {'kanban': kanban}) == {'max_turns': 7, 'max_runtime_seconds': 1200,
+        'issue_elapsed_cap_seconds': 5000, 'max_attempts_without_progress': 4}
+    assert limits(plain, base) == card_limits(None).as_dict()
+
+
+def test_goal_loop_runs_to_the_policy_turn_limit(monkeypatch):
+    from gateway import session_kanban
+    seen = {}
+    monkeypatch.setattr('agent.skill_commands.build_preloaded_skills_prompt', lambda *a, **k: ('', [], []))
+    monkeypatch.setattr('agent.kanban_turn_recovery.recover_failed_kanban_turns', lambda *a, **k: None)
+    monkeypatch.setattr('hermes_cli.goals.run_kanban_goal_loop', lambda **kwargs: seen.update(kwargs))
+    agent = SimpleNamespace(session_id='s', run_conversation=lambda *a, **k: {'completed': True, 'final_response': 'ok'})
+    context = {'skills': [], 'context': '', 'task_id': 't', 'run_id': 1, 'goal_mode': True, 'goal_text': 'g',
+               'goal_max_turns': None, 'limits': {'max_turns': 7}}
+    session_kanban._run_task_turns(agent, {'text': 'work'}, [], context)
+    assert seen['max_turns'] == 7
+    # A policy saved before limits existed keeps the old fallback.
+    session_kanban._run_task_turns(agent, {'text': 'work'}, [], context | {'limits': None, 'goal_max_turns': 3})
+    assert seen['max_turns'] == 3
+
+
 @pytest.mark.parametrize('mode', ['complete', 'timeout', 'rate_limit', 'billing', 'crash'])
 def test_real_dispatcher_lifecycle(tmp_path, mode):
     import os

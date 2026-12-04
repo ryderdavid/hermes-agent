@@ -52,6 +52,7 @@ class _KanbanDB:
 
     def __init__(self):
         self.reads = []
+        self.builds = []  # session ids whose deferred agent build was scheduled
 
     def get_session(self, session_id):
         return {"id": session_id}
@@ -83,6 +84,10 @@ class _KanbanDB:
 
 def _resume(server, monkeypatch, db, session_id):
     monkeypatch.setattr(server, "_get_db", lambda: db)
+    # Record the deferred agent build instead of starting it: the real one is a background thread
+    # that outlives the test and imports tui_gateway.entry -> tui_gateway.server, which the import
+    # window above evicted, so a second, half-initialized server module raced fixture teardown.
+    monkeypatch.setattr(server, "_schedule_agent_build", lambda sid, *a, **k: db.builds.append(sid))
     return server.handle_request({
         "id": f"r-{session_id}",
         "method": "session.resume",
@@ -101,6 +106,7 @@ def test_gateway_resume_refuses_kanban_worker_session(server, monkeypatch):
     # No history read ran: the refusal fired before anything touched the transcript.
     assert ("lineage", "worker-1") not in db.reads
     assert ("tip", "worker-1") not in db.reads
+    assert db.builds == []
 
 
 def test_gateway_resume_ordinary_session_unchanged(server, monkeypatch):
@@ -111,3 +117,4 @@ def test_gateway_resume_ordinary_session_unchanged(server, monkeypatch):
     assert "error" not in response, response
     # omit_messages reads the tip segment — proof the guard was survived.
     assert ("tip", "chat-1") in db.reads
+    assert len(db.builds) == 1  # the agent build is still scheduled, as before the guard

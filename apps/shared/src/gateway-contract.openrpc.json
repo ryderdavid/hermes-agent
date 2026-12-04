@@ -943,6 +943,42 @@
       }
     },
     {
+      "name": "epic_runs.card",
+      "summary": "One required issue's journey in an epic run: picked up, attempts, handoff, verification, landing, closure.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/EpicRunCardParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/EpicRunCardResult"
+        }
+      }
+    },
+    {
+      "name": "epic_runs.live",
+      "summary": "The open epic runs on a project's repository and each required issue's current phase.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ProjectBoardParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/EpicRunsLiveResult"
+        }
+      }
+    },
+    {
       "name": "file.attach",
       "summary": "Stage a non-image file into the session workspace and hand back its @file: ref.",
       "params": [
@@ -2757,6 +2793,42 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/ProjectsPayload"
+        }
+      }
+    },
+    {
+      "name": "projects.beads",
+      "summary": "One project's Beads issues for its board, read with bd in the project's primary folder.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ProjectBoardParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ProjectBeadsResult"
+        }
+      }
+    },
+    {
+      "name": "projects.beads.issue",
+      "summary": "One Beads issue in full, with what it waits on and what it unlocks.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ProjectBeadsIssueParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ProjectBeadsIssueResult"
         }
       }
     },
@@ -6050,6 +6122,77 @@
         "title": "AttachedImageResult",
         "type": "object"
       },
+      "Attempt": {
+        "additionalProperties": false,
+        "properties": {
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "integer"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunRoute"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "n",
+          "status",
+          "outcome",
+          "started_at",
+          "ended_at",
+          "error",
+          "route"
+        ],
+        "title": "Attempt",
+        "type": "object"
+      },
       "AutoContinue": {
         "additionalProperties": false,
         "description": "A crash-interrupted turn was scheduled to continue right after this resume.",
@@ -6090,6 +6233,370 @@
         ],
         "title": "BatteryCategory",
         "type": "string"
+      },
+      "BeadDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "board_status": {
+            "title": "Board Status",
+            "type": "string"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "issue_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Type"
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "assignee": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee"
+          },
+          "waiting_on": {
+            "title": "Waiting On",
+            "type": "integer"
+          },
+          "unlocks": {
+            "title": "Unlocks",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "design": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design"
+          },
+          "acceptance_criteria": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acceptance Criteria"
+          },
+          "acceptance_items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Acceptance Items",
+            "type": "array"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "close_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Reason"
+          },
+          "comment_count": {
+            "title": "Comment Count",
+            "type": "integer"
+          },
+          "waiting_on_issues": {
+            "items": {
+              "$ref": "#/components/schemas/BeadLink"
+            },
+            "title": "Waiting On Issues",
+            "type": "array"
+          },
+          "unlocks_issues": {
+            "items": {
+              "$ref": "#/components/schemas/BeadLink"
+            },
+            "title": "Unlocks Issues",
+            "type": "array"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BeadLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status",
+          "board_status",
+          "priority",
+          "issue_type",
+          "labels",
+          "assignee",
+          "waiting_on",
+          "unlocks",
+          "updated_at",
+          "closed_at",
+          "description",
+          "design",
+          "acceptance_criteria",
+          "acceptance_items",
+          "notes",
+          "created_at",
+          "close_reason",
+          "comment_count",
+          "waiting_on_issues",
+          "unlocks_issues",
+          "parent"
+        ],
+        "title": "BeadDetail",
+        "type": "object"
+      },
+      "BeadLink": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status"
+        ],
+        "title": "BeadLink",
+        "type": "object"
+      },
+      "BeadRow": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "board_status": {
+            "title": "Board Status",
+            "type": "string"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "issue_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Type"
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "assignee": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee"
+          },
+          "waiting_on": {
+            "title": "Waiting On",
+            "type": "integer"
+          },
+          "unlocks": {
+            "title": "Unlocks",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status",
+          "board_status",
+          "priority",
+          "issue_type",
+          "labels",
+          "assignee",
+          "waiting_on",
+          "unlocks",
+          "updated_at",
+          "closed_at"
+        ],
+        "title": "BeadRow",
+        "type": "object"
       },
       "BillingAutoReload": {
         "additionalProperties": false,
@@ -11614,6 +12121,21 @@
             "default": null,
             "title": "Edit Approval Policy"
           },
+          "capabilities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Capabilities"
+          },
           "launch_request": {
             "anyOf": [
               {
@@ -12660,6 +13182,25 @@
         "description": "``change_watcher._CHANGE_WATCHES`` payload fn \u2014 ``{}`` for every watch except pet.changed.",
         "properties": {},
         "title": "ChangeSignalPayload",
+        "type": "object"
+      },
+      "Check": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "passed"
+        ],
+        "title": "Check",
         "type": "object"
       },
       "ClarifyLockParams": {
@@ -19227,6 +19768,354 @@
         "title": "EmptyRequestParams",
         "type": "object"
       },
+      "EpicRunCard": {
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "issue_id": {
+            "title": "Issue Id",
+            "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "phase": {
+            "title": "Phase",
+            "type": "string"
+          },
+          "phase_label": {
+            "title": "Phase Label",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt"
+          },
+          "live": {
+            "title": "Live",
+            "type": "boolean"
+          },
+          "needs_you": {
+            "title": "Needs You",
+            "type": "boolean"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunRoute"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempt_started_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Started At"
+          }
+        },
+        "required": [
+          "run_id",
+          "issue_id",
+          "task_id",
+          "phase",
+          "phase_label",
+          "detail",
+          "attempt",
+          "live",
+          "needs_you",
+          "route",
+          "attempt_started_at"
+        ],
+        "title": "EpicRunCard",
+        "type": "object"
+      },
+      "EpicRunCardParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "run_id": {
+            "minLength": 1,
+            "title": "Run Id",
+            "type": "string"
+          },
+          "issue_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Issue Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "run_id",
+          "issue_id"
+        ],
+        "title": "EpicRunCardParams",
+        "type": "object"
+      },
+      "EpicRunCardResult": {
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "issue_id": {
+            "title": "Issue Id",
+            "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "phase": {
+            "title": "Phase",
+            "type": "string"
+          },
+          "phase_label": {
+            "title": "Phase Label",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt"
+          },
+          "live": {
+            "title": "Live",
+            "type": "boolean"
+          },
+          "needs_you": {
+            "title": "Needs You",
+            "type": "boolean"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunRoute"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempt_started_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Started At"
+          },
+          "picked_up": {
+            "$ref": "#/components/schemas/PickedUp"
+          },
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/Attempt"
+            },
+            "title": "Attempts",
+            "type": "array"
+          },
+          "handoff": {
+            "$ref": "#/components/schemas/Handoff"
+          },
+          "verification": {
+            "$ref": "#/components/schemas/Verification"
+          },
+          "landing": {
+            "$ref": "#/components/schemas/Landing"
+          },
+          "closed_in_beads": {
+            "$ref": "#/components/schemas/JourneyStep"
+          },
+          "cursor": {
+            "title": "Cursor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "issue_id",
+          "task_id",
+          "phase",
+          "phase_label",
+          "detail",
+          "attempt",
+          "live",
+          "needs_you",
+          "route",
+          "attempt_started_at",
+          "picked_up",
+          "attempts",
+          "handoff",
+          "verification",
+          "landing",
+          "closed_in_beads",
+          "cursor"
+        ],
+        "title": "EpicRunCardResult",
+        "type": "object"
+      },
+      "EpicRunSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "epic_id": {
+            "title": "Epic Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "live": {
+            "title": "Live",
+            "type": "integer"
+          },
+          "needs_you": {
+            "title": "Needs You",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "epic_id",
+          "status",
+          "total",
+          "done",
+          "live",
+          "needs_you"
+        ],
+        "title": "EpicRunSummary",
+        "type": "object"
+      },
+      "EpicRunsLiveResult": {
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/EpicRunSummary"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/EpicRunCard"
+            },
+            "title": "Cards",
+            "type": "array"
+          },
+          "cursor": {
+            "title": "Cursor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id",
+          "runs",
+          "cards",
+          "cursor"
+        ],
+        "title": "EpicRunsLiveResult",
+        "type": "object"
+      },
       "ErrorPayload": {
         "additionalProperties": false,
         "description": "Every ``_emit(\"error\", \u2026)`` site sets exactly ``message``.",
@@ -19314,6 +20203,25 @@
         "title": "ErrorSurface",
         "type": "object"
       },
+      "Evidence": {
+        "additionalProperties": false,
+        "properties": {
+          "criterion": {
+            "title": "Criterion",
+            "type": "string"
+          },
+          "evidence": {
+            "title": "Evidence",
+            "type": "string"
+          }
+        },
+        "required": [
+          "criterion",
+          "evidence"
+        ],
+        "title": "Evidence",
+        "type": "object"
+      },
       "FailedDelegation": {
         "additionalProperties": false,
         "description": "``async_delegation.failed_delegations_for_session`` row: one failed task of an async delegation.",
@@ -19371,6 +20279,30 @@
             ],
             "default": null,
             "title": "Completed At"
+          },
+          "subagent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Subagent Id"
+          },
+          "child_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Child Session Id"
           }
         },
         "required": [
@@ -19491,6 +20423,106 @@
           "uploaded"
         ],
         "title": "FileAttachResult",
+        "type": "object"
+      },
+      "FinishedWorker": {
+        "additionalProperties": false,
+        "description": "``async_delegation.finished_workers_for_session`` row: one ended worker of this session, newest run only\n(hmy-7djd). ``started_at`` is the run's dispatch; ``child_session_id`` is its stored transcript (None for a\nresult written before the locator was recorded).",
+        "properties": {
+          "subagent_id": {
+            "title": "Subagent Id",
+            "type": "string"
+          },
+          "delegation_id": {
+            "title": "Delegation Id",
+            "type": "string"
+          },
+          "task_index": {
+            "default": 0,
+            "title": "Task Index",
+            "type": "integer"
+          },
+          "goal": {
+            "default": "",
+            "title": "Goal",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tool_count": {
+            "default": 0,
+            "title": "Tool Count",
+            "type": "integer"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Duration Seconds"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Model"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Started At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Completed At"
+          },
+          "child_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Child Session Id"
+          }
+        },
+        "required": [
+          "subagent_id",
+          "delegation_id",
+          "status"
+        ],
+        "title": "FinishedWorker",
         "type": "object"
       },
       "ForeignSessionRow": {
@@ -21889,6 +22921,88 @@
         "title": "GroupsStopResult",
         "type": "object"
       },
+      "Handoff": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "At"
+          },
+          "handoff_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Handoff Id"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Summary"
+          },
+          "evidence": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "changed_paths": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Changed Paths"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "Handoff",
+        "type": "object"
+      },
       "HandoffFailParams": {
         "additionalProperties": false,
         "properties": {
@@ -22908,6 +24022,20 @@
         "title": "InterruptStatus",
         "type": "string"
       },
+      "JourneyStep": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "JourneyStep",
+        "type": "object"
+      },
       "KanbanRunParams": {
         "additionalProperties": false,
         "properties": {
@@ -22965,6 +24093,435 @@
           "receipt"
         ],
         "title": "KanbanRunResult",
+        "type": "object"
+      },
+      "KanbanThread": {
+        "additionalProperties": false,
+        "properties": {
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "board": {
+            "title": "Board",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "queued",
+              "blocked",
+              "review",
+              "done"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "board_status": {
+            "title": "Board Status",
+            "type": "string"
+          },
+          "block_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Kind"
+          },
+          "update": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Update"
+          },
+          "update_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "block",
+                  "progress",
+                  "result"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Update Kind"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "integer"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "integer"
+          },
+          "current_run_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Run Id"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/KanbanThreadRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "runs_total": {
+            "title": "Runs Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id",
+          "board",
+          "title",
+          "status",
+          "board_status",
+          "block_kind",
+          "update",
+          "update_kind",
+          "created_at",
+          "updated_at",
+          "current_run_id",
+          "runs",
+          "runs_total"
+        ],
+        "title": "KanbanThread",
+        "type": "object"
+      },
+      "KanbanThreadRun": {
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "integer"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "transcript": {
+            "title": "Transcript",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "outcome",
+          "started_at",
+          "ended_at",
+          "summary",
+          "transcript"
+        ],
+        "title": "KanbanThreadRun",
+        "type": "object"
+      },
+      "KanbanThreadTranscriptParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "board": {
+            "title": "Board",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Run Id"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_id",
+          "board",
+          "task_id"
+        ],
+        "title": "KanbanThreadTranscriptParams",
+        "type": "object"
+      },
+      "KanbanThreadTranscriptResult": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "board": {
+            "title": "Board",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/KanbanTranscriptRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id",
+          "board",
+          "task_id",
+          "run_id",
+          "available",
+          "running",
+          "rows",
+          "truncated"
+        ],
+        "title": "KanbanThreadTranscriptResult",
+        "type": "object"
+      },
+      "KanbanThreadsParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "title": "KanbanThreadsParams",
+        "type": "object"
+      },
+      "KanbanThreadsResult": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "threads": {
+            "items": {
+              "$ref": "#/components/schemas/KanbanThread"
+            },
+            "title": "Threads",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "session_id",
+          "threads",
+          "next_cursor"
+        ],
+        "title": "KanbanThreadsResult",
+        "type": "object"
+      },
+      "KanbanTranscriptRow": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "const": "assistant",
+            "title": "Role",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "timestamp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timestamp"
+          }
+        },
+        "required": [
+          "role",
+          "text",
+          "timestamp"
+        ],
+        "title": "KanbanTranscriptRow",
+        "type": "object"
+      },
+      "Landing": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sha"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "Landing",
         "type": "object"
       },
       "LanguageOption": {
@@ -25199,6 +26756,17 @@
               }
             ],
             "default": null
+          },
+          "timings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelTimings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "title": "MessageCompletePayload",
@@ -26231,6 +27799,15 @@
         "title": "ModelOptionsResult",
         "type": "object"
       },
+      "ModelPhase": {
+        "description": "``agent/lmstudio_progress.py``: ``load`` (cold start only), then ``read`` (the prompt).",
+        "enum": [
+          "load",
+          "read"
+        ],
+        "title": "ModelPhase",
+        "type": "string"
+      },
       "ModelPricing": {
         "additionalProperties": false,
         "description": "``hermes_cli/inventory.py::_apply_pricing`` \u2014 formatted $/Mtok strings (``\"\"`` unknown,\n``\"free\"``); the sale fields are Nous Portal-only.",
@@ -26304,6 +27881,35 @@
         "title": "ModelPricing",
         "type": "object"
       },
+      "ModelProgressPayload": {
+        "additionalProperties": false,
+        "description": "``agent/lmstudio_progress.py`` via ``prompt_turn`` / ``TurnRunner``. Each phase opens at 0 and\nends at 1, at most ~5 updates a second between. ``read`` carries real values between 0 and 1\nwhen LM Studio runs on the gateway's machine (its live server log); otherwise it goes straight\nfrom 0 to 1. Either way the first token ends it. ``model`` is LM Studio's display name.",
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/ModelPhase"
+          },
+          "progress": {
+            "title": "Progress",
+            "type": "number"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "phase",
+          "progress",
+          "model"
+        ],
+        "title": "ModelProgressPayload",
+        "type": "object"
+      },
       "ModelSaveKeyParams": {
         "additionalProperties": false,
         "properties": {
@@ -26346,6 +27952,57 @@
           "provider"
         ],
         "title": "ModelSaveKeyResult",
+        "type": "object"
+      },
+      "ModelTimings": {
+        "additionalProperties": false,
+        "description": "``agent/lmstudio_progress.py::TurnProgress.timings`` \u2014 how an LM Studio turn spent its wait:\nthe cold load (null when the model was already up), the read of the first request (send to first\nstreamed chunk), and the output rate over the turn's streamed generation (null when unmeasured).",
+        "properties": {
+          "load_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Load Seconds"
+          },
+          "read_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Seconds"
+          },
+          "tokens_per_second": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Per Second"
+          },
+          "cold_start": {
+            "title": "Cold Start",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "load_seconds",
+          "read_seconds",
+          "tokens_per_second",
+          "cold_start"
+        ],
+        "title": "ModelTimings",
         "type": "object"
       },
       "NoticePayload": {
@@ -28880,6 +30537,55 @@
         "title": "PetThumbResult",
         "type": "object"
       },
+      "PickedUp": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "At"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunRoute"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "base_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Base Sha"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "PickedUp",
+        "type": "object"
+      },
       "PingParams": {
         "additionalProperties": false,
         "properties": {},
@@ -30703,6 +32409,32 @@
         "title": "PreviewVaultOperation",
         "type": "object"
       },
+      "Probe": {
+        "additionalProperties": false,
+        "properties": {
+          "criterion": {
+            "title": "Criterion",
+            "type": "string"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          }
+        },
+        "required": [
+          "criterion",
+          "passed"
+        ],
+        "title": "Probe",
+        "type": "object"
+      },
       "ProcessEntry": {
         "additionalProperties": true,
         "description": "``tools/process_registry.py::list_sessions`` row plus the gateway's ``output_tail``.",
@@ -32418,6 +34150,127 @@
           "asset"
         ],
         "title": "ProfilesSetAssetResult",
+        "type": "object"
+      },
+      "ProjectBeadsIssueParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "issue_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Issue Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "issue_id"
+        ],
+        "title": "ProjectBeadsIssueParams",
+        "type": "object"
+      },
+      "ProjectBeadsIssueResult": {
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "issue": {
+            "$ref": "#/components/schemas/BeadDetail"
+          }
+        },
+        "required": [
+          "project_id",
+          "issue"
+        ],
+        "title": "ProjectBeadsIssueResult",
+        "type": "object"
+      },
+      "ProjectBeadsResult": {
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "read_at": {
+            "title": "Read At",
+            "type": "integer"
+          },
+          "beads_present": {
+            "title": "Beads Present",
+            "type": "boolean"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/BeadRow"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "done_total": {
+            "title": "Done Total",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id",
+          "read_at",
+          "beads_present",
+          "issues",
+          "done_total",
+          "truncated"
+        ],
+        "title": "ProjectBeadsResult",
+        "type": "object"
+      },
+      "ProjectBoardParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "ProjectBoardParams",
         "type": "object"
       },
       "ProjectFacts": {
@@ -34354,6 +36207,18 @@
             ],
             "default": null,
             "title": "Rebind Survivor Row Ids"
+          },
+          "client_send_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Client Send Id"
           }
         },
         "required": [
@@ -35366,11 +37231,62 @@
       },
       "ReviewSummaryPayload": {
         "additionalProperties": false,
-        "description": "``server`` background_review_callback.",
+        "description": "``server`` background_review_callback. ``text`` is the legacy receipt every client renders;\n``agent.review_lesson`` adds the stable ``review_id`` and, when the applied change supports one,\na ``headline`` + ``explanation``. The same record is stored as a ``review_summary`` display row.",
         "properties": {
           "text": {
             "title": "Text",
             "type": "string"
+          },
+          "review_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Review Id"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Headline"
+          },
+          "explanation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Explanation"
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Receipt"
           }
         },
         "required": [
@@ -36907,6 +38823,25 @@
         "title": "RoomTombstone",
         "type": "object"
       },
+      "RunRoute": {
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model"
+        ],
+        "title": "RunRoute",
+        "type": "object"
+      },
       "RuntimeDescribeParams": {
         "additionalProperties": false,
         "properties": {},
@@ -37643,6 +39578,18 @@
             "default": null,
             "title": "Count"
           },
+          "through_message_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Through Message Id"
+          },
           "idempotency_key": {
             "anyOf": [
               {
@@ -37694,6 +39641,18 @@
           },
           "info": {
             "$ref": "#/components/schemas/SessionLiveInfo"
+          },
+          "through_message_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Through Message Id"
           }
         },
         "required": [
@@ -45262,6 +47221,32 @@
             ],
             "default": null,
             "title": "Tool Preview"
+          },
+          "runtime": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerRuntime"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SubagentPlanStep"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Plan"
           }
         },
         "required": [
@@ -45324,7 +47309,7 @@
       },
       "SubagentListResult": {
         "additionalProperties": false,
-        "description": "``delegations``: recently failed async delegation tasks for the session (durable store), newest first.\n``queued``: this session's ``subagent.continue`` follow-ups still waiting for a slot, oldest first.",
+        "description": "``delegations``: recently failed async delegation tasks for the session (durable store), newest first.\n``queued``: this session's ``subagent.continue`` follow-ups still waiting for a slot, oldest first.\n``finished``: this session's ended workers (durable store, newest first), excluding any listed live.",
         "properties": {
           "subagents": {
             "items": {
@@ -45345,6 +47330,13 @@
               "$ref": "#/components/schemas/QueuedContinuation"
             },
             "title": "Queued",
+            "type": "array"
+          },
+          "finished": {
+            "items": {
+              "$ref": "#/components/schemas/FinishedWorker"
+            },
+            "title": "Finished",
             "type": "array"
           }
         },
@@ -45479,6 +47471,26 @@
           "is_error"
         ],
         "title": "SubagentOutputTailEntry",
+        "type": "object"
+      },
+      "SubagentPlanStep": {
+        "additionalProperties": true,
+        "description": "One step of an external worker's own plan, as it reported it: ACP ``plan`` entries (``content``) or agy\n``update_steps`` steps (``title``) become ``text``; ``status`` is the reported value (``pending`` when absent).",
+        "properties": {
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "text"
+        ],
+        "title": "SubagentPlanStep",
         "type": "object"
       },
       "SubagentQuestionPayload": {
@@ -45845,6 +47857,43 @@
               }
             ],
             "default": null
+          },
+          "worker_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "runtime": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerRuntime"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SubagentPlanStep"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Plan"
           }
         },
         "required": [
@@ -45917,6 +47966,18 @@
           "text": {
             "title": "Text",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
           }
         },
         "required": [
@@ -47921,6 +49982,53 @@
             ],
             "default": null,
             "title": "Image Path"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Purpose"
+          },
+          "purpose_done": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Purpose Done"
+          },
+          "action_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Action Category"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolStep"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -48098,6 +50206,48 @@
         "title": "ToolProgressPayload",
         "type": "object"
       },
+      "ToolPurposePayload": {
+        "additionalProperties": false,
+        "description": "``agent.tool_activity.ToolActivityTracker``: a fast-route refinement of a running or finished\ncall's label, sent once, after its ``tool.start``. Clients update the row with that ``tool_id`` in\nplace; the same value is stored on the tool row and replayed by history.",
+        "properties": {
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "purpose_done": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Purpose Done"
+          },
+          "action_category": {
+            "title": "Action Category",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_id",
+          "name",
+          "purpose",
+          "action_category"
+        ],
+        "title": "ToolPurposePayload",
+        "type": "object"
+      },
       "ToolShowRow": {
         "additionalProperties": false,
         "properties": {
@@ -48214,6 +50364,53 @@
             ],
             "default": null,
             "title": "Labels"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Purpose"
+          },
+          "purpose_done": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Purpose Done"
+          },
+          "action_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Action Category"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolStep"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -48221,6 +50418,38 @@
           "name"
         ],
         "title": "ToolStartPayload",
+        "type": "object"
+      },
+      "ToolStep": {
+        "additionalProperties": false,
+        "description": "``agent.step_narration.current_step``: the step a call belongs to. A step starts with the model's\none-sentence narration (``text``, absent when it wrote none) and holds every call until the next one;\n``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it).",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Text"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "calls"
+        ],
+        "title": "ToolStep",
         "type": "object"
       },
       "ToolsAction": {
@@ -50091,6 +52320,48 @@
         "title": "VaultUnlockResult",
         "type": "object"
       },
+      "Verification": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "checks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Check"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "probes": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Probe"
+            },
+            "title": "Probes",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "Verification",
+        "type": "object"
+      },
       "VerificationEvidenceRow": {
         "additionalProperties": true,
         "description": "One ``verification_events`` row (``agent/verification_evidence.py``).",
@@ -51424,6 +53695,62 @@
         "title": "WakeStopResult",
         "type": "object"
       },
+      "WorkerEffortProvenance": {
+        "additionalProperties": true,
+        "description": "Requested and selected effort. ``state``: acknowledged (set and echoed by the server, never \"applied\") |\nantigravity_default | unavailable (external); sent | default (native, where a sent value is not proof).",
+        "properties": {
+          "requested": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Requested"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Value"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "State"
+          }
+        },
+        "title": "WorkerEffortProvenance",
+        "type": "object"
+      },
       "WorkerExecution": {
         "additionalProperties": true,
         "description": "A ``worker_executions`` row without its adoption digest.",
@@ -51467,6 +53794,62 @@
           "last_sequence"
         ],
         "title": "WorkerExecution",
+        "type": "object"
+      },
+      "WorkerModelProvenance": {
+        "additionalProperties": true,
+        "description": "Requested and reported model: ``source`` is explicit | route_default | antigravity_default (external) or\nroute (native); ``confirmed`` only when the server reported the requested value as current.",
+        "properties": {
+          "requested": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Requested"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Value"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source"
+          },
+          "confirmed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Confirmed"
+          }
+        },
+        "title": "WorkerModelProvenance",
         "type": "object"
       },
       "WorkerPersistParams": {
@@ -51590,6 +53973,115 @@
         "title": "WorkerRegisterParams",
         "type": "object"
       },
+      "WorkerRuntime": {
+        "additionalProperties": true,
+        "description": "The runtime actually doing a thread's work: ``kind`` external (with ``agent`` antigravity and its ACP\nidentity) or hermes (a native child, with its effort provenance).",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Agent"
+          },
+          "agent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Agent Version"
+          },
+          "protocol_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Protocol Version"
+          },
+          "acp_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Acp Session Id"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerModelProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "effort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerEffortProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "terminal_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Terminal Reason"
+          },
+          "forced_termination": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Forced Termination"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "WorkerRuntime",
+        "type": "object"
+      },
       "WorkerScopeParams": {
         "additionalProperties": false,
         "description": "The producer claim every worker verb proves (``gateway/session_worker.py::_SCOPE``).",
@@ -51634,6 +54126,19 @@
         ],
         "title": "WorkerScopeParams",
         "type": "object"
+      },
+      "WorkerState": {
+        "description": "An external-runtime worker's observed state (``agent/antigravity_worker.py``), alongside the unchanged\n``status``: an idle worker is ``status: completed`` + ``worker_state: idle`` until its session closes.",
+        "enum": [
+          "unavailable",
+          "starting",
+          "active",
+          "waiting",
+          "idle",
+          "terminal"
+        ],
+        "title": "WorkerState",
+        "type": "string"
       },
       "_SessionScoped": {
         "additionalProperties": false,
@@ -52134,6 +54639,42 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/KanbanRunResult"
+        }
+      }
+    },
+    {
+      "name": "kanban.thread.transcript",
+      "summary": "A linked card's worker transcript for one run (default: its newest run this owner admitted), read only: the worker's newest `limit` (1-200) replies. Any card or run this chat cannot read is `available: false`. Refusals: invalid_params, not_found, permission_denied, profile_mismatch.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/KanbanThreadTranscriptParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/KanbanThreadTranscriptResult"
+        }
+      }
+    },
+    {
+      "name": "kanban.threads",
+      "summary": "The Kanban cards this chat's own agent launched with `kanban_create`, newest first, read only: title, status (`running`, `queued`, `blocked`, `review`, `done`), the latest update or block reason and the newest runs. A card is linked only by the durable origin written when it was created; titles, projects and task ids are never matched. `limit` 1-100 rows; pass `next_cursor` for older ones. Refusals: invalid_params, not_found, permission_denied, profile_mismatch.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/KanbanThreadsParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/KanbanThreadsResult"
         }
       }
     },
@@ -53278,6 +55819,18 @@
       ]
     },
     {
+      "name": "model.progress",
+      "summary": "A local model's preparation before the first token: loading it (cold start), then reading the prompt.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/ModelProgressPayload"
+          }
+        }
+      ]
+    },
+    {
       "name": "notice",
       "summary": "Informational one-liner for the session (capabilities refreshed).",
       "params": [
@@ -53837,6 +56390,18 @@
           "name": "payload",
           "schema": {
             "$ref": "#/components/schemas/ToolProgressPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "tool.purpose",
+      "summary": "A refined purpose label for an existing tool row (same tool_id).",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/ToolPurposePayload"
           }
         }
       ]

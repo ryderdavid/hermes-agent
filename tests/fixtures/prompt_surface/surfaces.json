@@ -2,16 +2,18 @@
   "cli-code.claude": {
     "prompt_tokens": {
       "context": 134,
-      "stable": 1829,
+      "stable": 1939,
       "volatile": 1268
     },
-    "tool_tokens": 11242,
+    "tool_tokens": 12668,
     "tools": [
       "browser_cdp",
       "browser_dialog",
       "browser_exec",
       "clarify",
       "delegate_task",
+      "epic_run_confirm",
+      "epic_run_propose",
       "execute_code",
       "manage_connections",
       "memory",
@@ -35,16 +37,18 @@
   "cli.claude": {
     "prompt_tokens": {
       "context": 0,
-      "stable": 1225,
+      "stable": 1334,
       "volatile": 1268
     },
-    "tool_tokens": 11242,
+    "tool_tokens": 12668,
     "tools": [
       "browser_cdp",
       "browser_dialog",
       "browser_exec",
       "clarify",
       "delegate_task",
+      "epic_run_confirm",
+      "epic_run_propose",
       "execute_code",
       "manage_connections",
       "memory",
@@ -68,16 +72,18 @@
   "cli.gemini": {
     "prompt_tokens": {
       "context": 0,
-      "stable": 1646,
+      "stable": 1756,
       "volatile": 1266
     },
-    "tool_tokens": 11242,
+    "tool_tokens": 12668,
     "tools": [
       "browser_cdp",
       "browser_dialog",
       "browser_exec",
       "clarify",
       "delegate_task",
+      "epic_run_confirm",
+      "epic_run_propose",
       "execute_code",
       "manage_connections",
       "memory",
@@ -101,16 +107,18 @@
   "cli.gpt": {
     "prompt_tokens": {
       "context": 0,
-      "stable": 2420,
+      "stable": 2529,
       "volatile": 1264
     },
-    "tool_tokens": 11398,
+    "tool_tokens": 12823,
     "tools": [
       "browser_cdp",
       "browser_dialog",
       "browser_exec",
       "clarify",
       "delegate_task",
+      "epic_run_confirm",
+      "epic_run_propose",
       "execute_code",
       "manage_connections",
       "memory",
@@ -134,16 +142,18 @@
   "cli.hermes": {
     "prompt_tokens": {
       "context": 0,
-      "stable": 1225,
+      "stable": 1334,
       "volatile": 1268
     },
-    "tool_tokens": 11242,
+    "tool_tokens": 12668,
     "tools": [
       "browser_cdp",
       "browser_dialog",
       "browser_exec",
       "clarify",
       "delegate_task",
+      "epic_run_confirm",
+      "epic_run_propose",
       "execute_code",
       "manage_connections",
       "memory",
@@ -167,16 +177,18 @@
   "cron.claude": {
     "prompt_tokens": {
       "context": 0,
-      "stable": 1211,
+      "stable": 1321,
       "volatile": 1268
     },
-    "tool_tokens": 11242,
+    "tool_tokens": 12668,
     "tools": [
       "browser_cdp",
       "browser_dialog",
       "browser_exec",
       "clarify",
       "delegate_task",
+      "epic_run_confirm",
+      "epic_run_propose",
       "execute_code",
       "manage_connections",
       "memory",
@@ -200,16 +212,18 @@
   "desktop.claude": {
     "prompt_tokens": {
       "context": 0,
-      "stable": 1473,
+      "stable": 1583,
       "volatile": 1269
     },
-    "tool_tokens": 11898,
+    "tool_tokens": 13323,
     "tools": [
       "browser_cdp",
       "browser_dialog",
       "browser_exec",
       "clarify",
       "delegate_task",
+      "epic_run_confirm",
+      "epic_run_propose",
       "execute_code",
       "manage_connections",
       "memory",
@@ -234,16 +248,18 @@
   "discord.claude": {
     "prompt_tokens": {
       "context": 0,
-      "stable": 1244,
+      "stable": 1353,
       "volatile": 1269
     },
-    "tool_tokens": 11242,
+    "tool_tokens": 12668,
     "tools": [
       "browser_cdp",
       "browser_dialog",
       "browser_exec",
       "clarify",
       "delegate_task",
+      "epic_run_confirm",
+      "epic_run_propose",
       "execute_code",
       "manage_connections",
       "memory",
@@ -267,16 +283,18 @@
   "telegram.claude": {
     "prompt_tokens": {
       "context": 0,
-      "stable": 1276,
+      "stable": 1385,
       "volatile": 1269
     },
-    "tool_tokens": 11242,
+    "tool_tokens": 12668,
     "tools": [
       "browser_cdp",
       "browser_dialog",
       "browser_exec",
       "clarify",
       "delegate_task",
+      "epic_run_confirm",
+      "epic_run_propose",
       "execute_code",
       "manage_connections",
       "memory",

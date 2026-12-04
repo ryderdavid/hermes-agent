@@ -23,6 +23,7 @@ the same bytes. ``diff`` is stdlib-only: the PR job runs it on two snapshot dire
 from __future__ import annotations
 
 import argparse
+import contextlib
 import difflib
 import json
 import logging
@@ -79,6 +80,12 @@ def _pin_environment() -> None:
     socket.socket.connect = refuse  # type: ignore[method-assign]
     socket.create_connection = refuse  # type: ignore[assignment]
     socket.getaddrinfo = refuse  # type: ignore[assignment]
+    # Read the host's build config before the platform is faked: on macOS a later sysconfig read would
+    # look for ``_sysconfigdata__linux_darwin`` and fail.
+    import sysconfig
+    sysconfig.get_config_vars()
+    with contextlib.suppress(ImportError):
+        import psutil  # picks its platform module now, not under the faked one
     sys.platform = "linux"  # skills index ``platforms:`` gate
 
     import hermes_time
@@ -107,9 +114,11 @@ class _ImportFailures(logging.Handler):
 
 def _scrub(text: str, home: Path) -> str:
     import platform as _platform
+    # ``home`` is resolved; the prompt may print the unresolved form too (macOS: /tmp -> /private/tmp).
+    homes = {str(home), os.environ.get("HOME", str(home))}
+    tokens = {f"{h}/.hermes": "<HERMES_HOME>" for h in homes} | {h: "<HOME>" for h in homes}
     for raw, token in sorted({
-        str(home / ".hermes"): "<HERMES_HOME>",
-        str(home): "<HOME>",
+        **tokens,
         f"{_platform.system()} ({_platform.release()})": "<HOST_OS>",
     }.items(), key=lambda kv: -len(kv[0])):
         text = text.replace(raw, token)

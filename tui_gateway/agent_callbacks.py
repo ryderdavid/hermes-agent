@@ -186,8 +186,11 @@ def _agent_cbs(sid: str) -> dict:
     # Interim assistant commentary (text alongside tool calls), gated on display.interim_assistant_
     # messages; _run_prompt_submit overwrites it per turn and clears it so a stale closure can't fire.
     if _load_interim_assistant_messages():
-        callbacks["interim_assistant_callback"] = lambda text, *, already_streamed=False: _emit(
-            "message.interim", sid, {"text": str(text), "already_streamed": bool(already_streamed)})
+        def _interim(text, *, already_streamed=False):
+            from tui_gateway.step_status import on_interim
+            _emit("message.interim", sid, {"text": str(text), "already_streamed": bool(already_streamed)})
+            on_interim(_sessions.get(sid), lambda payload: _emit("status.update", sid, payload), text)
+        callbacks["interim_assistant_callback"] = _interim
     return callbacks
 
 
