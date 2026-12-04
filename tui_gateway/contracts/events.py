@@ -290,6 +290,17 @@ class PersistedTurn(Payload):
     submission_id: str | None = None
 
 
+class ModelTimings(Payload):
+    """``agent/lmstudio_progress.py::TurnProgress.timings`` — how an LM Studio turn spent its wait:
+    the cold load (null when the model was already up), the read of the first request (send to first
+    streamed chunk), and the output rate over the turn's streamed generation (null when unmeasured)."""
+
+    load_seconds: float | None
+    read_seconds: float | None
+    tokens_per_second: float | None
+    cold_start: bool
+
+
 class MessageCompletePayload(Payload):
     """``prompt_turn._complete_turn_payload`` / ``session_auto_continue._emit_terminal_turn_error`` /
     ``agent_callbacks._mirror_subagent_to_child`` (child watch mirror: ``text`` only) /
@@ -312,9 +323,34 @@ class MessageCompletePayload(Payload):
     error_surface: ErrorSurface | None = None
     partial: bool | None = None
     persisted_turn: PersistedTurn | None = None
+    #: An LM Studio turn only: its load / read / generation timings (the app's timing line).
+    timings: ModelTimings | None = None
 
 
 event("message.complete", MessageCompletePayload, doc="The turn ended: final text, usage and outcome.")
+
+
+class ModelPhase(WireEnum):
+    """``agent/lmstudio_progress.py``: ``load`` (cold start only), then ``read`` (the prompt)."""
+
+    load = "load"
+    read = "read"
+
+
+class ModelProgressPayload(Payload):
+    """``agent/lmstudio_progress.py`` via ``prompt_turn`` / ``TurnRunner``. Each phase opens at 0 and
+    ends at 1, at most ~5 updates a second between. ``read`` has no values between 0 and 1 (LM
+    Studio's tool-capable routes report none): the first token ends it. ``model`` is LM Studio's
+    display name."""
+
+    session_id: str
+    phase: ModelPhase
+    progress: float
+    model: str
+
+
+event("model.progress", ModelProgressPayload,
+      doc="A local model's preparation before the first token: loading it (cold start), then reading the prompt.")
 
 
 class StatusUpdatePayload(Payload):
