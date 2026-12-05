@@ -53,9 +53,9 @@ tier) and warns when the file never names it. `--skip-probe` skips the repeat pr
 
 | CLI | Model IDs | Where the list comes from | Served model reported |
 |---|---|---|---|
-| `claude` | `claude-opus-5-5`, `claude-sonnet-5-5` | a one-line test call | yes (`modelUsage`) |
-| `codex` | the account's slugs, e.g. `gpt-6.2-sol` | `~/.codex/models_cache.json` | no; codex refuses a model it can't serve |
-| `agy` | IDs with an effort suffix, e.g. `gemini-4-carbon-high` | `agy models` | no |
+| `claude` | `claude-opus-5-5`, `claude-sonnet-5-5` | a one-line test call | yes: `modelUsage` (a Haiku chore model is `aux`) |
+| `codex` | the account's slugs, e.g. `gpt-6.2-sol` | `~/.codex/models_cache.json` | yes: the server's `response.model`, from Codex's frame trace (`codex-auto-review` is `aux`) |
+| `agy` | IDs with an effort suffix, e.g. `gemini-4-carbon-high` | `agy models` | yes: each reply's generation record in agy's conversation store |
 | `gemini` | none | always unreachable (needs a billable Cloud project) | n/a |
 
 ## Procedure
@@ -73,7 +73,7 @@ tier) and warns when the file never names it. `--skip-probe` skips the repeat pr
    `run` with the user's prompt in a file and an absolute `--out` path (any extension: `.md` suits a
    consultation answer). Add `--web` only when the task needs research. Copy the command into the
    brief exactly, with nothing after the last flag.
-5. Read each report: `ok`, `warnings`, `served`, `names_model`. Pass every warning on to the user.
+5. Read each report: `ok`, `warnings`, `served`, `mismatch`, `names_model`. Pass every warning on to the user.
 6. Check the file itself (open it, render it, count pages) before calling it done. Layout checks
    (page count, 480px render, no external resources) do not catch content regressions: also check
    that specs are filled in and sources have links.
@@ -110,5 +110,10 @@ tier) and warns when the file never names it. `--skip-probe` skips the repeat pr
 
 `probe` exits 0 only when every target is reachable. A good `run` report has `ok: true`, no
 `warnings`, `names_model: true` when `--expect-name` was given and, for `claude`, the requested ID
-in `served` (`served` is null for `codex` and `agy`, which do not report it). The full command
-and output of each run are in the `.run.log` file next to `--out`.
+`mismatch: false`. `served` lists the models the CLI's own record says answered, `served_label` the
+display name where the CLI keeps one (agy), and `served_source` where it came from (`model_usage`,
+`api_response` or `conversation_db`). When the record is missing, `served` and `mismatch` are null:
+report "served model not reported", never the requested ID as served. `mismatch: true` means another
+model answered; pass that warning on. The report's `kind: "model_cli.run"` lets the gateway show each
+run on the worker's thread, so print the report as it is. The full command and output of each run are
+in the `.run.log` file next to `--out` (Codex's frame trace is left out: it holds the prompt).

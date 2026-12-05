@@ -30,8 +30,8 @@ class FakeRunner:
         if self.write and cmd[:2] != ["agy", "models"]:
             path, text = self.write
             Path(path).write_text(text)
-        out, code = self.answers.get(" ".join(cmd[:2]), self.answers.get(cmd[0], ("", 0)))
-        return subprocess.CompletedProcess(cmd, code, out, "")
+        out, code, *err = self.answers.get(" ".join(cmd[:2]), self.answers.get(cmd[0], ("", 0)))
+        return subprocess.CompletedProcess(cmd, code, out, err[0] if err else "")
 
 
 AGY_MODELS = "Fetching available models...\ngemini-4-carbon-high\tGemini 4 Carbon (High)\n" \
@@ -164,3 +164,111 @@ def test_no_file_written_is_not_ok(mc, tmp_path):
                                         ("gemini-4-hydrogen-medium", "gemini 4 hydrogen")])
 def test_name_hint_matches_how_prose_writes_the_model(mc, model, hint):
     assert mc.name_hint(model) == hint
+
+
+# --- served model (hermes-agent-1ag.27) -------------------------------------------------------------
+
+def _frame(kind, model):
+    body = json.dumps({"type": kind, "sequence_number": 2, "response": {"id": "resp_1", "model": model,
+                                                                        "instructions": "THE PROMPT"}})
+    return f"2026-12-05T09:47:37.328231Z TRACE tungstenite::protocol: Received message {body}"
+
+
+def test_codex_served_model_comes_from_the_server_reply_and_the_trace_stays_out_of_the_log(mc, tmp_path):
+    out = tmp_path / "card.html"
+    trace = "\n".join([_frame("response.created", "codex-auto-review"), _frame("response.completed", "codex-auto-review"),
+                       _frame("response.created", "gpt-6.2-sol"), _frame("response.completed", "gpt-6.2-sol"),
+                       "WARN codex_core: something worth keeping"])
+    runner = FakeRunner({"codex": ('{"type":"turn.completed"}', 0, trace)}, write=(out, "x"))
+    report = mc.run("codex", "gpt-6.2-sol", "x", out, runner=runner, probe_first=False)
+    assert runner.calls[-1][1]["env"]["RUST_LOG"] == "tungstenite::protocol=trace"
+    assert report["kind"] == "model_cli.run" and len(report["run_id"]) == 12
+    assert report["served"] == ["gpt-6.2-sol"] and report["served_source"] == "api_response"
+    assert report["aux"] == ["codex-auto-review"] and report["mismatch"] is False and report["warnings"] == []
+    log = Path(report["log"]).read_text()
+    assert "THE PROMPT" not in log and "tungstenite" not in log and "something worth keeping" in log
+
+
+def test_codex_flags_another_served_model_and_says_nothing_without_a_trace(mc, tmp_path):
+    out = tmp_path / "card.html"
+    runner = FakeRunner({"codex": ("{}", 0, _frame("response.completed", "gpt-5.6-luna"))}, write=(out, "x"))
+    report = mc.run("codex", "gpt-6.2-sol", "x", out, runner=runner, probe_first=False)
+    assert report["served"] == ["gpt-5.6-luna"] and report["mismatch"] is True
+    assert report["warnings"] == ["codex records that ['gpt-5.6-luna'] served this run, not gpt-6.2-sol"]
+    quiet = mc.run("codex", "gpt-6.2-sol", "x", out, runner=FakeRunner({"codex": ("{}", 0)}, write=(out, "x")),
+                   probe_first=False)
+    assert quiet["served"] is None and quiet["served_reported"] is False and quiet["mismatch"] is None
+    assert quiet["served_source"] is None and quiet["warnings"] == []
+
+
+def _varint(n):
+    out = bytearray()
+    while True:
+        byte, n = n & 0x7F, n >> 7
+        out.append(byte | (0x80 if n else 0))
+        if not n:
+            return bytes(out)
+
+
+def _field(number, value):
+    if isinstance(value, int):
+        return _varint(number << 3) + _varint(value)
+    data = value.encode() if isinstance(value, str) else value
+    return _varint(number << 3 | 2) + _varint(len(data)) + data
+
+
+def _agy_store(tmp_path, conversation, base, label, configured):
+    import sqlite3
+    folder = tmp_path / "conversations"
+    folder.mkdir(exist_ok=True)
+    gen = _field(19, base) + _field(20, _field(2, "MODEL_PLACEHOLDER_M527")) + _field(21, label) + _field(3, 7)
+    blob = _field(1, gen) + _field(3, _field(28, configured) + _field(13, _field(39, b"\x01"))) + _field(5, 42)
+    with sqlite3.connect(folder / f"{conversation}.db") as conn:
+        conn.execute("CREATE TABLE gen_metadata (idx integer, data blob, size integer NOT NULL DEFAULT 0, "
+                     "PRIMARY KEY (idx))")
+        conn.execute("INSERT INTO gen_metadata VALUES (0, ?, ?)", (blob, len(blob)))
+    return folder
+
+
+CONVERSATION = "aa44a9a9-90b3-462d-8aad-ce9ef9849509"
+
+
+def test_agy_served_model_comes_from_its_conversation_store(mc, tmp_path):
+    out = tmp_path / "card.html"
+    store = _agy_store(tmp_path, CONVERSATION, "gemini-4-carbon", "Gemini 4 Carbon (High)", "gemini-4-carbon-high")
+    runner = FakeRunner({"agy": (json.dumps({"conversation_id": CONVERSATION, "status": "ok"}), 0)}, write=(out, "x"))
+    report = mc.run("agy", "gemini-4-carbon-high", "x", out, runner=runner, probe_first=False, conversations=store)
+    assert report["served"] == ["gemini-4-carbon"] and report["served_label"] == "Gemini 4 Carbon (High)"
+    assert report["served_source"] == "conversation_db" and report["configured"] == "gemini-4-carbon-high"
+    assert report["mismatch"] is False and report["warnings"] == []
+
+
+@pytest.mark.parametrize("base, label", [("gemini-4-hydrogen", "Gemini 4 Hydrogen (High)"),
+                                         ("gemini-4-carbon", "Gemini 4 Carbon (Low)")])
+def test_agy_flags_another_model_or_effort(mc, tmp_path, base, label):
+    out = tmp_path / "card.html"
+    store = _agy_store(tmp_path, CONVERSATION, base, label, "gemini-4-carbon-high")
+    runner = FakeRunner({"agy": (json.dumps({"conversation_id": CONVERSATION}), 0)}, write=(out, "x"))
+    report = mc.run("agy", "gemini-4-carbon-high", "x", out, runner=runner, probe_first=False, conversations=store)
+    assert report["mismatch"] is True and label in report["warnings"][0]
+
+
+def test_agy_without_a_store_reports_nothing(mc, tmp_path):
+    out = tmp_path / "card.html"
+    runner = FakeRunner({"agy": (json.dumps({"conversation_id": "../../etc/passwd"}), 0)}, write=(out, "x"))
+    report = mc.run("agy", "gemini-4-carbon-high", "x", out, runner=runner, probe_first=False,
+                    conversations=tmp_path)
+    assert report["served"] is None and report["mismatch"] is None
+
+
+def test_claude_lists_its_own_chore_model_as_aux(mc, tmp_path):
+    out = tmp_path / "card.html"
+    usage = json.dumps({"modelUsage": {"claude-opus-5-5": {}, "claude-haiku-5-5": {}}})
+    report = mc.run("claude", "claude-opus-5-5", "x", out, runner=FakeRunner({"claude": (usage, 0)}, write=(out, "x")),
+                    probe_first=False)
+    assert report["served"] == ["claude-opus-5-5"] and report["aux"] == ["claude-haiku-5-5"]
+    assert report["served_source"] == "model_usage" and report["mismatch"] is False
+    other = json.dumps({"modelUsage": {"claude-sonnet-5-5": {}}})
+    flagged = mc.run("claude", "claude-opus-5-5", "x", out,
+                     runner=FakeRunner({"claude": (other, 0)}, write=(out, "x")), probe_first=False)
+    assert flagged["mismatch"] is True and "claude-sonnet-5-5" in flagged["warnings"][0]

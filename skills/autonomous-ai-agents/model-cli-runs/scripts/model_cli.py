@@ -8,8 +8,12 @@
 Both print one JSON object. ``probe`` reports, per model, whether this machine can reach it on a
 subscription route and why not. ``run`` probes first, runs the model with a tested command (the model
 saves with its own file tool; shell is off where the CLI allows it), then checks that a NEW file exists
-(an earlier one is moved to ``<out>.prev`` first), which model the CLI says served it, and with
-``--expect-name`` whether the file names that model. It never swaps in another model: an unreachable one
+(an earlier one is moved to ``<out>.prev`` first), which model actually served it, and with
+``--expect-name`` whether the file names that model. The served model comes from each CLI's own record:
+claude's ``modelUsage``, the ``response.model`` of Codex's server replies (read from its WebSocket trace on
+stderr, which is then dropped from the log because it holds the prompt), and agy's per-reply generation
+metadata in its conversation store. ``served`` is null when the record is missing; ``mismatch`` is true when
+the record names another model. The report carries ``kind: "model_cli.run"`` so a harness can find it. It never swaps in another model: an unreachable one
 is reported, not replaced. The CLI runs in its own process group under a lock on ``<out>``, and stopping
 the helper stops the CLI, so a killed run leaves no orphan writing the file. Stdlib only.
 """
@@ -21,8 +25,11 @@ import json
 import os
 import re
 import signal
+import sqlite3
 import subprocess
 import sys
+import time
+import uuid
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -39,11 +46,20 @@ SAVE_NOTE = "\n\nSave the result to {out}."
 NO_SHELL_NOTE = ("\n\nSave the result with your file-writing tool to {out}. Shell commands are not "
                  "available in this run, so do not try them.")
 
+REPORT_KIND = "model_cli.run"
+# Codex's --json events never name the model; its server's replies do. This target logs each WebSocket frame
+# on stderr (no auth headers; the frames hold the prompt, so the log keeps none of them).
+CODEX_TRACE_ENV = {"RUST_LOG": "tungstenite::protocol=trace"}
+CODEX_TRACE_LINE = "tungstenite::protocol"
+# Models a CLI runs for itself next to the requested one: listed as ``aux``, never as served.
+CODEX_AUX = {"codex-auto-review"}
+AGY_CONVERSATIONS = Path.home() / ".gemini" / "antigravity-cli" / "conversations"
+
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
-def _env() -> dict:
-    return {k: v for k, v in os.environ.items() if k not in API_KEY_ENV}
+def _env(extra: Optional[dict] = None) -> dict:
+    return {**{k: v for k, v in os.environ.items() if k not in API_KEY_ENV}, **(extra or {})}
 
 
 _ACTIVE: dict[str, Any] = {"proc": None}
@@ -86,9 +102,9 @@ def _on_stop(signum: int, _frame: Any) -> None:
 
 
 def _run(cmd: list[str], *, stdin: str = "", cwd: Optional[str] = None, timeout: float = 120,
-         runner: Runner = _group_run) -> subprocess.CompletedProcess:
+         runner: Runner = _group_run, env: Optional[dict] = None) -> subprocess.CompletedProcess:
     try:
-        return runner(cmd, input=stdin, cwd=cwd, env=_env(), capture_output=True, text=True,
+        return runner(cmd, input=stdin, cwd=cwd, env=_env(env), capture_output=True, text=True,
                       timeout=timeout)
     except FileNotFoundError:
         return subprocess.CompletedProcess(cmd, 127, "", f"{cmd[0]}: not installed")
@@ -212,11 +228,163 @@ def names_model(text: str, model: str) -> bool:
     return name_hint(model) in flat
 
 
-def _served(cli: str, stdout: str) -> tuple[Optional[list[str]], bool]:
-    """The models the CLI says served the run; None when it does not say (codex, agy)."""
+def _pb_fields(buf: bytes) -> dict[int, list]:
+    """One protobuf message's fields: number -> values (ints for varints, bytes for length-delimited).
+    Fixed-width fields are skipped. Raises ValueError on bytes that are not a message."""
+    fields: dict[int, list] = {}
+    i = 0
+
+    def varint() -> int:
+        nonlocal i
+        shift = value = 0
+        while True:
+            if i >= len(buf):
+                raise ValueError("truncated varint")
+            byte = buf[i]
+            i += 1
+            value |= (byte & 0x7F) << shift
+            shift += 7
+            if byte < 0x80:
+                return value
+
+    while i < len(buf):
+        key = varint()
+        number, wire = key >> 3, key & 7
+        if number == 0:
+            raise ValueError("field 0")
+        if wire == 0:
+            fields.setdefault(number, []).append(varint())
+        elif wire == 1:
+            i += 8
+        elif wire == 5:
+            i += 4
+        elif wire == 2:
+            size = varint()
+            if i + size > len(buf):
+                raise ValueError("truncated field")
+            fields.setdefault(number, []).append(buf[i:i + size])
+            i += size
+        else:
+            raise ValueError(f"wire type {wire}")
+    return fields
+
+
+def _pb_str(fields: dict[int, list], number: int) -> Optional[str]:
+    for value in fields.get(number, []):
+        if isinstance(value, bytes):
+            try:
+                return value.decode("utf-8")
+            except UnicodeDecodeError:
+                return None
+    return None
+
+
+def _served_claude(model: str, stdout: str) -> dict:
+    """``modelUsage`` keys come from the API's replies. Claude Code also runs a small model for its own chores
+    (titles, summaries): a Haiku key is ``aux`` unless Haiku was requested."""
+    keys = list(_json(stdout).get("modelUsage") or {})
+    if not keys:
+        return {}
+    aux = [k for k in keys if "haiku" in k and "haiku" not in model]
+    served = [k for k in keys if k not in aux] or keys
+    return {"served": served, "aux": aux, "source": "model_usage"}
+
+
+def _served_codex(stderr: str) -> dict:
+    """``response.model`` from the server's ``response.completed`` frames (``response.created`` when no
+    completed frame was logged), in order, without Codex's own review model."""
+    found: dict[str, list[str]] = {"response.completed": [], "response.created": []}
+    for line in (stderr or "").splitlines():
+        at = line.find("Received message ")
+        if at < 0 or '"response.c' not in line:
+            continue
+        frame = _json(line[at + len("Received message "):])
+        kind, response = frame.get("type"), frame.get("response")
+        if kind in found and isinstance(response, dict) and isinstance(response.get("model"), str):
+            if response["model"] not in found[kind]:
+                found[kind].append(response["model"])
+    models = found["response.completed"] or found["response.created"]
+    if not models:
+        return {}
+    served = [m for m in models if m not in CODEX_AUX]
+    return {"served": served or None, "aux": [m for m in models if m in CODEX_AUX], "source": "api_response"}
+
+
+def _served_agy(stdout: str, conversations: Path = AGY_CONVERSATIONS) -> dict:
+    """agy stores one ``gen_metadata`` row per reply in ``<conversations>/<conversation_id>.db``: field 1 holds
+    the base model (1.19, e.g. ``gemini-4-carbon``) and its label (1.21, ``Gemini 4 Carbon (High)``), field
+    3.28 the configured ID. Read-only; a missing store or row reports nothing."""
+    conversation = _json(stdout).get("conversation_id")
+    if not isinstance(conversation, str) or not re.fullmatch(r"[0-9a-fA-F-]{8,64}", conversation):
+        return {}
+    db = conversations / f"{conversation}.db"
+    if not db.is_file():
+        return {}
+    served: list[str] = []
+    labels: list[str] = []
+    configured: Optional[str] = None
+    try:
+        with sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5) as conn:
+            rows = conn.execute("SELECT data FROM gen_metadata ORDER BY idx").fetchall()
+    except sqlite3.Error:
+        return {}
+    for (data,) in rows:
+        try:
+            top = _pb_fields(bytes(data or b""))
+            gen = _pb_fields(next(v for v in top.get(1, []) if isinstance(v, bytes)))
+        except (ValueError, StopIteration):
+            continue
+        base, label = _pb_str(gen, 19), _pb_str(gen, 21)
+        if base and base not in served:
+            served.append(base)
+        if label and label not in labels:
+            labels.append(label)
+        with suppress(ValueError, StopIteration):
+            config = _pb_fields(next(v for v in top.get(3, []) if isinstance(v, bytes)))
+            configured = configured or _pb_str(config, 28)
+    if not served:
+        return {}
+    return {"served": served, "label": labels[-1] if labels else None, "source": "conversation_db",
+            "configured": configured, "conversation_id": conversation}
+
+
+def _effort(label: Optional[str]) -> Optional[str]:
+    found = re.search(r"\((low|medium|high|xhigh)\)\s*$", label or "", re.IGNORECASE)
+    return found.group(1).lower() if found else None
+
+
+def _mismatch(cli: str, requested: str, served: Optional[list[str]], label: Optional[str] = None) -> Optional[bool]:
+    """True when the record names a model other than the requested one; None when there is no record."""
+    if not served:
+        return None
     if cli == "claude":
-        return list(_json(stdout).get("modelUsage") or {}), True
-    return None, False
+        return not any(m == requested or m.startswith(requested + "-") for m in served)
+    if cli == "agy":
+        suffix = EFFORT_SUFFIX.search(requested)
+        base = EFFORT_SUFFIX.sub("", requested)
+        effort = _effort(label)
+        return any(m != base for m in served) or bool(suffix and effort and effort != suffix.group(1))
+    return any(m != requested for m in served)
+
+
+def _served(cli: str, model: str, proc: subprocess.CompletedProcess,
+            conversations: Path = AGY_CONVERSATIONS) -> dict:
+    """``{served, aux?, label?, source}`` from the CLI's own record of the run; ``{}`` when it has none."""
+    if cli == "claude":
+        return _served_claude(model, proc.stdout)
+    if cli == "codex":
+        return _served_codex(proc.stderr)
+    if cli == "agy":
+        return _served_agy(proc.stdout, conversations)
+    return {}
+
+
+def _log_stderr(cli: str, stderr: str) -> str:
+    """Codex's frame trace holds the whole prompt and every reply: keep only its other lines."""
+    if cli != "codex":
+        return stderr
+    kept = [line for line in (stderr or "").splitlines() if CODEX_TRACE_LINE not in line]
+    return "\n".join(kept) + ("\n" if kept else "")
 
 
 def _lock(out: Path) -> Optional[str]:
@@ -253,8 +421,9 @@ def _command(cli: str, model: str, out: Path, web: bool, prompt: str, timeout: i
 
 def run(cli: str, model: str, prompt: str, out: Path, *, web: bool = False, timeout: int = DEFAULT_TIMEOUT,
         expect_name: Optional[str] = None, probe_first: bool = True,
-        runner: Runner = _group_run) -> dict:
-    report: dict[str, Any] = {"cli": cli, "requested": model, "out": str(out)}
+        runner: Runner = _group_run, conversations: Path = AGY_CONVERSATIONS) -> dict:
+    report: dict[str, Any] = {"kind": REPORT_KIND, "run_id": uuid.uuid4().hex[:12], "cli": cli,
+                              "requested": model, "out": str(out)}
     if probe_first:
         checked = probe(cli, model, runner)
         if not checked.get("reachable"):
@@ -272,16 +441,22 @@ def run(cli: str, model: str, prompt: str, out: Path, *, web: bool = False, time
         if expect_name:
             full += NAME_NOTE.format(name=expect_name)
         cmd, stdin = _command(cli, model, out, web, full, timeout)
-        proc = _run(cmd, stdin=stdin, cwd=str(out.parent), timeout=timeout + 60, runner=runner)
+        started = time.time()
+        proc = _run(cmd, stdin=stdin, cwd=str(out.parent), timeout=timeout + 60, runner=runner,
+                    env=CODEX_TRACE_ENV if cli == "codex" else None)
+        report["started_at"], report["duration_seconds"] = round(started, 3), round(time.time() - started, 1)
         log = out.with_name(out.name + ".run.log")
         log.write_text(f"$ {' '.join(cmd[:-1] if cli == 'agy' else cmd)}\n--- stdout\n{proc.stdout}\n"
-                       f"--- stderr\n{proc.stderr}\n")
+                       f"--- stderr\n{_log_stderr(cli, proc.stderr)}\n")
     finally:
         _unlock(out)
-    served, reported = _served(cli, proc.stdout)
+    record = _served(cli, model, proc, conversations)
+    served = record.get("served")
+    mismatch = _mismatch(cli, model, served, record.get("label"))
     warnings = []
-    if reported and model not in (served or []):
-        warnings.append(f"the CLI reports {served} served this run, not {model}")
+    if mismatch:
+        who = f"{served} ({record['label']})" if record.get("label") else f"{served}"
+        warnings.append(f"{cli} records that {who} served this run, not {model}")
     exists = out.is_file()
     text = out.read_text(errors="replace") if exists else ""
     named: dict[str, Any] = {}
@@ -291,7 +466,11 @@ def run(cli: str, model: str, prompt: str, out: Path, *, web: bool = False, time
             warnings.append(f"the file never names {expect_name}; it may describe another model")
     ok = proc.returncode == 0 and exists
     failure = {} if ok else {"reason": "no file written" if proc.returncode == 0 else _tail(proc.stderr or proc.stdout)}
-    return {**report, "ok": ok, "exit": proc.returncode, "served": served, "served_reported": reported,
+    served_fields = {"served": served, "served_label": record.get("label"), "served_source": record.get("source"),
+                     "served_reported": served is not None, "mismatch": mismatch,
+                     **({"aux": record["aux"]} if record.get("aux") else {}),
+                     **({"configured": record["configured"]} if record.get("configured") else {})}
+    return {**report, "ok": ok, "exit": proc.returncode, **served_fields,
             "bytes": len(text.encode()) if exists else 0, **named, "warnings": warnings, "log": str(log),
             **failure}
 
