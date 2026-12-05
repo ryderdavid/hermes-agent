@@ -216,7 +216,8 @@ def test_list_rows_carry_the_new_fields(runtime, db, monkeypatch):
         result = call("subagent.list")["result"]
         [row] = result["subagents"]
         assert row["title"] == "Copy menu for messages"
-        assert row["step"] == {"id": "1", "text": None, "calls": 1}
+        assert {k: v for k, v in row["step"].items() if k != "at"} == {"id": "1", "text": None, "calls": 1}
+        assert isinstance(row["step"]["at"], float)
         assert row["running_purpose"] == "Searching the web"
         done, old = result["finished"]
         assert done["title"] == "Fix the login button" and done["result_line"] == "Fixed the login button."
@@ -239,3 +240,21 @@ def test_finished_rows_compute_the_result_line(monkeypatch):
     done, failed = async_delegation.finished_workers_for_session("ui", "conv")
     assert done["result_line"] == "Added the copy menu."
     assert "result_line" not in failed
+
+
+def test_running_step_carries_when_it_started(monkeypatch):
+    """hermes-agent-1ag.20: ``step.at`` lets a client show the running call's purpose once the step's
+    sentence is old, instead of a stale sentence."""
+    from tools import delegate_tool_activity as dta
+    from tui_gateway.tool_progress import _step_or_skip
+
+    monkeypatch.setattr(dta.time, "time", lambda: 1_796_450_000.0)
+    _child, activity, _relay = _relay_with_activity([])
+    step_narration.begin_turn(_child)
+    step_narration.note_interim(_child, "Waiting on the agy run.")
+    step_narration.begin_batch(_child, 1)
+    _child.tool_start_callback("c1", "process_manage", {"action": "wait"})
+    step = activity.live_fields()["step"]
+    assert step["at"] == 1_796_450_000.0 and step["text"] == "Waiting on the agy run."
+    assert _step_or_skip(step)["at"] == 1_796_450_000.0
+    assert "at" not in _step_or_skip({"id": "1", "calls": 1})

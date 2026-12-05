@@ -838,7 +838,7 @@ def finished_workers_for_session(
     unit's dispatch), ``completed_at``, ``child_session_id`` (the stored transcript; None for a result written
     before it was recorded) and ``result_line`` (the summary's first sentence, absent without a summary). A
     continued worker has one row per run; only its newest run is returned."""
-    from agent.step_narration import step_line
+    from agent.step_narration import result_line as _result_line
 
     finished: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -856,7 +856,7 @@ def finished_workers_for_session(
             duration = entry.get("duration_seconds")
             child_session_id = entry.get("child_session_id")
             summary = entry.get("summary")
-            result_line = step_line(summary) if isinstance(summary, str) else ""
+            result_line = _result_line(summary) if isinstance(summary, str) else ""
             finished.append({
                 "subagent_id": subagent_id, "delegation_id": delegation_id, "task_index": index,
                 "goal": str((goals[index] if 0 <= index < len(goals) else goals[0]) or ""),

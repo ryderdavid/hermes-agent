@@ -1166,8 +1166,8 @@ class _ChildRun:
         }
         if summary:
             # The worker thread's one-line outcome (hermes-agent-1ag.15), the same line its finished row carries.
-            from agent.step_narration import step_line
-            complete_kwargs["result_line"] = step_line(summary)
+            from agent.step_narration import result_line
+            complete_kwargs["result_line"] = result_line(summary)
         if entry.get("failure_reason"):
             # Classified verdict rides the event so every surface glosses the failure the same way.
             complete_kwargs["failure_reason"] = entry["failure_reason"]

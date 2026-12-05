@@ -523,10 +523,13 @@ def _plan_or_skip(v):
 
 
 def _step_or_skip(v):
-    """A worker's step ``{"id", "text"?, "calls"}`` (``agent.step_narration.current_step``), else omitted."""
+    """A worker's step ``{"id", "text"?, "calls", "at"?}`` (``agent.step_narration.current_step``; ``at`` from
+    ``WorkerActivity.live_fields``), else omitted."""
     if not isinstance(v, dict) or not isinstance(v.get("id"), str) or not isinstance(v.get("calls"), int):
         return None
-    return {"id": v["id"], "calls": v["calls"], **({"text": v["text"]} if isinstance(v.get("text"), str) else {})}
+    at = v.get("at")
+    return {"id": v["id"], "calls": v["calls"], **({"text": v["text"]} if isinstance(v.get("text"), str) else {}),
+            **({"at": float(at)} if isinstance(at, (int, float)) and not isinstance(at, bool) else {})}
 
 
 # Optional subagent.* payload fields in WIRE ORDER: (source key, present-when, coerce). Identity fields

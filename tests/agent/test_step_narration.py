@@ -145,3 +145,10 @@ def test_a_backstory_first_message_opens_its_step_with_the_action():
     step_narration.note_interim(agent, "Run 1 wrote nothing because headless mode denied a shell call. "
                                        "Re-running with write_file only.")
     assert step_narration.begin_batch(agent, 1)["text"] == "Re-running with write_file only."
+
+
+def test_result_line_skips_media_lines():
+    """hermes-agent-1ag.20: a thread row read 'MEDIA:/Users/ryder/.hermes/cache/…' as its outcome."""
+    summary = "MEDIA:/Users/ryder/.hermes/cache/scratch/selfcards2/gemini-4-neon.html\n\nNeon printed on one page."
+    assert step_narration.result_line(summary) == "Neon printed on one page."
+    assert step_narration.result_line("MEDIA:/a.html") == ""

@@ -453,11 +453,13 @@ event("agent.print", AgentPrintPayload, doc="A status line the agent printed dur
 class ToolStep(Payload):
     """``agent.step_narration.current_step``: the step a call belongs to. A step starts with the model's
     one-sentence narration (``text``, absent when it wrote none) and holds every call until the next one;
-    ``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it)."""
+    ``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it). ``at``
+    (worker steps only) is when the step's first call started, in Unix seconds."""
 
     id: str
     text: str | None = None
     calls: int
+    at: float | None = None
 
 
 class ToolStartPayload(Payload):

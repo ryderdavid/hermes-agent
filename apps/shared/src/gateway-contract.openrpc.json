@@ -50705,7 +50705,7 @@
       },
       "ToolStep": {
         "additionalProperties": false,
-        "description": "``agent.step_narration.current_step``: the step a call belongs to. A step starts with the model's\none-sentence narration (``text``, absent when it wrote none) and holds every call until the next one;\n``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it).",
+        "description": "``agent.step_narration.current_step``: the step a call belongs to. A step starts with the model's\none-sentence narration (``text``, absent when it wrote none) and holds every call until the next one;\n``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it). ``at``\n(worker steps only) is when the step's first call started, in Unix seconds.",
         "properties": {
           "id": {
             "title": "Id",
@@ -50726,6 +50726,18 @@
           "calls": {
             "title": "Calls",
             "type": "integer"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "At"
           }
         },
         "required": [

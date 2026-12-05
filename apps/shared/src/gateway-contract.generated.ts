@@ -2600,11 +2600,12 @@ export interface SubagentPlanStep {
   text: string
   [key: string]: unknown
 }
-/** ``agent.step_narration.current_step``: the step a call belongs to. A step starts with the model's one-sentence narration (``text``, absent when it wrote none) and holds every call until the next one; ``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it). */
+/** ``agent.step_narration.current_step``: the step a call belongs to. A step starts with the model's one-sentence narration (``text``, absent when it wrote none) and holds every call until the next one; ``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it). ``at`` (worker steps only) is when the step's first call started, in Unix seconds. */
 export interface ToolStep {
   id: string
   text?: string | null
   calls: number
+  at?: number | null
 }
 /** ``async_delegation.failed_delegations_for_session`` row: one failed task of an async delegation. */
 export interface FailedDelegation {

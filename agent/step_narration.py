@@ -51,6 +51,13 @@ def step_line(text: Any) -> str:
     return first[: STEP_TEXT_MAX_CHARS - 1].rstrip() + "\u2026"
 
 
+
+def result_line(text: Any) -> str:
+    """A finished worker's one-line outcome: ``step_line`` of its summary without ``MEDIA:`` lines, which name
+    files for the client to attach and read as a raw path on a thread row (hermes-agent-1ag.20)."""
+    kept = [ln for ln in str(text or "").splitlines() if not ln.strip().startswith("MEDIA:")]
+    return step_line("\n".join(kept))
+
 _LATER = re.compile(
     r"^(then|next|after that|afterwards?|later|finally|once\b|this (should|will|may)|that (should|will)|"
     r"it (should|will|may))\b",

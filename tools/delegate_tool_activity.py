@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import weakref
 from typing import Any, Callable, Optional
 
@@ -47,6 +48,7 @@ class WorkerActivity:
             self._agent = lambda: agent
         self._lock = threading.Lock()
         self._running: dict[str, dict[str, Any]] = {}
+        self._step_at: dict[str, float] = {}
         self.title: Optional[str] = None
 
     def step(self) -> Optional[dict]:
@@ -66,6 +68,8 @@ class WorkerActivity:
             entry["step"] = step
         with self._lock:
             self._running[entry["tool_id"]] = entry
+            if step is not None:
+                self._step_at.setdefault(str(step.get("id")), time.time())
 
     def on_complete(self, tool_call_id: Any, *_: Any) -> None:
         with self._lock:
@@ -105,7 +109,11 @@ class WorkerActivity:
         out: dict[str, Any] = {"title": self.title} if self.title else {}
         if running:
             if (step := self.step()) is not None:
-                out["step"] = step
+                # ``at``: when the step's first call started (Unix seconds), so a client can tell a
+                # stale sentence from a fresh one and show the running call's purpose instead (1ag.20).
+                with self._lock:
+                    at = self._step_at.get(str(step.get("id")))
+                out["step"] = {**step, **({"at": at} if at is not None else {})}
             if purpose := self.running_purpose():
                 out["running_purpose"] = purpose
         return out
