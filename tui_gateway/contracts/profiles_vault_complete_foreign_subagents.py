@@ -17,7 +17,7 @@ from .base import JsonValue, Params, Result, WireEnum
 from .common import (OpenModel, ProfileParams, SessionParams, SubagentPlanStep, SubagentStatus, TranscriptMessage,
                      WorkerRuntime)
 from .config_free_tier_control import ModelOptionProvider
-from .events import ToolStep
+from .events import ModelRun, ToolStep
 from .registry import method
 
 # ── completions / paste / model keys (methods_complete) ───────────────────────────────────────
@@ -712,6 +712,8 @@ class SubagentSnapshot(Result):
     step: ToolStep | None = None
     #: Running only: the present-tense purpose of the call running now; absent between calls.
     running_purpose: str | None = None
+    #: Each ``model_cli.py run`` the worker made so far: requested vs served model (hermes-agent-1ag.27).
+    model_runs: list[ModelRun] | None = None
 
 
 class FailedDelegation(Result):
@@ -749,6 +751,8 @@ class FinishedWorker(Result):
     title: str | None = None
     #: The first sentence of the worker's final summary (at most 140 chars); absent without a summary.
     result_line: str | None = None
+    #: Each ``model_cli.py run`` the worker made: requested vs served model (hermes-agent-1ag.27).
+    model_runs: list[ModelRun] | None = None
 
 
 class QueuedContinuation(Result):
@@ -846,6 +850,8 @@ class SubagentTranscriptResult(Result):
     child_session_id: str | None = None
     messages: list[TranscriptMessage] = Field(default_factory=list)
     live: SubagentTranscriptLive = Field(default_factory=SubagentTranscriptLive)
+    #: Each ``model_cli.py run`` the worker read a report of: requested vs served model (hermes-agent-1ag.27).
+    model_runs: list[ModelRun] | None = None
 
 
 method("subagent.transcript", params=SubagentIdParams, result=SubagentTranscriptResult,

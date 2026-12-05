@@ -20557,6 +20557,21 @@
             ],
             "default": null,
             "title": "Result Line"
+          },
+          "model_runs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ModelRun"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Model Runs"
           }
         },
         "required": [
@@ -27950,6 +27965,118 @@
           "model"
         ],
         "title": "ModelProgressPayload",
+        "type": "object"
+      },
+      "ModelRun": {
+        "additionalProperties": false,
+        "description": "One ``model_cli.py run`` a worker made (``agent.model_runs``, hermes-agent-1ag.27). ``served`` is what the\nCLI's own record says answered (claude ``modelUsage``, Codex's server reply, agy's conversation store); null\nwhen the CLI kept no record, which a client shows as \"not reported\", never as the requested model.\n``mismatch`` is true when the record names another model, null without a record. ``source`` is\n``model_usage``, ``api_response`` or ``conversation_db``.",
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "cli": {
+            "title": "Cli",
+            "type": "string"
+          },
+          "requested": {
+            "title": "Requested",
+            "type": "string"
+          },
+          "served": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Served"
+          },
+          "served_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Served Label"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source"
+          },
+          "mismatch": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mismatch"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ok"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Started At"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Duration Seconds"
+          }
+        },
+        "required": [
+          "run_id",
+          "cli",
+          "requested"
+        ],
+        "title": "ModelRun",
         "type": "object"
       },
       "ModelSaveKeyParams": {
@@ -47336,6 +47463,21 @@
             ],
             "default": null,
             "title": "Result Line"
+          },
+          "model_runs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ModelRun"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Model Runs"
           }
         },
         "required": [
@@ -48079,6 +48221,21 @@
             ],
             "default": null,
             "title": "Running Purpose"
+          },
+          "model_runs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ModelRun"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Model Runs"
           }
         },
         "required": [
@@ -48293,6 +48450,21 @@
           },
           "live": {
             "$ref": "#/components/schemas/SubagentTranscriptLive"
+          },
+          "model_runs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ModelRun"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Model Runs"
           }
         },
         "required": [

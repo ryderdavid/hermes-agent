@@ -110,6 +110,7 @@ def test_finished_worker_reads_from_this_sessions_finished_rows(runtime, store, 
     _validate(result)
     assert result["available"] and result["status"] == "failed" and result["title"] == "Long-press copy menu"
     assert [m["role"] for m in result["messages"]] == ["user", "assistant"]
+    assert "model_runs" not in result
     assert result["live"] == {"step": None, "tools": []}
 
     unknown = call("subagent.transcript", subagent_id="sa-nope")["result"]
@@ -134,3 +135,30 @@ def test_placeholder_title_is_not_a_title(runtime, store, monkeypatch):
 def test_capability_is_advertised():
     from tui_gateway.methods_threads import THREAD_CAPABILITIES
     assert "threads.transcript" in THREAD_CAPABILITIES
+
+
+def test_a_finished_workers_stored_reports_give_its_model_runs(runtime, store, monkeypatch):
+    """hermes-agent-1ag.27: the ``model_cli.py run`` reports in the worker's stored tool rows."""
+    import json
+    from tools import async_delegation
+
+    _server, owner, _transport, call = runtime
+    owner["agent"] = _Agent(session_id="conv", _session_db=store)
+    report = {"kind": "model_cli.run", "run_id": "a1b2c3d4e5f6", "cli": "agy", "requested": "gemini-4-carbon-high",
+              "served": ["gemini-4-carbon"], "served_label": "Gemini 4 Carbon (High)",
+              "served_source": "conversation_db", "mismatch": False, "ok": True}
+    store.append_message("child-s", "user", "Make the card")
+    store.append_message("child-s", "assistant", "Running agy.", tool_calls=[
+        {"id": "c1", "type": "function", "function": {"name": "terminal", "arguments": '{"command": "x"}'}}])
+    store.append_message("child-s", "tool", json.dumps({"output": json.dumps(report, indent=2), "exit_code": 0}),
+                         tool_name="terminal", tool_call_id="c1")
+    rows = [{"subagent_id": "sa-done", "delegation_id": "d1", "task_index": 0, "goal": "Make the card",
+             "status": "completed", "tool_count": 1, "duration_seconds": 1.0, "model": "m", "started_at": 1.0,
+             "completed_at": 2.0, "child_session_id": "child-s"}]
+    monkeypatch.setattr(async_delegation, "finished_workers_for_session", lambda *a, **k: [dict(r) for r in rows])
+    result = call("subagent.transcript", subagent_id="sa-done")["result"]
+    _validate(result)
+    assert result["model_runs"] == [{"run_id": "a1b2c3d4e5f6", "cli": "agy", "requested": "gemini-4-carbon-high",
+                                     "served": ["gemini-4-carbon"], "mismatch": False,
+                                     "served_label": "Gemini 4 Carbon (High)", "source": "conversation_db",
+                                     "ok": True}]

@@ -868,6 +868,9 @@ def finished_workers_for_session(
                 "child_session_id": child_session_id if isinstance(child_session_id, str) and child_session_id else None,
                 # First sentence of the worker's final summary (hermes-agent-1ag.15); absent without one.
                 **({"result_line": result_line} if result_line else {}),
+                # The model_cli.py runs it made: requested vs served (hermes-agent-1ag.27).
+                **({"model_runs": entry["model_runs"]} if isinstance(entry.get("model_runs"), list)
+                   and entry["model_runs"] else {}),
             })
     return finished[:limit]
 

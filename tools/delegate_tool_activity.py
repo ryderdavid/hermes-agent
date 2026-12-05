@@ -11,6 +11,9 @@ hooks the child's stable-id tool callbacks:
   (``_history_to_messages``) shows the worker's rows with ``purpose``, ``purpose_done`` and ``step``;
 - ``tool_complete_callback`` (fired after the row is stored) drops the running call.
 
+It also collects the model runs the worker's tool results report (``agent.model_runs``, hermes-agent-1ag.27):
+the requested and the served model of each ``model_cli.py run``, for the thread's ``model_runs``.
+
 It also holds the worker's model-generated ``title`` once the title thread has stored it (the child's
 ``_on_session_title``, which ``agent.title_generator.maybe_title_subagent`` calls). Display only:
 nothing here reaches the child's model context, and a failure never reaches its run.
@@ -49,6 +52,7 @@ class WorkerActivity:
         self._lock = threading.Lock()
         self._running: dict[str, dict[str, Any]] = {}
         self._step_at: dict[str, float] = {}
+        self._model_runs: list[dict[str, Any]] = []
         self.title: Optional[str] = None
 
     def step(self) -> Optional[dict]:
@@ -82,6 +86,20 @@ class WorkerActivity:
         step = (entry or {}).get("step") or self.step()
         return {"tool_step": dict(step)} if step else {}
 
+    def on_result(self, result: Any) -> None:
+        """Keep the model runs a tool result reports (``model_cli.py run`` reports), once each."""
+        from agent.model_runs import merge, runs_in_result
+        if not isinstance(result, str) or "model_cli.run" not in result:
+            return
+        runs = runs_in_result(result)
+        if runs:
+            with self._lock:
+                merge(self._model_runs, runs)
+
+    def model_runs(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(r, **({"served": list(r["served"])} if r.get("served") else {})) for r in self._model_runs]
+
     def running_tools(self) -> list[dict[str, Any]]:
         """Calls started whose result is not stored yet, oldest first (copies)."""
         with self._lock:
@@ -105,8 +123,11 @@ class WorkerActivity:
                 record["title"] = title
 
     def live_fields(self, *, running: bool = True) -> dict[str, Any]:
-        """``title`` always (once there is one); ``step`` and ``running_purpose`` only while ``running``."""
+        """``title`` and ``model_runs`` always (once there are any); ``step`` and ``running_purpose`` only while
+        ``running``."""
         out: dict[str, Any] = {"title": self.title} if self.title else {}
+        if runs := self.model_runs():
+            out["model_runs"] = runs
         if running:
             if (step := self.step()) is not None:
                 # ``at``: when the step's first call started (Unix seconds), so a client can tell a
@@ -156,6 +177,10 @@ def attach_worker_activity(agent: Any) -> WorkerActivity:
             merged.update(activity.result_metadata(tool_call_id))
         except Exception:
             logger.debug("worker tool_step metadata failed", exc_info=True)
+        try:
+            activity.on_result(result)
+        except Exception:
+            logger.debug("worker model run scan failed", exc_info=True)
         return merged
 
     agent.tool_result_metadata_callback = result_metadata

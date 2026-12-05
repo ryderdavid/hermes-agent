@@ -400,7 +400,14 @@ def _(rid, params):
         stored_ids = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}
         live = {"step": activity.step(),
                 "tools": [t for t in activity.running_tools() if t["tool_id"] not in stored_ids]}
-    return _ok(rid, {**result, "available": True, "messages": messages, "live": live})
+    # The model_cli.py runs the worker read reports of: stored rows, plus any the live activity saw first
+    # (hermes-agent-1ag.27).
+    from agent.model_runs import merge, runs_in_messages
+    model_runs = runs_in_messages(history)
+    if activity is not None:
+        merge(model_runs, activity.model_runs())
+    return _ok(rid, {**result, "available": True, "messages": messages, "live": live,
+                     **({"model_runs": model_runs} if model_runs else {})})
 
 
 def register(server):

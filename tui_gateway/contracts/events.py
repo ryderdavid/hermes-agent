@@ -462,6 +462,25 @@ class ToolStep(Payload):
     at: float | None = None
 
 
+class ModelRun(Payload):
+    """One ``model_cli.py run`` a worker made (``agent.model_runs``, hermes-agent-1ag.27). ``served`` is what the
+    CLI's own record says answered (claude ``modelUsage``, Codex's server reply, agy's conversation store); null
+    when the CLI kept no record, which a client shows as "not reported", never as the requested model.
+    ``mismatch`` is true when the record names another model, null without a record. ``source`` is
+    ``model_usage``, ``api_response`` or ``conversation_db``."""
+
+    run_id: str
+    cli: str
+    requested: str
+    served: list[str] | None = None
+    served_label: str | None = None
+    source: str | None = None
+    mismatch: bool | None = None
+    ok: bool | None = None
+    started_at: float | None = None
+    duration_seconds: float | None = None
+
+
 class ToolStartPayload(Payload):
     """``tool_progress._on_tool_start`` (+ ``agent_callbacks._mirror_subagent_to_child`` rows with
     ``preview`` and empty ``args``). ``todos``/``revision`` are NOT set by the emitter; kept optional
@@ -765,6 +784,8 @@ class SubagentEventPayload(Payload):
     running_purpose: str | None = None
     #: ``subagent.complete``: the first sentence of the worker's final summary (at most 140 chars).
     result_line: str | None = None
+    #: Each ``model_cli.py run`` the worker made so far, oldest first: requested vs served model.
+    model_runs: list[ModelRun] | None = None
 
 
 for _name, _doc in (
@@ -1033,7 +1054,7 @@ __all__ = [
     "BillingBlock", "BillingStepUpVerificationPayload", "BrowserProgressPayload", "ChangeSignalPayload", "ErrorPayload",
     "ErrorSurface", "FreeTierChallengePayload", "GatewayReadyPayload",
     "MessageCompletePayload", "MessageInterimPayload", "MessageReaction", "MessageReactionPayload", "MoaAggregatingPayload",
-    "MoaPhasePayload", "MoaProgressPayload", "MoaReferencePayload", "NoticePayload",
+    "MoaPhasePayload", "MoaProgressPayload", "MoaReferencePayload", "ModelRun", "NoticePayload",
     "NotificationClearPayload", "NotificationShowPayload", "OpenPayload", "PaneRevealPayload",
     "PetChangedPayload", "PetGenerateProgressPayload", "PetHatchProgressPayload", "PreviewClosePayload",
     "PreviewOpenPayload", "PreviewRestartProgressPayload", "ReactionPayload", "ResumePhaseStatus",

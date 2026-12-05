@@ -532,6 +532,12 @@ def _step_or_skip(v):
             **({"at": float(at)} if isinstance(at, (int, float)) and not isinstance(at, bool) else {})}
 
 
+def _model_runs_or_skip(v):
+    """``agent.model_runs`` rows (``WorkerActivity.live_fields`` / the result entry), else omitted."""
+    from agent.model_runs import coerce_runs
+    return coerce_runs(v)
+
+
 # Optional subagent.* payload fields in WIRE ORDER: (source key, present-when, coerce). Identity fields
 # are all optional: older emitters omit them and the TUI spawn tree falls back to flat rendering.
 # `tool_name`/`text` are fed from the positional name/preview; `output_tail` is a list of dicts.
@@ -548,6 +554,8 @@ _SUBAGENT_FIELDS = (
     # The worker thread's generated title, current step, running call and one-line outcome (hermes-agent-1ag.15).
     ("title", bool, str), ("step", bool, _step_or_skip), ("running_purpose", bool, str),
     ("result_line", bool, str),
+    # Each model_cli.py run the worker made: requested vs served model (hermes-agent-1ag.27).
+    ("model_runs", bool, _model_runs_or_skip),
 )
 
 

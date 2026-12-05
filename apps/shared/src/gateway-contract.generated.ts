@@ -2552,6 +2552,7 @@ export interface SubagentSnapshot {
   title?: string | null
   step?: ToolStep | null
   running_purpose?: string | null
+  model_runs?: ModelRun[] | null
 }
 /** Lifecycle of one delegated child (``tools/delegate_tool_child_run.py``); ``failed`` / ``error`` / ``timeout`` / ``interrupted`` / ``completed`` are terminal. */
 export type SubagentStatus = 'queued' | 'running' | 'completed' | 'failed' | 'error' | 'timeout' | 'interrupted'
@@ -2607,6 +2608,19 @@ export interface ToolStep {
   calls: number
   at?: number | null
 }
+/** One ``model_cli.py run`` a worker made (``agent.model_runs``, hermes-agent-1ag.27). ``served`` is what the CLI's own record says answered (claude ``modelUsage``, Codex's server reply, agy's conversation store); null when the CLI kept no record, which a client shows as "not reported", never as the requested model. ``mismatch`` is true when the record names another model, null without a record. ``source`` is ``model_usage``, ``api_response`` or ``conversation_db``. */
+export interface ModelRun {
+  run_id: string
+  cli: string
+  requested: string
+  served?: string[] | null
+  served_label?: string | null
+  source?: string | null
+  mismatch?: boolean | null
+  ok?: boolean | null
+  started_at?: number | null
+  duration_seconds?: number | null
+}
 /** ``async_delegation.failed_delegations_for_session`` row: one failed task of an async delegation. */
 export interface FailedDelegation {
   delegation_id: string
@@ -2640,6 +2654,7 @@ export interface FinishedWorker {
   child_session_id?: string | null
   title?: string | null
   result_line?: string | null
+  model_runs?: ModelRun[] | null
 }
 export interface SubagentRosterResult {
   sessions?: SubagentRosterEntry[]
@@ -2674,6 +2689,7 @@ export interface SubagentTranscriptResult {
   child_session_id?: string | null
   messages?: TranscriptMessage[]
   live?: SubagentTranscriptLive
+  model_runs?: ModelRun[] | null
 }
 /** One transcript row as the gateway PROJECTS it for renderers (``session_history._project_history``): ``text``, display-only ``timestamp`` / ``display_kind`` / ``display_metadata``, the durable ``row_id`` rewind targets, and for tool rows raw ``content``, ``tool_call_id``, ``name``, ``context`` and ``args``. Assistant detail sidecars (``reasoning``, …) ride as extra keys. */
 export interface TranscriptMessage {
@@ -6747,6 +6763,7 @@ export interface SubagentEventPayload {
   step?: ToolStep | null
   running_purpose?: string | null
   result_line?: string | null
+  model_runs?: ModelRun[] | null
 }
 /** ``tools/delegate_tool_results.py::_extract_output_tail`` row. */
 export interface SubagentOutputTailEntry {

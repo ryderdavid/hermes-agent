@@ -258,3 +258,64 @@ def test_running_step_carries_when_it_started(monkeypatch):
     assert step["at"] == 1_796_450_000.0 and step["text"] == "Waiting on the agy run."
     assert _step_or_skip(step)["at"] == 1_796_450_000.0
     assert "at" not in _step_or_skip({"id": "1", "calls": 1})
+
+
+# ── model runs (hermes-agent-1ag.27) ──────────────────────────────────────────────────────────
+
+_RUN = {"kind": "model_cli.run", "run_id": "a1b2c3d4e5f6", "cli": "codex", "requested": "gpt-6.2-sol",
+        "ok": True, "served": ["gpt-5.6-luna"], "served_source": "api_response", "served_reported": True,
+        "mismatch": True, "warnings": ["codex records that ['gpt-5.6-luna'] served this run, not gpt-6.2-sol"]}
+
+
+def test_a_model_cli_report_in_a_tool_result_rides_the_workers_events(monkeypatch):
+    import json
+    from tui_gateway import server
+    from tui_gateway.contracts.events import SubagentEventPayload
+
+    events = []
+    child, activity, relay = _relay_with_activity(events)
+    args = {"command": "python model_cli.py run --cli codex ..."}
+    child.tool_start_callback("c1", "terminal", args)
+    child.tool_result_metadata_callback("c1", "terminal", args,
+                                        json.dumps({"output": json.dumps(_RUN, indent=2), "exit_code": 0}))
+    child.tool_complete_callback("c1", "terminal", args, "")
+    relay("tool.started", "read_file", "card.html", {"path": "/tmp/card.html"})
+    relay("subagent.complete", preview="Done.", status="completed", summary="Ran it.")
+    by_type = {a[0]: kw for a, kw in events}
+    [run] = by_type["subagent.tool"]["model_runs"]
+    assert run["requested"] == "gpt-6.2-sol" and run["served"] == ["gpt-5.6-luna"] and run["mismatch"] is True
+    assert by_type["subagent.complete"]["model_runs"] == [run]
+    assert activity.live_fields(running=False)["model_runs"] == [run]
+
+    frames = []
+    monkeypatch.setattr(server, "_emit", lambda event_type, sid, payload: frames.append((event_type, payload)))
+    monkeypatch.setattr(server, "_mirror_subagent_to_child", lambda *a, **k: None)
+    for (event_type, name, preview, *_), kw in events:
+        server._on_tool_progress("parent-sid", event_type, name, preview, None, **kw)
+    payloads = dict(frames)
+    SubagentEventPayload.model_validate(payloads["subagent.tool"])
+    assert payloads["subagent.tool"]["model_runs"][0]["source"] == "api_response"
+    assert payloads["subagent.complete"]["model_runs"][0]["mismatch"] is True
+
+
+def test_result_entry_and_finished_rows_keep_the_model_runs(monkeypatch):
+    import json
+    from agent.model_runs import runs_in_messages
+    from tools import async_delegation
+    from tools.delegate_tool_child_run import _ChildRun
+
+    runs = runs_in_messages([{"role": "tool", "content": json.dumps({"output": json.dumps(_RUN)})}])
+    sent = []
+    run = _ChildRun.__new__(_ChildRun)
+    run.child_progress_cb = lambda event, **kw: sent.append((event, kw))
+    run.child, run.child_task_id, run.wall_start = SimpleNamespace(), "task", 0.0
+    run.emit_complete({}, {"summary": "Ran it.", "status": "completed", "api_calls": 1, "model_runs": runs}, 1.0)
+    [(_event, kw)] = sent
+    assert kw["model_runs"] == runs
+
+    monkeypatch.setattr(async_delegation, "_ended_delegation_rows", lambda *a, **k: [
+        ("d1", "completed", 1.0, 2.0, {"goal": "g"},
+         {"subagent_id": "sa-1", "status": "completed", "summary": "Ran it.", "model_runs": runs}),
+        ("d2", "completed", 1.0, 2.0, {"goal": "g"}, {"subagent_id": "sa-2", "status": "completed"})])
+    done, plain = async_delegation.finished_workers_for_session("ui", "conv")
+    assert done["model_runs"] == runs and "model_runs" not in plain

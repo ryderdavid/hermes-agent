@@ -723,6 +723,11 @@ def _build_result_entry(
             entry["model"] = (_runtime.get("model") or {}).get("value")
     if (_plan := result_plan(result)) is not None:
         entry["plan"] = _plan
+    # Each model_cli.py run the worker read a report of: requested vs served (hermes-agent-1ag.27).
+    from agent.model_runs import runs_in_messages
+    with _quiet("model run scan failed: %s"):
+        if _model_runs := runs_in_messages(result.get("messages") or []):
+            entry["model_runs"] = _model_runs
     if status == "failed":
         entry["error"] = result.get("error", "Subagent did not produce a response.")
         # Classified reason from the child loop (e.g. "rate_limit", "billing")
@@ -1168,6 +1173,8 @@ class _ChildRun:
             # The worker thread's one-line outcome (hermes-agent-1ag.15), the same line its finished row carries.
             from agent.step_narration import result_line
             complete_kwargs["result_line"] = result_line(summary)
+        if entry.get("model_runs"):
+            complete_kwargs["model_runs"] = entry["model_runs"]
         if entry.get("failure_reason"):
             # Classified verdict rides the event so every surface glosses the failure the same way.
             complete_kwargs["failure_reason"] = entry["failure_reason"]
