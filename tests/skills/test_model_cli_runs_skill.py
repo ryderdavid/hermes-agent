@@ -1,5 +1,6 @@
 """model-cli-runs: probe before dispatch, tested run commands, served-model and name checks
-(hermes-agent-1ag.16 / .17 / .18). No live CLI calls: subprocess.run is replaced."""
+(hermes-agent-1ag.16 / .17 / .18 / .27). Claude and Codex only: Antigravity runs as a Hermes ACP worker, so
+``agy`` is refused with that pointer. No live CLI calls: subprocess.run is replaced."""
 
 import importlib.util
 import json
@@ -27,34 +28,38 @@ class FakeRunner:
 
     def __call__(self, cmd, **kw):
         self.calls.append((cmd, kw))
-        if self.write and cmd[:2] != ["agy", "models"]:
+        if self.write:
             path, text = self.write
             Path(path).write_text(text)
         out, code, *err = self.answers.get(" ".join(cmd[:2]), self.answers.get(cmd[0], ("", 0)))
         return subprocess.CompletedProcess(cmd, code, out, err[0] if err else "")
 
 
-AGY_MODELS = "Fetching available models...\ngemini-4-carbon-high\tGemini 4 Carbon (High)\n" \
-             "gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\n"
+OPUS = json.dumps({"is_error": False, "modelUsage": {"claude-opus-5-5": {}}})
 
 
 def test_probe_reports_each_unreachable_model_with_its_reason(mc, tmp_path):
     cache = tmp_path / "models_cache.json"
     cache.write_text(json.dumps({"models": [{"slug": "gpt-6.2-sol"}, {"slug": "gpt-5.6-luna"}]}))
-    runner = FakeRunner({"agy models": (AGY_MODELS, 0)})
+    runner = FakeRunner({})
     codex = mc.probe_codex("gpt-5.5", runner, cache=cache)
     assert not codex["reachable"] and "does not offer gpt-5.5" in codex["reason"]
     assert mc.probe_codex("gpt-6.2-sol", runner, cache=cache)["reachable"]
-    assert not mc.probe("agy", "gemini-3-pro", runner)["reachable"]
-    bare = mc.probe("agy", "gemini-4-hydrogen", runner)
-    assert not bare["reachable"] and bare["candidates"] == ["gemini-4-hydrogen-medium"]
-    assert mc.probe("agy", "gemini-4-carbon-high", runner)["reachable"]
     assert not mc.probe("gemini", "gemini-3-flash", runner)["reachable"]
 
 
+@pytest.mark.parametrize("cli", ["agy", "gemini"])
+def test_google_models_point_at_the_antigravity_acp_worker_and_run_nothing(mc, tmp_path, cli):
+    runner = FakeRunner({})
+    checked = mc.probe(cli, "gemini-4-carbon-high", runner)
+    assert not checked["reachable"] and 'worker_runtime="antigravity"' in checked["reason"]
+    report = mc.run(cli, "gemini-4-carbon-high", "x", tmp_path / "card.html", runner=runner, probe_first=False)
+    assert report["ok"] is False and 'worker_runtime="antigravity"' in report["reason"]
+    assert runner.calls == [] and not (tmp_path / "card.html.lock").exists()
+
+
 def test_probe_claude_needs_the_requested_model_to_serve(mc):
-    good = FakeRunner({"claude": (json.dumps({"is_error": False, "modelUsage": {"claude-opus-5-5": {}}}), 0)})
-    assert mc.probe("claude", "claude-opus-5-5", good)["reachable"]
+    assert mc.probe("claude", "claude-opus-5-5", FakeRunner({"claude": (OPUS, 0)}))["reachable"]
     other = FakeRunner({"claude": (json.dumps({"is_error": False, "modelUsage": {"claude-sonnet-5-5": {}}}), 0)})
     assert not mc.probe("claude", "claude-opus-5-5", other)["reachable"]
 
@@ -62,32 +67,27 @@ def test_probe_claude_needs_the_requested_model_to_serve(mc):
 def test_api_keys_never_reach_a_cli(mc, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "x")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
-    runner = FakeRunner({"agy models": (AGY_MODELS, 0)})
-    mc.probe("agy", "gemini-4-carbon-high", runner)
+    runner = FakeRunner({"claude": (OPUS, 0)})
+    mc.probe("claude", "claude-opus-5-5", runner)
     env = runner.calls[0][1]["env"]
     assert "GEMINI_API_KEY" not in env and "ANTHROPIC_API_KEY" not in env
 
 
 def test_run_refuses_an_unreachable_model_and_runs_nothing_else(mc, tmp_path):
-    runner = FakeRunner({"agy models": (AGY_MODELS, 0)})
-    report = mc.run("agy", "gemini-3-pro", "Describe yourself.", tmp_path / "card.html", runner=runner)
-    assert report["ok"] is False and "gemini-3-pro" in report["reason"]
-    assert [c[0][:2] for c in runner.calls] == [["agy", "models"]]
+    runner = FakeRunner({"claude": (json.dumps({"is_error": True, "result": "no such model"}), 1)})
+    report = mc.run("claude", "claude-opus-9", "Describe yourself.", tmp_path / "card.html", runner=runner)
+    assert report["ok"] is False and "no such model" in report["reason"]
+    assert len(runner.calls) == 1
 
 
-def test_agy_run_tells_the_model_shell_is_off_and_allows_only_its_folder(mc, tmp_path):
+def test_claude_run_tells_the_model_shell_is_off_and_names_it(mc, tmp_path):
     out = tmp_path / "card.html"
-    runner = FakeRunner({"agy models": (AGY_MODELS, 0), "agy": ("{}", 0)},
-                        write=(out, "<h1>Gemini 4 Carbon</h1>"))
-    report = mc.run("agy", "gemini-4-carbon-high", "Describe yourself.", out, runner=runner,
-                    expect_name="Gemini 4 Carbon")
-    cmd = runner.calls[-1][0]
-    assert "accept-edits" in cmd and "Shell commands are not available" in cmd[-1]
-    assert "Refer to yourself as Gemini 4 Carbon." in cmd[-1]
-    assert report["served"] is None and report["served_reported"] is False
-    settings = json.loads(cmd[cmd.index("--settings") + 1])
-    assert settings["useG1Credits"] is False
-    assert settings["permissions"]["allow"] == [f"write_file({tmp_path}/**)", f"read_file({tmp_path}/**)"]
+    runner = FakeRunner({"claude": (OPUS, 0)}, write=(out, "<h1>Claude Opus 5.5</h1>"))
+    report = mc.run("claude", "claude-opus-5-5", "Describe yourself.", out, runner=runner,
+                    expect_name="Claude Opus 5.5", probe_first=False)
+    cmd, kw = runner.calls[-1]
+    assert "Shell commands are not available" in kw["input"] and "Refer to yourself as Claude Opus 5.5." in kw["input"]
+    assert cmd[cmd.index("--add-dir") + 1] == str(tmp_path)
     assert report["ok"] and report["names_model"] and report["warnings"] == []
     assert not (tmp_path / "card.html.lock").exists()
 
@@ -103,28 +103,27 @@ def test_claude_run_sends_the_prompt_on_stdin_and_flags_a_different_served_model
 
 
 def test_a_card_about_another_model_is_flagged(mc, tmp_path):
-    out = tmp_path / "google-gemini-3-pro.html"
-    runner = FakeRunner({"agy models": (AGY_MODELS, 0), "agy": ("{}", 0)},
-                        write=(out, "<h1>Gemini 4 Carbon</h1> model card"))
-    report = mc.run("agy", "gemini-4-hydrogen-medium", "Describe yourself.", out, runner=runner,
-                    expect_name="Gemini 4 Hydrogen")
+    out = tmp_path / "card.html"
+    runner = FakeRunner({"claude": (OPUS, 0)}, write=(out, "<h1>Claude Sonnet 5.5</h1> model card"))
+    report = mc.run("claude", "claude-opus-5-5", "Describe yourself.", out, runner=runner,
+                    expect_name="Claude Opus 5.5", probe_first=False)
     assert report["names_model"] is False
-    assert any("never names Gemini 4 Hydrogen" in w for w in report["warnings"])
+    assert any("never names Claude Opus 5.5" in w for w in report["warnings"])
 
 
 def test_without_expect_name_there_is_no_name_check(mc, tmp_path):
     """A review or other non-self task must not raise a names_model false alarm."""
     out = tmp_path / "review.md"
-    runner = FakeRunner({"agy models": (AGY_MODELS, 0), "agy": ("{}", 0)}, write=(out, "## Front end"))
-    report = mc.run("agy", "gemini-4-carbon-high", "Review this.", out, runner=runner)
+    runner = FakeRunner({"claude": (OPUS, 0)}, write=(out, "## Front end"))
+    report = mc.run("claude", "claude-opus-5-5", "Review this.", out, runner=runner, probe_first=False)
     assert report["ok"] and "names_model" not in report and report["warnings"] == []
 
 
 def test_a_leftover_file_is_moved_aside_and_never_passes(mc, tmp_path):
     out = tmp_path / "card.html"
     out.write_text("<h1>old</h1>")
-    runner = FakeRunner({"agy models": (AGY_MODELS, 0), "agy": ("{}", 0)})
-    report = mc.run("agy", "gemini-4-carbon-high", "Describe yourself.", out, runner=runner)
+    report = mc.run("claude", "claude-opus-5-5", "x", out, runner=FakeRunner({"claude": (OPUS, 0)}),
+                    probe_first=False)
     assert report["ok"] is False and report["reason"] == "no file written"
     assert (tmp_path / "card.html.prev").read_text() == "<h1>old</h1>"
 
@@ -133,19 +132,19 @@ def test_a_live_lock_refuses_a_second_writer_and_a_stale_one_is_cleared(mc, tmp_
     import os
     out = tmp_path / "card.html"
     (tmp_path / "card.html.lock").write_text(str(os.getpid()))
-    runner = FakeRunner({"agy models": (AGY_MODELS, 0), "agy": ("{}", 0)}, write=(out, "x"))
-    report = mc.run("agy", "gemini-4-carbon-high", "x", out, runner=runner)
+    runner = FakeRunner({"claude": (OPUS, 0)}, write=(out, "x"))
+    report = mc.run("claude", "claude-opus-5-5", "x", out, runner=runner, probe_first=False)
     assert report["ok"] is False and "another run" in report["reason"]
     (tmp_path / "card.html.lock").write_text("999999999")
-    assert mc.run("agy", "gemini-4-carbon-high", "x", out, runner=runner)["ok"]
+    assert mc.run("claude", "claude-opus-5-5", "x", out, runner=runner, probe_first=False)["ok"]
     assert not (tmp_path / "card.html.lock").exists()
 
 
 def test_skip_probe_runs_the_model_directly(mc, tmp_path):
     out = tmp_path / "card.html"
-    runner = FakeRunner({"agy": ("{}", 0)}, write=(out, "x"))
-    report = mc.run("agy", "gemini-4-carbon-high", "x", out, runner=runner, probe_first=False)
-    assert report["ok"] and [c[0][0] for c in runner.calls] == ["agy"]
+    runner = FakeRunner({"claude": (OPUS, 0)}, write=(out, "x"))
+    report = mc.run("claude", "claude-opus-5-5", "x", out, runner=runner, probe_first=False)
+    assert report["ok"] and len(runner.calls) == 1
 
 
 def test_the_cli_runs_in_its_own_process_group(mc):
@@ -155,8 +154,8 @@ def test_the_cli_runs_in_its_own_process_group(mc):
 
 
 def test_no_file_written_is_not_ok(mc, tmp_path):
-    runner = FakeRunner({"agy models": (AGY_MODELS, 0), "agy": ("{}", 0)})
-    report = mc.run("agy", "gemini-4-carbon-high", "Describe yourself.", tmp_path / "x.html", runner=runner)
+    report = mc.run("claude", "claude-opus-5-5", "x", tmp_path / "x.html", runner=FakeRunner({"claude": (OPUS, 0)}),
+                    probe_first=False)
     assert report["ok"] is False and report["reason"] == "no file written"
 
 
@@ -199,66 +198,6 @@ def test_codex_flags_another_served_model_and_says_nothing_without_a_trace(mc, t
                    probe_first=False)
     assert quiet["served"] is None and quiet["served_reported"] is False and quiet["mismatch"] is None
     assert quiet["served_source"] is None and quiet["warnings"] == []
-
-
-def _varint(n):
-    out = bytearray()
-    while True:
-        byte, n = n & 0x7F, n >> 7
-        out.append(byte | (0x80 if n else 0))
-        if not n:
-            return bytes(out)
-
-
-def _field(number, value):
-    if isinstance(value, int):
-        return _varint(number << 3) + _varint(value)
-    data = value.encode() if isinstance(value, str) else value
-    return _varint(number << 3 | 2) + _varint(len(data)) + data
-
-
-def _agy_store(tmp_path, conversation, base, label, configured):
-    import sqlite3
-    folder = tmp_path / "conversations"
-    folder.mkdir(exist_ok=True)
-    gen = _field(19, base) + _field(20, _field(2, "MODEL_PLACEHOLDER_M527")) + _field(21, label) + _field(3, 7)
-    blob = _field(1, gen) + _field(3, _field(28, configured) + _field(13, _field(39, b"\x01"))) + _field(5, 42)
-    with sqlite3.connect(folder / f"{conversation}.db") as conn:
-        conn.execute("CREATE TABLE gen_metadata (idx integer, data blob, size integer NOT NULL DEFAULT 0, "
-                     "PRIMARY KEY (idx))")
-        conn.execute("INSERT INTO gen_metadata VALUES (0, ?, ?)", (blob, len(blob)))
-    return folder
-
-
-CONVERSATION = "aa44a9a9-90b3-462d-8aad-ce9ef9849509"
-
-
-def test_agy_served_model_comes_from_its_conversation_store(mc, tmp_path):
-    out = tmp_path / "card.html"
-    store = _agy_store(tmp_path, CONVERSATION, "gemini-4-carbon", "Gemini 4 Carbon (High)", "gemini-4-carbon-high")
-    runner = FakeRunner({"agy": (json.dumps({"conversation_id": CONVERSATION, "status": "ok"}), 0)}, write=(out, "x"))
-    report = mc.run("agy", "gemini-4-carbon-high", "x", out, runner=runner, probe_first=False, conversations=store)
-    assert report["served"] == ["gemini-4-carbon"] and report["served_label"] == "Gemini 4 Carbon (High)"
-    assert report["served_source"] == "conversation_db" and report["configured"] == "gemini-4-carbon-high"
-    assert report["mismatch"] is False and report["warnings"] == []
-
-
-@pytest.mark.parametrize("base, label", [("gemini-4-hydrogen", "Gemini 4 Hydrogen (High)"),
-                                         ("gemini-4-carbon", "Gemini 4 Carbon (Low)")])
-def test_agy_flags_another_model_or_effort(mc, tmp_path, base, label):
-    out = tmp_path / "card.html"
-    store = _agy_store(tmp_path, CONVERSATION, base, label, "gemini-4-carbon-high")
-    runner = FakeRunner({"agy": (json.dumps({"conversation_id": CONVERSATION}), 0)}, write=(out, "x"))
-    report = mc.run("agy", "gemini-4-carbon-high", "x", out, runner=runner, probe_first=False, conversations=store)
-    assert report["mismatch"] is True and label in report["warnings"][0]
-
-
-def test_agy_without_a_store_reports_nothing(mc, tmp_path):
-    out = tmp_path / "card.html"
-    runner = FakeRunner({"agy": (json.dumps({"conversation_id": "../../etc/passwd"}), 0)}, write=(out, "x"))
-    report = mc.run("agy", "gemini-4-carbon-high", "x", out, runner=runner, probe_first=False,
-                    conversations=tmp_path)
-    assert report["served"] is None and report["mismatch"] is None
 
 
 def test_claude_lists_its_own_chore_model_as_aux(mc, tmp_path):

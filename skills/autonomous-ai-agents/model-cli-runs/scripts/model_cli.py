@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Check and run a named model headless through its own CLI (claude, codex, agy, gemini).
+"""Check and run a named model headless through its own CLI (claude, codex).
 
-    model_cli.py probe claude:claude-opus-5-5 agy:gemini-4-hydrogen-medium codex:gpt-5.5
+    model_cli.py probe claude:claude-opus-5-5 codex:gpt-5.5
     model_cli.py run --cli claude --model claude-sonnet-5-5 --prompt-file p.txt --out /abs/card.html \
         [--web] [--expect-name "Claude Sonnet 5.5"] [--skip-probe] [--timeout 480]
 
@@ -11,11 +11,14 @@ saves with its own file tool; shell is off where the CLI allows it), then checks
 (an earlier one is moved to ``<out>.prev`` first), which model actually served it, and with
 ``--expect-name`` whether the file names that model. The served model comes from each CLI's own record:
 claude's ``modelUsage``, the ``response.model`` of Codex's server replies (read from its WebSocket trace on
-stderr, which is then dropped from the log because it holds the prompt), and agy's per-reply generation
-metadata in its conversation store. ``served`` is null when the record is missing; ``mismatch`` is true when
+stderr, which is then dropped from the log because it holds the prompt). ``served`` is null when the record is missing; ``mismatch`` is true when
 the record names another model. The report carries ``kind: "model_cli.run"`` so a harness can find it. It never swaps in another model: an unreachable one
 is reported, not replaced. The CLI runs in its own process group under a lock on ``<out>``, and stopping
 the helper stops the CLI, so a killed run leaves no orphan writing the file. Stdlib only.
+
+Google models never run here: Hermes reaches Antigravity only through its ACP worker
+(``delegate_task`` with ``worker_runtime="antigravity"``), which records the served model itself. ``agy``
+and ``gemini`` targets probe as unreachable with that pointer.
 """
 
 from __future__ import annotations
@@ -25,7 +28,6 @@ import json
 import os
 import re
 import signal
-import sqlite3
 import subprocess
 import sys
 import time
@@ -53,7 +55,9 @@ CODEX_TRACE_ENV = {"RUST_LOG": "tungstenite::protocol=trace"}
 CODEX_TRACE_LINE = "tungstenite::protocol"
 # Models a CLI runs for itself next to the requested one: listed as ``aux``, never as served.
 CODEX_AUX = {"codex-auto-review"}
-AGY_CONVERSATIONS = Path.home() / ".gemini" / "antigravity-cli" / "conversations"
+ANTIGRAVITY_ROUTE = ("Google models run through Hermes's Antigravity ACP worker, not this helper: call "
+                     "delegate_task with worker_runtime=\"antigravity\" and worker_model set to the model")
+RUNNABLE = ("claude", "codex")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -151,33 +155,16 @@ def probe_codex(model: str, runner: Runner = _group_run,
             "reason": f"this Codex account does not offer {model}"}
 
 
-def _agy_models(runner: Runner) -> tuple[dict, str]:
-    proc = _run(["agy", "models"], timeout=90, runner=runner)
-    found = {}
-    for line in proc.stdout.splitlines():
-        parts = line.split("\t")
-        if len(parts) == 2 and parts[0].strip() and " " not in parts[0].strip():
-            found[parts[0].strip()] = parts[1].strip()
-    return found, (proc.stderr if proc.returncode else "")
-
-
 def probe_agy(model: str, runner: Runner = _group_run) -> dict:
-    models, err = _agy_models(runner)
-    if not models:
-        return {"reachable": False, "reason": _tail(err) or "agy listed no models; sign in with agy"}
-    if model in models:
-        return {"reachable": True, "display": models[model]}
-    close = sorted(m for m in models if m.startswith(model))
-    reason = (f"agy has no {model}; pick one of {close}" if close
-              else f"agy has no {model}; it offers {sorted(models)}")
-    return {"reachable": False, "candidates": close, "reason": reason}
+    """Antigravity runs only as a Hermes ACP worker: the bare ``agy --print`` route is gone."""
+    return {"reachable": False, "reason": ANTIGRAVITY_ROUTE}
 
 
 def probe_gemini(model: str, runner: Runner = _group_run) -> dict:
     """The Gemini CLI on a personal login needs a Cloud project, which can bill: never a free route."""
     return {"reachable": False,
-            "reason": "the Gemini CLI needs a Google Cloud project (GOOGLE_CLOUD_PROJECT), which can bill; "
-                      "use agy for Google models"}
+            "reason": "the Gemini CLI needs a Google Cloud project (GOOGLE_CLOUD_PROJECT), which can bill. "
+                      + ANTIGRAVITY_ROUTE}
 
 
 PROBES: dict[str, Callable[..., dict]] = {
@@ -205,17 +192,6 @@ def codex_cmd(model: str, out: Path, web: bool) -> list[str]:
             "-C", str(out.parent), "--json"]
 
 
-def agy_cmd(model: str, out: Path, web: bool, timeout: int = 600) -> list[str]:
-    allow = [f"write_file({out.parent}/**)", f"read_file({out.parent}/**)"]
-    if web:
-        allow += ["read_url(*)", "search_web(*)"]
-    # accept-edits denies shell in print mode: the prompt says so, or the model tries and stops.
-    settings = {"useG1Credits": False, "permissions": {"allow": allow}}
-    return ["agy", "--mode", "accept-edits", "--add-dir", str(out.parent), "--settings",
-            json.dumps(settings), "--model", model, "--output-format", "json",
-            "--print-timeout", f"{timeout}s", "--print"]
-
-
 def name_hint(model: str) -> str:
     """The model's name as prose writes it, normalized: ``claude-opus-5-5`` -> ``opus 5 5``."""
     base = EFFORT_SUFFIX.sub("", model.lower())
@@ -226,58 +202,6 @@ def name_hint(model: str) -> str:
 def names_model(text: str, model: str) -> bool:
     flat = " ".join(re.split(r"[-_.\s]+", text.lower()))
     return name_hint(model) in flat
-
-
-def _pb_varint(buf: bytes, i: int) -> tuple[int, int]:
-    shift = value = 0
-    while True:
-        if i >= len(buf):
-            raise ValueError("truncated varint")
-        byte = buf[i]
-        i += 1
-        value |= (byte & 0x7F) << shift
-        shift += 7
-        if byte < 0x80:
-            return value, i
-
-
-def _pb_bytes(buf: bytes, i: int) -> tuple[bytes, int]:
-    size, i = _pb_varint(buf, i)
-    if i + size > len(buf):
-        raise ValueError("truncated field")
-    return buf[i:i + size], i + size
-
-
-# Wire type -> reader returning (value or None to skip, next offset).
-_PB_READERS: dict[int, Callable[[bytes, int], tuple[Any, int]]] = {
-    0: _pb_varint, 1: lambda buf, i: (None, i + 8), 2: _pb_bytes, 5: lambda buf, i: (None, i + 4),
-}
-
-
-def _pb_fields(buf: bytes) -> dict[int, list]:
-    """One protobuf message's fields: number -> values (ints for varints, bytes for length-delimited).
-    Fixed-width fields are skipped. Raises ValueError on bytes that are not a message."""
-    fields: dict[int, list] = {}
-    i = 0
-    while i < len(buf):
-        key, i = _pb_varint(buf, i)
-        number, reader = key >> 3, _PB_READERS.get(key & 7)
-        if number == 0 or reader is None:
-            raise ValueError(f"not a message (field {number}, wire {key & 7})")
-        value, i = reader(buf, i)
-        if value is not None:
-            fields.setdefault(number, []).append(value)
-    return fields
-
-
-def _pb_str(fields: dict[int, list], number: int) -> Optional[str]:
-    for value in fields.get(number, []):
-        if isinstance(value, bytes):
-            try:
-                return value.decode("utf-8")
-            except UnicodeDecodeError:
-                return None
-    return None
 
 
 def _served_claude(model: str, stdout: str) -> dict:
@@ -311,72 +235,21 @@ def _served_codex(stderr: str) -> dict:
     return {"served": served or None, "aux": [m for m in models if m in CODEX_AUX], "source": "api_response"}
 
 
-def _served_agy(stdout: str, conversations: Path = AGY_CONVERSATIONS) -> dict:
-    """agy stores one ``gen_metadata`` row per reply in ``<conversations>/<conversation_id>.db``: field 1 holds
-    the base model (1.19, e.g. ``gemini-4-carbon``) and its label (1.21, ``Gemini 4 Carbon (High)``), field
-    3.28 the configured ID. Read-only; a missing store or row reports nothing."""
-    conversation = _json(stdout).get("conversation_id")
-    if not isinstance(conversation, str) or not re.fullmatch(r"[0-9a-fA-F-]{8,64}", conversation):
-        return {}
-    db = conversations / f"{conversation}.db"
-    if not db.is_file():
-        return {}
-    served: list[str] = []
-    labels: list[str] = []
-    configured: Optional[str] = None
-    try:
-        with sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5) as conn:
-            rows = conn.execute("SELECT data FROM gen_metadata ORDER BY idx").fetchall()
-    except sqlite3.Error:
-        return {}
-    for (data,) in rows:
-        try:
-            top = _pb_fields(bytes(data or b""))
-            gen = _pb_fields(next(v for v in top.get(1, []) if isinstance(v, bytes)))
-        except (ValueError, StopIteration):
-            continue
-        base, label = _pb_str(gen, 19), _pb_str(gen, 21)
-        if base and base not in served:
-            served.append(base)
-        if label and label not in labels:
-            labels.append(label)
-        with suppress(ValueError, StopIteration):
-            config = _pb_fields(next(v for v in top.get(3, []) if isinstance(v, bytes)))
-            configured = configured or _pb_str(config, 28)
-    if not served:
-        return {}
-    return {"served": served, "label": labels[-1] if labels else None, "source": "conversation_db",
-            "configured": configured, "conversation_id": conversation}
-
-
-def _effort(label: Optional[str]) -> Optional[str]:
-    found = re.search(r"\((low|medium|high|xhigh)\)\s*$", label or "", re.IGNORECASE)
-    return found.group(1).lower() if found else None
-
-
 def _mismatch(cli: str, requested: str, served: Optional[list[str]], label: Optional[str] = None) -> Optional[bool]:
     """True when the record names a model other than the requested one; None when there is no record."""
     if not served:
         return None
     if cli == "claude":
         return not any(m == requested or m.startswith(requested + "-") for m in served)
-    if cli == "agy":
-        suffix = EFFORT_SUFFIX.search(requested)
-        base = EFFORT_SUFFIX.sub("", requested)
-        effort = _effort(label)
-        return any(m != base for m in served) or bool(suffix and effort and effort != suffix.group(1))
     return any(m != requested for m in served)
 
 
-def _served(cli: str, model: str, proc: subprocess.CompletedProcess,
-            conversations: Path = AGY_CONVERSATIONS) -> dict:
+def _served(cli: str, model: str, proc: subprocess.CompletedProcess) -> dict:
     """``{served, aux?, label?, source}`` from the CLI's own record of the run; ``{}`` when it has none."""
     if cli == "claude":
         return _served_claude(model, proc.stdout)
     if cli == "codex":
         return _served_codex(proc.stderr)
-    if cli == "agy":
-        return _served_agy(proc.stdout, conversations)
     return {}
 
 
@@ -412,19 +285,17 @@ def _unlock(out: Path) -> None:
     out.with_name(out.name + ".lock").unlink(missing_ok=True)
 
 
-def _command(cli: str, model: str, out: Path, web: bool, prompt: str, timeout: int) -> tuple[list[str], str]:
-    if cli == "claude":
-        return claude_cmd(model, out, web), prompt
-    if cli == "codex":
-        return codex_cmd(model, out, web), prompt
-    return agy_cmd(model, out, web, timeout) + [prompt], ""
+def _command(cli: str, model: str, out: Path, web: bool, prompt: str) -> tuple[list[str], str]:
+    return (claude_cmd if cli == "claude" else codex_cmd)(model, out, web), prompt
 
 
 def run(cli: str, model: str, prompt: str, out: Path, *, web: bool = False, timeout: int = DEFAULT_TIMEOUT,
         expect_name: Optional[str] = None, probe_first: bool = True,
-        runner: Runner = _group_run, conversations: Path = AGY_CONVERSATIONS) -> dict:
+        runner: Runner = _group_run) -> dict:
     report: dict[str, Any] = {"kind": REPORT_KIND, "run_id": uuid.uuid4().hex[:12], "cli": cli,
                               "requested": model, "out": str(out)}
+    if cli not in RUNNABLE:
+        return {**report, "ok": False, "reason": probe(cli, model, runner).get("reason")}
     if probe_first:
         checked = probe(cli, model, runner)
         if not checked.get("reachable"):
@@ -441,17 +312,17 @@ def run(cli: str, model: str, prompt: str, out: Path, *, web: bool = False, time
         full = prompt + (SAVE_NOTE if cli == "codex" else NO_SHELL_NOTE).format(out=out)
         if expect_name:
             full += NAME_NOTE.format(name=expect_name)
-        cmd, stdin = _command(cli, model, out, web, full, timeout)
+        cmd, stdin = _command(cli, model, out, web, full)
         started = time.time()
         proc = _run(cmd, stdin=stdin, cwd=str(out.parent), timeout=timeout + 60, runner=runner,
                     env=CODEX_TRACE_ENV if cli == "codex" else None)
         report["started_at"], report["duration_seconds"] = round(started, 3), round(time.time() - started, 1)
         log = out.with_name(out.name + ".run.log")
-        log.write_text(f"$ {' '.join(cmd[:-1] if cli == 'agy' else cmd)}\n--- stdout\n{proc.stdout}\n"
+        log.write_text(f"$ {' '.join(cmd)}\n--- stdout\n{proc.stdout}\n"
                        f"--- stderr\n{_log_stderr(cli, proc.stderr)}\n")
     finally:
         _unlock(out)
-    record = _served(cli, model, proc, conversations)
+    record = _served(cli, model, proc)
     served = record.get("served")
     mismatch = _mismatch(cli, model, served, record.get("label"))
     warnings = []

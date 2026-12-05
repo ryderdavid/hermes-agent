@@ -18,8 +18,9 @@ from dataclasses import replace
 from typing import Any, Mapping, Optional
 
 WORKER_RUNTIME_GUIDANCE = (
-    "Use worker_runtime=\"antigravity\" only when the user explicitly asks for an Antigravity, agy or "
-    "Gemini-via-Antigravity worker; it runs the user's own Antigravity CLI as the worker."
+    "Use worker_runtime=\"antigravity\" when the user asks for an Antigravity, agy or Google Gemini model to do "
+    "the task; it runs the user's own Antigravity CLI as the worker and is the only way to reach it (never run "
+    "agy from the terminal)."
 )
 _EFFORT_DESCRIPTION = (
     "Optional reasoning effort for this task only (e.g. low, medium, high). Overrides the route default; "
@@ -38,7 +39,7 @@ def worker_schema_extension(config: Mapping[str, Any]) -> tuple[dict[str, dict[s
     reap_orphans_once()  # session start: a crashed process's recorded agy workers go before new ones start
     props["worker_runtime"] = {
         "type": "string", "enum": ["antigravity"],
-        "description": "Run this task as a direct Antigravity CLI worker (explicit user request only).",
+        "description": "Run this task as an Antigravity CLI worker (a Google Gemini model the user asked for).",
     }
     props["worker_model"] = {
         "type": "string",

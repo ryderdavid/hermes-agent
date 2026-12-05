@@ -88,7 +88,8 @@ def test_schema_offers_runtime_fields_only_when_available(tmp_path):
     props = on["parameters"]["properties"]["tasks"]["items"]["properties"]
     assert props["worker_runtime"]["enum"] == ["antigravity"] and "worker_model" in props
     assert "reasoning_effort" in props
-    assert "explicitly asks for an Antigravity" in on["description"]
+    # ACP is Hermes's only Antigravity route (hermes-agent-1ag.28): the schema says so, never "use agy directly".
+    assert "the only way to reach it" in on["description"] and "never run agy from the terminal" in on["description"]
     assert json.dumps(on, sort_keys=True) == json.dumps(_schema(_cfg(tmp_path)), sort_keys=True)
     for cfg in (_cfg(tmp_path, enabled=False), {"external_workers": {"antigravity": {"command": str(tmp_path / "x")}}}):
         off = _schema(cfg)
