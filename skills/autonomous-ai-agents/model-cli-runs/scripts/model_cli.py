@@ -228,44 +228,45 @@ def names_model(text: str, model: str) -> bool:
     return name_hint(model) in flat
 
 
+def _pb_varint(buf: bytes, i: int) -> tuple[int, int]:
+    shift = value = 0
+    while True:
+        if i >= len(buf):
+            raise ValueError("truncated varint")
+        byte = buf[i]
+        i += 1
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        if byte < 0x80:
+            return value, i
+
+
+def _pb_bytes(buf: bytes, i: int) -> tuple[bytes, int]:
+    size, i = _pb_varint(buf, i)
+    if i + size > len(buf):
+        raise ValueError("truncated field")
+    return buf[i:i + size], i + size
+
+
+# Wire type -> reader returning (value or None to skip, next offset).
+_PB_READERS: dict[int, Callable[[bytes, int], tuple[Any, int]]] = {
+    0: _pb_varint, 1: lambda buf, i: (None, i + 8), 2: _pb_bytes, 5: lambda buf, i: (None, i + 4),
+}
+
+
 def _pb_fields(buf: bytes) -> dict[int, list]:
     """One protobuf message's fields: number -> values (ints for varints, bytes for length-delimited).
     Fixed-width fields are skipped. Raises ValueError on bytes that are not a message."""
     fields: dict[int, list] = {}
     i = 0
-
-    def varint() -> int:
-        nonlocal i
-        shift = value = 0
-        while True:
-            if i >= len(buf):
-                raise ValueError("truncated varint")
-            byte = buf[i]
-            i += 1
-            value |= (byte & 0x7F) << shift
-            shift += 7
-            if byte < 0x80:
-                return value
-
     while i < len(buf):
-        key = varint()
-        number, wire = key >> 3, key & 7
-        if number == 0:
-            raise ValueError("field 0")
-        if wire == 0:
-            fields.setdefault(number, []).append(varint())
-        elif wire == 1:
-            i += 8
-        elif wire == 5:
-            i += 4
-        elif wire == 2:
-            size = varint()
-            if i + size > len(buf):
-                raise ValueError("truncated field")
-            fields.setdefault(number, []).append(buf[i:i + size])
-            i += size
-        else:
-            raise ValueError(f"wire type {wire}")
+        key, i = _pb_varint(buf, i)
+        number, reader = key >> 3, _PB_READERS.get(key & 7)
+        if number == 0 or reader is None:
+            raise ValueError(f"not a message (field {number}, wire {key & 7})")
+        value, i = reader(buf, i)
+        if value is not None:
+            fields.setdefault(number, []).append(value)
     return fields
 
 
