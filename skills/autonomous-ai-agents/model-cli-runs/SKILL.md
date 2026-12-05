@@ -1,7 +1,7 @@
 ---
 name: model-cli-runs
 description: "Run a named model headless through its own CLI."
-version: 1.0.0
+version: 1.1.0
 author: Ryder Cobean (ryderdavid), Hermes Agent
 license: MIT
 platforms: [linux, macos]
@@ -40,10 +40,14 @@ Run the helper with `terminal`. Paths are relative to this skill's directory.
 ```
 python3 scripts/model_cli.py probe claude:claude-opus-5-5 codex:gpt-5.6-sol agy:gemini-4-hydrogen-medium
 python3 scripts/model_cli.py run --cli agy --model gemini-4-hydrogen-medium \
-    --prompt-file /abs/prompt.txt --out /abs/out/gemini-4-hydrogen.html --web
+    --prompt-file /abs/prompt.txt --out /abs/out/gemini-4-hydrogen.html --web \
+    --expect-name "Gemini 4 Hydrogen" --skip-probe
 ```
 
-Both print one JSON object and exit 1 when anything failed.
+Both print one JSON object and exit 1 when anything failed. `run` finishes within its `--timeout`
+(default 480 s) plus a minute, so a foreground `terminal` call with `timeout: 600` holds it.
+`--expect-name` is for self-description tasks only: it tells the model its display name (no effort
+tier) and warns when the file never names it. `--skip-probe` skips the repeat probe after step 2.
 
 ## Quick Reference
 
@@ -63,12 +67,20 @@ Both print one JSON object and exit 1 when anything failed.
 3. Tell the user which models cannot run and why (the probe's `reason`), and ask before
    substituting. Never run a different model under the requested one's name, and never save its
    output under the requested model's file name.
-4. Give each reachable model its own worker with `delegate_task`, or run them directly. Each worker
-   calls `run` with the user's prompt in a file and an absolute `--out` path. Add `--web` only when
-   the task needs research.
+4. Give each reachable model its own worker with `delegate_task`. Default to threads: the user
+   watches the thread list, and a shell job started with `terminal(background=true)` never appears
+   there and has no live transcript. Run directly only for a single quick call. Each worker calls
+   `run` with the user's prompt in a file and an absolute `--out` path (any extension: `.md` suits a
+   consultation answer). Add `--web` only when the task needs research. Copy the command into the
+   brief exactly, with nothing after the last flag.
 5. Read each report: `ok`, `warnings`, `served`, `names_model`. Pass every warning on to the user.
-6. Check the file itself (open it, render it, count pages) before calling it done. To fix something,
-   re-run `run` once with the feedback appended to the prompt.
+6. Check the file itself (open it, render it, count pages) before calling it done. Layout checks
+   (page count, 480px render, no external resources) do not catch content regressions: also check
+   that specs are filled in and sources have links.
+7. To fix something, re-run `run` with the feedback AND the previous attempt's facts appended to a
+   copy of the prompt, and say "keep every sourced fact and link; change only what the feedback
+   names". `run` moves the earlier file to `<out>.prev`, so compare the two and keep the better one,
+   not the latest. Up to three attempts; stop early once the file passes every check.
 
 ## Pitfalls
 
@@ -83,9 +95,20 @@ Both print one JSON object and exit 1 when anything failed.
   `names_model: false` flags it; tell the user rather than renaming the file.
 - `process_manage` needs the real `session_id` from the `terminal` result that started a background
   run. Do not call it in the same batch.
+- `terminal` rejects a command containing `&` backgrounding. For parallel runs use one thread per
+  model.
+- `run` holds `<out>.lock` and runs the CLI in its own process group: stopping the helper (its
+  `process_manage` kill, a timeout) stops the CLI too, and a second run on the same `--out` is
+  refused while the first is alive. `pkill -f <prompt path>` cannot find the CLIs (they get the
+  prompt on stdin or as text), so never rely on it.
+- A retry that only describes the layout fix makes the model rewrite from memory: a `claude -p`
+  re-run may do no web research and drop sourced facts (step 7 prevents it).
+- Fixed page heights with `overflow:hidden` clip content on phones; ask for them only inside
+  `@media print`.
 
 ## Verification
 
 `probe` exits 0 only when every target is reachable. A good `run` report has `ok: true`, no
-`warnings`, `names_model: true` and, for `claude`, the requested ID in `served`. The full command
+`warnings`, `names_model: true` when `--expect-name` was given and, for `claude`, the requested ID
+in `served` (`served` is null for `codex` and `agy`, which do not report it). The full command
 and output of each run are in the `.run.log` file next to `--out`.
