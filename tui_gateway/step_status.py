@@ -1,7 +1,7 @@
 """One "current step" line for clients: ``status.update`` with ``kind="step"`` (hermes-agent-1ag.1).
 
-The model's own interim text is the best answer to "what is it doing?", so it wins: its first sentence is
-sent as the step at once. Tool purpose labels fill the gaps: a purpose becomes the step only when the
+The model's own interim text is the best answer to "what is it doing?", so it wins: the sentence naming
+its action (``step_sentence``) is sent as the step at once. Tool purpose labels fill the gaps: a purpose becomes the step only when the
 model has said nothing for ``INTERIM_HOLD_SECONDS``, so a sentence the model wrote is not replaced by the
 next tool's label a second later. The same text is never sent twice in a row.
 
@@ -14,7 +14,7 @@ import time
 from typing import Any, Callable, Optional
 
 from agent.step_narration import STEP_TEXT_MAX_CHARS as MAX_CHARS
-from agent.step_narration import step_line
+from agent.step_narration import step_line, step_sentence
 
 INTERIM_HOLD_SECONDS = 90.0
 _KEY = "step_status"
@@ -34,8 +34,8 @@ def _send(session: Optional[dict], emit: Callable[[dict], Any], line: str, sourc
 
 def on_interim(session: Optional[dict], emit: Callable[[dict], Any], text: Any,
                now: Callable[[], float] = time.monotonic) -> bool:
-    """The model wrote interim text: its first sentence is the step."""
-    return _send(session, emit, step_line(text), "interim", now())
+    """The model wrote interim text: the sentence naming its action is the step."""
+    return _send(session, emit, step_sentence(text), "interim", now())
 
 
 def on_purpose(session: Optional[dict], emit: Callable[[dict], Any], purpose: Any,

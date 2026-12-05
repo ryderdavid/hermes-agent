@@ -125,3 +125,23 @@ def test_step_line_is_the_first_sentence_on_one_line():
     assert step_narration.step_line("Reading the log.\n\nThen fixing it.") == "Reading the log."
     long = step_narration.step_line("word " * 80)
     assert len(long) <= step_narration.STEP_TEXT_MAX_CHARS and long.endswith("…")
+
+
+def test_a_step_names_the_action_not_the_backstory_before_it():
+    """hermes-agent-1ag.20: a worker's row read 'Run 1 wrote nothing because…' while it re-ran."""
+    pick = step_narration.step_sentence
+    assert pick("The first run stopped after one turn, so no file was written. Re-running once with that "
+                "feedback.") == "Re-running once with that feedback."
+    assert pick("Comparing the app's request with the gateway. Then I'll fix it.") == (
+        "Comparing the app's request with the gateway.")
+    assert pick("Starting the build. This should take a minute.") == "Starting the build."
+    assert pick("Running the widget tests now.") == "Running the widget tests now."
+    assert pick("") == ""
+
+
+def test_a_backstory_first_message_opens_its_step_with_the_action():
+    agent = _watched()
+    step_narration.begin_turn(agent)
+    step_narration.note_interim(agent, "Run 1 wrote nothing because headless mode denied a shell call. "
+                                       "Re-running with write_file only.")
+    assert step_narration.begin_batch(agent, 1)["text"] == "Re-running with write_file only."

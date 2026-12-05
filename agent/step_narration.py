@@ -51,6 +51,26 @@ def step_line(text: Any) -> str:
     return first[: STEP_TEXT_MAX_CHARS - 1].rstrip() + "\u2026"
 
 
+_LATER = re.compile(
+    r"^(then|next|after that|afterwards?|later|finally|once\b|this (should|will|may)|that (should|will)|"
+    r"it (should|will|may))\b",
+    re.IGNORECASE,
+)
+
+
+def step_sentence(text: Any) -> str:
+    """The sentence of an interim message that names the coming step, as ``step_line`` formats it.
+
+    Models put context first and the action last ("Run 1 wrote nothing because a shell call was denied.
+    Re-running with write_file only."), so the step is the last sentence that is not about later ("Then
+    I'll fix it.", "This should take a minute."); the first sentence would show a stale explanation as
+    what the worker is doing now (hermes-agent-1ag.20). One sentence is itself."""
+    flat = " ".join(str(text or "").split())
+    sentences = [s for s in _SENTENCE_END.split(flat) if s]
+    now = [s for s in sentences if not _LATER.match(s)]
+    return step_line(now[-1] if now else flat)
+
+
 def begin_turn(agent: Any, now: Callable[[], float] = time.monotonic) -> None:
     """Start the silence clock with the turn: the user's message is the last thing they saw answered."""
     setattr(agent, _STATE, {"calls": 0, "since": now(), "nudged": False, "spoke": False})
@@ -58,10 +78,10 @@ def begin_turn(agent: Any, now: Callable[[], float] = time.monotonic) -> None:
 
 
 def note_interim(agent: Any, text: Any = None, now: Callable[[], float] = time.monotonic) -> None:
-    """The model told the user something: the silence ends here, and its first sentence names the next
-    step (the batch it is about to send)."""
+    """The model told the user something: the silence ends here, and the sentence naming its action
+    (``step_sentence``) names the next step (the batch it is about to send)."""
     setattr(agent, _STATE, {"calls": 0, "since": now(), "nudged": False, "spoke": True})
-    line = step_line(text)
+    line = step_sentence(text)
     if line:
         steps = _steps(agent)
         steps["pending"] = line

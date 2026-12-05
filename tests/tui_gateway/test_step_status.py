@@ -53,3 +53,10 @@ def test_no_session_sends_nothing():
     assert not step_status.on_interim(None, sent.append, "x")
     assert not step_status.on_purpose(None, sent.append, "x")
     assert sent == []
+
+
+def test_interim_step_skips_the_backstory_sentence():
+    """hermes-agent-1ag.20: the status line names what runs now, not why the last try failed."""
+    session, sent = {}, []
+    step_status.on_interim(session, sent.append, "The print check said 2 pages. Re-checking the page count.")
+    assert sent[-1] == {"kind": "step", "text": "Re-checking the page count."}
