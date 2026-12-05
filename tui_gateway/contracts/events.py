@@ -463,7 +463,8 @@ class ToolStep(Payload):
 
 
 class ModelRun(Payload):
-    """One ``model_cli.py run`` a worker made (``agent.model_runs``, hermes-agent-1ag.27). ``served`` is what the
+    """One model run a worker made: a ``model_cli.py run`` or an Antigravity ACP turn (``cli: "agy acp"``)
+    (``agent.model_runs``, hermes-agent-1ag.27). ``served`` is what the
     CLI's own record says answered (claude ``modelUsage``, Codex's server reply, agy's conversation store); null
     when the CLI kept no record, which a client shows as "not reported", never as the requested model.
     ``mismatch`` is true when the record names another model, null without a record. ``source`` is
@@ -479,6 +480,8 @@ class ModelRun(Payload):
     ok: bool | None = None
     started_at: float | None = None
     duration_seconds: float | None = None
+    # Antigravity ACP turns only: a mid-session model switch, a recorded mismatch, capacity/retry log lines.
+    warnings: list[str] | None = None
 
 
 class ToolStartPayload(Payload):

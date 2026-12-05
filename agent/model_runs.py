@@ -1,4 +1,6 @@
-"""Model runs a worker made through ``model_cli.py run``, for its thread (hermes-agent-1ag.27).
+"""Model runs a worker made, for its thread (hermes-agent-1ag.27): each ``model_cli.py run`` (Claude, Codex)
+and each turn of an Antigravity ACP worker (``cli: "agy acp"``, built by
+:mod:`agent.transports.antigravity_acp_session` from agy's conversation store, with ``warnings``).
 
 The model-cli-runs helper prints one JSON report per run with ``"kind": "model_cli.run"``: the requested
 model and, from each CLI's own record, the model that actually served it. A worker reads that report in a
@@ -141,7 +143,7 @@ def coerce_runs(value: Any) -> Optional[list[dict[str, Any]]]:
     if not isinstance(value, list):
         return None
     keys = ("run_id", "cli", "requested", "served", "served_label", "source", "mismatch", "ok", "started_at",
-            "duration_seconds")
+            "duration_seconds", "warnings")
     rows = []
     for item in value:
         if isinstance(item, dict) and _str(item.get("cli")) and _str(item.get("requested")):

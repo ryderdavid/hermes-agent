@@ -14,14 +14,17 @@ from pathlib import Path
 FAKE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_agy_acp.py"
 
 
-def make_agy(tmp_path: Path, mode: str = "ok", version: str = "1.5.21", name: str = "agy") -> tuple[Path, Path]:
-    """An executable ``agy`` shim running the fake server in ``mode``; returns ``(shim, log)``."""
+def make_agy(tmp_path: Path, mode: str = "ok", version: str = "1.5.21", name: str = "agy",
+             store: Path | None = None) -> tuple[Path, Path]:
+    """An executable ``agy`` shim running the fake server in ``mode``; returns ``(shim, log)``. ``store``: the
+    conversations folder the ``served`` mode writes agy's records to."""
     log = tmp_path / f"{name}-{mode}.log"
     shim = tmp_path / name
+    extra = f' --fake-store "{store}"' if store else ""
     shim.write_text(
         "#!/bin/sh\n"
         f'exec "{sys.executable}" -I "{FAKE}" --fake-mode {mode} --fake-log "{log}" '
-        f'--fake-version {version} "$@"\n', encoding="utf-8")
+        f'--fake-version {version}{extra} "$@"\n', encoding="utf-8")
     shim.chmod(shim.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return shim, log
 
@@ -47,10 +50,10 @@ def settings_for(shim: Path, **overrides):
     return replace(base, **overrides)
 
 
-def new_session(tmp_path: Path, mode: str = "ok", *, cwd: Path | None = None, **kwargs):
+def new_session(tmp_path: Path, mode: str = "ok", *, cwd: Path | None = None, store: Path | None = None, **kwargs):
     """A started :class:`AntigravitySession` against the fake server in ``mode``; returns ``(session, log)``."""
     from agent.transports.antigravity_acp_session import AntigravitySession
-    shim, log = make_agy(tmp_path, mode)
+    shim, log = make_agy(tmp_path, mode, store=store)
     workdir = cwd or tmp_path / "ws"
     workdir.mkdir(exist_ok=True)
     session = AntigravitySession(settings_for(shim, **kwargs.pop("settings", {})), str(shim), "1.5.21",

@@ -30,7 +30,9 @@ def test_ok_handshake_is_a_plain_acp_client(tmp_path):
         assert new["params"] == {"cwd": str(tmp_path / "ws"), "mcpServers": []}
         assert session.state == "idle" and session.protocol_version == 1
         assert session.session_id and session.agent_version == "1.5.21"
-        assert spawn_event(log)["argv"] == ["acp", "--sandbox"]
+        argv = spawn_event(log)["argv"]
+        # agy's own log, per session (capacity and retry lines it keeps off the JSON-RPC stream).
+        assert argv[:3] == ["acp", "--sandbox", "--log-file"] and argv[3] == str(session.log_path) and len(argv) == 4
     finally:
         session.close()
     assert session.state == "terminal"

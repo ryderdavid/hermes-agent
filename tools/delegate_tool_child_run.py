@@ -724,9 +724,12 @@ def _build_result_entry(
     if (_plan := result_plan(result)) is not None:
         entry["plan"] = _plan
     # Each model_cli.py run the worker read a report of: requested vs served (hermes-agent-1ag.27).
-    from agent.model_runs import runs_in_messages
+    # An Antigravity ACP worker reports its own turns (``result["model_runs"]``, from agy's store).
+    from agent.model_runs import coerce_runs, merge, runs_in_messages
     with _quiet("model run scan failed: %s"):
-        if _model_runs := runs_in_messages(result.get("messages") or []):
+        _model_runs = runs_in_messages(result.get("messages") or [])
+        merge(_model_runs, coerce_runs(result.get("model_runs")) or [])
+        if _model_runs:
             entry["model_runs"] = _model_runs
     if status == "failed":
         entry["error"] = result.get("error", "Subagent did not produce a response.")

@@ -22,7 +22,8 @@ from typing import Any, Callable, NoReturn, Optional
 from agent.transports.antigravity_acp import (
     AntigravityACPClient, AntigravityACPError, AntigravityACPTransportError, AntigravityWorkerError,
 )
-from agent.transports.antigravity_acp_options import Requested, select_options
+from agent.transports.antigravity_acp_options import EFFORT_CATEGORY, MODEL_CATEGORY, Requested, select_options
+from agent.transports import antigravity_served as served_store
 
 SUPPORTED_PROTOCOL_VERSIONS = frozenset({1})
 AUTH_REQUIRED_CODE = -32000
@@ -139,6 +140,11 @@ def reap_orphan_records() -> list[int]:
             reaped.append(proc.pid)
         with contextlib.suppress(OSError):
             record_path.unlink()
+    # A crashed Hermes also leaves its sessions' agy logs, which may hold prompt text.
+    for log in (directory / "logs").glob("agy-acp-*.log"):
+        with contextlib.suppress(OSError):
+            if time.time() - log.stat().st_mtime > 3600:
+                log.unlink()
     return reaped
 
 
@@ -195,6 +201,14 @@ class AntigravitySession:
         self._record: Optional[Path] = None
         self._open_permissions: dict[Any, _OpenPermission] = {}
         self._active_pending: Any = None
+        # Served-model record (agy's conversation store), its own log, and mid-session option changes.
+        self.log_path: Optional[Path] = None
+        self._log_offset = 0
+        self._store_dirs: list[Path] = []
+        self._step_mark = -1
+        self._turns = 0
+        self._turn_options: Optional[list[dict]] = None  # the last config_option_update in this turn
+        self.last_turn: Optional[dict[str, Any]] = None
 
     # -- state --------------------------------------------------------------------------------
     def _set_state(self, state: str) -> None:
@@ -231,6 +245,12 @@ class AntigravitySession:
         mcp_servers: list[dict] = []
         if self.launch is not None:
             argv, env, mcp_servers = self.launch.argv(argv), self.launch.env(env), list(self.launch.mcp_servers)
+        else:
+            # Delegation only: a sealed launch (the epic-run adapter) cannot write outside its own folders.
+            with contextlib.suppress(OSError):
+                self.log_path = served_store.log_path_for(_orphan_dir() / "logs", f"{os.getpid()}-{id(self):x}")
+                argv = inner = argv + ["--log-file", str(self.log_path)]
+        self._store_dirs = served_store.conversation_dirs(env)
         deadline = time.monotonic() + float(self.settings.startup_timeout_seconds)
         try:
             self.client = AntigravityACPClient(argv, env=env, cwd=self.cwd)
@@ -316,6 +336,9 @@ class AntigravitySession:
         with self._turn_lock:
             self._prompted = True
             self._set_state("active")
+            self.last_turn = None
+            self._turn_options = None  # reports before this turn (the selection's echo) are not switches
+            started = time.time()
             try:
                 pending = self.client.send_request("session/prompt", {
                     "sessionId": self.session_id, "prompt": [{"type": "text", "text": text}]})
@@ -326,9 +349,61 @@ class AntigravitySession:
                 outcome = self._pump(pending, interrupted, timeout)
             finally:
                 self._active_pending = None
+            with contextlib.suppress(Exception):  # a display record must never break the turn
+                self._record_turn(outcome, started)
             if outcome.status == "completed":
                 self._set_state("idle")
             return outcome
+
+    def _record_turn(self, outcome: TurnOutcome, started: float) -> None:
+        """``last_turn``: the requested model, what agy's store says answered this turn, and warnings."""
+        self._turns += 1
+        model = (self.model or {}).get("value")
+        effort = (self.effort or {}).get("value")
+        store = served_store.find_store(self.session_id, self._store_dirs)
+        turn = served_store.TurnModels()
+        if store is not None:
+            turn, self._step_mark = served_store.read_turn(store, self._step_mark)
+        logged, self._log_offset = served_store.scan_log(self.log_path, self._log_offset)
+        mismatch = served_store.mismatch(turn.served, turn.label, model, effort)
+        warnings = self._option_switches() + logged
+        if mismatch:
+            warnings.insert(0, f"agy records {turn.label or ', '.join(turn.served)} for this turn, not "
+                               f"{model}{f' ({effort})' if effort else ''}")
+        requested = (self.model or {}).get("requested") or model or "antigravity default"
+        self.last_turn = {
+            "run_id": f"acp:{self.session_id}:{self._turns}", "cli": "agy acp", "requested": requested,
+            "served": turn.served or None, "mismatch": mismatch,
+            **({"served_label": turn.label} if turn.label else {}),
+            **({"source": "conversation_db"} if turn.served else {}),
+            "ok": outcome.status == "completed", "started_at": round(started, 3),
+            "duration_seconds": round(time.time() - started, 1),
+            **({"warnings": warnings} if warnings else {}),
+        }
+
+    def _on_config_update(self, update: dict) -> None:
+        """agy reported its options (``config_option_update``; ``models.currentModelId`` never moves). It also
+        echoes Hermes's own selection, passing through the new model's default level on the way, so only the
+        turn's last report counts (:meth:`_option_switches`)."""
+        options = update.get("configOptions")
+        if isinstance(options, list):
+            self.config_options = list(options)
+            self._turn_options = self.config_options
+
+    def _option_switches(self) -> list[str]:
+        """A model or thinking level that ended this turn different from the confirmed one (e.g. a fallback)."""
+        options, self._turn_options = self._turn_options, None
+        if options is None:
+            return []
+        from agent.transports.antigravity_acp_options import find_option
+        switches = []
+        for category, held, label in ((MODEL_CATEGORY, self.model, "model"),
+                                      (EFFORT_CATEGORY, self.effort, "thinking level")):
+            option = find_option(options, category)
+            new, old = (option.get("currentValue") if option else None), (held or {}).get("value")
+            if new and old and new != old:
+                switches.append(f"Antigravity switched the {label} from {old} to {new} mid-session")
+        return switches
 
     def steer(self, text: str) -> None:
         """A concurrent ``session/prompt`` into the running turn (verified versions only)."""
@@ -448,9 +523,15 @@ class AntigravitySession:
 
     def _drain_updates(self, client: AntigravityACPClient) -> None:
         while (note := client.take_notification()) is not None:
-            if self.on_update and note.get("method") == "session/update":
+            if note.get("method") != "session/update":
+                continue
+            update = (note.get("params") or {}).get("update") or {}
+            if update.get("sessionUpdate") == "config_option_update":
                 with contextlib.suppress(Exception):
-                    self.on_update((note.get("params") or {}).get("update") or {})
+                    self._on_config_update(update)
+            if self.on_update:
+                with contextlib.suppress(Exception):
+                    self.on_update(update)
 
     def close(self, reason: str = "closed") -> bool:
         """Close the ACP session and tear the process tree down (idempotent). True when forced."""
@@ -468,6 +549,9 @@ class AntigravitySession:
         if self._record is not None:
             with contextlib.suppress(OSError):
                 self._record.unlink()
+        if self.log_path is not None:  # agy's log may hold prompt text: it lives only as long as the session
+            with contextlib.suppress(OSError):
+                self.log_path.unlink()
         self._set_state("terminal")
         return self.forced_termination
 

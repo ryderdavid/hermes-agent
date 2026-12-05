@@ -2608,7 +2608,7 @@ export interface ToolStep {
   calls: number
   at?: number | null
 }
-/** One ``model_cli.py run`` a worker made (``agent.model_runs``, hermes-agent-1ag.27). ``served`` is what the CLI's own record says answered (claude ``modelUsage``, Codex's server reply, agy's conversation store); null when the CLI kept no record, which a client shows as "not reported", never as the requested model. ``mismatch`` is true when the record names another model, null without a record. ``source`` is ``model_usage``, ``api_response`` or ``conversation_db``. */
+/** One model run a worker made: a ``model_cli.py run`` or an Antigravity ACP turn (``cli: "agy acp"``) (``agent.model_runs``, hermes-agent-1ag.27). ``served`` is what the CLI's own record says answered (claude ``modelUsage``, Codex's server reply, agy's conversation store); null when the CLI kept no record, which a client shows as "not reported", never as the requested model. ``mismatch`` is true when the record names another model, null without a record. ``source`` is ``model_usage``, ``api_response`` or ``conversation_db``. */
 export interface ModelRun {
   run_id: string
   cli: string
@@ -2620,6 +2620,7 @@ export interface ModelRun {
   ok?: boolean | null
   started_at?: number | null
   duration_seconds?: number | null
+  warnings?: string[] | null
 }
 /** ``async_delegation.failed_delegations_for_session`` row: one failed task of an async delegation. */
 export interface FailedDelegation {

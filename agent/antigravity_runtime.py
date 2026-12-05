@@ -105,6 +105,7 @@ def run_antigravity_acp_turn(agent: Any, *, user_message: Any, original_user_mes
         agent._antigravity_last_error = {"stage": exc.stage, "message": str(exc)}
         return _result(agent, worker, messages, completed=False, error=str(exc), final_response=str(exc),
                        status="error")
+    _publish_model_run(agent, worker)
     projector = projector_ref["p"]
     final_text = projector.finish()
     for message in projector.messages:
@@ -140,4 +141,15 @@ def _result(agent: Any, worker: AntigravityWorker, messages: list, *, completed:
         "external_runtime": worker.provenance(), "external_status": status,
         **({"external_plan": [dict(s) for s in worker.plan]} if worker.plan else {}),
         "tool_iterations": tool_iterations,
+        **({"model_runs": [dict(worker.session.last_turn)]}
+           if worker.session is not None and worker.session.last_turn else {}),
     }
+
+
+def _publish_model_run(agent: Any, worker: AntigravityWorker) -> None:
+    """This turn's requested vs served model (agy's conversation store) on the worker's live thread row."""
+    turn = worker.session.last_turn if worker.session is not None else None
+    activity = getattr(agent, "_worker_activity", None)
+    if turn and activity is not None and callable(getattr(activity, "add_model_runs", None)):
+        with suppress(Exception):
+            activity.add_model_runs([dict(turn)])

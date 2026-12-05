@@ -96,6 +96,13 @@ class WorkerActivity:
             with self._lock:
                 merge(self._model_runs, runs)
 
+    def add_model_runs(self, runs: list[dict[str, Any]]) -> None:
+        """Model runs reported outside tool results (an Antigravity ACP worker's own turns)."""
+        from agent.model_runs import coerce_runs, merge
+        if rows := coerce_runs(runs):
+            with self._lock:
+                merge(self._model_runs, rows)
+
     def model_runs(self) -> list[dict[str, Any]]:
         with self._lock:
             return [dict(r, **({"served": list(r["served"])} if r.get("served") else {})) for r in self._model_runs]

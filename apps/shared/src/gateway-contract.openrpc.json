@@ -27969,7 +27969,7 @@
       },
       "ModelRun": {
         "additionalProperties": false,
-        "description": "One ``model_cli.py run`` a worker made (``agent.model_runs``, hermes-agent-1ag.27). ``served`` is what the\nCLI's own record says answered (claude ``modelUsage``, Codex's server reply, agy's conversation store); null\nwhen the CLI kept no record, which a client shows as \"not reported\", never as the requested model.\n``mismatch`` is true when the record names another model, null without a record. ``source`` is\n``model_usage``, ``api_response`` or ``conversation_db``.",
+        "description": "One model run a worker made: a ``model_cli.py run`` or an Antigravity ACP turn (``cli: \"agy acp\"``)\n(``agent.model_runs``, hermes-agent-1ag.27). ``served`` is what the\nCLI's own record says answered (claude ``modelUsage``, Codex's server reply, agy's conversation store); null\nwhen the CLI kept no record, which a client shows as \"not reported\", never as the requested model.\n``mismatch`` is true when the record names another model, null without a record. ``source`` is\n``model_usage``, ``api_response`` or ``conversation_db``.",
         "properties": {
           "run_id": {
             "title": "Run Id",
@@ -28069,6 +28069,21 @@
             ],
             "default": null,
             "title": "Duration Seconds"
+          },
+          "warnings": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Warnings"
           }
         },
         "required": [

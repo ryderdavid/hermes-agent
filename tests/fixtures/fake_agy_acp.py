@@ -41,6 +41,12 @@ Modes:
                        MCP: <tool> <json args>   call a tool on the first MCP server
                        WAIT_CANCEL    keep the turn open until session/cancel
                      Results are agent_message_chunk lines (``RUN <cmd> -> exit 0``, ``READ <p> -> ok``).
+  served             like ok, and each turn appends agy's records to ``--fake-store DIR/<sessionId>.db``: a user
+                     step, then a reply step pointing (steps.metadata 20.3) at a new gen_metadata row naming the
+                     current model and thinking level. A prompt containing ``fallback`` first switches the model
+                     to gemini-4-hydrogen with a ``config_option_update``; ``echo`` reports the default level
+                     then the chosen one (agy's echo of a selection); one containing ``capacity`` writes a
+                     capacity error line to the ``--log-file`` agy was given.
 """
 
 from __future__ import annotations
@@ -64,10 +70,28 @@ def _recorded() -> tuple[dict, dict]:
     return replies[0]["result"], replies[1]["result"]
 
 
+def _pb_varint(n: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte, n = n & 0x7F, n >> 7
+        out.append(byte | (0x80 if n else 0))
+        if not n:
+            return bytes(out)
+
+
+def _pb(number: int, value) -> bytes:
+    if isinstance(value, int):
+        return _pb_varint(number << 3) + _pb_varint(value)
+    data = value.encode() if isinstance(value, str) else value
+    return _pb_varint(number << 3 | 2) + _pb_varint(len(data)) + data
+
+
 class Fake:
-    def __init__(self, mode: str, log: str | None) -> None:
+    def __init__(self, mode: str, log: str | None, store: str | None = None, agy_log: str | None = None) -> None:
         self.mode = mode
         self.log_path = log
+        self.store = store
+        self.agy_log = agy_log
         self.init_result, self.new_result = _recorded()
         if mode == "no_effort_option":
             self.new_result["configOptions"] = [
@@ -183,6 +207,40 @@ class Fake:
         self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "o"}})
         self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "k"}})
         return "end_turn"
+
+    def _option(self, category: str) -> dict:
+        return next(o for o in self.new_result["configOptions"] if o["category"] == category)
+
+    def _turn_served(self, text: str) -> str:
+        import sqlite3
+        if "echo" in text:  # agy 1.5.25 echoes a selection: the new model's default level, then the chosen one
+            level = self._option("thought_level")
+            chosen, level["currentValue"] = level["currentValue"], "high"
+            self.update({"sessionUpdate": "config_option_update", "configOptions": self.new_result["configOptions"]})
+            level["currentValue"] = chosen
+            self.update({"sessionUpdate": "config_option_update", "configOptions": self.new_result["configOptions"]})
+        if "fallback" in text:
+            self._option("model")["currentValue"] = "gemini-4-hydrogen"
+            self.update({"sessionUpdate": "config_option_update", "configOptions": self.new_result["configOptions"]})
+        if "capacity" in text and self.agy_log:
+            with open(self.agy_log, "a", encoding="utf-8") as fh:
+                fh.write("I1205 10:00:00.000000  77 server.go:10] turn started\n"
+                         "E1205 10:00:01.000000  77 model_client.go:311] No capacity available for model "
+                         "gemini-4-neon; retrying\n")
+        model, effort = self._option("model")["currentValue"], self._option("thought_level")["currentValue"]
+        label = f"{model.replace('-', ' ').title()} ({effort.title()})"
+        Path(self.store).mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(Path(self.store) / f"{SESSION_ID}.db") as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS steps (idx integer PRIMARY KEY, step_type integer, metadata blob)")
+            conn.execute("CREATE TABLE IF NOT EXISTS gen_metadata (idx integer PRIMARY KEY, data blob)")
+            gen = conn.execute("SELECT COUNT(*) FROM gen_metadata").fetchone()[0]
+            step = conn.execute("SELECT COUNT(*) FROM steps").fetchone()[0]
+            conn.execute("INSERT INTO steps VALUES (?, 14, ?)", (step, b""))
+            pointer = _pb(20, _pb(3, gen)) if gen else b""  # the first reply leaves 20.3 out (row 0)
+            conn.execute("INSERT INTO steps VALUES (?, 15, ?)", (step + 1, pointer))
+            data = _pb(1, _pb(19, model) + _pb(21, label)) + _pb(3, _pb(28, f"{model}-{effort}"))
+            conn.execute("INSERT INTO gen_metadata VALUES (?, ?)", (gen, data))
+        return self._turn_ok(text)
 
     def _turn_permission(self, text: str) -> str:
         self.send({"id": "perm-1", "method": "session/request_permission", "params": {
@@ -346,24 +404,23 @@ class McpClient:
 
 
 def main(argv: list[str]) -> int:
-    mode, log, version, rest = "ok", None, "1.5.21", []
+    opts = {"--fake-mode": "ok", "--fake-log": None, "--fake-version": "1.5.21", "--fake-store": None}
+    rest: list[str] = []
     it = iter(argv)
     for arg in it:
-        if arg == "--fake-mode":
-            mode = next(it)
-        elif arg == "--fake-log":
-            log = next(it)
-        elif arg == "--fake-version":
-            version = next(it)
+        if arg in opts:
+            opts[arg] = next(it)
         else:
             rest.append(arg)
+    mode, log, version, store = (opts[k] for k in ("--fake-mode", "--fake-log", "--fake-version", "--fake-store"))
     if "--version" in rest:
         print(version)
         return 0
     if not rest or rest[0] != "acp":
         sys.stderr.write("usage: agy acp [flags]\n")
         return 2
-    fake = Fake(mode, log)
+    agy_log = rest[rest.index("--log-file") + 1] if "--log-file" in rest[:-1] else None
+    fake = Fake(mode, log, store, agy_log)
     fake.log(event="spawn", argv=rest, cwd=os.getcwd(), env=dict(os.environ), pid=os.getpid())
     fake.serve()
     return 0
