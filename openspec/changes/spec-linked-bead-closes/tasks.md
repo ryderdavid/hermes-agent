@@ -1,0 +1,19 @@
+# Tasks
+
+## 1. Runner close note
+
+- [ ] 1.1 `_close_reason` in `hermes_cli/kanban_run_release.py` appends `spec: <change>` from the run's proposal snapshot; verify a test that an epic-run close reason ends with the change name, and that a run whose terms lack a change folder keeps today's note
+
+## 2. Terminal folder in hook payloads
+
+- [ ] 2.1 `agent/shell_hooks.py` adds `extra.terminal_cwd` for `terminal` calls (the `workdir` argument, else the session shell's current folder); verify a test with a session whose shell changed folder in an earlier command
+- [ ] 2.2 Regenerate any affected contracts and run the shell-hook tests and the broad suite (in the git-free copy); note any baseline failures
+
+## 3. Hook and docs
+
+- [ ] 3.1 `docs/FORK.md`: the spec-note rule, the checker and how to register it
+- [ ] 3.2 Test the checker end to end through Hermes's hook runner (`hermes hooks test pre_tool_call` with a terminal `bd close` payload) and verify it blocks without the note and passes with it
+
+## 4. Deploy (Ryder's OK)
+
+- [ ] 4.1 Deploy, then add the `pre_tool_call` hook (matcher `terminal`, command `~/.local/bin/bd-spec-check`) to `~/.hermes/config.yaml`, approve it through shell-hook consent, and verify from a Hermes chat that a close without the note is refused with the fix-it message
