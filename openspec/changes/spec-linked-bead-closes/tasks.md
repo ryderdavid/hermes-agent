@@ -2,17 +2,18 @@
 
 ## 1. Runner close note
 
-- [ ] 1.1 `_close_reason` in `hermes_cli/kanban_run_release.py` appends `spec: <change>` from the run's proposal snapshot; verify a test that an epic-run close reason ends with the change name, and that a run whose terms lack a change folder keeps today's note
+- [x] 1.1 `_close_reason` in `hermes_cli/kanban_run_release.py` appends `spec: <change>` from the run's proposal snapshot; verify a test that an epic-run close reason ends with the change name, and that a run whose terms lack a change folder keeps today's note
 
 ## 2. Terminal folder in hook payloads
 
-- [ ] 2.1 `agent/shell_hooks.py` adds `extra.terminal_cwd` for `terminal` calls (the `workdir` argument, else the session shell's current folder); verify a test with a session whose shell changed folder in an earlier command
-- [ ] 2.2 Regenerate any affected contracts and run the shell-hook tests and the broad suite (in the git-free copy); note any baseline failures
+- [x] 2.1 `agent/shell_hooks.py` adds `extra.terminal_cwd` for `terminal` calls (the `workdir` argument, else the session shell's current folder); verify a test with a session whose shell changed folder in an earlier command
+- [x] 2.2 Regenerate any affected contracts and run the shell-hook tests and the broad suite (in the git-free copy); note any baseline failures
+  Done 2026-12-06: no contracts affected (extra is free-form). Broad suite in the git-free copy: 74274 passed; every failing file also fails on the pre-change tree with scripts/run_tests.sh, except one flaky wecom test that passed on rerun. Pre-existing: docs-drift flags kanban.run_worker.* and /epic on HEAD too.
 
 ## 3. Hook and docs
 
-- [ ] 3.1 `docs/FORK.md`: the spec-note rule, the checker and how to register it
-- [ ] 3.2 Test the checker end to end through Hermes's hook runner (`hermes hooks test pre_tool_call` with a terminal `bd close` payload) and verify it blocks without the note and passes with it
+- [x] 3.1 `docs/FORK.md`: the spec-note rule, the checker and how to register it
+- [x] 3.2 Test the checker end to end through Hermes's hook runner (`hermes hooks test pre_tool_call` with a terminal `bd close` payload) and verify it blocks without the note and passes with it
 
 ## 4. Deploy (Ryder's OK)
 

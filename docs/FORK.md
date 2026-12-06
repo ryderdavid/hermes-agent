@@ -144,3 +144,27 @@ Install it once from a real terminal with
 line it prints. Remove it with `launchctl bootout
 gui/$(id -u)/ai.hermes.restart-helper` and `install.sh uninstall`. The
 manual procedure above keeps working either way.
+
+### Beads closes name their OpenSpec spec
+
+OpenSpec owns requirements; Beads owns coordination. In a repository that has both `.beads` and
+`openspec/`, a Beads close says which spec the work belongs to: its reason contains
+`spec: <change or requirement>`, or `spec: none - <why>` for work with no behaviour change (builds,
+research, docs). OpenSpec change `spec-linked-bead-closes`.
+
+- **Epic runs** write it themselves: the close reason ends with `spec: <change>`, the run's OpenSpec
+  change folder (`hermes_cli/kanban_run_release.py`).
+- **Agents' terminal commands** are checked by `~/.local/bin/bd-spec-check`, the same script Claude
+  Code runs as a PreToolUse hook. It refuses a `bd close` without the note and tells the agent what
+  to add. Register it in `~/.hermes/config.yaml`:
+
+  ```yaml
+  hooks:
+    pre_tool_call:
+      - matcher: terminal
+        command: ~/.local/bin/bd-spec-check
+        timeout: 10
+  ```
+
+  The first run asks for shell-hook consent. Hook payloads carry `extra.terminal_cwd` (the folder
+  the terminal command runs in), which the checker uses to find the repository.

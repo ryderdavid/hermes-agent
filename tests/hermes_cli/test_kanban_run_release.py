@@ -101,6 +101,7 @@ class ReleaseWorld(IntegrateWorld):
                 "integration_ref": "refs/heads/integration", "integration_branch": "integration",
                 "required": [{"issue_id": A, "depends_on": []}, {"issue_id": B, "depends_on": [A]}],
                 "beads": {"actor": ACTOR, "repo_path": str(beads.repo)},
+                "snapshot": {"change_dir": str(tmp_path / "openspec" / "changes" / "demo-change")},
             }), self.run_id))
             conn.execute("INSERT INTO epic_run_requirements (run_id, issue_id, created_at, updated_at) "
                          "VALUES (?, ?, 0, 0)", (self.run_id, B))
@@ -189,6 +190,7 @@ def _integrated_with_close_reserved(world) -> str:
     assert close["action_key"] == rel.close_key(A, 1)
     inputs = runs.action_inputs(close)
     assert inputs["integrated_sha"] == sha and sha in inputs["reason"]
+    assert inputs["reason"].endswith(" spec: demo-change")  # the close names its OpenSpec change
     assert inputs["evidence"]["criteria"] == ["feature file exists"]
     assert world.beads.show(A)["status"] == "open"  # nothing is written to Beads under the board lock
     return sha
@@ -399,3 +401,14 @@ def test_the_integration_branch_is_untouched_by_release(world):
     assert world.beads.show(A)["status"] == "closed"
     assert subprocess.run(["git", "-C", str(world.repo), "rev-parse", REF], capture_output=True, text=True,
                           check=True).stdout.strip() == sha
+
+
+def test_the_close_reason_names_the_runs_openspec_change_only_when_it_has_one():
+    evidence = {"integrated_sha": "abc123", "criteria": ["tests pass"]}
+    assert rel._close_reason("run-1", A, evidence, "thread-composer-tray").endswith(
+        "passed on that revision. spec: thread-composer-tray")
+    assert "spec:" not in rel._close_reason("run-1", A, evidence)
+    row = {"terms": json.dumps({"snapshot": {"change_dir": "/r/openspec/changes/thread-composer-tray/"}})}
+    assert rel.run_spec_change(row) == "thread-composer-tray"
+    assert rel.run_spec_change({"terms": json.dumps({"snapshot": {"change_dir": None}})}) is None
+    assert rel.run_spec_change({"terms": None}) is None

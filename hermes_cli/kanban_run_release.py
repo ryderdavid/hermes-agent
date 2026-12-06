@@ -328,12 +328,26 @@ def _due(ctx: runs.RunStepContext, rounds: list[sqlite3.Row]) -> bool:
     return ctx.now >= (rounds[-1]["settled_at"] or 0) + wait
 
 
-def _close_reason(run_id: str, issue_id: str, evidence: dict) -> str:
+def run_spec_change(run: sqlite3.Row) -> Optional[str]:
+    """The name of the OpenSpec change folder the run started from (its proposal snapshot), else None."""
+    from hermes_cli.kanban_epic_run_beads_claims import _terms
+    terms, _ = _terms(run)
+    snapshot = terms.get("snapshot") if isinstance(terms.get("snapshot"), dict) else {}
+    change_dir = snapshot.get("change_dir")
+    if not isinstance(change_dir, str) or not change_dir.strip():
+        return None
+    return Path(change_dir.rstrip("/")).name or None
+
+
+def _close_reason(run_id: str, issue_id: str, evidence: dict, change: Optional[str] = None) -> str:
+    """The Beads close reason. It ends with ``spec: <change>`` so the close names its OpenSpec change
+    (OpenSpec change spec-linked-bead-closes)."""
     criteria = [c for c in evidence.get("criteria") or [] if c]
     passed = (f"its checkout criteria ({'; '.join(criteria)}) passed" if criteria
               else "its checks and checkout criteria passed")
-    return (f"Integrated by Hermes epic run {run_id} at {evidence['integrated_sha']}"
-            f"{' on ' + str(evidence['ref']) if evidence.get('ref') else ''}; {passed} on that revision.")
+    reason = (f"Integrated by Hermes epic run {run_id} at {evidence['integrated_sha']}"
+              f"{' on ' + str(evidence['ref']) if evidence.get('ref') else ''}; {passed} on that revision.")
+    return f"{reason} spec: {change}" if change else reason
 
 
 def reserve_close(ctx: runs.RunStepContext, issue_id: str, *, lineage: Optional[list[str]] = None) -> Optional[int]:
@@ -360,7 +374,7 @@ def reserve_close(ctx: runs.RunStepContext, issue_id: str, *, lineage: Optional[
         CLOSE_KIND,
         inputs={"issue_id": issue_id, "task_id": row["task_id"], "actor": run_actor(ctx.run),
                 "repo_path": _repo_path(ctx.run), "integrated_sha": row["integrated_sha"],
-                "reason": _close_reason(ctx.run_id, issue_id, evidence), "evidence": evidence, "round": round_},
+                "reason": _close_reason(ctx.run_id, issue_id, evidence, run_spec_change(ctx.run)), "evidence": evidence, "round": round_},
         expected_head=None,
         key=close_key(issue_id, round_),
     )
