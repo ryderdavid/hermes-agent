@@ -17,4 +17,5 @@
 
 ## 4. Deploy (Ryder's OK)
 
-- [ ] 4.1 Deploy, then add the `pre_tool_call` hook (matcher `terminal`, command `~/.local/bin/bd-spec-check`) to `~/.hermes/config.yaml`, approve it through shell-hook consent, and verify from a Hermes chat that a close without the note is refused with the fix-it message
+- [x] 4.1 Deploy, then add the `pre_tool_call` hook (matcher `terminal`, command `~/.local/bin/bd-spec-check`) to `~/.hermes/config.yaml`, approve it through shell-hook consent, and verify from a Hermes chat that a close without the note is refused with the fix-it message
+  Done 2026-12-06: deployed 3aa321a417 (rollback 57afbce0fe); hook added to ~/.hermes/config.yaml and approved by Ryder. `hermes hooks test` blocks without the note (also after a leading cd) and passes with it; a live `hermes chat` turn was refused with the fix-it message. Hermes keeps only 400 characters of a hook message, so the checker's message was shortened to 298 so both options show.
