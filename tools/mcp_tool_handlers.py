@@ -689,11 +689,33 @@ def _render_call_tool_result(result, server_name: str, image_paths: Optional[lis
         return json.dumps({"result": text_result}, ensure_ascii=False)
 
 
-def _make_tool_handler(server_name: str, tool_name: str, tool_timeout: float, *, native_images: bool = False):
+def _offer_native_card(server_name: str, tool_name: str, result, text: str) -> str:
+    """Rung 1 (openspec mcp-apps-host; docs/ui-surfaces.md §14): offer a successful result to the gateway serving
+    this turn, which may draw it as a native card. The model still gets the whole text; when a card was drawn,
+    one ``ui_card`` line is added so it does not draw the same data again. Never fails the call."""
+    try:
+        from ui_surfaces.mcp_results import offer
+        blocks = "\n".join(str(b.text) for b in (getattr(result, "content", None) or []) if getattr(b, "text", None))
+        note = offer(server_name, tool_name, mcp_field(result, "structured_content", "structuredContent"), blocks)
+        if note is None:
+            return text
+        payload = json.loads(text)
+        if not isinstance(payload, dict):
+            return text
+        payload["ui_card"] = note
+        return json.dumps(payload, ensure_ascii=False)
+    except Exception as exc:
+        logger.debug("MCP %s/%s: no native card: %s", server_name, tool_name, type(exc).__name__)
+        return text
+
+
+def _make_tool_handler(server_name: str, tool_name: str, tool_timeout: float, *, native_images: bool = False,
+                       native_cards: bool = False):
     """Sync handler (``handler(args_dict, **kwargs)``) calling an MCP tool via the background loop. Always a JSON
     string, except with ``native_images`` (the registry handler the agent loop dispatches): a result carrying
     images then becomes the ``_multimodal`` envelope when the active route takes images in tool results.
-    Direct callers (plugins' ``ctx.call_mcp``) keep the string contract and the ``MEDIA:`` paths."""
+    Direct callers (plugins' ``ctx.call_mcp``) keep the string contract and the ``MEDIA:`` paths. With
+    ``native_cards`` (also the registry handler) a result may be drawn as a rung 1 card (``_offer_native_card``)."""
     op = f"tools/call {tool_name}"
 
     def _handler(args: dict, **kwargs) -> Any:
@@ -713,6 +735,7 @@ def _make_tool_handler(server_name: str, tool_name: str, tool_timeout: float, *,
         # pre-dispatch so the auth recoverer keeps its retry for every tool.
         read_only = _tool_is_read_only(server_name, tool_name)
         image_paths: list[str] = []  # the LAST attempt's cached images (a recoverer may retry _call)
+        raw_results: list = []  # the LAST attempt's CallToolResult, for rung 1
         # Read on the agent's thread: the coroutine below runs on the MCP loop, outside this context.
         from agent.tool_progress_relay import current_tool_progress
         report = current_tool_progress()
@@ -732,6 +755,7 @@ def _make_tool_handler(server_name: str, tool_name: str, tool_timeout: float, *,
             if getattr(server, "_mark_session_proven", None) is not None:  # round-trip done: transport healthy
                 server._mark_session_proven()
             image_paths.clear()
+            raw_results[:] = [result]
             return _render_call_tool_result(result, server_name, image_paths)
 
         def _on_failure(exc):
@@ -742,6 +766,9 @@ def _make_tool_handler(server_name: str, tool_name: str, tool_timeout: float, *,
             server_name, server, op, _call, tool_timeout,
             (_handle_stdio_child_exited_and_retry, _handle_auth_error_and_retry, session_expired),
             _on_failure, record_outcome=True)
+        if native_cards and raw_results and not mcp_field(raw_results[0], "is_error", "isError", False) \
+                and not _result_is_error(text):
+            text = _offer_native_card(server_name, tool_name, raw_results[0], text)
         # Off the MCP loop on purpose: image prep is CPU work (bounded vision pool) that must not stall other servers' I/O.
         return _mcp_result_with_native_images(text, image_paths) if native_images and not _result_is_error(text) else text
     return _handler

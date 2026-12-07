@@ -1,0 +1,158 @@
+{
+  "_comment": "Fastmail read_email (fake): subject, header fields, body text and one attachment.",
+  "server": "fastmail",
+  "tool": "read_email",
+  "tool_call_id": "call_mcp_1",
+  "result": {
+    "structuredContent": null,
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"id\": \"M1a2b\", \"threadId\": \"T9\", \"messageId\": \"<a@example.org>\", \"subject\": \"Quarterly invoice\", \"from\": [{\"name\": \"Ada Lovelace\", \"email\": \"ada@example.org\"}], \"to\": [{\"name\": \"Me\", \"email\": \"me@example.com\"}], \"cc\": [], \"replyTo\": null, \"receivedAt\": \"2026-12-06T09:14:00Z\", \"bodyText\": \"Hello,\\n\\nPlease find the Q4 invoice attached.\\n\\nAda\", \"attachments\": [{\"blobId\": \"B1\", \"name\": \"invoice-q4.pdf\", \"type\": \"application/pdf\", \"size\": 48213, \"formats\": [\"pdf\"]}], \"isRead\": true, \"isFlagged\": false}"
+      }
+    ]
+  },
+  "viewer_catalogs": [
+    "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json"
+  ],
+  "expect": {
+    "rung": 1,
+    "via": "mapper",
+    "surface": {
+      "schema": 1,
+      "surface_id": "s_0b7e93d4c218",
+      "name": "mcp:mcp__fastmail__read_email:d2f6d5d3",
+      "renderer": "a2ui",
+      "renderer_version": "1.0",
+      "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+      "revision": 1,
+      "title": "Email",
+      "fallback_text": "Fastmail email: Quarterly invoice\n- From: Ada Lovelace <ada@example.org>\n- To: Me <me@example.com>\n- Received: 2026-12-06T09:14:00Z\n- 1 attachment",
+      "status": "ready",
+      "actions": [],
+      "payload": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s_0b7e93d4c218",
+              "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Card",
+                  "child": "column"
+                },
+                {
+                  "id": "column",
+                  "component": "Column",
+                  "children": [
+                    "subject",
+                    "header",
+                    "body",
+                    "attachments"
+                  ]
+                },
+                {
+                  "id": "subject",
+                  "component": "Text",
+                  "text": "Quarterly invoice"
+                },
+                {
+                  "id": "header",
+                  "component": "Table",
+                  "columns": [
+                    {
+                      "key": "field",
+                      "label": "Field"
+                    },
+                    {
+                      "key": "value",
+                      "label": "Value"
+                    }
+                  ],
+                  "rows": [
+                    {
+                      "field": "From",
+                      "value": "Ada Lovelace <ada@example.org>"
+                    },
+                    {
+                      "field": "To",
+                      "value": "Me <me@example.com>"
+                    },
+                    {
+                      "field": "Received",
+                      "value": "2026-12-06T09:14:00Z"
+                    }
+                  ]
+                },
+                {
+                  "id": "body",
+                  "component": "Text",
+                  "text": "Hello,\n\nPlease find the Q4 invoice attached.\n\nAda"
+                },
+                {
+                  "id": "attachments",
+                  "component": "Table",
+                  "columns": [
+                    {
+                      "key": "name",
+                      "label": "Attachment"
+                    },
+                    {
+                      "key": "type",
+                      "label": "Type"
+                    },
+                    {
+                      "key": "size",
+                      "label": "Bytes",
+                      "align": "end",
+                      "format": "number"
+                    }
+                  ],
+                  "rows": [
+                    {
+                      "name": "invoice-q4.pdf",
+                      "type": "application/pdf",
+                      "size": 48213
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "source": {
+          "kind": "mcp",
+          "server": "fastmail",
+          "label": "Fastmail",
+          "tool": "read_email",
+          "via": "mapper"
+        }
+      },
+      "size_hint": {
+        "v": 1,
+        "blocks": [
+          {
+            "kind": "text",
+            "lines": 1
+          },
+          {
+            "kind": "table",
+            "count": 3
+          },
+          {
+            "kind": "text",
+            "lines": 5
+          },
+          {
+            "kind": "table",
+            "count": 1
+          }
+        ]
+      },
+      "created_at": "2026-11-28T08:00:00Z",
+      "updated_at": "2026-11-28T08:00:00Z"
+    }
+  }
+}

@@ -23,6 +23,9 @@ _TEXT_ONLY_PENDING = "_surface_text_only_pending"
 # Session-record key: tool call id -> the ``ui_surfaces.streaming.SurfaceStream`` of a ``ui_render`` / ``ui_ask``
 # call still being written (``None`` for a call that is not streamed).
 _SURFACE_STREAMS = "_surface_streams"
+# Session-record key: a rung 1 card was drawn from an MCP result this turn, so the next MCP ``tool.completed``
+# annotates its row (``_surface_mcp_card``).
+_MCP_CARD_PENDING = "_surface_mcp_card_pending"
 # Follow-ups being submitted right now, by (conversation, request id): a retry that arrives meanwhile waits
 # for the first one's outcome instead of racing it, without any lock being held across the submit.
 _surface_inflight: dict = {}
@@ -282,6 +285,36 @@ def _surface_render_stored(sid: str, session: dict, args: dict, tool_call_id: st
     _surface_stream_commit(sid, session, stream, rendered.surface)
     _publish_surface_snapshot(sid, rendered.surface)
     return rendered
+
+
+# ── rung 1: native cards from MCP results (openspec mcp-apps-host) ────────────────────────────
+
+def _surface_mcp_card(candidates: list, tool_call_id: str | None):
+    """Draw the first rung 1 card of an MCP result that passes the viewers' catalog in the session whose turn
+    is calling; ``None`` (rung 3, the text alone) without a live session, a capable viewer or storage, or on a
+    turn a local model serves: a local turn draws nothing, whoever wrote the card (docs/ui-surfaces.md §1)."""
+    from agent.inference_locality import agent_is_local
+    from ui_surfaces import a2ui, capabilities, diagnostics, mcp_results
+    sid, session = _surface_tool_session()
+    if session is None:
+        return None
+    if agent_is_local(session.get("agent")):
+        diagnostics.log("mcp_card", session_id=sid, reason="local_model")
+        return None
+    support = capabilities.viewer_support(_session_live_transports(session), a2ui.RENDERER, a2ui.VERSION)
+    if not support.can_draw:
+        diagnostics.log("mcp_card", session_id=sid, reason="no_capable_viewer")
+        return None
+    with _surface_store(session) as (db, _store, _conversation, transcript):
+        if db is None:
+            return None
+        surface = mcp_results.publish(db, transcript, candidates, support, tool_call_id=tool_call_id, session_id=sid)
+    if surface is None:
+        return None
+    if tool_call_id:
+        session[_MCP_CARD_PENDING] = True
+    _publish_surface_snapshot(sid, surface)
+    return surface
 
 
 # ── streamed parts (openspec surface-streaming) ───────────────────────────────────────────────
@@ -592,7 +625,10 @@ def _surface_tool_completed(sid: str, name, _preview, _kw) -> None:
     """``tool.completed`` fires after the tool-result row is flushed: annotate the surface's row now, so
     REST history shows it as a surface without waiting for a read, and mark a refused local call's row."""
     from ui_surfaces import service
-    if name not in service.SURFACE_TOOLS or (session := _sessions.get(sid)) is None:
+    if (session := _sessions.get(sid)) is None:
+        return
+    if name not in service.SURFACE_TOOLS and not (str(name or "").startswith("mcp__")
+                                                  and session.pop(_MCP_CARD_PENDING, None)):
         return
     with contextlib.suppress(Exception), _surface_store(session) as (db, _store, _conversation, transcript):
         if db is not None:
@@ -845,6 +881,7 @@ def register(server) -> None:
     server._methods["prompt.submit"] = server._surface_context_submit(server._methods["prompt.submit"])
     runtime.bind_gateway(server._surface_tool_render)
     runtime.bind_asker(server._surface_tool_ask)
+    runtime.bind_mcp_cards(server._surface_mcp_card)
     # ``tool.completed`` is the one progress event sent after a tool-result row is durable.
     earlier = server._PROGRESS_HANDLERS.get("tool.completed")
 

@@ -1,0 +1,108 @@
+{
+  "_comment": "Fastmail search_events (fake, JSCalendar fields): a timed event with a location and an all-day one.",
+  "server": "fastmail",
+  "tool": "search_events",
+  "tool_call_id": "call_mcp_1",
+  "result": {
+    "structuredContent": null,
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"results\": [{\"id\": \"E1\", \"title\": \"Dentist\", \"start\": \"2026-12-08T09:30:00\", \"duration\": \"PT45M\", \"timeZone\": \"Europe/London\", \"locations\": {\"l1\": {\"name\": \"12 High Street\"}}, \"participants\": {}}, {\"id\": \"E2\", \"title\": \"Holiday\", \"start\": \"2026-12-24T00:00:00\", \"showWithoutTime\": true, \"duration\": \"P2D\"}]}"
+      }
+    ]
+  },
+  "viewer_catalogs": [
+    "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json"
+  ],
+  "expect": {
+    "rung": 1,
+    "via": "mapper",
+    "surface": {
+      "schema": 1,
+      "surface_id": "s_c41a2e7f9b30",
+      "name": "mcp:mcp__fastmail__search_events:d2f6d5d3",
+      "renderer": "a2ui",
+      "renderer_version": "1.0",
+      "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+      "revision": 1,
+      "title": "Calendar",
+      "fallback_text": "Fastmail calendar: 2 events.\n- 2026-12-08T09:30:00 Europe/London · Dentist · 12 High Street\n- 2026-12-24 · Holiday",
+      "status": "ready",
+      "actions": [],
+      "payload": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s_c41a2e7f9b30",
+              "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Card",
+                  "child": "table"
+                },
+                {
+                  "id": "table",
+                  "component": "Table",
+                  "columns": [
+                    {
+                      "key": "when",
+                      "label": "When"
+                    },
+                    {
+                      "key": "title",
+                      "label": "Event"
+                    },
+                    {
+                      "key": "length",
+                      "label": "Length"
+                    },
+                    {
+                      "key": "where",
+                      "label": "Where"
+                    }
+                  ],
+                  "rows": [
+                    {
+                      "when": "2026-12-08T09:30:00 Europe/London",
+                      "title": "Dentist",
+                      "length": "45 min",
+                      "where": "12 High Street"
+                    },
+                    {
+                      "when": "2026-12-24",
+                      "title": "Holiday",
+                      "length": "2 d",
+                      "where": ""
+                    }
+                  ],
+                  "caption": "2 events"
+                }
+              ]
+            }
+          }
+        ],
+        "source": {
+          "kind": "mcp",
+          "server": "fastmail",
+          "label": "Fastmail",
+          "tool": "search_events",
+          "via": "mapper"
+        }
+      },
+      "size_hint": {
+        "v": 1,
+        "blocks": [
+          {
+            "kind": "table",
+            "count": 2
+          }
+        ]
+      },
+      "created_at": "2026-11-28T08:00:00Z",
+      "updated_at": "2026-11-28T08:00:00Z"
+    }
+  }
+}

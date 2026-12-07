@@ -1,0 +1,40 @@
+{
+  "_comment": "A server Metric without provenance, unit and as_of, for a catalog 1.1 viewer: refused like a model's, so rung 3.",
+  "server": "acme_tickets",
+  "tool": "queue_status",
+  "tool_call_id": "call_mcp_1",
+  "result": {
+    "structuredContent": {
+      "a2ui": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "x",
+            "catalogId": "x",
+            "components": [
+              {
+                "id": "root",
+                "component": "Metric",
+                "label": "Open tickets",
+                "value": "14"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "14 open tickets."
+      }
+    ]
+  },
+  "viewer_catalogs": [
+    "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json"
+  ],
+  "expect": {
+    "rung": 3,
+    "reason": "server_missing_provenance"
+  }
+}
