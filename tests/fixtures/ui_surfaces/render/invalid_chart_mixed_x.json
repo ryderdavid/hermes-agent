@@ -1,0 +1,21 @@
+{
+  "_comment": "A line Chart whose x values mix numbers and text cannot be drawn on one axis; the gateway refuses it with the reason.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "mixed_axis",
+    "title": "Requests",
+    "fallback_text": "Requests: 3, 5, 4.",
+    "a2ui": "root = Chart(\"line\", [{name: \"Requests\", points: [{x: 1, y: 3}, {x: \"Tue\", y: 5}, {x: 3, y: 4}]}], \"Requests per day: 3, 5, 4.\", provenance=\"measured\", unit=\"count\", as_of=\"2026-11-28T08:00:00Z\")"
+  },
+  "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+  "expect": {
+    "ok": false,
+    "reason": "invalid_payload",
+    "tool_result": {
+      "error": "A line Chart puts every x on one numeric or category axis, so its x values are all numbers or all text; this one mixes them. Use numbers throughout, or a bar chart for categories.",
+      "reason": "invalid_payload"
+    },
+    "stored": false,
+    "events": []
+  }
+}

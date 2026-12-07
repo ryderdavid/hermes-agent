@@ -7,6 +7,7 @@
     "fallback_text": "Requests rose from 1 to 4, then fell to 2.",
     "a2ui": "root = Heatmap([1, 4, 2])"
   },
+  "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
   "expect": {
     "ok": false,
     "reason": "unknown_component",

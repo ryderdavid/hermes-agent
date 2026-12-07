@@ -7,6 +7,7 @@
     "fallback_text": "  ",
     "a2ui": "cost = Metric(\"Monthly cost\", \"$1,240\", delta=\"-8%\", trend=\"down\", caption=\"as of 14:02\")\nbuild = StatusRow(\"Build\", \"ok\", \"412 tests passed\")\ndeploy = StatusRow(\"Deploy\", \"running\", \"2 of 5 regions\")\nrollout = Progress(40, label=\"Rollout\")\nroot = Card(Column([cost, Divider(), build, deploy, rollout]))"
   },
+  "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
   "expect": {
     "ok": false,
     "reason": "missing_fallback",

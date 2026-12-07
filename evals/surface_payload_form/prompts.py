@@ -30,7 +30,8 @@ _JSON_EXAMPLE = [{"version": "1.0", "createSurface": {"components": [
     {"id": "a_in", "component": "TextField", "label": "A", "value": {"@path": "/a"}, "variant": "number"},
     {"id": "b_in", "component": "TextField", "label": "B", "value": {"@path": "/b"}, "variant": "number"},
     {"id": "total", "component": "Metric", "label": "Sum", "value": {"@call": "formatNumber", "args": {
-        "value": {"@call": "add", "args": {"a": {"@path": "/a"}, "b": {"@path": "/b"}}}}}},
+        "value": {"@call": "add", "args": {"a": {"@path": "/a"}, "b": {"@path": "/b"}}}}},
+     "provenance": "measured", "unit": "count", "as_of": "your inputs"},
     {"id": "go", "component": "Button", "child": "go_label", "action": {"event": {
         "name": "explain", "context": {"a": {"@path": "/a"}, "b": {"@path": "/b"}}}}},
     {"id": "go_label", "component": "Text", "text": "Explain"},

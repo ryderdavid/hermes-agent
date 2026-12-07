@@ -13,16 +13,19 @@ from types import SimpleNamespace
 import pytest
 
 from hermes_state import SessionDB
-from tests.ui_surfaces.conftest import load
+from tests.ui_surfaces.conftest import honest, load
 from tui_gateway import server
 from ui_surfaces import a2ui, actions, limits
 from ui_surfaces.store import SurfaceStore
 
-HERMES = a2ui.HERMES_CATALOG_ID
+# The golden envelopes replayed here are catalog version 1 payloads, so this viewer draws version 1 (as the
+# app did before catalog 1.1); test_ui_surfaces_catalog_versions.py covers version 1.1 viewers.
+HERMES = a2ui.HERMES_V1_CATALOG_ID
 SURFACES = {"schema": 1, "renderers": {"a2ui": {"versions": ["1.0"], "catalogs": [HERMES]}},
             "max_payload_bytes": 262144}
-CARD = load("render/valid_follow_up_card.json")["tool_args"]
-METRIC = load("render/valid_metric_card.json")["tool_args"]
+
+CARD = honest(load("render/valid_follow_up_card.json")["tool_args"])
+METRIC = honest(load("render/valid_metric_card.json")["tool_args"])
 
 
 class _Transport:

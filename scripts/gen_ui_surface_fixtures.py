@@ -136,8 +136,9 @@ JSON_MESSAGES = json.dumps([
 
 
 def _surface(surface_id: str, name: str, title: str, fallback: str, source: str, *, data=None, revision=1,
+             catalog_id: str = a2ui.HERMES_V1_CATALOG_ID,
              status="ready", message_id=None) -> Surface:
-    compiled = a2ui.compile_surface(source, surface_id=surface_id, data=data)
+    compiled = a2ui.compile_surface(source, surface_id=surface_id, data=data, catalog_id=catalog_id)
     return Surface(
         surface_id=surface_id, conversation_id="20261128_080000_a1b2c3", name=name, renderer=a2ui.RENDERER,
         renderer_version=a2ui.VERSION, catalog_id=compiled.catalog_id, revision=revision, title=title,
@@ -145,9 +146,11 @@ def _surface(surface_id: str, name: str, title: str, fallback: str, source: str,
         created_at=CREATED, updated_at=UPDATED if revision > 1 else CREATED, message_id=message_id)
 
 
-def _valid(comment: str, surface_id: str, args: dict, **extra) -> dict:
+def _valid(comment: str, surface_id: str, args: dict, *, catalog_id: str = a2ui.HERMES_V1_CATALOG_ID,
+           **extra) -> dict:
     data = json.loads(args["data"]) if "data" in args else None
-    surface = _surface(surface_id, args["name"], args["title"], args["fallback_text"], args["a2ui"], data=data)
+    surface = _surface(surface_id, args["name"], args["title"], args["fallback_text"], args["a2ui"], data=data,
+                       catalog_id=catalog_id)
     return {"_comment": comment, "tool": "ui_render", "tool_args": args, "surface_id": surface_id,
             "expect": {"ok": True, "revision": 1, "actions": list(surface.actions)},
             "envelope": surface.envelope(), **extra}
@@ -164,13 +167,14 @@ def _rehint(envelope: dict) -> dict:
 
 
 def _refused(comment: str, args: dict, reason: str, *, max_payload_bytes: int | None = None,
-             envelope: dict | None = None, client_expect: str | None = None) -> dict:
+             envelope: dict | None = None, client_expect: str | None = None,
+             catalog_id: str = a2ui.HERMES_V1_CATALOG_ID) -> dict:
     from ui_surfaces.capabilities import ViewerSupport
     from ui_surfaces.service import RenderRefused, _checked_arguments
     surface_id = "s_0badc0ffee00"
     try:
         _name, _title, _fallback, data = _checked_arguments(args)
-        a2ui.compile_surface(args.get("a2ui", ""), surface_id=surface_id, data=data,
+        a2ui.compile_surface(args.get("a2ui", ""), surface_id=surface_id, data=data, catalog_id=catalog_id,
                              max_payload_bytes=max_payload_bytes or ViewerSupport(True).max_payload_bytes)
     except RenderRefused as refused:
         code, messages = refused.code, refused.messages
@@ -180,7 +184,7 @@ def _refused(comment: str, args: dict, reason: str, *, max_payload_bytes: int | 
         raise SystemExit(f"fixture {args.get('name')!r} was expected to be refused ({reason})")
     if code != reason:
         raise SystemExit(f"fixture {args.get('name')!r}: refused as {code}, expected {reason}")
-    out = {"_comment": comment, "tool": "ui_render", "tool_args": args,
+    out = {"_comment": comment, "tool": "ui_render", "tool_args": args, "catalog_id": catalog_id,
            "expect": {"ok": False, "reason": code, "tool_result": {"error": " ".join(messages), "reason": code},
                       "stored": False, "events": []}}
     if max_payload_bytes is not None:
@@ -210,7 +214,9 @@ def _refusal(reason: str, comment: str, stored: dict | None, params: dict, **ext
 def build() -> dict[str, object]:
     """Every fixture file's content, by path relative to the fixture directory."""
     files: dict[str, object] = {}
-    catalog = a2ui.HERMES_CATALOG_ID
+    # The fixtures from before catalog 1.1 stay version 1 payloads, to prove they still validate and draw;
+    # the ``_v1_1`` files are written against version 1.1 (openspec hermes-catalog-v1-1).
+    catalog = a2ui.HERMES_V1_CATALOG_ID
 
     # ── valid ui_render calls and the envelope each produces ────────────────────────────────
     metric = _valid(
@@ -361,6 +367,7 @@ def build() -> dict[str, object]:
                  '"Build, then ship.")'},
         "invalid_payload", envelope=broken(dangling),
         client_expect="An envelope whose Diagram has an edge to a node that is not there.")
+    files.update(_v1_1_files())
 
     # ── event sequences ─────────────────────────────────────────────────────────────────────
     card = follow_up["envelope"]
@@ -507,7 +514,7 @@ def build() -> dict[str, object]:
                     "client that omits `surfaces` supports none. Unknown keys inside `surfaces` are ignored.",
         "request": {"jsonrpc": "2.0", "id": 1, "method": "client.capabilities", "params": {
             "server_requests": True,
-            "surfaces": {"schema": 1, "renderers": {"a2ui": {"versions": ["1.0"], "catalogs": [catalog]}},
+            "surfaces": {"schema": 1, "renderers": {"a2ui": {"versions": ["1.0"], "catalogs": [a2ui.HERMES_CATALOG_ID, catalog]}},
                          "max_payload_bytes": 262144}}},
         "response_result_subset": {"surfaces": {"schema": limits.SCHEMA, "max_payload_bytes": limits.MAX_PAYLOAD_BYTES}},
         "session_info_capabilities_subset": ["ui.surfaces", "ui.a2ui", "ui.ask"]}
@@ -592,6 +599,87 @@ def _ask_files() -> dict[str, object]:
             "error": "Another form is still waiting for the user's answer in this chat. Only one ui_ask can "
                      "wait at a time: wait for that call to end.", "reason": "ask_pending"},
             "stored": False, "events": []}}
+    return files
+
+
+def _v1_1_files() -> dict[str, object]:
+    """Catalog 1.1: quantitative components with provenance, unit and as_of, a forecast with intervals, a
+    tidied diagram, and the writes the gateway refuses (openspec hermes-catalog-v1-1)."""
+    v11 = a2ui.HERMES_CATALOG_ID
+    honest = 'provenance="measured", unit="USD", as_of="2026-11-28T08:00:00Z"'
+    files: dict[str, object] = {}
+    files["render/valid_metric_card_v1_1.json"] = _valid(
+        "Catalog 1.1: the status card of valid_metric_card.json, its Metric naming where the number comes from "
+        "(provenance), its unit and when it was read (as_of). A client shows them in a footer chip.",
+        "s_9f2c41a07b3f",
+        {"name": "deploy_status", "title": "Deploy status",
+         "fallback_text": "Monthly cost $1,240 (down 8%), measured at 08:00 UTC. Build ok: 412 tests passed.",
+         "a2ui": f'cost = Metric("Monthly cost", "$1,240", delta="-8%", trend="down", {honest})\n'
+                 'build = StatusRow("Build", "ok", "412 tests passed")\nroot = Card(Column([cost, build]))'},
+        catalog_id=v11)
+    files["render/valid_sparkline_v1_1.json"] = _valid(
+        "Catalog 1.1: a Sparkline with provenance, unit and as_of. `latest` is text, not a number.",
+        "s_5a7c3e9d1b20",
+        {"name": "latency", "title": "Latency", "fallback_text": "p95 latency over five minutes; now 230 ms.",
+         "a2ui": 'root = Sparkline([212, 198, 240, 251, 230], "p95 latency", "230 ms", provenance="measured", '
+                 'unit="ms", as_of="2026-11-28T08:00:00Z")'},
+        catalog_id=v11)
+    files["render/valid_chart_forecast_v1_1.json"] = _valid(
+        "Catalog 1.1: a line Chart with a measured history and an estimated forecast. The forecast series "
+        "overrides the chart's provenance, gives each point an interval {lo, hi} and the interval level 0.9. "
+        "A client draws the forecast dashed with a band, marks it as an estimate in the legend, and reads "
+        "\"estimated, 90% interval\" to a screen reader.",
+        "s_6b8d4f0e2c31",
+        {"name": "cost_forecast", "title": "Monthly cost", "fallback_text": "Cost was $40, $44 and $51 in "
+         "January to March; the estimate for April to June is $55 to $63, give or take about $6.",
+         "a2ui": 'root = Chart("line", [{name: "Actual", points: [{x: 1, y: 40}, {x: 2, y: 44}, {x: 3, y: 51}]}, '
+                 '{name: "Forecast", provenance: "estimated", level: 0.9, points: [{x: 4, y: 55, interval: '
+                 '{lo: 51, hi: 59}}, {x: 5, y: 59, interval: {lo: 53, hi: 65}}, {x: 6, y: 63, interval: '
+                 '{lo: 55, hi: 71}}]}], "Cost rose from $40 to $51 in the first quarter; the forecast reaches '
+                 'about $63 in June, with a 90% interval of $55 to $71.", "Month", "Cost", ' + honest + ')'},
+        catalog_id=v11)
+    files["render/valid_chart_pie_v1_1.json"] = _valid(
+        "Catalog 1.1: an illustrative pie: made-up shares that show a shape, drawn as an illustration.",
+        "s_7c9e5a1f3d42",
+        {"name": "spend_example", "title": "Example split", "fallback_text": "An example split: compute 60%, "
+         "storage 30%, network 10% (illustration, not your data).",
+         "a2ui": 'root = Chart("pie", [{name: "Spend", points: [{x: "Compute", y: 60}, {x: "Storage", y: 30}, '
+                 '{x: "Network", y: 10}]}], "An illustrative split: compute 60%, storage 30%, network 10%.", '
+                 'provenance="illustrative", unit="%", as_of="example")'},
+        catalog_id=v11)
+    files["render/valid_diagram_relayout_v1_1.json"] = _valid(
+        "Catalog 1.1: a Diagram revision with relayout true, sent when the user asks to tidy the diagram up. "
+        "Without it a client keeps the nodes already drawn in their places.",
+        "s_8d0f6b2a4e53",
+        {"name": "release_flow", "title": "Release flow", "fallback_text": "Build, test, ship.",
+         "a2ui": 'root = Diagram([{id: "build", label: "Build"}, {id: "test", label: "Test"}, '
+                 '{id: "ship", label: "Ship", shape: "pill"}], [{from: "build", to: "test"}, '
+                 '{from: "test", to: "ship"}], "Build, then test, then ship.", relayout=true)'},
+        catalog_id=v11)
+    files["render/invalid_missing_provenance.json"] = _refused(
+        "Catalog 1.1: a Chart with no provenance, unit or as_of is refused with reason missing_provenance, "
+        "the way a call without fallback_text is refused. For a viewer that draws only catalog 1, the same "
+        "call is accepted (render/valid_chart_line.json).",
+        {"name": "monthly_cost", "title": "Monthly cost", "fallback_text": "Cost rose from $40 to $51.",
+         "a2ui": json.dumps([{"version": "1.0", "createSurface": {"surfaceId": "main", "components": [
+             {"id": "root", "component": "Chart", "kind": "line",
+              "series": [{"name": "2026", "points": [{"x": 1, "y": 40}, {"x": 2, "y": 44}, {"x": 3, "y": 51}]}],
+              "summary": "Cost rose from $40 to $51."}]}}])},
+        "missing_provenance", catalog_id=v11)
+    files["render/invalid_interval_on_illustrative.json"] = _refused(
+        "Catalog 1.1: an illustrative series has no measured spread, so its points take no interval.",
+        {"name": "example_trend", "title": "Example", "fallback_text": "An example trend.",
+         "a2ui": 'root = Chart("line", [{name: "Example", points: [{x: 1, y: 2, interval: {lo: 1, hi: 3}}, '
+                 '{x: 2, y: 4}]}], "An example trend.", provenance="illustrative", unit="count", as_of="example")'},
+        "invalid_payload", catalog_id=v11)
+    files["render/invalid_chart_mixed_x.json"] = _refused(
+        "A line Chart whose x values mix numbers and text cannot be drawn on one axis; the gateway refuses it "
+        "with the reason.",
+        {"name": "mixed_axis", "title": "Requests", "fallback_text": "Requests: 3, 5, 4.",
+         "a2ui": 'root = Chart("line", [{name: "Requests", points: [{x: 1, y: 3}, {x: "Tue", y: 5}, '
+                 '{x: 3, y: 4}]}], "Requests per day: 3, 5, 4.", provenance="measured", unit="count", '
+                 'as_of="2026-11-28T08:00:00Z")'},
+        "invalid_payload", catalog_id=v11)
     return files
 
 
