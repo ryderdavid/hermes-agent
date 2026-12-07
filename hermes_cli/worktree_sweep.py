@@ -25,6 +25,7 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Optional
+from hermes_cli.worktree_paths import worktrees_dir
 
 logger = logging.getLogger("cli")
 
@@ -255,13 +256,13 @@ def plan_sweep(repo_root: str, max_age_hours: int = 24, settings: Optional[dict]
     from hermes_cli import worktree_ops as ops
     settings = settings or sweep_settings()
     now = now or time.time()
-    worktrees_dir = Path(repo_root) / ".worktrees"
-    if not worktrees_dir.is_dir():
+    wt_dir = worktrees_dir(repo_root)
+    if not wt_dir.is_dir():
         return []
-    candidates = ops._prune_candidates(worktrees_dir, max_age_hours, now)
+    candidates = ops._prune_candidates(wt_dir, max_age_hours, now)
     doomed_names = {entry.name for entry, _m, _f in candidates}
     decisions: list[Decision] = []
-    for entry in sorted(worktrees_dir.iterdir()):
+    for entry in sorted(wt_dir.iterdir()):
         if not entry.is_dir() or entry.name in doomed_names:
             continue
         try:

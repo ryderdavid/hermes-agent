@@ -17,6 +17,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
+from hermes_cli.worktree_paths import worktrees_dir
 
 logger = logging.getLogger(__name__)
 
@@ -183,7 +184,7 @@ def audit_external_trees(repo_root: str) -> list[ExternalTreeRecord]:
     if result.returncode != 0:
         return []
 
-    managed_root = os.path.realpath(str(Path(repo_root) / ".worktrees"))
+    managed_root = os.path.realpath(str(worktrees_dir(repo_root)))
     main_root = os.path.realpath(repo_root)
 
     records: list[ExternalTreeRecord] = []
@@ -252,8 +253,8 @@ def audit_worktrees(repo_root: str, *, with_sizes: bool = True,
     ("too recent"). It never widens eligibility — age alone can't doom a tree carrying unmerged work.
     """
     from hermes_cli import worktree_ops as _ops
-    worktrees_dir = Path(repo_root) / ".worktrees"
-    if not worktrees_dir.exists():
+    wt_dir = worktrees_dir(repo_root)
+    if not wt_dir.exists():
         return []
 
     if _ops._repo_is_shallow(repo_root):
@@ -266,7 +267,7 @@ def audit_worktrees(repo_root: str, *, with_sizes: bool = True,
 
     now = time.time()
     records: list[TreeRecord] = []
-    for entry in sorted(worktrees_dir.iterdir()):
+    for entry in sorted(wt_dir.iterdir()):
         if not entry.is_dir():
             continue
         try:
@@ -430,13 +431,13 @@ def worktrees_summary(repo_root: str, *, size_below_count: Optional[int] = None)
     """(tree_count, total_size_mb) for the escalation notice; size is best-effort with a timeout,
     and skipped (None) once the count reaches *size_below_count*: sizing walks every file of every
     tree, node_modules included."""
-    worktrees_dir = Path(repo_root) / ".worktrees"
-    if not worktrees_dir.exists():
+    wt_dir = worktrees_dir(repo_root)
+    if not wt_dir.exists():
         return 0, None
     try:
-        count = sum(1 for e in worktrees_dir.iterdir() if e.is_dir())
+        count = sum(1 for e in wt_dir.iterdir() if e.is_dir())
     except Exception:
         return 0, None
     if size_below_count is not None and count >= size_below_count:
         return count, None
-    return count, _tree_size_mb(worktrees_dir, timeout=20)
+    return count, _tree_size_mb(wt_dir, timeout=20)

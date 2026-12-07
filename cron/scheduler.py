@@ -4089,7 +4089,8 @@ def _worktree_maintenance_repos() -> list[str]:
             except Exception:
                 continue
 
-    return [r for r in sorted(repos) if (Path(r) / ".worktrees").is_dir()]
+    from hermes_cli.worktree_paths import worktrees_dir
+    return [r for r in sorted(repos) if worktrees_dir(r).is_dir()]
 
 
 def _maybe_run_worktree_maintenance() -> None:

@@ -1321,11 +1321,12 @@ def _project_from_source_task(
         and source_task.workspace_path
     ):
         return None, None
+    from hermes_cli.worktree_paths import is_managed_worktree
     source_path = Path(source_task.workspace_path)
     if not (
         source_path.is_absolute()
         and source_path.name == source_task.id
-        and source_path.parent.name == ".worktrees"
+        and is_managed_worktree(source_path)
     ):
         return None, None
     project_slug = None
@@ -1486,7 +1487,8 @@ def create_task(
                 # branch, instead of the random ``wt/<id>`` worker fallback.
                 if project_obj is not None and workspace_kind == "worktree":
                     if project_repo and not workspace_path:
-                        workspace_path = os.path.join(project_repo, ".worktrees", task_id)
+                        from hermes_cli.worktree_paths import worktree_path
+                        workspace_path = str(worktree_path(project_repo, task_id))
                     if not branch_name:
                         branch_name = _project_branch_name(project_obj, task_id, title)
 

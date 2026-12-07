@@ -66,6 +66,7 @@ def _recorded_tree_for(cwd: str) -> Optional[dict]:
         trees = _read()
     except Exception:  # health: allow BLE001 -- unreadable record: create nothing
         return None
+    from hermes_cli.worktree_paths import worktrees_dir
     probe = Path(cwd)
     for candidate in (probe, *probe.parents):
         entry = trees.get(_key(candidate))
@@ -76,7 +77,7 @@ def _recorded_tree_for(cwd: str) -> Optional[dict]:
         branch = str(entry.get("branch") or "")
         # Only a direct child of the repo's Hermes worktree dir, as _setup_worktree makes them.
         if (branch and (repo / ".git").exists()
-                and _key(tree.parent) == _key(repo / ".worktrees") and _key(tree) == _key(candidate)):
+                and _key(tree.parent) == _key(worktrees_dir(repo)) and _key(tree) == _key(candidate)):
             return {"path": str(tree), "branch": branch, "repo_root": str(repo)}
         return None
     return None
