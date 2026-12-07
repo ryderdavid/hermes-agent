@@ -2395,6 +2395,20 @@ poster_id}` (`{poster_id, content_type, bytes, data_base64}`; `4004`
 `unavailable` (no bundle or no Chromium): the card then shows the
 mock's `fallback_text` and Open Studio.
 
+The browser is, in order: the path in the `HERMES_MOCK_POSTER_CHROMIUM`
+environment variable; else the newest `chrome-headless-shell` (Playwright's
+`chromium_headless_shell-<revision>`) in pm's browser store, under
+`PLAYWRIGHT_BROWSERS_PATH`, or in Playwright's cache
+(`~/Library/Caches/ms-playwright` on macOS, `~/.cache/ms-playwright` on
+Linux, `%LOCALAPPDATA%\ms-playwright` on Windows); else Hermes's full
+Chromium (`browser.executable_path`, then pm's `chromium`). The headless
+shell is built for one-shot screenshots; on macOS, pm's full Chrome for
+Testing 145 writes no screenshot at all (2026-12-07). A run is done as
+soon as the screenshot is a complete PNG (PNG signature, closing `IEND`
+chunk, size unchanged across two polls 0.25 s apart), whether or not the
+browser exits; the run's whole process group is then killed, as it is on
+the 45 s timeout.
+
 ## M9. Comments, selection and export
 
 A send from Comment mode is one `prompt.submit` whose `text` is the
