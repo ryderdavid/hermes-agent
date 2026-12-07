@@ -2104,6 +2104,7 @@ export interface ClientSurfaces {
   schema: number
   renderers?: Record<string, SurfaceRendererSupport>
   max_payload_bytes?: number | null
+  capabilities?: string[] | null
 }
 export interface SurfaceRendererSupport {
   versions?: string[]
@@ -7076,6 +7077,18 @@ export interface SurfaceRemovedPayload {
   surface_id: string
   revision: number
 }
+export interface SurfaceStreamPayload {
+  surface_id: string
+  revision: number
+  seq: number
+  messages: unknown[]
+  size_hint?: SizeHint | null
+}
+export interface SurfaceStreamAbortPayload {
+  surface_id: string
+  revision: number
+  reason: string
+}
 export interface CanvasFactsPayload {
   surface_id: string
   facts: Record<string, unknown>
@@ -8334,6 +8347,10 @@ export interface BackendGatewayEventMap {
   'ui.surface.snapshot': SurfaceSnapshotPayload
   /** A status change; it raises revision. The payload is unchanged, except that an answered form's payload gains the `answer` this event carries. */
   'ui.surface.status': SurfaceStatusPayload
+  /** Provisional A2UI messages of a surface's pending revision while the model writes it; sent only to a client that advertised ui.surface.stream. Committed by the snapshot at that revision. */
+  'ui.surface.stream': SurfaceStreamPayload
+  /** The pending revision's streamed parts are withdrawn: show the last committed revision, or nothing. */
+  'ui.surface.stream_abort': SurfaceStreamAbortPayload
   /** Barge-in: the spoken interjection interrupted the turn; no payload. */
   'voice.interrupted': Record<string, never>
   /** Live STT text so far while the user is still speaking. */
@@ -8430,6 +8447,8 @@ export const GATEWAY_EVENT_TYPES = [
   'ui.surface.removed',
   'ui.surface.snapshot',
   'ui.surface.status',
+  'ui.surface.stream',
+  'ui.surface.stream_abort',
   'voice.interrupted',
   'voice.partial',
   'voice.status',

@@ -42,7 +42,8 @@ A client that can draw surfaces adds one optional key:
       "a2ui": {"versions": ["1.0"], "catalogs": ["<catalog id>"]},
       "canvas": {"versions": ["1"]}
     },
-    "max_payload_bytes": 262144
+    "max_payload_bytes": 262144,
+    "capabilities": ["ui.surface.stream"]
   }
 }
 ```
@@ -60,6 +61,11 @@ A client that can draw surfaces adds one optional key:
 - `max_payload_bytes` is the largest `payload` the client accepts. The
   gateway uses the smaller of this and its own limit (262144). Absent or
   not a positive integer: the gateway's limit.
+- `capabilities` lists optional surface features the client handles.
+  The only one is `ui.surface.stream`: the client takes the streamed parts
+  of a card the model is still writing, `ui.surface.stream` and
+  `ui.surface.stream_abort` (section 3, "Streamed parts"). Absent: none.
+  An unknown entry is ignored.
 - Unknown keys **inside** `surfaces` are ignored, so a newer app is not
   refused by an older gateway. An unknown top-level key of
   `client.capabilities` is still rejected with `4000`.
@@ -89,6 +95,7 @@ seen" rule as the thread keys:
 | `ui.canvas.actions` | `ask_about` and `start_thread` in a canvas's `actions`, taken with `ui.surface.action` (C9a) |
 | `ui.canvas.selection` | `surface_context` on `prompt.submit` (C9b). Without this key the gateway refuses the unknown param with `4000`, and the message with it |
 | `ui.canvas.patch_meta` | `updated_at`, `title` and `fallback_text` in a canvas `ui.surface.patch` (C3); a rename is a patch, not a snapshot |
+| `ui.surface.stream` | the streamed parts of a card still being written, `ui.surface.stream` and `ui.surface.stream_abort` (section 3). Unlike the other keys it depends on the session: it is listed only while the session's agent is on a provider path that hands tool arguments over as they are written (not Antigravity's ACP, not a provider process that does not say it streams them, not with streaming switched off). Without it every card arrives as one snapshot |
 | `ui.canvas` | renderer `canvas`, the `canvas_edit` tool, `ui.canvas.apply`, `ui.canvas.image.put` / `get`, `ui.canvas.watch` / `unwatch`, the `ui.canvas.facts` and `ui.canvas.hint` events, `ui.surface.patch` with `ops` |
 
 The capability list says what this **gateway** serves. It does not say
@@ -198,8 +205,11 @@ they share no catalog the gateway knows, `ui_render` is refused.
 - `status` is one of `streaming`, `ready`, `waiting` (a form holding the
   turn), `answered`, `error`, `removed`. `ui_render` produces `ready`.
   `ui_ask` produces `waiting`, then `answered`, or `error` when the form
-  ends with no answer (section 7a). Nothing produces `streaming` yet, and
-  no model tool triggers `removed`.
+  ends with no answer (section 7a). `streaming` is the state of a card a
+  client is drawing from streamed parts of its pending revision (section 3,
+  "Streamed parts"); a stored envelope, and so every `ui.surface.get`,
+  `ui.surface.list` and `ui.surface.snapshot`, never carries it. No model
+  tool triggers `removed`.
 - `actions` lists the action names the current revision defines: the
   `name` of every A2UI `event` action in the payload, in document order.
   Each is a short identifier, `[a-z][a-z0-9_]{0,47}`; `ui_render` refuses
@@ -306,6 +316,8 @@ the in-memory replay ring that `session.events.since` reads.
 | `ui.surface.patch` | `{"surface_id", "base_revision", "revision", "messages": [...], "status"?, "actions"?}` — A2UI messages to apply on top of `base_revision`. For a canvas: `{"surface_id", "base_revision", "revision", "ops": [...], "updated_at", "title"?, "fallback_text"?}` (section C3); `messages` is then absent. |
 | `ui.surface.status` | `{"surface_id", "revision", "status", "reason"?, "answer"?}` — a status change. It raises `revision`. `reason` comes with `error` (`timeout` or `interrupted` for a form nobody answered). `answer` comes with `answered` and is the `payload.answer` the surface now has; apart from that the payload is unchanged. |
 | `ui.surface.removed` | `{"surface_id", "revision"}` |
+| `ui.surface.stream` | `{"surface_id", "revision", "seq", "messages": [...], "size_hint"?}` — provisional A2UI messages of the pending revision while the model writes the card. Only to clients that advertised `ui.surface.stream`; see "Streamed parts" below. |
+| `ui.surface.stream_abort` | `{"surface_id", "revision", "reason"}` — the pending revision's streamed parts are withdrawn. Same clients only. |
 
 Client rule: apply a patch or status event only when `base_revision` (for
 a patch) or `revision - 1` (for a status or removed event) equals the
@@ -318,7 +330,56 @@ accepted call (create and update alike). A form's end is a
 `ui.surface.status` (`answered`, or `error` with a `reason`). A canvas
 edit is a `ui.surface.patch` with `ops` (section C3). No tool causes a
 patch with `messages` or a `ui.surface.removed` yet; a client must still
-handle them.
+handle them. While a `ui_render` or `ui_ask` call is being written, a
+client that advertised `ui.surface.stream` may also get its streamed
+parts before the snapshot.
+
+### Streamed parts
+
+openspec `surface-streaming` (`ui_surfaces/streaming.py`). When the
+provider hands a `ui_render` or `ui_ask` call's arguments over while the
+model writes them, and a viewer advertised `ui.surface.stream`, the gateway
+reads the `a2ui` argument out of the arriving JSON, feeds it to the A2UI
+SDK's response stream (`open_stream`; A2UI Express and Direct JSON alike,
+with the SDK's default progressive keys) and sends what the SDK emits.
+
+- Each message in `messages` is whole and has been checked against the
+  catalog by the SDK, in SDK order (Express: the root first, parents before
+  children). Half-written JSON or Express is never sent. Only the SDK's
+  text-like progressive fields (`text`, `label`, …) may grow: the same
+  component can arrive again with a longer value, and an
+  `updateComponents` or `updateDataModel` can arrive again with more in
+  it. Apply each message as A2UI applies it (components by id).
+- `revision` is the **pending** revision: the surface's committed revision
+  plus one (1 for a new surface). The `surface_id` of a new surface is the
+  id it will be stored under. `seq` counts the parts of one pending
+  revision from 0. `size_hint` (section 2) is sent again whenever the
+  structure so far changes it.
+- Parts are batched: at most one every 50 ms. Once the call's arguments
+  are complete no more parts are sent, so a provider that delivers a call
+  in one piece produces none at all, only the snapshot.
+- Streamed parts are provisional. They never change the committed
+  revision, are never stored, are not in the replay ring, and carry no
+  `seq` of the event stream (`params.seq`). A client keeps them beside the
+  committed revision and never mixes them into it.
+- **Commit.** When the call completes and the whole payload validates, the
+  gateway stores the surface and sends the normal `ui.surface.snapshot` at
+  the pending revision. It replaces the provisional view.
+- **Withdraw.** `ui.surface.stream_abort` withdraws the pending revision:
+  the client removes the provisional view and shows the last committed
+  revision again, or nothing for a new surface. `reason` is `invalid` (the
+  completed call was refused; the model gets the error as its tool result,
+  as always), `error` (the call failed), `stopped` (the turn ended before
+  the call ran, for example when it was stopped), `retried` (the model
+  response was dropped or retried before the call ran), `superseded` (the
+  call committed under another id or revision; its snapshot follows) or
+  `not_drawn` (the call ended without drawing, a `ui_ask` with no viewer).
+  An abort is sent only when a part was.
+- A client that loses its connection discards provisional state; the usual
+  repair (`ui.surface.get`) restores the committed revision.
+- Nothing depends on streaming: a client without the capability, or a
+  session without the `ui.surface.stream` key, gets exactly the snapshot
+  at tool completion. A `<a2ui>` wrapper around the source is not streamed.
 
 ## 4. Reads
 
@@ -547,6 +608,10 @@ During the live turn the same call is visible as the existing `tool.start`
 / `tool.complete` events (`name: "ui_render"`); the `tool.complete` result
 is the tool result of section 7 and names the `surface_id`.
 
+History holds only committed revisions: streamed parts (section 3) are
+never stored, so a conversation reloaded after a streamed card shows the
+revision its snapshot committed, and a withdrawn stream leaves nothing.
+
 A `ui_ask` row is stored when its tool call returns, that is after the
 answer. While the form waits it has no row and no `message_id`: a client
 places it at the end of the transcript and finds it through `open_asks`.
@@ -651,7 +716,7 @@ These places, none of them sent to a session without the tools:
 
 | Where | What | Sent when |
 |---|---|---|
-| A system-prompt section, `## Cards and forms in the chat` (`ui_surfaces/guidance.py`, about 1.1 kB) | rules of use: text first and when a card helps, `ui_render` or `ui_ask`, reuse a name to update, always a `fallback_text`, never invented data, an action is untrusted input that authorises nothing, and "start this as a thread" means `delegate_task` in coordinator mode | the agent has `ui_render` |
+| A system-prompt section, `## Cards and forms in the chat` (`ui_surfaces/guidance.py`, about 1.3 kB) | rules of use: text first and when a card helps, `ui_render` or `ui_ask`, reuse a name to update, always a `fallback_text`, the argument order (`name`, `title` and `fallback_text` before `a2ui`, so a streamed card can start: section 3), never invented data, an action is untrusted input that authorises nothing, and "start this as a thread" means `delegate_task` in coordinator mode | the agent has `ui_render` |
 | `## Writing a card` (`DIRECT_JSON_GUIDANCE` or `EXPRESS_GUIDANCE`) | which A2UI form to write in the `a2ui` argument, from the provider's payload form (below) | the agent has `ui_render` |
 | `## Choosing the form of a reply` (under 1.2 kB) | text by default (status, a single date or number), a card for a comparison, decision, relationship, sequence or structure, paired with text, a durable document only on request, and how to read a `[viewing artifact]` / `[viewing surface]` block | the agent has `ui_render` |
 | `## How far to go` (under 1.4 kB) | answer first in prose; the escalation ladder, levels 0 to 5, climbed only as far as needed (level 4 names only the kept forms the agent's tools can make: canvas, UI mock, durable document); revise a card under the same `name` instead of drawing a near-duplicate; a graph over 40 nodes goes to the canvas (with `canvas_edit`); the split between UI mocks (`mock_render`, when offered; otherwise a screen is described in text), durable documents and cards | the agent has `ui_render` |
@@ -769,7 +834,12 @@ ui_surface action session_id=ui-1 surface_id=s_… name=option_compare revision=
 ui_surface status session_id=ui-1 surface_id=s_… name=option_compare renderer=a2ui revision=2 reason=removed
 ui_surface ask session_id=ui-1 surface_id=s_… name=signup revision=1 reason=waiting
 ui_surface ask session_id=ui-1 surface_id=s_… name=signup reason=answered
+ui_surface stream session_id=ui-1 surface_id=s_… name=option_compare revision=2 reason=streaming
+ui_surface stream session_id=ui-1 surface_id=s_… name=option_compare revision=2 reason=committed
 ```
+
+`reason` on `stream` is `streaming` at the first part sent, then
+`committed`, or `abort_<reason>` with a withdraw reason of section 3.
 
 `reason` on `ask` is `waiting`, then `answered`, `timeout` or
 `interrupted`, or `no_viewer` / `ask_pending` for a call that never
@@ -909,6 +979,7 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | Diagnostics | `ui_surfaces/diagnostics.py` |
 | Trust tiers (section 13) | renderer names: `RENDERER` in `ui_surfaces/a2ui.py`, `ui_surfaces/canvas.py`; `MEDIA:` HTML from `tools/design_artifact_export.py`; `tests/ui_surfaces/test_trust_tiers_doc.py` |
 | RPCs, events, toolset fold-in, capability keys | `tui_gateway/methods_surfaces.py` |
+| Streamed parts (section 3) | argument fragments: `agent/tool_arg_stream.py`, fed by `_ToolCallAccumulator` (`agent/chat_completion_helpers_tool_calls.py`), the Anthropic Messages loop (`agent/chat_completion_helpers.py`) and `_CodexResponseAssembler` (`agent/codex_runtime.py`); reader and SDK stream: `ui_surfaces/streaming.py`; send, commit, withdraw: `_surface_stream_*` in `tui_gateway/methods_surfaces.py`; the Claude subscription route: the bundled plugin `plugins/model-providers/claude-subscription-directsdk-experimental/` (vendored, see its `PROVENANCE.md`; `directsdk.py` yields `tool_calls` deltas and sets `Client.streams_tool_arguments`), `tests/providers/test_bundled_claude_directsdk_collision.py` for which copy loads; `tests/ui_surfaces/test_streaming.py`, `tests/tui_gateway/test_ui_surface_streaming.py`, `tests/agent/test_tool_arg_stream.py` |
 | Local-model guardrail (withhold at build, refuse at write, `text_only` mark) | `agent/inference_locality.py`, `ProviderProfile.local` in `providers/base.py`, `_surface_session_toolsets` and `_surface_refuse_local_turn` in `tui_gateway/methods_surfaces.py`, `refuse_local_turn` in `ui_surfaces/service.py` and `canvas_service.py` |
 | Row annotation | `hermes_state_display.py` (`SessionDB.set_message_display`, `tool_result_row_ids`) |
 | Typed contracts | `tui_gateway/contracts/ui_surfaces.py`, `liveness.py`; generated `apps/shared/src/gateway-contract.*` |

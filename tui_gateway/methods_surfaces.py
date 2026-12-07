@@ -1,7 +1,8 @@
 """UI surfaces for shared clients (docs/ui-surfaces.md): the per-connection ``surfaces`` advertisement,
 the per-session ``ui_surfaces`` toolset, the gateway half of the ``ui_render`` and ``ui_ask`` tools,
-``ui.surface.get`` / ``ui.surface.list`` / ``ui.surface.action``, the four ``ui.surface.*`` events and the
-capability keys ``session.info`` advertises. The logic lives in the ``ui_surfaces`` package; this module resolves the
+``ui.surface.get`` / ``ui.surface.list`` / ``ui.surface.action``, the ``ui.surface.*`` events (with the streamed
+parts of a card still being written, openspec surface-streaming) and the capability keys ``session.info``
+advertises. The logic lives in the ``ui_surfaces`` package; this module resolves the
 live session, its viewers and its database, and publishes."""
 
 import contextlib
@@ -19,6 +20,9 @@ SURFACE_TOOLSET = "ui_surfaces"
 # Session-record key: ``(tool, tool_call_id)`` of surface calls refused for a local model whose tool-result
 # row is not marked text-only yet (it is stored after the call returns).
 _TEXT_ONLY_PENDING = "_surface_text_only_pending"
+# Session-record key: tool call id -> the ``ui_surfaces.streaming.SurfaceStream`` of a ``ui_render`` / ``ui_ask``
+# call still being written (``None`` for a call that is not streamed).
+_SURFACE_STREAMS = "_surface_streams"
 # Follow-ups being submitted right now, by (conversation, request id): a retry that arrives meanwhile waits
 # for the first one's outcome instead of racing it, without any lock being held across the submit.
 _surface_inflight: dict = {}
@@ -228,12 +232,22 @@ def _surface_tool_session() -> tuple[str, dict | None]:
 def _surface_tool_render(args: dict, tool_call_id: str | None, *, worker_target=None, worker_media: str | None = None,
                          worker_file: str | None = None):
     """``ui_render`` for the session whose turn is calling: render, store, send the snapshot."""
-    from ui_surfaces import a2ui, asks, capabilities, service
+    from ui_surfaces import service
     sid, session = worker_target[:2] if worker_target is not None else _surface_tool_session()
     if session is None:
         raise service.RenderRefused("no_session", ["This chat cannot show surfaces. Answer in text."])
-    if worker_target is None:
+    if worker_target is not None:
+        return _surface_render_stored(sid, session, args, tool_call_id, None, worker_target=worker_target,
+                                      worker_media=worker_media, worker_file=worker_file)
+    with _surface_stream_call(sid, session, "ui_render", tool_call_id, args) as stream:
         _surface_refuse_local_turn(sid, session, "ui_render", tool_call_id)
+        return _surface_render_stored(sid, session, args, tool_call_id, stream)
+
+
+def _surface_render_stored(sid: str, session: dict, args: dict, tool_call_id: str | None, stream, *,
+                           worker_target=None, worker_media: str | None = None, worker_file: str | None = None):
+    """Render, store and send the snapshot; *stream* (the call's streamed parts, or ``None``) is committed by it."""
+    from ui_surfaces import a2ui, asks, capabilities, service
     support = capabilities.viewer_support(_session_live_transports(session), a2ui.RENDERER, a2ui.VERSION)
     with _surface_store(session) as (db, store, conversation, transcript):
         if worker_target is not None and (_sessions.get(sid) is not session or conversation != worker_target[3]):
@@ -248,13 +262,193 @@ def _surface_tool_render(args: dict, tool_call_id: str | None, *, worker_target=
                 f"{existing.name} is a form still waiting for the user's answer. It cannot be redrawn until "
                 "it is answered or its ui_ask call ends."])
         rendered = service.render(db, transcript, args, support, tool_call_id=tool_call_id, session_id=sid,
-                                  worker=worker_target is not None, worker_file=worker_file)
+                                  worker=worker_target is not None, worker_file=worker_file,
+                                  reserved_id=stream.surface_id if stream is not None else None)
         if worker_target is not None:
             from dataclasses import replace
             rendered = replace(rendered, surface=service.anchor_worker_surface(
                 db, str(transcript), rendered.surface, worker_target[2], media=worker_media))
+    _surface_stream_commit(sid, session, stream, rendered.surface)
     _publish_surface_snapshot(sid, rendered.surface)
     return rendered
+
+
+# ── streamed parts (openspec surface-streaming) ───────────────────────────────────────────────
+
+def _surface_stream_route_ok(agent) -> bool:
+    """Whether *agent*'s provider path hands a call's arguments over while they are written: a listener is
+    attached, streaming is on, the route is not ACP (no argument deltas), and a provider that runs as a
+    local process (``process://``) says its client streams them (``streams_tool_arguments``)."""
+    if agent is None or getattr(agent, "tool_args_listener", None) is None or getattr(agent, "_disable_streaming", False):
+        return False
+    if str(getattr(agent, "api_mode", "") or "") == "antigravity_acp":
+        return False
+    if str(getattr(agent, "base_url", "") or "").startswith("process://"):
+        return getattr(getattr(agent, "client", None), "streams_tool_arguments", False) is True
+    return True
+
+
+def _surface_stream_capabilities(agent) -> tuple:
+    """``ui.surface.stream`` for ``session.info.capabilities`` when the session agent's provider path streams."""
+    from ui_surfaces.capabilities import STREAM_CAPABILITY
+    return (STREAM_CAPABILITY,) if _surface_stream_route_ok(agent) else ()
+
+
+def _surface_stream_viewers(session: dict) -> list:
+    from ui_surfaces import a2ui, capabilities
+    return [peer for peer in _session_live_transports(session)
+            if capabilities.takes_stream(peer, a2ui.RENDERER, a2ui.VERSION)]
+
+
+def _surface_attach_stream_listener(sid: str, agent, enabled_toolsets) -> None:
+    """Hear the argument fragments of *agent*'s calls when it was built with the surface tools."""
+    import types
+    if agent is None:
+        return
+    offered = SURFACE_TOOLSET in (enabled_toolsets or ())
+    with contextlib.suppress(Exception):
+        agent.tool_args_listener = types.SimpleNamespace(
+            begin=lambda: _surface_stream_drop(sid, "retried"),
+            fragment=lambda call_id, tool, text: _surface_stream_fragment(sid, call_id, tool, text)) if offered else None
+
+
+def _surface_stream_send(event: str, sid: str, session: dict, payload: dict) -> None:
+    """Send a stream event to the viewers that advertised ``ui.surface.stream``, and to no other. It skips
+    the replay ring and carries no ``seq``: a reconnect discards provisional parts anyway."""
+    from agent.notification_presentation import event_presentation_muted
+    if event_presentation_muted(event, sid) or not (viewers := _surface_stream_viewers(session)):
+        return
+    frame = _event_frame(event, sid, payload)
+    for peer in viewers:
+        with contextlib.suppress(Exception):  # one wedged peer must not stall the rest
+            peer.write(frame)
+
+
+def _surface_stream_target(session: dict, name: str):
+    """``(surface_id, pending revision, catalog)`` for a streamed call named *name*, or ``None`` when the call
+    cannot draw (the snapshot path then explains why, at completion)."""
+    from ui_surfaces import a2ui, asks, capabilities
+    from ui_surfaces.envelope import new_surface_id
+    from ui_surfaces.limits import NAME_RE
+    support = capabilities.viewer_support(_session_live_transports(session), a2ui.RENDERER, a2ui.VERSION)
+    if not NAME_RE.fullmatch(name) or not support.can_draw or (catalog := a2ui.choose_catalog(support.catalogs)) is None:
+        return None
+    with _surface_store(session) as (_db, store, conversation, _transcript):
+        if store is None:
+            return None
+        existing = store.find_by_name(conversation, name)
+    if existing is None:
+        return new_surface_id(), 1, catalog
+    if existing.renderer != a2ui.RENDERER or asks.find(conversation, existing.surface_id) is not None:
+        return None
+    return existing.surface_id, existing.revision + 1, catalog
+
+
+def _surface_stream_fragment(sid: str, call_id: str, tool: str, text: str) -> None:
+    """A fragment of a call's arguments (``agent.tool_arg_stream``), on the provider stream's thread."""
+    from agent.inference_locality import agent_is_local
+    from ui_surfaces import diagnostics, streaming
+    if tool not in streaming.STREAM_TOOLS or (session := _sessions.get(sid)) is None:
+        return
+    streams = session.setdefault(_SURFACE_STREAMS, {})
+    if call_id not in streams:
+        agent = session.get("agent")
+        if not _surface_stream_route_ok(agent) or agent_is_local(agent) or not _surface_stream_viewers(session):
+            streams[call_id] = None  # not streamed: the snapshot comes at completion
+            return
+        streams[call_id] = streaming.SurfaceStream(tool, call_id, lambda name: _surface_stream_target(session, name))
+    if (stream := streams.get(call_id)) is None:
+        return
+    with stream.lock:
+        if stream.settled:
+            return
+        first = not stream.sent
+        for part in stream.feed(text):
+            _surface_stream_send("ui.surface.stream", sid, session, part)
+            if first:
+                first = False
+                diagnostics.log("stream", session_id=sid, surface_id=stream.surface_id, name=stream.name,
+                                revision=stream.revision, reason="streaming")
+
+
+def _surface_stream_take(session: dict | None, tool: str, call_id: str | None, name):
+    """The stream of the call that is now running, by its id, or else the open one of the same tool and name
+    (a call can run under another id than it streamed with). Taken out of the session's record."""
+    streams = (session or {}).get(_SURFACE_STREAMS)
+    if not streams:
+        return None
+    if call_id in streams:
+        return streams.pop(call_id)
+    name = name.strip() if isinstance(name, str) else None
+    key = next((key for key, stream in list(streams.items()) if stream is not None and stream.tool == tool
+                and stream.name == name and not stream.settled), None)
+    return streams.pop(key, None) if key is not None else None
+
+
+def _surface_stream_abort(sid: str, session: dict, stream, reason: str) -> None:
+    """Withdraw *stream*'s parts (``ui.surface.stream_abort``) unless it already ended; viewers fall back to the
+    last committed revision, or nothing."""
+    from ui_surfaces import diagnostics
+    if stream is None:
+        return
+    with stream.lock:
+        if stream.settled:
+            return
+        stream.settled = True
+        if not stream.sent:
+            return
+        _surface_stream_send("ui.surface.stream_abort", sid, session, {
+            "surface_id": stream.surface_id, "revision": stream.revision, "reason": reason})
+    diagnostics.log("stream", session_id=sid, surface_id=stream.surface_id, name=stream.name,
+                    revision=stream.revision, reason=f"abort_{reason}")
+
+
+def _surface_stream_commit(sid: str, session: dict, stream, surface) -> None:
+    """The call stored *surface*: its snapshot, sent next, commits the stream's pending revision. A stream
+    whose parts named another surface id or revision is withdrawn first."""
+    from ui_surfaces import diagnostics
+    if stream is None:
+        return
+    if stream.sent and (stream.surface_id, stream.revision) != (surface.surface_id, surface.revision):
+        _surface_stream_abort(sid, session, stream, "superseded")
+        return
+    with stream.lock:
+        stream.settled = True
+    if stream.sent:
+        diagnostics.log("stream", session_id=sid, surface_id=surface.surface_id, name=surface.name,
+                        revision=surface.revision, reason="committed")
+
+
+def _surface_stream_drop(sid: str, reason: str, session: dict | None = None) -> None:
+    """Withdraw every stream of *sid* whose call never ran: on a new model response (*reason* ``retried``: the
+    earlier one was dropped or retried) and at the end of a turn (``stopped``)."""
+    if (session := session or _sessions.get(sid)) is None:
+        return
+    for stream in list((session.pop(_SURFACE_STREAMS, None) or {}).values()):
+        _surface_stream_abort(sid, session, stream, reason)
+
+
+def _surface_stream_end_turn(sid: str, session: dict) -> None:
+    with contextlib.suppress(Exception):
+        _surface_stream_drop(sid, "stopped", session)
+
+
+@contextlib.contextmanager
+def _surface_stream_call(sid: str, session: dict, tool: str, tool_call_id: str | None, args: dict):
+    """Around a ``ui_render`` / ``ui_ask`` call: yields its stream (or ``None``); a refusal or error withdraws
+    the streamed parts, and so does a call that ends without committing them."""
+    from ui_surfaces import service
+    stream = _surface_stream_take(session, tool, tool_call_id, args.get("name"))
+    try:
+        yield stream
+    except service.RenderRefused:
+        _surface_stream_abort(sid, session, stream, "invalid")
+        raise
+    except BaseException:
+        _surface_stream_abort(sid, session, stream, "error")
+        raise
+    finally:
+        _surface_stream_abort(sid, session, stream, "not_drawn")
 
 
 # ── the ui_ask tool's gateway half ────────────────────────────────────────────────────────────
@@ -272,12 +466,19 @@ def _surface_tool_ask(args: dict, tool_call_id: str | None) -> dict:
     """``ui_ask`` for the session whose turn is calling: draw the form as ``waiting`` and hold the call
     until the form is answered, the timeout passes, or the turn or session ends. Returns the outcome
     ``{"answered", "reason"?, "action"?, "context"?, "surface"?, "seconds"?}``."""
-    from tools.approval_human_wait import activity_heartbeat, human_wait_window
-    from tools.human_input_hooks import human_input_request
-    from ui_surfaces import a2ui, asks, capabilities, diagnostics, service
+    from ui_surfaces import service
     sid, session = _surface_tool_session()
     if session is None:
         raise service.RenderRefused("no_session", ["This chat cannot show forms. Ask in plain text."])
+    with _surface_stream_call(sid, session, "ui_ask", tool_call_id, args) as stream:
+        return _surface_ask_held(sid, session, args, tool_call_id, stream)
+
+
+def _surface_ask_held(sid: str, session: dict, args: dict, tool_call_id: str | None, stream) -> dict:
+    """The body of ``ui_ask``: *stream* (its streamed parts, or ``None``) is committed by the form's snapshot."""
+    from tools.approval_human_wait import activity_heartbeat, human_wait_window
+    from tools.human_input_hooks import human_input_request
+    from ui_surfaces import a2ui, asks, capabilities, diagnostics, service
     _surface_refuse_local_turn(sid, session, "ui_ask", tool_call_id)
     if (seconds := asks.timeout_seconds(args.get("timeout_seconds"))) is None:
         raise service.RenderRefused("invalid_timeout", [
@@ -298,7 +499,7 @@ def _surface_tool_ask(args: dict, tool_call_id: str | None) -> dict:
                 "a time: wait for that call to end."]) from None
         try:
             rendered = service.render(db, transcript, args, support, tool_call_id=tool_call_id, session_id=sid,
-                                      status="waiting")
+                                      status="waiting", reserved_id=stream.surface_id if stream is not None else None)
         except BaseException:
             asks.settle(ask, "interrupted")
             raise
@@ -316,6 +517,7 @@ def _surface_tool_ask(args: dict, tool_call_id: str | None) -> dict:
     try:
         # From here the conversation's one ask slot is taken and a form is stored as waiting. Whatever
         # fails (the publish, the log line, the wait itself) must release both.
+        _surface_stream_commit(sid, session, stream, surface)
         _publish_surface_snapshot(sid, surface)
         diagnostics.log("ask", session_id=sid, surface_id=surface.surface_id, name=surface.name,
                         revision=surface.revision, reason="waiting")

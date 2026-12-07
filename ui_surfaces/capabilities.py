@@ -1,7 +1,8 @@
 """What the attached viewers can draw (docs/ui-surfaces.md §1).
 
 A client says once per connection, in ``client.capabilities {surfaces}``, which renderers, versions and
-catalogs it draws and the largest payload it accepts. The value is kept on the connection's transport
+catalogs it draws, the largest payload it accepts, and in ``capabilities`` the optional surface features it
+handles (``ui.surface.stream``: streamed parts, openspec surface-streaming). The value is kept on the connection's transport
 object, so it ends with the connection. A session asks the question over every viewer attached to it.
 """
 
@@ -13,6 +14,8 @@ from typing import Any, Iterable
 from .limits import MAX_PAYLOAD_BYTES, SCHEMA
 
 _ATTRIBUTE = "ui_surfaces_advert"
+# The client handles ``ui.surface.stream`` and ``ui.surface.stream_abort`` (docs/ui-surfaces.md §3).
+STREAM_CAPABILITY = "ui.surface.stream"
 
 
 @dataclass(frozen=True)
@@ -27,6 +30,7 @@ class ClientSurfaces:
 
     renderers: dict[str, RendererSupport]
     max_payload_bytes: int = MAX_PAYLOAD_BYTES
+    capabilities: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -58,7 +62,8 @@ def parse_client_surfaces(raw: Any) -> ClientSurfaces | None:
         return None
     limit = raw.get("max_payload_bytes")
     usable = isinstance(limit, int) and not isinstance(limit, bool) and limit > 0
-    return ClientSurfaces(renderers, min(limit, MAX_PAYLOAD_BYTES) if usable else MAX_PAYLOAD_BYTES)
+    return ClientSurfaces(renderers, min(limit, MAX_PAYLOAD_BYTES) if usable else MAX_PAYLOAD_BYTES,
+                          _strings(raw.get("capabilities")))
 
 
 def advertise(transport: Any, raw: Any) -> ClientSurfaces | None:
@@ -75,6 +80,13 @@ def advertise(transport: Any, raw: Any) -> ClientSurfaces | None:
 def advertised(transport: Any) -> ClientSurfaces | None:
     value = getattr(transport, _ATTRIBUTE, None)
     return value if isinstance(value, ClientSurfaces) else None
+
+
+def takes_stream(transport: Any, renderer: str, version: str) -> bool:
+    """Whether *transport* draws *renderer* at *version* and takes its streamed parts."""
+    advert = advertised(transport)
+    return (advert is not None and STREAM_CAPABILITY in advert.capabilities and renderer in advert.renderers
+            and version in advert.renderers[renderer].versions)
 
 
 def any_advertised(transports: Iterable[Any]) -> bool:
