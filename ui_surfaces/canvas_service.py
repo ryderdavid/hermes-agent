@@ -16,7 +16,7 @@ from .envelope import CANVAS_ACTIONS, DISPLAY_KIND, Surface
 from .limits import (
     CANVAS_MAX_CHANGED_IDS, MAX_FALLBACK_CHARS, MAX_SURFACES_PER_CONVERSATION, MAX_TITLE_CHARS, NAME_RE)
 from .locks import conversation_lock
-from .service import annotate_row
+from .service import LOCAL_MODEL_REFUSAL, annotate_row
 from .store import (
     APPLY_KIND, CREATE_KIND, SurfaceLimitError, SurfaceRevisionConflict, SurfaceStore, conversation_id)
 
@@ -190,6 +190,14 @@ def _edit(store: SurfaceStore, surface: Surface, base_revision, ops, title: str,
         raise _stale(store, store.get(surface.conversation_id, surface.surface_id) or surface, base_revision) from None
     return Edit(saved, surface.revision, applied.ops, applied.hints, retitled=title != surface.title,
                 refallback=saved.fallback_text != surface.fallback_text)
+
+
+def refuse_local_turn(local_turn: bool, *, session_id: str | None = None) -> None:
+    """Refuse every ``canvas_edit`` call, a read too, from a turn a local model serves (``service``'s rule
+    for ``ui_render``); the gateway asks before it opens the store."""
+    if local_turn:
+        diagnostics.log("canvas_refused", session_id=session_id, renderer=canvas.RENDERER, reason="local_model")
+        raise EditRefused("local_model", LOCAL_MODEL_REFUSAL)
 
 
 def apply(db, session_key: str, ops, *, surface_id: str | None = None, name: str | None = None,

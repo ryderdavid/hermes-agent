@@ -278,6 +278,13 @@ class ProviderProfile:
     # *model*; ``()`` = no reasoning control, None = the generic ladder gated by models.dev.
     setup_reasoning_efforts: Callable[[str], Any] | None = None
 
+    # ── Where inference runs (agent/inference_locality.py) ──
+    # True: the model runs on the owner's own network (LM Studio). False: a cloud service, wherever
+    # the harness that drives it runs. None: decided by the runtime base URL (``custom`` and its
+    # aliases: loopback, private, link-local and Tailscale addresses are local). A ``local:`` key on
+    # the provider's config entry overrides all three. Local agents get no surface tools.
+    local: bool | None = False
+
     # ── Hooks (override in subclass for complex providers) ───
 
     def fetch_account_usage(

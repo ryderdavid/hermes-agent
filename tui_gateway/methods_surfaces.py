@@ -16,6 +16,9 @@ method = _registry.method
 SURFACE_CAPABILITIES = ("ui.surfaces", "ui.a2ui", "ui.ask", "ui.canvas", "ui.canvas.create", "ui.canvas.actions",
                         "ui.canvas.selection", "ui.canvas.patch_meta")
 SURFACE_TOOLSET = "ui_surfaces"
+# Session-record key: ``(tool, tool_call_id)`` of surface calls refused for a local model whose tool-result
+# row is not marked text-only yet (it is stored after the call returns).
+_TEXT_ONLY_PENDING = "_surface_text_only_pending"
 # Follow-ups being submitted right now, by (conversation, request id): a retry that arrives meanwhile waits
 # for the first one's outcome instead of racing it, without any lock being held across the submit.
 _surface_inflight: dict = {}
@@ -76,14 +79,20 @@ def _fold_surface_toolset(offered: bool, enabled, disabled, toolset: str = SURFA
     return enabled, disabled if toolset in (disabled or ()) else [*(disabled or ()), toolset]
 
 
-def _surface_session_toolsets(sid: str, enabled, disabled) -> tuple:
+def _surface_session_toolsets(sid: str, enabled, disabled, runtime: dict | None = None) -> tuple:
     """Toolsets for the agent being built for *sid*. Decided once: the tool list is part of the cached
-    prefix, so a viewer that attaches later changes nothing until the agent is rebuilt."""
+    prefix, so a viewer that attaches later changes nothing until the agent is rebuilt. An agent built
+    for a model that runs on the owner's network (*runtime*, the resolved provider) gets neither
+    toolset, whatever the viewers advertised (``agent/inference_locality.py``)."""
+    from agent.inference_locality import runtime_is_local
     from ui_surfaces import diagnostics
-    offered = _surface_toolset_offered(sid)
-    diagnostics.log("toolset", session_id=sid, tools=offered, viewers=len(_surface_viewers(sid)))
+    local = runtime_is_local(runtime)
+    offered = not local and _surface_toolset_offered(sid)
+    diagnostics.log("toolset", session_id=sid, tools=offered, viewers=len(_surface_viewers(sid)),
+                    reason="local_model" if local else None)
     enabled, disabled = _fold_surface_toolset(offered, enabled, disabled)
-    return _fold_surface_toolset(_canvas_toolset_offered(sid), enabled, disabled, CANVAS_TOOLSET)  # methods_canvas
+    canvas = not local and _canvas_toolset_offered(sid)  # methods_canvas
+    return _fold_surface_toolset(canvas, enabled, disabled, CANVAS_TOOLSET)
 
 
 def _carry_surface_toolset(agent, enabled, disabled) -> tuple:
@@ -172,6 +181,35 @@ def _surface_set_status(sid: str, surface_id: str, status: str, reason: str = ""
     return surface
 
 
+# ── local models answer in text ───────────────────────────────────────────────────────────────
+
+def _surface_refuse_local_turn(sid: str, session: dict, tool: str, tool_call_id: str | None) -> None:
+    """Refuse a surface tool call from a turn a local model serves: the provider the session's agent is on
+    now, so a fallback or a model switch after the build counts. The call's tool-result row is marked
+    text-only once it is stored (``_surface_tool_completed``)."""
+    from agent.inference_locality import agent_is_local
+    from ui_surfaces import canvas_service, service
+    if not agent_is_local(session.get("agent")):
+        return
+    if tool_call_id:
+        session.setdefault(_TEXT_ONLY_PENDING, set()).add((tool, tool_call_id))
+    if tool == "canvas_edit":
+        canvas_service.refuse_local_turn(True, session_id=sid)
+    service.refuse_local_turn(True, session_id=sid)
+
+
+def _surface_mark_text_only(db, transcript: str, session: dict) -> None:
+    """Merge ``text_only: true`` into the stored tool-result row of each refused call (docs §6)."""
+    from ui_surfaces import service
+    pending = session.get(_TEXT_ONLY_PENDING)
+    for tool, call_id in list(pending or ()):
+        rows = db.tool_result_row_ids(transcript, call_id, (tool,))
+        for row_id in rows:
+            db.merge_message_display_metadata(transcript, row_id, {service.TEXT_ONLY_KEY: True})
+        if rows:
+            pending.discard((tool, call_id))
+
+
 # ── the ui_render tool's gateway half ─────────────────────────────────────────────────────────
 
 def _surface_tool_session() -> tuple[str, dict | None]:
@@ -194,6 +232,8 @@ def _surface_tool_render(args: dict, tool_call_id: str | None, *, worker_target=
     sid, session = worker_target[:2] if worker_target is not None else _surface_tool_session()
     if session is None:
         raise service.RenderRefused("no_session", ["This chat cannot show surfaces. Answer in text."])
+    if worker_target is None:
+        _surface_refuse_local_turn(sid, session, "ui_render", tool_call_id)
     support = capabilities.viewer_support(_session_live_transports(session), a2ui.RENDERER, a2ui.VERSION)
     with _surface_store(session) as (db, store, conversation, transcript):
         if worker_target is not None and (_sessions.get(sid) is not session or conversation != worker_target[3]):
@@ -238,6 +278,7 @@ def _surface_tool_ask(args: dict, tool_call_id: str | None) -> dict:
     sid, session = _surface_tool_session()
     if session is None:
         raise service.RenderRefused("no_session", ["This chat cannot show forms. Ask in plain text."])
+    _surface_refuse_local_turn(sid, session, "ui_ask", tool_call_id)
     if (seconds := asks.timeout_seconds(args.get("timeout_seconds"))) is None:
         raise service.RenderRefused("invalid_timeout", [
             f"timeout_seconds must be a positive number of seconds, at most {asks.MAX_TIMEOUT_SECONDS}."])
@@ -336,13 +377,14 @@ def _surface_answer(sid: str, session: dict, surface, action: str, context: dict
 
 def _surface_tool_completed(sid: str, name, _preview, _kw) -> None:
     """``tool.completed`` fires after the tool-result row is flushed: annotate the surface's row now, so
-    REST history shows it as a surface without waiting for a read."""
+    REST history shows it as a surface without waiting for a read, and mark a refused local call's row."""
     from ui_surfaces import service
     if name not in ("ui_render", "ui_ask", "canvas_edit") or (session := _sessions.get(sid)) is None:
         return
     with contextlib.suppress(Exception), _surface_store(session) as (db, _store, _conversation, transcript):
         if db is not None:
             service.annotate_pending(db, transcript)
+            _surface_mark_text_only(db, transcript, session)
 
 
 # ── reads ─────────────────────────────────────────────────────────────────────────────────────

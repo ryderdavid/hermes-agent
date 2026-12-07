@@ -110,6 +110,34 @@ in the same way, but only when one of those clients advertised renderer
 `canvas` with version `"1"`. A client that draws only A2UI gets `ui_render`
 and not `canvas_edit`.
 
+**Local models answer in text.** Neither toolset is added when the agent
+is built for a model whose inference runs on the owner's own network,
+physical or virtual, whatever the clients advertised; the prompt sections
+of 7b drop out with the tools. The provider resolved for the build decides
+(`agent/inference_locality.py`):
+
+- a `local:` key (`true` or `false`) on the provider's config entry
+  (`providers.<name>`, a `custom_providers` entry, or the entry whose URL a
+  bare `custom` route uses) wins;
+- else the provider profile's `local` flag (`ProviderProfile.local`): `true`
+  for `lmstudio`, `false` for every named cloud provider;
+- else, for `custom` and its aliases (`ollama`, `vllm`, `llamacpp`, `local`)
+  or a provider with no profile, the base URL: an `http(s)` endpoint at a
+  loopback, private (RFC 1918), link-local or Tailscale address
+  (`100.64.0.0/10`, a `*.ts.net` or single-label tailnet name) is local.
+
+Where the harness runs does not count: Claude, Codex or Gemini driven by a
+CLI on the owner's machine (`acp://` routes) are cloud models. A LAN proxy
+to a cloud model needs `local: false` on its entry to keep the tools.
+
+A fallback (or a one-turn model switch) can move a built agent onto a local
+model without rebuilding its tool list. Then every `ui_render`, `ui_ask`
+and `canvas_edit` call of that turn is refused before anything is checked
+or stored: the tool result is an error with `reason: "local_model"`, no
+surface is created and no snapshot is sent, and the call's tool-result row
+is marked text-only (section 6). Worker calls (`worker_target`) are not
+checked; their own agent is not the session's.
+
 Nothing else gets the tools or the prompt sections of 7b:
 
 | How the agent is built | Surface tools |
@@ -117,13 +145,17 @@ Nothing else gets the tools or the prompt sections of 7b:
 | a tui_gateway session, a viewer advertised `surfaces`, the session has a named toolset selection | yes: the toolsets are added to the selection (`ui_canvas` only for a viewer that draws the canvas) |
 | the same, but the selection is unrestricted (`None`: no toolsets configured, the usual chat) | yes: the selection is spelled out (`all`, plus each toolset's name for the gates that read names; `toolsets.spelled_unrestricted`) with the toolsets added, so the agent has exactly the tools of "no restriction" plus these |
 | a tui_gateway session with no capable viewer, named or unrestricted selection, whatever the selection names; a resumed or rebuilt session is decided again the same way | no |
+| a tui_gateway session built for a local model (`lmstudio`, a local Ollama, a `custom` endpoint at a loopback, private or Tailscale address, unless config says `local: false`), whatever its viewers advertised | no, and no prompt section |
+| a session built for a cloud model that later falls back to a local one | listed, but every call is refused with `reason: "local_model"` and its row is marked `text_only` |
 | any other agent with an unrestricted selection or the `all` toolset (the CLI, cron, messaging platforms, the API server) | no: "no restriction" and `all` never span a viewer-negotiated toolset |
 | a delegated child (`delegate_task`) | no: the three tools are in `DELEGATE_BLOCKED_TOOLS`, so the toolsets are stripped and also named in the child's disabled list |
 | a background side agent (`prompt.background`) | no: it copies its parent's selection without the two toolsets |
 | a tool refresh of a live agent (an MCP reload) | unchanged: what the agent was built with |
 
-Tests: `tests/tui_gateway/test_ui_surfaces_gating.py`. The tools also
-refuse at call time where no gateway session is behind the call.
+Tests: `tests/tui_gateway/test_ui_surfaces_gating.py`,
+`tests/tui_gateway/test_ui_surfaces_local_model.py` and
+`tests/agent/test_inference_locality.py`. The tools also refuse at call
+time where no gateway session is behind the call.
 
 At call time, if no attached client can draw the surface's renderer, a
 `ui_render` surface is still stored and the tool result says that the user
@@ -518,6 +550,27 @@ A `ui_ask` row is stored when its tool call returns, that is after the
 answer. While the form waits it has no row and no `message_id`: a client
 places it at the end of the transcript and finds it through `open_asks`.
 
+### Text-only turns
+
+A `ui_render`, `ui_ask` or `canvas_edit` call refused because a local model
+served the turn (section 1) leaves no surface. Its tool-result row keeps
+its `display_kind` (none) and gains one key, merged into whatever
+`display_metadata` it already carries:
+
+```json
+{"display_metadata": {"text_only": true}}
+```
+
+The key is written when `tool.completed` fires for the call, that is once
+the row is stored. A client shows one line of secondary text under that
+turn's reply ("Answered by a local model, text only") and no empty card.
+The field is optional: a row without it is an ordinary tool row, and
+removing the gateway change needs no migration. `session.resume` history
+carries tool rows' `display_metadata` as stored; the OpenAI-compatible API
+server's message list projects only vetted tool-row fields and does not
+carry it. Live, the same call is a `tool.complete` whose result has
+`reason: "local_model"`.
+
 ## 7a. The `ui_ask` tool
 
 A form that holds the turn. Arguments: those of `ui_render` (section 7),
@@ -666,7 +719,8 @@ the model can correct its call. Nothing is stored or sent on refusal.
 the name is written into the action's block, so it is an identifier),
 `invalid_payload`, `too_large`, `too_many_surfaces`, `no_shared_catalog`,
 `name_in_use` (the name is a canvas in this chat), `no_session`,
-`storage_unavailable`.
+`storage_unavailable`, `local_model` (a local model serves this turn:
+section 1; checked before everything else).
 
 ## 8. Limits
 
@@ -722,7 +776,10 @@ waited. `reason` on `status` is the new status, or for a form that ended
 unanswered `timeout` or `interrupted`.
 
 `reason` on `render_refused` is the rule of section 7, never the message
-given to the model. `action` is written only when the surface defines it. A
+given to the model; `local_model` (also on `canvas_refused`) is a call
+refused because a local model served the turn. `toolset` carries
+`reason=local_model` when an agent built for a local model got no surface
+tools (section 1). `action` is written only when the surface defines it. A
 value that is not a short identifier is written as `<redacted>`.
 
 ## 10. The Hermes catalog
@@ -850,6 +907,7 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | Action checks, follow-up text | `ui_surfaces/actions.py` |
 | Diagnostics | `ui_surfaces/diagnostics.py` |
 | RPCs, events, toolset fold-in, capability keys | `tui_gateway/methods_surfaces.py` |
+| Local-model guardrail (withhold at build, refuse at write, `text_only` mark) | `agent/inference_locality.py`, `ProviderProfile.local` in `providers/base.py`, `_surface_session_toolsets` and `_surface_refuse_local_turn` in `tui_gateway/methods_surfaces.py`, `refuse_local_turn` in `ui_surfaces/service.py` and `canvas_service.py` |
 | Row annotation | `hermes_state_display.py` (`SessionDB.set_message_display`, `tool_result_row_ids`) |
 | Typed contracts | `tui_gateway/contracts/ui_surfaces.py`, `liveness.py`; generated `apps/shared/src/gateway-contract.*` |
 | Tests | `tests/ui_surfaces/`, `tests/tui_gateway/test_ui_surfaces.py`, `tests/tui_gateway/test_ui_ask.py`, `tests/tui_gateway/test_ui_ask_turn.py`, `tests/tui_gateway/contracts/test_ui_surfaces.py`, `tests/hermes_cli/test_ui_surface_history.py`, `tests/hermes_state/test_display_annotation.py`, `tests/agent/test_ui_surface_row_annotation.py` |

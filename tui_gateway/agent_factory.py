@@ -655,10 +655,11 @@ def _make_agent(
     ignore_rules = is_truthy_value(os.environ.get("HERMES_IGNORE_RULES"))
     with _sessions_lock:
         session = _sessions.get(sid)
-    # ui_surfaces rides only where an attached viewer advertised surfaces (methods_surfaces.py).
+    # ui_surfaces rides only where an attached viewer advertised surfaces and the resolved provider is not a
+    # local model (methods_surfaces.py); a later fallback onto a local one is refused at write instead.
     enabled_toolsets, disabled_toolsets = _surface_session_toolsets(sid, onboarding_toolsets(
         _load_enabled_toolsets(platform), session_db if session_db is not None else _get_db(), session_id or key),
-        _load_disabled_toolsets())
+        _load_disabled_toolsets(), runtime=runtime)
     agent = AIAgent(
         model=model, max_iterations=_cfg_max_turns(cfg, 500), provider=runtime.get("provider"),
         requested_provider=runtime.get("requested_provider"),
