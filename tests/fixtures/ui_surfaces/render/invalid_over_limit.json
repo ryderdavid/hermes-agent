@@ -1,5 +1,5 @@
 {
-  "_comment": "A list over its catalog limit: a Diagram with 41 nodes (the most is 40). Every bounded list of the catalog is refused the same way. `client_case` is that payload in an envelope: a client must show the fallback text, not a partial diagram.",
+  "_comment": "A list over its catalog limit: a Diagram of 41 nodes for a viewer on catalog 1 (the most there is 40; 1.1 takes 200). Every bounded list of the catalog is refused the same way. `client_case` is that payload in an envelope: a client on catalog 1 must show the fallback text, not a partial diagram.",
   "tool": "ui_render",
   "tool_args": {
     "name": "big_flow",
@@ -12,7 +12,7 @@
     "ok": false,
     "reason": "invalid_payload",
     "tool_result": {
-      "error": "A2UI validation: Validation failed for component 'Diagram': components.root.nodes: [{'id': 'n0', 'label': 'Step 0'}, {'id': 'n1', 'label': 'Step 1'}, {'id': 'n2', 'label': 'Step 2'}, {'id': 'n3', 'label': 'Step 3'}, {'id': 'n4', 'label': 'Step 4'}, {'id': 'n5', 'label': 'Step 5'}, {'id': 'n6', 'label': 'Step 6'}, {'id': 'n7', 'label': 'Step 7'}, {'id': 'n8', 'label': 'Step 8'}, {'id': 'n9', 'labe…",
+      "error": "This Diagram has 41 nodes; the app showing this chat draws Hermes catalog 1 only, where a Diagram takes at most 40 nodes. Draw the part that matters within that and say in text what was left out.",
       "reason": "invalid_payload"
     },
     "stored": false,

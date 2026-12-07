@@ -1,0 +1,81 @@
+{
+  "_comment": "A Vega spec (signals, marks, scales) is not Vega-Lite and is refused.",
+  "payload": {
+    "provenance": "measured",
+    "unit": "ms",
+    "as_of": "2026-12-07T14:02:00Z",
+    "spec": {
+      "data": {
+        "values": [
+          {
+            "suite": "parse",
+            "runtime": "cpython 3.14",
+            "ms": 41
+          },
+          {
+            "suite": "parse",
+            "runtime": "pypy 7.4",
+            "ms": 38
+          },
+          {
+            "suite": "parse",
+            "runtime": "graalpy 25",
+            "ms": 52
+          },
+          {
+            "suite": "render",
+            "runtime": "cpython 3.14",
+            "ms": 120
+          },
+          {
+            "suite": "render",
+            "runtime": "pypy 7.4",
+            "ms": 104
+          },
+          {
+            "suite": "render",
+            "runtime": "graalpy 25",
+            "ms": 131
+          },
+          {
+            "suite": "sync",
+            "runtime": "cpython 3.14",
+            "ms": 75
+          },
+          {
+            "suite": "sync",
+            "runtime": "pypy 7.4",
+            "ms": 69
+          },
+          {
+            "suite": "sync",
+            "runtime": "graalpy 25",
+            "ms": 88
+          }
+        ]
+      },
+      "signals": [
+        {
+          "name": "hover",
+          "on": [
+            {
+              "events": "window:mousemove",
+              "update": "1"
+            }
+          ]
+        }
+      ],
+      "marks": [
+        {
+          "type": "rect"
+        }
+      ],
+      "scales": []
+    }
+  },
+  "expect": {
+    "ok": false,
+    "reason": "outside_view",
+    "error": "spec.signals is not accepted: it is Vega, not Vega-Lite; use params. spec has marks, scales, which a Vega-Lite view here does not take; that is a Vega spec, and only Vega-Lite is drawn. spec draws nothing: give it a mark, layer, facet, repeat or concat."
+  }
+}

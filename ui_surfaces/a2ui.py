@@ -39,6 +39,11 @@ _V1_1_ONLY = {("Chart", ""): ("provenance", "unit", "as_of"), ("Chart", "series"
 # Components version 1.1 added. A version-1-only viewer cannot draw them, so a write that uses one is refused
 # for that viewer (the model is told what to draw instead) and a streamed part that holds one is never sent.
 _V1_1_COMPONENTS = {"Sequence": "a Diagram or a Table of the steps in order"}
+# The Diagram lists, by catalog (C3-D8): version 1.1 takes up to 200 nodes, which the app opens in the canvas over
+# 40; version 1 takes 40. (component, path to the list) -> the most. Over it, a write is refused with one plain
+# sentence before the schema's own message, and a streamed part for a version-1-only viewer is never sent.
+_LIST_LIMITS = {("Diagram", "nodes"): 200, ("Diagram", "edges"): 400, ("Diagram", "groups.members"): 200}
+_V1_LIMITS = {("Diagram", "nodes"): 40, ("Diagram", "edges"): 80, ("Diagram", "groups.members"): 40}
 
 _ALLOWED_MESSAGES = ("createSurface", "updateComponents", "updateDataModel")
 _OTHER_MESSAGES = ("deleteSurface", "callRendererFunction", "agentFunctionResponse")
@@ -256,6 +261,37 @@ def unknown_components(messages: list[dict], catalog_id: str) -> list[str]:
                    if isinstance(c.get("component"), str) and c["component"] not in known})
 
 
+def _longest(node: Any, path: list[str]) -> int:
+    value = node.get(path[0]) if isinstance(node, dict) else None
+    if not isinstance(value, list):
+        return 0
+    return len(value) if len(path) == 1 else max((_longest(item, path[1:]) for item in value), default=0)
+
+
+def over_limits(messages: list[dict], catalog_id: str = HERMES_CATALOG_ID) -> list[str]:
+    """Sentences for each Diagram list in *messages* longer than the catalog *catalog_id* takes."""
+    v1 = catalog_id == HERMES_V1_CATALOG_ID
+    found = []
+    for component in _components(messages):
+        for (kind, path), most in (_V1_LIMITS if v1 else _LIST_LIMITS).items():
+            if component.get("component") != kind or (count := _longest(component, path.split("."))) <= most:
+                continue
+            what = "members in one group" if path == "groups.members" else path
+            if v1:
+                found.append(f"This {kind} has {count} {what}; the app showing this chat draws Hermes catalog 1 only, "
+                             f"where a {kind} takes at most {most} {what}. Draw the part that matters within that "
+                             "and say in text what was left out.")
+            else:
+                found.append(f"This {kind} has {count} {what}; a {kind} takes at most {most} {what}. Draw the part "
+                             "that matters and say in text what was left out.")
+    return found
+
+
+def beyond_v1_limits(messages: list[dict]) -> list[str]:
+    """Why *messages* do not fit catalog version 1: a Diagram list longer than version 1 takes."""
+    return over_limits(messages, HERMES_V1_CATALOG_ID)
+
+
 def _check_component_types(messages: list[dict], catalog_id: str) -> None:
     unknown = unknown_components(messages, catalog_id)
     if newer := [name for name in unknown if catalog_id == HERMES_V1_CATALOG_ID and name in _V1_1_COMPONENTS]:
@@ -299,6 +335,8 @@ def compile_surface(source: str, *, surface_id: str, catalog_id: str = HERMES_CA
     if catalog_id == HERMES_V1_CATALOG_ID:
         _downgrade_to_v1(messages)
     _check_component_types(messages, catalog_id)
+    if catalog_id != BASIC_CATALOG_ID and (over := over_limits(messages, catalog_id)):
+        raise A2uiError("invalid_payload", over)
     # Plain sentences before the schema's own messages, for the rules a model most often breaks.
     if requires_provenance(catalog_id) and (missing := catalog_checks.missing_provenance(_components(messages))):
         raise A2uiError("missing_provenance", missing)
