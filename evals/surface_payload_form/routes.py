@@ -1,13 +1,18 @@
 """The model routes S0a runs on, each through its subscription sign-in only (no API key, no metered route).
 
 - ``ClaudeDirectSdkRoute``: the ``claude-subscription-directsdk-experimental`` plugin's own ``Client`` (the
-  transport Hermes uses for that provider), loaded read-only from the installed plugin. It drives the
-  signed-in official ``claude`` CLI; the plugin never reads or copies the login.
+  transport Hermes uses for that provider), loaded read-only from the copy vendored in this repository
+  (``plugins/model-providers/``; it streams tool-call argument deltas since dc5.20). It drives the signed-in
+  official ``claude`` CLI; the plugin never reads or copies the login.
 - ``CodexRoute``: ``openai-codex`` on ``chatgpt.com/backend-api/codex``, with the request body built by Hermes'
   own ``ResponsesApiTransport`` and the identity headers from ``agent.codex_headers``. The ChatGPT access token
   is read in memory from the Hermes auth store; nothing is written back. An expiring token is never refreshed
   here (a refresh rotates the stored grant): the route refuses and names the sign-in command instead.
 - ``ScriptedRoute``: canned replies, for offline tests.
+
+Given a listener (``agent.tool_arg_stream``), each route feeds the gateway's own stream consumer: the DirectSDK
+stream's chunks go through the chat-completions ``_ToolCallAccumulator``, Codex's events through
+``_consume_codex_event_stream``, as the agent loop does, so the listener hears the fragments the gateway would.
 """
 
 from __future__ import annotations
@@ -31,6 +36,9 @@ REASONING = {"enabled": True, "effort": "medium"}  # the live config's agent.rea
 _TOKEN_SKEW_S = 15 * 60
 
 
+VENDORED_CLAUDE_PLUGIN = Path(__file__).resolve().parents[2] / "plugins" / "model-providers" / CLAUDE_PROVIDER
+
+
 class RouteUnavailable(RuntimeError):
     """The route cannot be reached within the eval's limits; the message says what the owner would run."""
 
@@ -44,7 +52,7 @@ class ClaudeDirectSdkRoute:
     provider = CLAUDE_PROVIDER
 
     def __init__(self, model: str, *, plugin_dir: Path | None = None, timeout: float = 300):
-        plugin_dir = plugin_dir or _live_home() / "plugins" / CLAUDE_PROVIDER
+        plugin_dir = plugin_dir or VENDORED_CLAUDE_PLUGIN
         if not (plugin_dir / "directsdk.py").is_file():
             raise RouteUnavailable(f"The DirectSDK plugin is not installed at {plugin_dir}.")
         if str(plugin_dir) not in sys.path:
@@ -72,9 +80,12 @@ class ClaudeDirectSdkRoute:
             raise RouteUnavailable("The claude CLI is not signed in: run `claude auth login`.")
         return f"claude {out.stdout.strip()}"
 
-    def call(self, messages: list[dict], tools: list[dict]) -> Reply:
-        response = self.client.chat.completions.create(model=self.model, messages=messages, tools=tools,
-                                                       extra_body={"reasoning": dict(REASONING)})
+    def call(self, messages: list[dict], tools: list[dict], listener=None) -> Reply:
+        kwargs = dict(model=self.model, messages=messages, tools=tools, extra_body={"reasoning": dict(REASONING)})
+        if listener is None:
+            response = self.client.chat.completions.create(**kwargs)
+        else:
+            response = self._streamed(kwargs, listener)
         message = response.choices[0].message
         calls = [ToolCall(c.id, c.function.name, c.function.arguments) for c in (message.tool_calls or [])]
         assistant = {"role": "assistant", "content": message.content,
@@ -87,6 +98,22 @@ class ClaudeDirectSdkRoute:
         return Reply(calls, message.content or "", assistant,
                      {"input_tokens": usage.prompt_tokens, "output_tokens": usage.completion_tokens},
                      getattr(admission, "request_id", None) if admission is not None else None)
+
+    def _streamed(self, kwargs: dict, listener):
+        """The plugin's stream, its tool-call deltas fed to the gateway's accumulator with *listener*; returns
+        the whole response the plugin attaches to its final chunk."""
+        from agent.chat_completion_helpers_tool_calls import _ToolCallAccumulator
+        accumulator = _ToolCallAccumulator(listener=listener)
+        stream = self.client.chat.completions.create(stream=True, **kwargs)
+        try:
+            for chunk in stream:
+                for delta in (chunk.choices[0].delta.tool_calls or []) if chunk.choices else []:
+                    accumulator.feed(delta)
+                if hasattr(chunk, "_response"):
+                    return chunk._response
+        finally:
+            stream.close()
+        raise RuntimeError("The DirectSDK stream ended without its final response.")
 
 
 def _jwt_exp(token: str) -> float | None:
@@ -138,16 +165,17 @@ class CodexRoute:
                              default_headers=codex_cloudflare_headers(token, base_url=CODEX_BASE_URL))
         self.client_version = f"HermesAgent/{get_version_info().base_version} (openai {openai_version})"
 
-    def call(self, messages: list[dict], tools: list[dict]) -> Reply:
+    def call(self, messages: list[dict], tools: list[dict], listener=None) -> Reply:
         kwargs = self.transport.build_kwargs(
             self.model, messages, tools, reasoning_config=dict(REASONING), session_id=self.session_id,
             provider=CODEX_PROVIDER, base_url=CODEX_BASE_URL, is_codex_backend=True)
         kwargs["stream"] = True
-        calls, reasoning, text, usage, request_id = [], [], [], {}, None
-        for event in self.client.responses.create(**kwargs):
+        calls, reasoning, text, usage, meta = [], [], [], {}, {"request_id": None, "failed": None}
+
+        def read(event) -> None:
             kind = getattr(event, "type", "")
             if kind == "response.created":
-                request_id = getattr(event.response, "id", None)
+                meta["request_id"] = getattr(event.response, "id", None)
             elif kind == "response.output_text.delta":
                 text.append(event.delta)
             elif kind == "response.output_item.done":
@@ -159,17 +187,29 @@ class CodexRoute:
             elif kind in ("response.completed", "response.incomplete"):
                 raw = getattr(event.response, "usage", None)
                 if raw is not None:
-                    usage = {"input_tokens": raw.input_tokens, "output_tokens": raw.output_tokens}
+                    usage.update(input_tokens=raw.input_tokens, output_tokens=raw.output_tokens)
             elif kind in ("response.failed", "error"):
                 detail = getattr(getattr(event, "response", None), "error", None) or getattr(event, "message", "")
-                raise RuntimeError(f"Codex response failed: {str(detail)[:300]}")
+                meta["failed"] = meta["failed"] or str(detail)[:300]
+
+        events = self.client.responses.create(**kwargs)
+        if listener is None:
+            for event in events:
+                read(event)
+        else:
+            # The gateway's Codex assembler consumes the stream and passes argument deltas to the listener;
+            # ``on_event`` sees every event first, so the reply is read exactly as without a listener.
+            from agent.codex_runtime import _consume_codex_event_stream
+            _consume_codex_event_stream(events, model=self.model, on_event=read, tool_args_listener=listener)
+        if meta["failed"]:
+            raise RuntimeError(f"Codex response failed: {meta['failed']}")
         content = "".join(text)
         assistant = {"role": "assistant", "content": content or None,
                      "tool_calls": [{"id": c.id, "type": "function",
                                      "function": {"name": c.name, "arguments": c.arguments}} for c in calls] or None}
         if reasoning:
             assistant["codex_reasoning_items"] = reasoning  # encrypted reasoning replays on the repair turn
-        return Reply(calls, content, assistant, usage, request_id)
+        return Reply(calls, content, assistant, usage, meta["request_id"])
 
 
 class ScriptedRoute:
@@ -178,6 +218,7 @@ class ScriptedRoute:
 
     provider = "scripted"
     client_version = "scripted"
+    fragment_chars = 16
 
     def __init__(self, script: Iterable, model: str = "fake", *, name: str = "card", title: str = "Card",
                  fallback: str = "A card."):
@@ -185,7 +226,7 @@ class ScriptedRoute:
         self.name, self.title, self.fallback = name, title, fallback
         self.seen: list[list[dict]] = []
 
-    def call(self, messages: list[dict], tools: list[dict]) -> Reply:
+    def call(self, messages: list[dict], tools: list[dict], listener=None) -> Reply:
         self.seen.append([dict(m) for m in messages])
         step = self.script.pop(0)
         if isinstance(step, BaseException):
@@ -194,6 +235,10 @@ class ScriptedRoute:
             return Reply([], "Here is the answer in text.", usage={"input_tokens": 10, "output_tokens": 5})
         call_id = f"call_{len(self.seen)}"
         args = json.dumps({"name": self.name, "title": self.title, "fallback_text": self.fallback, "a2ui": step})
+        if listener is not None:  # as a provider streams it: the arguments in small fragments, in order
+            listener.begin()
+            for i in range(0, len(args), self.fragment_chars):
+                listener.fragment(call_id, "ui_render", args[i:i + self.fragment_chars])
         return Reply([ToolCall(call_id, "ui_render", args)], "", {
             "role": "assistant", "content": None,
             "tool_calls": [{"id": call_id, "type": "function", "function": {"name": "ui_render", "arguments": args}}],

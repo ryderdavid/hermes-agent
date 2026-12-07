@@ -3,6 +3,8 @@
 Scripted replies stand in for the models. What is pinned: the two arms differ only in the form asked for;
 a run is judged by the gateway's own ui_render checks and a repair turn sees the gateway's own refusal; the
 measures and GB-D5's clear-win rule are computed as design.md states them; the Codex sign-in is only read.
+With streaming on (dc5.21), each route feeds the gateway's own stream consumer and the gateway's streaming
+path, and the streaming times are measured as harness.py states them.
 """
 from __future__ import annotations
 
@@ -40,6 +42,10 @@ class Clock:
 
 # --- what each arm is told ---------------------------------------------------------------------------------
 
+def _components(messages):
+    return [c for m in messages for body in m.values() if isinstance(body, dict) for c in body.get("components", [])]
+
+
 def test_both_guides_worked_examples_compile_with_the_gateway():
     from evals.surface_payload_form.prompts import _JSON_EXAMPLE
     from tools.ui_render_tool import A2UI_GUIDE
@@ -48,9 +54,21 @@ def test_both_guides_worked_examples_compile_with_the_gateway():
     json_messages = compile_surface(json.dumps(_JSON_EXAMPLE), surface_id="s").messages
     express_messages = compile_surface(express, surface_id="s").messages
     as_set = lambda msgs: {(c["component"], json.dumps({k: v for k, v in c.items() if k not in ("id", "child", "children")}, sort_keys=True))
-                           for c in msgs[0]["createSurface"]["components"]}
+                           for c in _components(msgs)}
     assert as_set(json_messages) == as_set(express_messages)  # the same card in both forms
     assert json_messages[0]["createSurface"]["dataModel"] == express_messages[0]["createSurface"]["dataModel"]
+
+
+def test_the_json_example_is_in_the_streamable_order():
+    # dc5.25: a createSurface with only the root, then one updateComponents, parents before children.
+    from evals.surface_payload_form.prompts import _JSON_EXAMPLE
+    create, update = _JSON_EXAMPLE
+    assert [c["id"] for c in create["createSurface"]["components"]] == ["root"]
+    seen = {"root"}
+    for component in update["updateComponents"]["components"]:
+        assert component["id"] in {child for c in _components(_JSON_EXAMPLE) if c["id"] in seen
+                                   for child in [c.get("child"), *c.get("children", [])]}
+        seen.add(component["id"])
 
 
 def test_express_arm_is_the_shipped_tool_and_json_arm_swaps_only_the_syntax():
@@ -59,18 +77,22 @@ def test_express_arm_is_the_shipped_tool_and_json_arm_swaps_only_the_syntax():
     assert express == UI_RENDER_SCHEMA
     assert {k: v for k, v in direct.items() if k != "description"} == {
         k: v for k, v in UI_RENDER_SCHEMA.items() if k != "description"}
-    reference = A2UI_GUIDE[A2UI_GUIDE.index("Components:"):A2UI_GUIDE.rindex("\n")]
-    assert reference in direct["description"]
-    assert "Write the a2ui argument as Direct JSON" in direct["description"]
-    assert "in A2UI Express: one statement per line" not in direct["description"]
-    assert direct["description"].endswith("A2UI Express is accepted in place of JSON.")
+    reference = A2UI_GUIDE[A2UI_GUIDE.index("Components:"):]
+    assert direct["description"].endswith(reference)
+    assert "then one updateComponents with the rest" in direct["description"]
+    assert "Express is one statement per line" not in direct["description"]
+    # The v1.1 honesty line reaches both arms, each in its own notation.
+    assert 'provenance="measured"' in express["description"]
+    assert '\"provenance\": \"measured\"' in direct["description"]
+    assert direct["description"].count("a card without them is refused") == 1
 
 
-def test_system_prompts_differ_only_in_the_form_line():
+def test_system_prompts_differ_only_in_the_writing_section():
+    from ui_surfaces.guidance import DIRECT_JSON_GUIDANCE, EXPRESS_GUIDANCE
     direct, express = prompts.system_prompt("json"), prompts.system_prompt("express")
     assert "## Cards and forms in the chat" in direct
-    assert direct.endswith(prompts.FORM_LINES["json"]) and express.endswith(prompts.FORM_LINES["express"])
-    assert direct.removesuffix(prompts.FORM_LINES["json"]) == express.removesuffix(prompts.FORM_LINES["express"])
+    assert DIRECT_JSON_GUIDANCE in direct and EXPRESS_GUIDANCE in express
+    assert direct.replace(DIRECT_JSON_GUIDANCE, EXPRESS_GUIDANCE) == express
 
 
 def test_fixture_set_covers_the_required_kinds():
@@ -154,6 +176,132 @@ def test_a_route_failure_is_recorded_not_measured():
     assert report.summarise([record]).n == 0 and report.summarise([record]).route_errors == 1
 
 
+# --- streaming on (dc5.21) ---------------------------------------------------------------------------------
+
+STREAMABLE_JSON = json.dumps([
+    {"version": "1.0", "createSurface": {"components": [{"id": "root", "component": "Card", "child": "col"}]}},
+    {"version": "1.0", "updateComponents": {"components": [
+        {"id": "col", "component": "Column", "children": ["a", "b"]},
+        {"id": "a", "component": "Text", "text": "Hello there, this is a line"},
+        {"id": "b", "component": "Text", "text": "And a second line of text"}]}}])
+OLD_ORDER_JSON = json.dumps([{"version": "1.0", "createSurface": {"components": [
+    {"id": "root", "component": "Card", "child": "col"}, {"id": "col", "component": "Column", "children": ["a", "b"]},
+    {"id": "a", "component": "Text", "text": "Hello there, this is a line"},
+    {"id": "b", "component": "Text", "text": "And a second line of text"}]}}])
+STREAMABLE_EXPRESS = ('root = Card(Column([a, b]))\na = Text("Hello there, this is a line")\n'
+                      'b = Text("And a second line of text")')
+
+
+@pytest.mark.parametrize("a2ui,form", [(STREAMABLE_JSON, "json"), (STREAMABLE_EXPRESS, "express")])
+def test_a_streamed_call_draws_a_part_before_the_call_is_accepted(a2ui, form):
+    record = run_card(ScriptedRoute([a2ui]), CARD, form, streaming=True, clock=Clock())
+    first = record["attempts"][0]
+    assert record["streaming"] and record["run_id"].startswith("s0s-") and record["pass_at_1"]
+    assert first["stream_parts"] >= 1 and first["stream_messages"] >= 1 and not first["stream_stopped"]
+    assert first["first_fragment_s"] < first["first_message_s"] <= first["first_part_s"] < first["latency_s"]
+    assert first["name_at_chars"] < first["first_message_at_chars"] < first["arg_chars"]
+    assert record["ttfsp_s"] == record["ttfc_stream_s"] < record["ttfc_s"]
+
+
+def test_the_old_json_order_streams_nothing_so_the_first_control_is_the_accepted_surface():
+    record = run_card(ScriptedRoute([OLD_ORDER_JSON]), CARD, "json", streaming=True, clock=Clock())
+    assert record["pass_at_1"] and record["attempts"][0]["stream_parts"] == 0
+    assert record["ttfsp_s"] is None and record["ttfc_stream_s"] == record["ttfc_s"]
+
+
+def test_a_refused_turns_part_counts_as_first_streamed_part_but_not_as_a_lasting_control():
+    refused = STREAMABLE_EXPRESS.replace('Text("And', 'Gauge("And')
+    record = run_card(ScriptedRoute([refused, STREAMABLE_EXPRESS]), CARD, "express", streaming=True, clock=Clock())
+    assert record["repair_turns"] == 1 and record["attempts"][0]["stream_parts"] >= 1
+    assert record["ttfsp_s"] < record["ttfc_stream_s"] < record["ttfc_s"]
+    assert record["ttfc_stream_s"] > record["attempts"][0]["latency_s"]  # from the repair turn
+
+
+def test_streaming_off_records_no_streaming_measures():
+    record = run_card(ScriptedRoute([STREAMABLE_EXPRESS]), CARD, "express", clock=Clock())
+    assert not record["streaming"] and "ttfsp_s" not in record and "stream_parts" not in record["attempts"][0]
+
+
+def test_the_probe_ignores_other_tools_and_forgets_calls_on_a_new_response():
+    from evals.surface_payload_form.stream_probe import StreamProbe
+    probe = StreamProbe("s_eval", clock=Clock())
+    probe.sent_at = 0.0
+    probe.fragment("c1", "terminal", '{"command": "ls"}')
+    assert probe.fragments == 0
+    probe.fragment("c1", "ui_render", '{"name": "card", "a2ui": "root = Card(')
+    probe.begin()
+    assert probe.streams == {}
+
+
+def _listener():
+    heard = []
+    return heard, type("L", (), {"begin": lambda self: heard.append(("begin",)),
+                                 "fragment": lambda self, cid, name, text: heard.append((cid, name, text))})()
+
+
+def test_the_claude_route_feeds_the_gateways_chat_completions_accumulator():
+    from types import SimpleNamespace as NS
+    args = _args(STREAMABLE_EXPRESS)
+    pieces = [args[i:i + 9] for i in range(0, len(args), 9)]
+    tc = lambda **kw: NS(index=0, id=kw.get("id"), type="function", function=NS(name=kw.get("name"), arguments=kw.get("arguments", "")))
+    chunks = [NS(choices=[NS(delta=NS(tool_calls=[tc(id="toolu_1", name="ui_render")]))])]
+    chunks += [NS(choices=[NS(delta=NS(tool_calls=[tc(arguments=piece)]))]) for piece in pieces]
+    message = NS(content=None, tool_calls=[NS(id="toolu_1", function=NS(name="ui_render", arguments=args))],
+                 reasoning_details=None)
+    final = NS(choices=[NS(delta=NS(tool_calls=None))])
+    final._response = NS(choices=[NS(message=message)], usage=NS(prompt_tokens=10, completion_tokens=20,
+                                                                 native_admission=NS(request_id="req_1")))
+    chunks.append(final)
+
+    class Stream(list):
+        closed = False
+
+        def close(self):
+            Stream.closed = True
+
+    seen_kwargs = {}
+
+    def create(**kwargs):
+        seen_kwargs.update(kwargs)
+        return Stream(chunks)
+
+    route = object.__new__(routes.ClaudeDirectSdkRoute)
+    route.model, route.client = "claude-x", NS(chat=NS(completions=NS(create=create)))
+    heard, listener = _listener()
+    reply = route.call([{"role": "user", "content": "hi"}], [], listener=listener)
+    assert seen_kwargs["stream"] is True and Stream.closed
+    assert heard[0] == ("begin",) and "".join(t for _c, _n, t in heard[1:]) == args
+    assert {(c, n) for c, n, _t in heard[1:]} == {("toolu_1", "ui_render")}
+    assert reply.tool_calls[0].arguments == args and reply.request_id == "req_1"
+
+
+def test_the_codex_route_feeds_the_gateways_codex_assembler():
+    from types import SimpleNamespace as NS
+
+    class Obj(NS):
+        def model_dump(self):
+            return dict(vars(self))
+
+    args = _args(STREAMABLE_JSON)
+    pieces = [args[i:i + 11] for i in range(0, len(args), 11)]
+    item = lambda arguments: Obj(type="function_call", id="fc_1", call_id="call_x", name="ui_render", arguments=arguments)
+    events = [NS(type="response.created", response=NS(id="resp_1")),
+              NS(type="response.output_item.added", output_index=0, item=item(""))]
+    events += [NS(type="response.function_call_arguments.delta", output_index=0, item_id="fc_1", delta=p) for p in pieces]
+    events += [NS(type="response.output_item.done", output_index=0, item=item(args)),
+               NS(type="response.completed", response=NS(id="resp_1", status="completed",
+                                                         usage=NS(input_tokens=5, output_tokens=7)))]
+    route = object.__new__(routes.CodexRoute)
+    route.model, route.session_id = "gpt-x", "s0a-test"
+    route.transport = NS(build_kwargs=lambda *a, **k: {})
+    route.client = NS(responses=NS(create=lambda **kwargs: iter(events)))
+    heard, listener = _listener()
+    reply = route.call([{"role": "user", "content": "hi"}], [], listener=listener)
+    assert heard[0] == ("begin",) and [t for _c, _n, t in heard[1:]] == pieces
+    assert reply.tool_calls[0].id == "call_x" and reply.tool_calls[0].arguments == args
+    assert reply.request_id == "resp_1" and reply.usage == {"input_tokens": 5, "output_tokens": 7}
+
+
 # --- aggregation and GB-D5 ----------------------------------------------------------------------------------
 
 def _rec(form, ok_first, repairs, ttfc, error=None):
@@ -183,6 +331,25 @@ def test_summary_counts_never_valid_runs_at_the_repair_cap():
 def test_clear_win_rule(express_rows, flip):
     json_s = _summary("json", [(True, 0, 10.0), (False, 1, 10.0)])
     assert report.clear_win(json_s, _summary("express", express_rows))[0] is flip
+
+
+def test_without_the_20_percent_line_only_fewer_repairs_flip():
+    json_s = _summary("json", [(True, 0, 10.0), (False, 1, 10.0)])
+    faster = _summary("express", [(True, 0, 5.0), (False, 1, 5.0)])
+    fewer = _summary("express", [(True, 0, 10.0), (True, 0, 10.0)])
+    assert report.clear_win(json_s, faster)[0] is True
+    assert report.clear_win(json_s, faster, ttfc_line=False)[0] is False
+    assert report.clear_win(json_s, fewer, ttfc_line=False)[0] is True
+
+
+def test_streaming_table_reads_the_lasting_control_time():
+    rows = [dict(_rec("json", True, 0, 10.0), ttfsp_s=4.0, ttfc_stream_s=4.0),
+            dict(_rec("express", True, 0, 10.0), ttfsp_s=3.0, ttfc_stream_s=3.0)]
+    text = report.streaming_table(rows, lambda r: "1. Claude")
+    assert "| 1. Claude | Direct JSON | 1/1 (100%) | 0.00 | 4.0 s | 4.0 s | 10.0 s |" in text
+    assert "| 1. Claude | Express | 1/1 (100%) | 0.00 | 3.0 s | 3.0 s | 10.0 s |" in text
+    assert "switch to Express: Pass@1 no lower, median TTFC at least 20% faster" in text
+    assert "no clear win: Pass@1 no lower, but no fewer repair turns" in text
 
 
 def test_clear_win_needs_both_forms_measured_equally():

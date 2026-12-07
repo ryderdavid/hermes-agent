@@ -4,6 +4,9 @@
     scripts/run-in-hermes-env python3 -m evals.surface_payload_form.run live --route codex --model gpt-6.2-sol
     scripts/run-in-hermes-env python3 -m evals.surface_payload_form.run report evals/surface_payload_form/runs/*.jsonl
 
+With ``--streaming`` (openspec surface-streaming SS9, bead dc5.21) each turn also goes through the gateway's
+streaming path and the run file is ``runs/streaming/...``; ``report --streaming`` adds the streaming tables.
+
 ``live`` runs every card once per form (cards in order, the two forms back to back per card), appending one JSON
 line per run to ``runs/<route>-<model>-<UTC stamp>.jsonl``. Each line has the run id, route, model, client
 version, timestamps, every attempt's latency, tokens, refusal code and request id. Prompts and payloads are not
@@ -64,17 +67,20 @@ def live(args) -> int:
     forms = args.forms or list(FORMS)
     RUNS.mkdir(exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    out = Path(args.out) if args.out else RUNS / f"{args.route}-{args.model}-{stamp}.jsonl"
+    folder = RUNS / "streaming" if args.streaming else RUNS
+    folder.mkdir(exist_ok=True)
+    out = Path(args.out) if args.out else folder / f"{args.route}-{args.model}-{stamp}.jsonl"
     print(f"writing {out}", file=sys.stderr)
     with out.open("a") as handle:
         for card in selected:
             for form in forms:
-                record = run_card(route, card, form)
+                record = run_card(route, card, form, streaming=args.streaming)
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
                 handle.flush()
                 first = record["attempts"][0] if record["attempts"] else {}
                 print(f"{record['run_id']} {card.id:18} {form:7} first={'ok' if first.get('ok') else first.get('code')} "
-                      f"repairs={record['repair_turns']} ttfc={record['ttfc_s']} error={record['error']}", file=sys.stderr)
+                      f"repairs={record['repair_turns']} ttfc={record['ttfc_s']} ttfsp={record.get('ttfsp_s')} "
+                      f"ttfc_stream={record.get('ttfc_stream_s')} error={record['error']}", file=sys.stderr)
     return 0
 
 
@@ -90,6 +96,13 @@ def report(args) -> int:
     print(rep.detail_table(records))
     print("\n### Every run\n")
     print(rep.per_card_table(records))
+    if args.streaming:
+        print("\n### Streaming on: per model\n")
+        print(rep.streaming_table(records, lambda r: f"{labels.get(r['provider'], r['provider'])} {r['model']}"))
+        print("\n### Streaming on: per provider (decision)\n")
+        print(rep.streaming_table(records, lambda r: labels.get(r["provider"], r["provider"])))
+        print("\n### Streaming on: every run\n")
+        print(rep.streaming_runs_table(records))
     return 0
 
 
@@ -102,9 +115,11 @@ def main(argv=None) -> int:
     run_p.add_argument("--cards", nargs="*")
     run_p.add_argument("--forms", nargs="*", choices=("json", "express"))
     run_p.add_argument("--out")
+    run_p.add_argument("--streaming", action="store_true", help="also run each turn through the gateway's streaming path")
     run_p.set_defaults(func=live)
     rep_p = sub.add_parser("report")
     rep_p.add_argument("files", nargs="+", type=Path)
+    rep_p.add_argument("--streaming", action="store_true")
     rep_p.set_defaults(func=report)
     args = parser.parse_args(argv)
     return args.func(args)

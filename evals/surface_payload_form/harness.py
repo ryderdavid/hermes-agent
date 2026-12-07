@@ -6,9 +6,15 @@ repair turn sees exactly what a live session would.
 Measures, per run:
 - ``pass_at_1``: the first model reply holds a ``ui_render`` call the gateway accepts.
 - ``repair_turns``: further model turns until one is accepted (``None`` when none is within ``max_repairs``).
-- ``ttfc_s``: time to first control, from the first request to the first accepted surface. Both routes hand
-  Hermes the tool call whole (tool arguments are not streamed into the renderer yet; that is
-  ``surface-streaming``), so the first control can be drawn only once a valid call is compiled.
+- ``ttfc_s``: time to first control, from the first request to the first accepted surface (the snapshot that
+  commits the card), repairs included.
+
+With ``streaming=True`` (openspec surface-streaming SS9) each turn's ``ui_render`` argument fragments also go
+through the gateway's streaming path (:mod:`.stream_probe`), and a run adds:
+- ``ttfsp_s``: time to first streamed part, from the first request to the first ``ui.surface.stream`` part of
+  any turn (a part of a refused turn is withdrawn later, but the user saw it).
+- ``ttfc_stream_s``: time to the first control that stays, from the first request to the first part of the turn
+  whose call is accepted, or to the accepted surface when that turn streamed no part.
 """
 
 from __future__ import annotations
@@ -51,7 +57,9 @@ class Route(Protocol):
     model: str
     client_version: str
 
-    def call(self, messages: list[dict], tools: list[dict]) -> Reply: ...
+    def call(self, messages: list[dict], tools: list[dict], listener=None) -> Reply:
+        """One model turn. *listener*, when given, is an ``agent.tool_arg_stream`` listener the route hands to
+        the gateway's own stream consumer, so it hears each call's argument fragments as they arrive."""
 
 
 @dataclass(frozen=True)
@@ -110,23 +118,30 @@ def _utc(ts: float) -> str:
     return datetime.fromtimestamp(ts, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def run_card(route: Route, card: Card, form: str, *, max_repairs: int = MAX_REPAIRS,
+def run_card(route: Route, card: Card, form: str, *, max_repairs: int = MAX_REPAIRS, streaming: bool = False,
              clock: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time) -> dict:
     """Run *card* once in *form* on *route*; returns the run record (one JSON line in a run file)."""
+    from .stream_probe import StreamProbe
     tools = [prompts.ui_render_tool(form)]
     messages: list[dict] = [{"role": "system", "content": prompts.system_prompt(form)},
                             {"role": "user", "content": card.prompt}]
     record: dict[str, Any] = {
-        "run_id": f"s0a-{uuid.uuid4().hex[:12]}", "card": card.id, "kind": card.kind, "form": form,
+        "run_id": f"{'s0s' if streaming else 's0a'}-{uuid.uuid4().hex[:12]}", "streaming": streaming,
+        "card": card.id, "kind": card.kind, "form": form,
         "provider": route.provider, "model": route.model, "client_version": route.client_version,
         "started_at": _utc(wall()), "attempts": [], "error": None,
     }
     start = clock()
     valid_at: float | None = None
+    first_part_at: float | None = None
+    probe = None
     for turn in range(1 + max_repairs):
+        probe = StreamProbe(EVAL_SURFACE_ID, clock=clock) if streaming else None
         sent = clock()
+        if probe is not None:
+            probe.sent_at = sent
         try:
-            reply = route.call(messages, tools)
+            reply = route.call(messages, tools, listener=probe) if streaming else route.call(messages, tools)
         except Exception as exc:  # a route failure is not a model result: recorded and kept out of the measures
             record["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
             break
@@ -135,6 +150,10 @@ def run_card(route: Route, card: Card, form: str, *, max_repairs: int = MAX_REPA
         attempt: dict[str, Any] = {"turn": turn, "latency_s": round(received - sent, 3), "request_id": reply.request_id,
                                    "output_tokens": reply.usage.get("output_tokens"),
                                    "input_tokens": reply.usage.get("input_tokens")}
+        if probe is not None:
+            attempt.update(probe.measures())
+            if first_part_at is None:
+                first_part_at = probe.first_part_at
         renders = [call for call in reply.tool_calls if call.name == "ui_render"]
         if not renders:
             attempt.update(ok=False, code="no_call", form_written=None)
@@ -166,4 +185,9 @@ def run_card(route: Route, card: Card, form: str, *, max_repairs: int = MAX_REPA
     record["repair_turns"] = len(attempts) - 1 if valid_at is not None else None
     record["ttfc_s"] = round(valid_at - start, 3) if valid_at is not None else None
     record["form_followed"] = attempts[0].get("form_written") == form if attempts else False
+    if streaming:
+        since = lambda at: None if at is None else round(at - start, 3)
+        lasting = probe.first_part_at if valid_at is not None and probe is not None else None
+        record["ttfsp_s"] = since(first_part_at)
+        record["ttfc_stream_s"] = since(lasting if lasting is not None else valid_at)
     return record
