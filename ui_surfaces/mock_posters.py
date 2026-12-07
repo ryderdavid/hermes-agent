@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import queue
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -115,6 +117,36 @@ def poster_directory(home: Path) -> Path:
     return home / "cache" / "mock_posters"
 
 
+def run_in_own_group(command: list[str], *, timeout: float, cwd: str) -> None:
+    """Run ``command`` in its own session and process group, waiting for the main process only. On
+    timeout or failure the whole group is killed, and after a normal exit any helper left in the group
+    is killed too, so Chromium's renderer, GPU and utility processes never outlive the run. A plain
+    ``subprocess.run(timeout=...)`` kills only the direct child and orphans the rest (2026-12-07: the same
+    pattern left ~700 orphans from the Mac dashboard collector). stderr goes to a file, not a pipe, so a
+    helper holding it open cannot stall the wait."""
+    with tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=err, cwd=cwd,
+                                start_new_session=True)
+        try:
+            proc.wait(timeout=timeout)
+        finally:
+            _kill_group(proc)
+        if proc.returncode != 0:
+            err.seek(0)
+            raise subprocess.CalledProcessError(proc.returncode, command, stderr=err.read()[-4000:])
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 class ChromiumRenderer:
     """One headless Chromium run per poster, on a private copy of the bundle with the job's data beside the
     page. Network is refused (the page is bundled, its policy has ``connect-src 'none'``, and every host
@@ -138,8 +170,10 @@ class ChromiumRenderer:
                 "window.HERMES_MOCK_POSTER = " + json.dumps(job.page_data(), ensure_ascii=True) + ";\n",
                 encoding="utf-8")
             out = Path(scratch) / "poster.png"
-            subprocess.run(self.command(root / POSTER_PAGE, out, job.width_class), check=True,
-                           capture_output=True, timeout=RENDER_TIMEOUT_SECONDS, cwd=scratch)
+            command = self.command(root / POSTER_PAGE, out, job.width_class)
+            # A private profile per run, so a run never waits on another run's profile lock.
+            command.insert(1, f"--user-data-dir={Path(scratch) / 'profile'}")
+            run_in_own_group(command, timeout=RENDER_TIMEOUT_SECONDS, cwd=scratch)
             data = out.read_bytes()
         if not data.startswith(PNG_MAGIC) or len(data) > MAX_POSTER_BYTES:
             raise ValueError("the renderer did not produce a PNG")
