@@ -183,7 +183,8 @@ def test_the_tool_is_in_the_agents_tool_list_exactly_when_the_toolset_is(gw):
     assert "ui_render" in with_surfaces and "ui_render" not in without and "ui_render" not in narrowed
     from toolsets import _HERMES_CORE_TOOLS, TOOLSETS
     assert "ui_render" not in _HERMES_CORE_TOOLS
-    assert [name for name, spec in TOOLSETS.items() if "ui_render" in spec["tools"]] == ["ui_surfaces"]
+    # ``ui_render_only`` lets delegation subtract the one tool from the bundle (1efd7634d9); viewer-negotiated too.
+    assert [name for name, spec in TOOLSETS.items() if "ui_render" in spec["tools"]] == ["ui_surfaces", "ui_render_only"]
     from tools.tool_search import is_deferrable_tool_name
     assert not is_deferrable_tool_name("ui_render")  # once offered it is a direct tool, never behind tool_search
 
