@@ -151,6 +151,8 @@ they share no catalog the gateway knows, `ui_render` is refused.
   "status": "ready",
   "actions": ["pick_option", "start_thread"],
   "payload": {},
+  "size_hint": {"v": 1, "blocks": [{"kind": "text", "lines": 1}, {"kind": "rows", "count": 5},
+                                   {"kind": "chart", "aspect": 1.6}]},
   "message_id": "1842",
   "created_at": "2026-11-28T08:00:00Z",
   "updated_at": "2026-11-28T08:00:04Z"
@@ -178,7 +180,54 @@ they share no catalog the gateway knows, `ui_render` is refused.
   exists (it never exists in the first `ui.surface.snapshot` of a surface,
   which is sent while the tool call is still running).
 - `catalog_id` is present for renderer `a2ui` only.
+- `size_hint` is present for renderer `a2ui` only, and only beside a
+  `payload` (so not in `ui.surface.list` rows). See below.
 - `created_at` / `updated_at` are UTC, to the second.
+
+### Size hint
+
+`size_hint` says how much room the surface takes before a client draws
+it, so the client can reserve the height on the first frame and the card
+does not grow while its values arrive. It is structure, never pixels: the
+client turns it into a height with its own type scale, text scale and
+column width.
+
+```json
+"size_hint": {"v": 1, "blocks": [
+  {"kind": "text", "lines": 1},
+  {"kind": "rows", "count": 5},
+  {"kind": "chart", "aspect": 1.6}]}
+```
+
+- `blocks` are the bands the surface stacks, top to bottom. `kind` is one
+  of `text` (with `lines`), `rows` (with `count`), `table` (with `count`,
+  the data rows; the header is implied), `control` (with `count`),
+  `chart` and `diagram` (with `aspect`, box width / height) and `media`.
+  Neighbouring `text`, `rows` or `control` blocks are added into one.
+- The gateway derives it from the complete message list of the current
+  revision (`ui_surfaces/size_hint.py`); nothing extra is stored. It is in
+  every `ui.surface.snapshot` and `ui.surface.get` of an `a2ui` surface
+  that has one.
+- What each component counts as: `Text` its explicit lines (one when
+  bound), `CodeBlock` its lines, `Badge` one line, `Metric` two lines
+  (three with a caption); `StatusRow`, `Progress`, `FileRef` one row each,
+  `BarList` one row per bar; `Table` its rows, `OptionCompare` a table of
+  its most points (plus a control when an option has an action),
+  `DecisionCard` its question (and context) as text and one control per
+  choice; every input component one control; `Chart` aspect 1.6 (a pie
+  2.0), `Sparkline` aspect 6.4 under a line for its label; `Diagram` the
+  aspect of its layers (the app's longest-path layering) with nominal
+  node boxes; `Image` and `Video` media. `Divider` and `Icon` count for
+  nothing. A `Row` (or horizontal `List`) is as tall as its tallest
+  child; `Tabs` is a control for the tab bar and its first tab; a `Modal`
+  is its trigger; a list read from the data model (a `Table`'s `rows`, a
+  template's items) counts with the length the data model gives it.
+- No `size_hint` is sent when the surface has no measurable block, names
+  a component the gateway does not measure, reads a list the data model
+  does not hold, or would need more blocks than the limit (section 8). A
+  client then shows the surface as before.
+- A client ignores a `kind` it does not know, and a client that knows no
+  `size_hint` ignores the key: the rest of the envelope is unchanged.
 
 ### Payload, renderer `a2ui`
 
@@ -612,10 +661,19 @@ the name is written into the action's block, so it is an identifier),
 | `fallback_text` characters | 4000 |
 | `request_id` characters | 128 |
 | remembered accepted actions per conversation | 200 |
+| `size_hint` blocks | 64 (a surface that needs more is sent without a hint) |
+| data items a template is counted over for `size_hint` | 5000 (more: no hint) |
 
 At 200 surfaces a `ui_render` with a new name is refused
 (`too_many_surfaces`); updating an existing surface still works. Removed
 surfaces count.
+
+What `size_hint` cannot say: how many lines a long text wraps to at the
+client's width (`lines` counts explicit line breaks only), whether an
+`OptionCompare` is drawn side by side or stacked, and how a diagram's real
+labels widen its nodes. Chart, sparkline and diagram aspects are nominal
+boxes, not measurements. A hint is a reservation, not a promise: a client
+still lets the card settle to its drawn height.
 
 ## 9. Logging
 
@@ -763,6 +821,7 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | Piece | Where |
 |---|---|
 | Envelope, limits, store and migration | `ui_surfaces/envelope.py`, `limits.py`, `store.py` |
+| Size hint | `ui_surfaces/size_hint.py`; `tests/ui_surfaces/test_size_hint.py` |
 | A2UI compile and validation, catalog | `ui_surfaces/a2ui.py`, `ui_surfaces/catalog_checks.py`, `ui_surfaces/catalogs/hermes_v1.json` |
 | Viewer capabilities | `ui_surfaces/capabilities.py` |
 | `ui_render` | `tools/ui_render_tool.py`, `ui_surfaces/service.py`, toolset `ui_surfaces` in `toolsets.py` |

@@ -364,6 +364,21 @@ def test_get_returns_the_whole_surface_and_list_the_summaries(gw):
     assert gw.call("ui.surface.list", session_id="ui-2")["result"] == {"surfaces": [], "open_asks": []}
 
 
+def test_the_snapshot_and_a_get_carry_the_size_hint_and_a_list_row_does_not(gw):
+    gw.advertise()
+    metric = gw.render(METRIC, tool_call_id="call_2")
+    hint = load("render/valid_metric_card.json")["envelope"]["size_hint"]
+
+    (event, _sid, payload), = gw.emitted
+    got = gw.call("ui.surface.get", surface_id=metric["surface_id"])["result"]["surface"]
+    listed, = gw.call("ui.surface.list")["result"]["surfaces"]
+
+    assert event == "ui.surface.snapshot" and payload["surface"]["size_hint"] == hint == got["size_hint"]
+    assert hint["blocks"] == [{"kind": "text", "lines": 3}, {"kind": "rows", "count": 3}]
+    assert "size_hint" not in listed
+    server._contracts.check_payload(event, payload)
+
+
 def test_a_surface_survives_the_gateway_restarting(gw, monkeypatch):
     gw.advertise()
     card = gw.render()

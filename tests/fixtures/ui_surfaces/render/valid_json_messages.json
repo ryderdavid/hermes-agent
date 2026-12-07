@@ -71,6 +71,15 @@
         }
       ]
     },
+    "size_hint": {
+      "v": 1,
+      "blocks": [
+        {
+          "kind": "text",
+          "lines": 2
+        }
+      ]
+    },
     "created_at": "2026-11-28T08:00:00Z",
     "updated_at": "2026-11-28T08:00:00Z"
   }
