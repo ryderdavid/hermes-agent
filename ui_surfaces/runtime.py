@@ -7,7 +7,7 @@ the snapshot. Without one (a surface the tool was never meant for) the tool repo
 
 from __future__ import annotations
 
-from typing import Callable, Optional, Protocol
+from typing import Any, Callable, Optional, Protocol
 
 from .service import Rendered
 
@@ -76,3 +76,18 @@ def bind_mock(render: Optional[Callable[[dict, Optional[str]], dict]],
 
 def mock_tool(name: str) -> Optional[Callable[[dict, Optional[str]], dict]]:
     return _mock_tools.get(name)
+
+
+# The gateway half of rung 1 for MCP results (``mcp_results.offer``): (candidates, tool_call_id) -> the stored
+# and sent surface, or ``None`` when this turn draws nothing (no live session, no capable viewer, a local model).
+_mcp_card_publisher: Optional[Callable[[list, Optional[str]], Any]] = None
+
+
+def bind_mcp_cards(publisher: Optional[Callable[[list, Optional[str]], Any]]) -> None:
+    """Install (or clear) the gateway half of rung 1 for MCP results."""
+    global _mcp_card_publisher
+    _mcp_card_publisher = publisher
+
+
+def mcp_card_publisher() -> Optional[Callable[[list, Optional[str]], Any]]:
+    return _mcp_card_publisher

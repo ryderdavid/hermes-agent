@@ -176,6 +176,14 @@ def anchor_worker_surface(db, session_key: str, surface: Surface, worker_id: str
         return store.get(surface.conversation_id, surface.surface_id) or surface
 
 
+def anchor_tools(surface: Surface) -> tuple[str, ...]:
+    """The tools whose result row *surface* may be anchored to: the surface tools, or for a rung 1 card drawn
+    from an MCP result (``mcp_results``) exactly the MCP tool it came from."""
+    from .mcp_results import anchor_tool
+    tool = anchor_tool(surface.name)
+    return (tool,) if tool else SURFACE_TOOLS
+
+
 def annotate_row(db, session_key: str, surface: Surface) -> Surface:
     """Keep the surface's transcript row annotated (§6): find the tool-result row of the call that created
     it, in every generation a compaction left, stamp ``display_kind`` and the current metadata, and
@@ -185,7 +193,7 @@ def annotate_row(db, session_key: str, surface: Surface) -> Surface:
             db.set_message_display(session_key, surface.message_id, display_kind=DISPLAY_KIND,
                                    display_metadata=surface.row_metadata())
         return surface
-    rows = db.tool_result_row_ids(session_key, surface.anchor_tool_call_id, SURFACE_TOOLS)
+    rows = db.tool_result_row_ids(session_key, surface.anchor_tool_call_id, anchor_tools(surface))
     if not rows:
         return surface
     for row_id in rows:

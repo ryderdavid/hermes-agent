@@ -1,0 +1,22 @@
+{
+  "_comment": "Fastmail search_email returning a shape the mapper does not know (prose): rung 3, the text alone.",
+  "server": "fastmail",
+  "tool": "search_email",
+  "tool_call_id": "call_mcp_1",
+  "result": {
+    "structuredContent": null,
+    "content": [
+      {
+        "type": "text",
+        "text": "No messages matched your search."
+      }
+    ]
+  },
+  "viewer_catalogs": [
+    "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json"
+  ],
+  "expect": {
+    "rung": 3,
+    "reason": "unrecognised"
+  }
+}
