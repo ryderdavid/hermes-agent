@@ -51,12 +51,21 @@ def live_visual_worker(task_id: str | None) -> tuple[VisualTargets, dict] | None
         return None
     with _active_subagents_lock:
         record = _active_subagents.get(task_id)
-        if not record or record.get("depth") != 0 or not record.get("accepting_steer"):
+        if not record or record.get("depth") != 0 or not _live(record):
             return None
         targets = getattr(record.get("agent"), "_visual_targets", None)
         if not isinstance(targets, VisualTargets) or not record.get("owner_session_record"):
             return None
         return targets, dict(record)
+
+
+def _live(record: dict) -> bool:
+    """A running worker: one accepting steers, or an Antigravity worker mid-turn (it accepts none until its
+    agy version's steering is verified, and publishes through the surfaces MCP bridge)."""
+    if record.get("accepting_steer"):
+        return True
+    from tools.delegate_tool_worker_rows import external_worker_of
+    return external_worker_of(record.get("agent")) is not None and record.get("status") == "running"
 
 
 def worker_destination(task_id: str | None) -> tuple[VisualTargets, tuple] | None:
