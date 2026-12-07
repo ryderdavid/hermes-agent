@@ -16,6 +16,7 @@ from tools.delegate_tool_registry import _unregister_subagent
 from tools.registry import registry
 from tools.worker_visuals import VisualTargets
 from tui_gateway import server
+from tui_gateway.methods_surfaces import _TEXT_ONLY_PENDING
 
 
 gw = fixtures.gw
@@ -131,3 +132,54 @@ def test_open_design_revision_keeps_owner_and_previous_bytes(gw, worker, monkeyp
     finally:
         server._clear_session_context(tokens)
     assert [sid for event, sid, _ in gw.emitted if event == "ui.surface.snapshot"] == ["ui-1", "ui-1"]
+
+
+# ── a worker on a local model answers in text (surface-guardrails-and-baseline, hermes-agent-dc5.24) ──
+
+LOCAL = SimpleNamespace(provider="lmstudio", base_url="http://127.0.0.1:1234/v1", requested_provider="")
+CLOUD = SimpleNamespace(provider="openrouter", base_url="https://openrouter.ai/api/v1", requested_provider="")
+
+
+@pytest.fixture
+def runtime_of(monkeypatch):
+    """``runtime_of(owner)`` puts the worker's own agent on *owner*'s provider. No owner config (no
+    ``local:`` key) is read, and no socket leaves the process."""
+    import socket
+
+    from tools.delegate_tool_registry import _active_subagents
+
+    real_connect = socket.socket.connect
+
+    def refuse(*_a, **_k):
+        raise OSError("network disabled in this test")
+    monkeypatch.setattr(socket.socket, "connect", lambda self, address: refuse() if self.family in (
+        socket.AF_INET, socket.AF_INET6) else real_connect(self, address))
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr("hermes_cli.config.load_config_readonly", dict)
+
+    def runtime_of(owner):
+        vars(_active_subagents[WORKER]["agent"]).update(vars(owner))
+    return runtime_of
+
+
+def test_a_worker_on_a_local_model_is_refused_whatever_the_chat_runs_on(gw, worker, runtime_of):
+    gw.sessions["ui-1"]["agent"] = SimpleNamespace(**vars(CLOUD))  # the chat is on a cloud model
+    runtime_of(LOCAL)
+    card = worker("ui_render", CARD)
+    canvas = worker("canvas_edit", {"surface": "plan", "ops": json.dumps(fixtures.START),
+                                     "title": "Plan", "fallback_text": "Two stages"})
+    assert card["reason"] == canvas["reason"] == "local_model", (card, canvas)
+    assert not gw.store.list_for("chat") and not gw.events("ui.surface.snapshot")
+    assert not gw.sessions["ui-1"].get(_TEXT_ONLY_PENDING)  # the chat's own rows are not marked
+
+
+def test_a_worker_on_a_cloud_model_draws_and_a_fallback_onto_a_local_one_is_refused(gw, worker, runtime_of):
+    gw.sessions["ui-1"]["agent"] = SimpleNamespace(**vars(LOCAL))  # the chat's model does not decide
+    runtime_of(CLOUD)
+    assert worker("ui_render", CARD)["revision"] == 1
+    assert worker("canvas_edit", {"surface": "plan", "ops": json.dumps(fixtures.START),
+                                  "title": "Plan", "fallback_text": "Two stages"})["revision"] == 1
+    runtime_of(LOCAL)  # a fallback moves the running worker onto a local model
+    assert worker("ui_render", {**CARD, "base_revision": 1})["reason"] == "local_model"
+    assert worker("canvas_edit", {"surface": "plan", "ops": "[]", "base_revision": 1})["reason"] == "local_model"
+    assert {s.revision for s in gw.store.list_for("chat")} == {1}

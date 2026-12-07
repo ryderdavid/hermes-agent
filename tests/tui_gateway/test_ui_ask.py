@@ -304,7 +304,9 @@ def test_a_background_thread_cannot_ask(gw):
     with delegated_child_context("chat"):  # what a delegate_task child runs under
         asked, drawn = gw.tool(ui_ask_tool, FORM), gw.tool(ui_render_tool, FORM)
 
-    assert "a background thread has none" in asked["error"] and "a background thread has none" in drawn["error"]
+    # A thread draws only to a card its parent granted (1efd7634d9); this one has no grant. It never asks.
+    assert "a background thread has none" in asked["error"]
+    assert "may only publish to its assigned card" in drawn["error"]
     assert gw.store.list_for("chat") == [] and asks.find("chat") is None
 
 
