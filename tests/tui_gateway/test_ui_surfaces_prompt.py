@@ -16,8 +16,8 @@ from hermes_state import SessionDB
 from tui_gateway import server
 from ui_surfaces import a2ui
 from ui_surfaces.guidance import (
-    CANVAS_GUIDANCE, DIRECT_JSON_GUIDANCE, EXPRESS_GUIDANCE, REPLY_FORM_GUIDANCE, SURFACES_GUIDANCE,
-    escalation_guidance, prompt_section,
+    CANVAS_GUIDANCE, DIRECT_JSON_GUIDANCE, EXPRESS_GUIDANCE, HONEST_NUMBERS_GUIDANCE, REPLY_FORM_GUIDANCE,
+    SURFACES_GUIDANCE, diagram_guidance, escalation_guidance, prompt_section,
 )
 
 A2UI = {"schema": 1, "renderers": {"a2ui": {"versions": ["1.0"], "catalogs": [a2ui.HERMES_CATALOG_ID]}}}
@@ -106,10 +106,13 @@ def test_a_client_that_also_draws_the_canvas_gets_both_sections_once_and_the_mod
 def test_the_sections_say_what_they_must_and_stay_short():
     assert prompt_section(None) == prompt_section(["terminal", "read_file"]) == ""
     cards = f"{SURFACES_GUIDANCE}\n\n{DIRECT_JSON_GUIDANCE}\n\n{REPLY_FORM_GUIDANCE}"
-    assert prompt_section(["ui_render"]) == f"{cards}\n\n{escalation_guidance({'ui_render'})}"
+    honesty = f"\n\n{HONEST_NUMBERS_GUIDANCE}\n\n"
+    assert prompt_section(["ui_render"]) == (
+        f"{cards}\n\n{escalation_guidance({'ui_render'})}{honesty}{diagram_guidance({'ui_render'})}")
     assert prompt_section(["canvas_edit"]) == CANVAS_GUIDANCE
+    both = {'ui_render', 'canvas_edit'}
     assert prompt_section(["canvas_edit", "ui_ask", "ui_render"]) == (
-        f"{cards}\n\n{escalation_guidance({'ui_render', 'canvas_edit'})}\n\n{CANVAS_GUIDANCE}")
+        f"{cards}\n\n{escalation_guidance(both)}{honesty}{diagram_guidance(both)}\n\n{CANVAS_GUIDANCE}")
     assert len(SURFACES_GUIDANCE.encode("utf-8")) < 1536 and len(CANVAS_GUIDANCE.encode("utf-8")) < 1024
 
     for phrase in ("Text stays the default", "at least one sentence of text", "ui_render draws a card and returns",

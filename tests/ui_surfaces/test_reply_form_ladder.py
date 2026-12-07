@@ -81,7 +81,7 @@ def test_section_order_and_size():
     order = [SURFACES_GUIDANCE, DIRECT_JSON_GUIDANCE, REPLY_FORM_GUIDANCE, "## How far to go"]
     assert [PROMPT.index(text) for text in order] == sorted(PROMPT.index(text) for text in order)
     assert len(REPLY_FORM_GUIDANCE.encode()) < 1200
-    ladder = PROMPT[PROMPT.index("## How far to go"):]
+    ladder = PROMPT[PROMPT.index("## How far to go"):PROMPT.index("## Honest numbers")]
     assert len(ladder.encode()) < 1400 and len(DIRECT_JSON_GUIDANCE.encode()) < 1024
 
 
