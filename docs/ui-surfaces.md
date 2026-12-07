@@ -803,19 +803,31 @@ section 1; checked before everything else).
 
 ## 7c. ACP agents: the surfaces MCP bridge
 
-openspec `surface-mcp-bridge`. An agent Hermes drives over ACP (today
-Antigravity, `api_mode: antigravity_acp`) runs its own loop and tools and
-never sees Hermes' system prompt or tool list. It reaches the surface tools
-only through an MCP server named in ACP `session/new` `mcpServers`:
-`hermes_surfaces` (`agent/transports/surface_mcp_bridge.py`).
+openspec `surface-mcp-bridge`. An agent Hermes drives over ACP runs its own
+loop and tools. It reaches the surface tools through an MCP server named in
+ACP `session/new` `mcpServers`: `hermes_surfaces`
+(`agent/transports/surface_mcp_bridge.py`).
 
-**Who gets it.** The bridge is started before `agy` (which waits about 10 s
-for its MCP servers) by `agent/antigravity_runtime.py`, in one of two scopes:
+**Who gets it.** Every ACP agent, by default (MB8): each ACP transport asks
+`bridge_for` for the session it starts, and the answer reads only the
+viewers' surface capability and the model's locality, never the agent's
+name. There is no per-agent list or switch. The transports today:
+
+- Antigravity (`api_mode: antigravity_acp`): `agent/antigravity_runtime.py`
+  starts the bridge before `agy`, which waits about 10 s for its MCP servers.
+  `agy` never sees Hermes' system prompt or tool list.
+- Every external-process provider (`agent/acp_client.py`, the generic ACP
+  client): a prompt that would forward a surface tool runs in an ACP session
+  offered the bridge, and the bridged tools are then left out of the tools
+  forwarded in the prompt. A request that forwards none (a summary or title
+  call on the same client) gets no bridge.
+
+The bridge has one of two scopes:
 
 | Scope | When | Tools |
 |---|---|---|
 | chat | the ACP agent is a live session's own agent and a viewer of that session advertised surfaces | `ui_render` and `ui_ask` when a viewer draws `a2ui`, `canvas_edit` when one draws `canvas` (section 1) |
-| worker | the ACP agent is a background thread holding a visual grant (`delegate_task` `visual_targets`) | `ui_render` for its card, `canvas_edit` for its canvas; never `ui_ask` |
+| worker | the ACP agent is a background thread (an Antigravity worker's or a delegated child's own id) holding a visual grant (`delegate_task` `visual_targets`) | `ui_render` for its card, `canvas_edit` for its canvas; never `ui_ask` |
 
 No bridge, and `session/new` gets `mcpServers: []`, otherwise: no viewer
 draws surfaces, a thread has no grant, or the agent's model is local
