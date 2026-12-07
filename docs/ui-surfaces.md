@@ -788,6 +788,62 @@ the name is written into the action's block, so it is an identifier),
 `storage_unavailable`, `local_model` (a local model serves this turn:
 section 1; checked before everything else).
 
+## 7c. ACP agents: the surfaces MCP bridge
+
+openspec `surface-mcp-bridge`. An agent Hermes drives over ACP (today
+Antigravity, `api_mode: antigravity_acp`) runs its own loop and tools and
+never sees Hermes' system prompt or tool list. It reaches the surface tools
+only through an MCP server named in ACP `session/new` `mcpServers`:
+`hermes_surfaces` (`agent/transports/surface_mcp_bridge.py`).
+
+**Who gets it.** The bridge is started before `agy` (which waits about 10 s
+for its MCP servers) by `agent/antigravity_runtime.py`, in one of two scopes:
+
+| Scope | When | Tools |
+|---|---|---|
+| chat | the ACP agent is a live session's own agent and a viewer of that session advertised surfaces | `ui_render` and `ui_ask` when a viewer draws `a2ui`, `canvas_edit` when one draws `canvas` (section 1) |
+| worker | the ACP agent is a background thread holding a visual grant (`delegate_task` `visual_targets`) | `ui_render` for its card, `canvas_edit` for its canvas; never `ui_ask` |
+
+No bridge, and `session/new` gets `mcpServers: []`, otherwise: no viewer
+draws surfaces, a thread has no grant, or the agent's model is local
+(section 1; a later switch onto a local model is refused per call with
+`reason: "local_model"`). Epic-run workers keep their own Hermes MCP server
+(`agent/transports/antigravity_run_worker_mcp.py`) and get no surface tools:
+they have no chat to draw in.
+
+**Binding.** Each bridge listens on a Unix socket in a private `0700`
+folder and is bound to one scope. Its relay (`/bin/sh` running
+`/usr/bin/nc -U <socket>`) sends a per-bridge secret, taken from the relay's
+own environment, as the connection's first line. The secret is never in a
+prompt, a tool schema or the instructions. A connection without it gets
+JSON-RPC error `-32001` for every request. A chat bridge resolves surfaces
+by its session's conversation (section 4: another session's surface is not
+found); a worker bridge only reaches its grant's names, with
+`base_revision` required, as for a native background thread.
+
+**Same rules.** Each tool is the native handler run in the bound scope; the
+MCP `inputSchema` is the native schema, unchanged. A refusal is the native
+`{"error", "reason"}` text with `isError: true`. On success the surface is
+stored and `ui.surface.snapshot` is sent before the MCP result returns.
+A card keeps its renderer's trust tier (section 13).
+
+**Guidance.** The MCP `initialize` result's `instructions` carry the
+section 7b guidance for the offered tools, in the payload form the provider
+table names for the agent's provider (`antigravity-acp`: Direct JSON until
+Step 0 says otherwise), after one line on where the tools draw (and, for a
+worker, which names it may use).
+
+**Snapshot only.** ACP has no argument-delta message, so cards from this
+route are never streamed (section 3, `ui.surface.stream` is not listed).
+
+**Actions and forms.** A chat bridge's cards belong to its session, so a
+tap is the usual hidden turn (section 5) to the session's agent: the same
+ACP session. A worker's card is the originating chat's, so its taps go to
+that chat, as for a native thread. A `ui_ask` form waits at most 540 s, under
+agy's MCP call timeout (600 s; a guess from the Gemini CLI default);
+agy cancelling the call (`notifications/cancelled`) or dropping the
+connection ends the form as `interrupted`.
+
 ## 8. Limits
 
 | Limit | Value |
