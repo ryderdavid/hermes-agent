@@ -8,6 +8,7 @@ A mock revision is announced as ``ui.surface.snapshot`` (its tree is small), car
 ``removed_mids`` when the edit closed comments or removed parts."""
 
 import contextlib
+import threading
 
 from .method_ctx import HandlerRegistry, bind_module
 
@@ -19,6 +20,8 @@ MOCK_CAPABILITY = "ui.mock"
 # Session-record key: host notes (an owner's waiver) the next turn reads in front of its message.
 _MOCK_NOTES = "_mock_host_notes"
 _MOCK_OWNER_MESSAGES = 50
+_mock_lock = threading.Lock()
+_mock_state: dict = {"worker": None}
 
 
 # ── the toolset ───────────────────────────────────────────────────────────────────────────────
@@ -43,9 +46,28 @@ def _mock_envelope(session: dict, store, conversation: str, surface) -> dict:
     return envelope
 
 
-def _mock_poster_refs(_session: dict, _surface) -> dict:
-    """``posters`` and ``poster_status`` of a mock's envelope (the poster worker fills this in)."""
-    return {"posters": [], "poster_status": "unavailable"}
+def _mock_poster_worker():
+    """The process's poster worker (headless Chromium over the bundled Studio page), made on first use."""
+    from ui_surfaces import mock_posters
+    with _mock_lock:
+        if _mock_state["worker"] is None:
+            bundle = mock_posters.BUNDLE_DIR if mock_posters.BUNDLE_DIR.is_dir() else None
+            _mock_state["worker"] = mock_posters.PosterWorker(mock_posters.default_renderer(), bundle)
+        return _mock_state["worker"]
+
+
+def _mock_poster_cache(session: dict):
+    """The poster cache under the home of the session's profile."""
+    from hermes_constants import get_hermes_home
+    from ui_surfaces import mock_posters
+    with _session_home_scope(session):
+        return mock_posters.PosterCache(mock_posters.poster_directory(get_hermes_home()))
+
+
+def _mock_poster_refs(session: dict, surface) -> dict:
+    """``posters`` (references to cached PNGs) and ``poster_status`` (ready, pending, unavailable) of a
+    mock's envelope. While a poster is missing the card shows the mock's fallback text."""
+    return _mock_poster_worker().refs(surface.payload, _mock_poster_cache(session))
 
 
 def _mock_owner_texts(db, transcript: str) -> list:
@@ -83,7 +105,14 @@ def _mock_refused(sid: str, refused, *, name: str = "", surface_id: str | None =
 
 
 def _mock_after_store(sid: str, session: dict, surface) -> None:
-    """A revision was stored: the poster worker renders its posters (when one runs)."""
+    """A revision was stored: the poster worker renders its missing posters in the background, then the
+    session's clients get ``ui.mock.posters``."""
+    worker, cache = _mock_poster_worker(), _mock_poster_cache(session)
+
+    def done(_made: list) -> None:
+        _emit("ui.mock.posters", sid, {"surface_id": surface.surface_id, "revision": surface.revision,
+                                        **worker.refs(surface.payload, cache)})
+    worker.submit(surface.payload, cache, done)
 
 
 # ── the tools' gateway halves ─────────────────────────────────────────────────────────────────
@@ -255,6 +284,29 @@ def _(rid, params: dict) -> dict:
     return _mock_owner_call(rid, params, lambda db, transcript, sid: (mock_service.set_targets(
         db, transcript, surface_id=_str_param(params, "surface_id"), targets=params.get("targets"),
         session_id=sid), {}))
+
+
+@method("ui.mock.poster.get")
+def _(rid, params: dict) -> dict:
+    """The PNG of one poster of a mock of this session, by the reference its envelope listed."""
+    import base64
+    from ui_surfaces import mock_posters, mock_service
+    session, err = _sess_nowait(params, rid)
+    if err is not None:
+        return err
+    surface_id, pid = _str_param(params, "surface_id"), _str_param(params, "poster_id")
+    with _surface_store(session) as (_db, store, conversation, _transcript):
+        if store is None:
+            return _surface_unavailable(rid)
+        surface = store.get(conversation, surface_id)
+    if not mock_service.is_mock(surface):
+        return _err(rid, 4004, "no such mock in this session", {"reason": "unknown_surface"})
+    known = {job.poster_id for job in mock_posters.jobs_for(surface.payload, _mock_poster_worker().bundle)}
+    data = _mock_poster_cache(session).get(pid) if pid in known else None
+    if data is None:
+        return _err(rid, 4004, "that poster is not available", {"reason": "poster_unavailable"})
+    return _ok(rid, {"poster_id": pid, "content_type": "image/png", "bytes": len(data),
+                     "data_base64": base64.b64encode(data).decode("ascii")})
 
 
 def _mock_host_notes(session: dict) -> list:

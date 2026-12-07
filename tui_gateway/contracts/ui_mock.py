@@ -57,3 +57,31 @@ class MockRefusedPayload(Payload):
 event("ui.mock.refused", MockRefusedPayload,
       doc="A mock_render or mock_edit was refused by the lint rules; nothing was stored. The Studio's findings "
           "sheet shows the failures and offers the owner a waiver.")
+
+
+class MockPosterGetParams(SessionParams):
+    surface_id: str
+    poster_id: str  # a reference from the mock's envelope payload.posters
+
+
+class MockPosterGetResult(Result):
+    poster_id: str
+    content_type: str
+    bytes: int
+    data_base64: str
+
+
+method("ui.mock.poster.get", params=MockPosterGetParams, result=MockPosterGetResult,
+       doc="The PNG of one poster of a mock of this session. 4004 with data.reason unknown_surface or "
+           "poster_unavailable (not rendered, or not one of this mock's posters).")
+
+
+class MockPostersPayload(Payload):
+    surface_id: str
+    revision: int
+    posters: list[JsonValue]  # [{poster_id, pack, state, width_class}], the cached ones
+    poster_status: str  # ready, pending or unavailable
+
+
+event("ui.mock.posters", MockPostersPayload,
+      doc="A mock revision's posters were rendered in the background: fetch them with ui.mock.poster.get.")

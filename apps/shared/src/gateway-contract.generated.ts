@@ -5314,6 +5314,18 @@ export interface MockTargetsParams {
   surface_id: string
   targets: string[]
 }
+export interface MockPosterGetParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  poster_id: string
+}
+export interface MockPosterGetResult {
+  poster_id: string
+  content_type: string
+  bytes: number
+  data_base64: string
+}
 export interface GroupsAttachmentUploadParams {
   profile?: string | null
   room_id: string
@@ -7143,6 +7155,12 @@ export interface MockRefusedPayload {
   surface_id?: string | null
   failures: unknown[]
 }
+export interface MockPostersPayload {
+  surface_id: string
+  revision: number
+  posters: unknown[]
+  poster_status: string
+}
 export type ConnectorErrorReason = 'INVALID_PARAMS' | 'NOT_OWNER' | 'UNSUPPORTED_RUNTIME' | 'CONNECTOR_REQUEST_FAILED' | 'INVALID_CONNECTOR_RESPONSE' | 'UNKNOWN_TARGET' | 'LINK_STILL_VALID' | 'REISSUE_REFUSED' | 'UNKNOWN_OPERATION' | 'INVALID_ANSWER' | 'NEEDS_NOUS_AUTH' | 'CONNECTOR_NOT_FOUND' | 'TOOLS_UNAVAILABLE' | 'CONNECTORS_UNAVAILABLE' | 'CATALOG_UNAVAILABLE' | 'ACCOUNTS_UNAVAILABLE' | 'CONNECTION_NOT_FOUND' | 'POLICY_UNAVAILABLE' | 'POLICY_CONFLICT' | 'FORBIDDEN_SCOPE' | 'ORG_REQUIRED' | 'ORG_ACCESS_DENIED' | 'INVALID_POLICY' | 'ALIAS_TAKEN'
 
 // ── Client→server methods ──
@@ -7669,6 +7687,8 @@ export interface RpcMethods {
   'ui.canvas.unwatch': { params: CanvasParams; result: CanvasUnwatchResult }
   /** The calling client has this canvas open: returns its facts and keeps them fresh with ui.canvas.facts until ui.canvas.unwatch or the end of the connection. */
   'ui.canvas.watch': { params: CanvasParams; result: CanvasWatchResult }
+  /** The PNG of one poster of a mock of this session. 4004 with data.reason unknown_surface or poster_unavailable (not rendered, or not one of this mock's posters). */
+  'ui.mock.poster.get': { params: MockPosterGetParams; result: MockPosterGetResult }
   /** The owner keeps a target platform set for a mock from the Studio; stored on the next revision. A refusal is an error whose data.reason names the rule (unknown_surface, invalid_reason, ...). */
   'ui.mock.targets': { params: MockTargetsParams; result: MockOwnerResult }
   /** The owner removes a waiver; stored as the next revision, so the next edit lints that rule. A refusal is an error whose data.reason names the rule (unknown_surface, invalid_reason, ...). */
@@ -7983,6 +8003,7 @@ export const RPC_METHODS = [
   'ui.canvas.image.put',
   'ui.canvas.unwatch',
   'ui.canvas.watch',
+  'ui.mock.poster.get',
   'ui.mock.targets',
   'ui.mock.unwaive',
   'ui.mock.waive',
@@ -8388,6 +8409,8 @@ export interface BackendGatewayEventMap {
   'ui.canvas.facts': CanvasFactsPayload
   /** A transient pointer from the other editor: a selection and/or a viewport. Changes no revision. */
   'ui.canvas.hint': CanvasHintPayload
+  /** A mock revision's posters were rendered in the background: fetch them with ui.mock.poster.get. */
+  'ui.mock.posters': MockPostersPayload
   /** A mock_render or mock_edit was refused by the lint rules; nothing was stored. The Studio's findings sheet shows the failures and offers the owner a waiver. */
   'ui.mock.refused': MockRefusedPayload
   /** What takes a client from base_revision to revision: A2UI messages, or a canvas's operations. */
@@ -8494,6 +8517,7 @@ export const GATEWAY_EVENT_TYPES = [
   'tool.start',
   'ui.canvas.facts',
   'ui.canvas.hint',
+  'ui.mock.posters',
   'ui.mock.refused',
   'ui.surface.patch',
   'ui.surface.removed',
