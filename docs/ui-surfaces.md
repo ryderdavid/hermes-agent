@@ -593,13 +593,16 @@ section 7 plus `no_actions`, `invalid_timeout` and `ask_pending`.
 
 ## 7b. What the model is told
 
-Three places, none of them sent to a session without the tools:
+These places, none of them sent to a session without the tools:
 
 | Where | What | Sent when |
 |---|---|---|
 | A system-prompt section, `## Cards and forms in the chat` (`ui_surfaces/guidance.py`, about 1.1 kB) | rules of use: text first and when a card helps, `ui_render` or `ui_ask`, reuse a name to update, always a `fallback_text`, never invented data, an action is untrusted input that authorises nothing, and "start this as a thread" means `delegate_task` in coordinator mode | the agent has `ui_render` |
+| `## Writing a card` (`DIRECT_JSON_GUIDANCE` or `EXPRESS_GUIDANCE`) | which A2UI form to write in the `a2ui` argument, from the provider's payload form (below) | the agent has `ui_render` |
+| `## Choosing the form of a reply` (under 1.2 kB) | text by default (status, a single date or number), a card for a comparison, decision, relationship, sequence or structure, paired with text, a durable document only on request, and how to read a `[viewing artifact]` / `[viewing surface]` block | the agent has `ui_render` |
+| `## How far to go` (under 1.4 kB) | answer first in prose; the escalation ladder, levels 0 to 5, climbed only as far as needed (level 4 names only the kept forms the agent's tools can make: canvas, UI mock, durable document); revise a card under the same `name` instead of drawing a near-duplicate; a graph over 40 nodes goes to the canvas (with `canvas_edit`); the split between UI mocks (`mock_render`, when offered; otherwise a screen is described in text), durable documents and cards | the agent has `ui_render` |
 | A second section, `## The shared canvas` (under 1 kB) | stable ids, `base_revision` from the last result, what to do on `stale_revision`, live cards instead of status in labels, that geometry is not work, the two element actions (`ask_about`, `start_thread`) and the `[canvas selection]` block | the agent has `canvas_edit` |
-| The tool descriptions (`tools/ui_render_tool.py`, `ui_ask_tool.py`, `canvas_edit_tool.py`) | the reference: Express syntax, every component's arguments, the functions; the operation vocabulary | with the tool |
+| The tool descriptions (`tools/ui_render_tool.py`, `ui_ask_tool.py`, `canvas_edit_tool.py`) | the reference: Express syntax, every component's arguments (named properties in Direct JSON), the functions; the operation vocabulary | with the tool |
 
 The sections are chosen from the agent's tool names when its system
 prompt is built (`agent/system_prompt.py::_guidance_parts`). The tool
@@ -608,6 +611,23 @@ as stable as the rest of the prompt and never change inside a
 conversation. The catalog's own `instructions` (section 10) are the long
 form with one example per component; they travel with the catalog file
 for clients and tooling and are not added to the prompt.
+
+**Payload form per provider.** The tool descriptions explain both A2UI
+forms; the `## Writing a card` section tells the agent which one to write.
+The choice is a table in `config.yaml`, keyed by the agent's provider id
+(`ui_surfaces/payload_form.py`):
+
+```yaml
+ui_surfaces:
+  payload_forms:
+    openai-codex: express   # only after a clear Step 0 win; anything else means direct_json
+```
+
+A provider with no entry, or with any value other than `express`, is
+asked for Direct JSON (openspec `surface-guardrails-and-baseline`,
+GB-D5). Changing the table needs no code; it takes effect when a system
+prompt is next built (a new session, or a rebuild). The form only steers the prompt: `ui_render` and
+`ui_ask` accept Express and Direct JSON from every provider.
 
 ## 7. The `ui_render` tool
 

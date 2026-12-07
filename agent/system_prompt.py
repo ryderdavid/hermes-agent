@@ -591,7 +591,9 @@ def _guidance_parts(agent: Any) -> list[str]:
     if {"ui_render", "canvas_edit"} & set(agent.valid_tool_names or ()):
         # Tools only a session with a surface-drawing client has (toolsets.VIEWER_NEGOTIATED_TOOLSETS).
         from ui_surfaces.guidance import prompt_section
-        parts.append(prompt_section(agent.valid_tool_names, _design_deferred_names(agent)))
+        from ui_surfaces.payload_form import for_provider
+        parts.append(prompt_section(agent.valid_tool_names, _design_deferred_names(agent),
+                                    payload_form=for_provider(getattr(agent, "provider", None))))
     if not agent.valid_tool_names:
         return parts
     # Steering only lands inside tool results, so only reachable with tools; a one-shot has nobody to steer it.
