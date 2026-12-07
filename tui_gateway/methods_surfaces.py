@@ -15,7 +15,7 @@ method = _registry.method
 
 # Feature keys of this gateway, reported in ``session.info.capabilities`` beside the thread keys.
 SURFACE_CAPABILITIES = ("ui.surfaces", "ui.a2ui", "ui.ask", "ui.canvas", "ui.canvas.create", "ui.canvas.actions",
-                        "ui.canvas.selection", "ui.canvas.patch_meta")
+                        "ui.canvas.selection", "ui.canvas.patch_meta", "ui.mock")
 SURFACE_TOOLSET = "ui_surfaces"
 # Session-record key: ``(tool, tool_call_id)`` of surface calls refused for a local model whose tool-result
 # row is not marked text-only yet (it is stored after the call returns).
@@ -96,13 +96,15 @@ def _surface_session_toolsets(sid: str, enabled, disabled, runtime: dict | None 
                     reason="local_model" if local else None)
     enabled, disabled = _fold_surface_toolset(offered, enabled, disabled)
     canvas = not local and _canvas_toolset_offered(sid)  # methods_canvas
-    return _fold_surface_toolset(canvas, enabled, disabled, CANVAS_TOOLSET)
+    enabled, disabled = _fold_surface_toolset(canvas, enabled, disabled, CANVAS_TOOLSET)
+    mocks = not local and _mock_toolset_offered(sid)  # methods_mock
+    return _fold_surface_toolset(mocks, enabled, disabled, MOCK_TOOLSET)
 
 
 def _carry_surface_toolset(agent, enabled, disabled) -> tuple:
     """A tool refresh keeps the build-time decision, whatever the viewers are now."""
     built = getattr(agent, "enabled_toolsets", None)
-    for toolset in (SURFACE_TOOLSET, CANVAS_TOOLSET):
+    for toolset in (SURFACE_TOOLSET, CANVAS_TOOLSET, MOCK_TOOLSET):
         offered = built is not None and toolset in built  # an agent built with it names it
         enabled, disabled = _fold_surface_toolset(offered, enabled, disabled, toolset)
     return enabled, disabled
@@ -111,7 +113,7 @@ def _carry_surface_toolset(agent, enabled, disabled) -> tuple:
 def _without_surface_toolsets(enabled, disabled) -> tuple:
     """Toolsets for an agent that has no viewer of its own (a background side agent copies its parent's
     selection): neither surface toolset, whatever the parent had."""
-    for toolset in (SURFACE_TOOLSET, CANVAS_TOOLSET):
+    for toolset in (SURFACE_TOOLSET, CANVAS_TOOLSET, MOCK_TOOLSET):
         enabled, disabled = _fold_surface_toolset(False, enabled, disabled, toolset)
     return enabled, disabled
 
@@ -590,7 +592,7 @@ def _surface_tool_completed(sid: str, name, _preview, _kw) -> None:
     """``tool.completed`` fires after the tool-result row is flushed: annotate the surface's row now, so
     REST history shows it as a surface without waiting for a read, and mark a refused local call's row."""
     from ui_surfaces import service
-    if name not in ("ui_render", "ui_ask", "canvas_edit") or (session := _sessions.get(sid)) is None:
+    if name not in service.SURFACE_TOOLS or (session := _sessions.get(sid)) is None:
         return
     with contextlib.suppress(Exception), _surface_store(session) as (db, _store, _conversation, transcript):
         if db is not None:
@@ -775,15 +777,25 @@ def _surface_follow_up(rid, sid: str, session: dict, surface, action: str, reque
 def _surface_selection_block(sid: str, session: dict, chosen) -> str:
     """The model-only block for a ``surface_context``, or ``""`` when its canvas is not this session's
     (missing, another session's, removed, not a canvas): a message is never refused for that."""
-    from ui_surfaces import canvas_service, diagnostics, selection
+    from ui_surfaces import canvas_service, diagnostics, mock_service, selection
     with _surface_store(session) as (_db, store, conversation, _transcript):
         surface = store.get(conversation, chosen.surface_id) if store is not None else None
-    if not canvas_service.is_canvas(surface):
+    on_mock = mock_service.is_mock(surface)
+    if not (on_mock if chosen.comments else canvas_service.is_canvas(surface) or on_mock):
         diagnostics.log("selection", session_id=sid, reason="unknown_surface" if store is not None else "no_storage")
         return ""
     diagnostics.log("selection", session_id=sid, surface_id=surface.surface_id, name=surface.name,
-                    revision=surface.revision, elements=len(chosen.element_ids), reason="attached")
-    return selection.note(surface, chosen)
+                    revision=surface.revision, elements=len(chosen.element_ids) + len(chosen.comments),
+                    reason="attached")
+    return selection.mock_note(surface, chosen) if on_mock else selection.note(surface, chosen)
+
+
+def _surface_record_comments(session: dict, chosen) -> None:
+    """The comments of a delivered message are open on their mock from now on (MS7)."""
+    from ui_surfaces import mock_comments
+    with _surface_store(session) as (_db, store, conversation, _transcript):
+        if store is not None:
+            mock_comments.record(store, conversation, chosen.surface_id, list(chosen.comments))
 
 
 def _surface_context_submit(inner):
@@ -814,14 +826,17 @@ def _surface_context_submit(inner):
             # Refused, steered into the running turn, or run by another process: no turn here will carry it.
             selection.withdraw(session, staged)
             diagnostics.log("selection", session_id=sid, surface_id=chosen.surface_id, reason="not_delivered")
+        elif staged is not None and chosen.comments:
+            _surface_record_comments(session, chosen)
         return response
     return submit
 
 
 def _surface_context_note(session: dict, text) -> str:
-    """The selection block staged for the prompt this turn runs (``prompt_turn._prepare_turn_input``)."""
+    """The selection block staged for the prompt this turn runs (``prompt_turn._prepare_turn_input``), and
+    any host notes waiting for the next turn (an owner's waiver, ``methods_mock``)."""
     from ui_surfaces import selection
-    return selection.take(session, text)
+    return "\n\n".join(part for part in (selection.take(session, text), *_mock_host_notes(session)) if part)
 
 
 def register(server) -> None:

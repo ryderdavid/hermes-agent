@@ -72,7 +72,8 @@ def test_a_mock_request_with_mock_tools_goes_to_mock_studio_and_a_briefing_stays
 
 
 def test_no_surface_tools_no_guidance():
-    assert prompt_section(["terminal", "mock_render"]) == ""
+    assert prompt_section(["terminal"]) == ""
+    assert "## How far to go" not in prompt_section(["terminal", "mock_render"])  # the mock section only
     assert "## How far to go" not in prompt_section(["canvas_edit"])
 
 

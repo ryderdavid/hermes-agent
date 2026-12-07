@@ -70,7 +70,7 @@ CLIENT_SURFACE_TOOLSETS = frozenset({"project", "desktop_ui", "catalog"})
 # Toolsets a session gets only when an attached viewer advertised the capability
 # (tui_gateway/methods_surfaces.py); never by source, so not part of the set above.
 VIEWER_NEGOTIATED_TOOLSETS = frozenset({
-    "ui_surfaces", "ui_canvas", "ui_ask_only", "ui_render_only", "design_artifact_export_only",
+    "ui_surfaces", "ui_canvas", "ui_mock", "ui_ask_only", "ui_render_only", "design_artifact_export_only",
 })
 
 # Core toolset definitions: individual tools or references to other toolsets.
@@ -161,6 +161,9 @@ TOOLSETS = {
     # The canvas half of the same negotiation: only where a viewer advertised renderer ``canvas``.
     "ui_canvas": _ts("Edit a shared canvas in the chat (clients that advertise the canvas renderer only)",
                      ["canvas_edit"]),
+    # MockStudio: only where a viewer advertised renderer ``mock`` (``ui.mock``), never for a local model.
+    "ui_mock": _ts("Mock app and web screens as scriptless fragments (clients that advertise ui.mock only)",
+                   ["mock_render", "mock_edit"]),
     # Single-tool sets let delegation subtract individual tools inside the mixed bundle.
     "ui_ask_only": _ts("Await a response to a chat form", ["ui_ask"]),
     "ui_render_only": _ts("Draw a chat card", ["ui_render"]),

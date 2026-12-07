@@ -3342,12 +3342,19 @@ export interface PromptSubmitParams {
   expected_project_id?: string | null
   expected_scope_mode?: string | null
 }
-/** What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b). */
+/** What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b), or the owner's numbered comments on a mock. */
 export interface SurfaceContext {
   surface_id: string
   revision: number
-  element_ids: string[]
+  element_ids?: string[] | null
   labels?: string[] | null
+  comments?: SurfaceComment[] | null
+}
+/** One of the owner's numbered comments on a mock (docs/ui-surfaces.md, part "Mock"). */
+export interface SurfaceComment {
+  n: number
+  element_id: string
+  label?: string | null
 }
 /** ``status`` is absent only on the typed-stop-phrase reply (``voice_stopped``). After a truncation the survivor row ids let the client rebind its cached ``rowId``s (``None`` map entries: drop the cached id). ``turn_isolation`` marks a compute-host dispatch. */
 export interface PromptSubmitResult {
@@ -5281,6 +5288,44 @@ export interface CanvasUnwatchResult {
   surface_id: string
   watching: boolean
 }
+export interface MockWaiveParams {
+  session_id: string
+  profile?: string | null
+  surface_id?: string | null
+  name?: string | null
+  rule: string
+  reason: string
+}
+export interface MockOwnerResult {
+  surface_id?: string | null
+  revision?: number | null
+  stored?: boolean | null
+  failures?: unknown[] | null
+}
+export interface MockUnwaiveParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  rule: string
+}
+export interface MockTargetsParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  targets: string[]
+}
+export interface MockPosterGetParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  poster_id: string
+}
+export interface MockPosterGetResult {
+  poster_id: string
+  content_type: string
+  bytes: number
+  data_base64: string
+}
 export interface GroupsAttachmentUploadParams {
   profile?: string | null
   room_id: string
@@ -7053,6 +7098,8 @@ export interface PetHatchProgressPayload {
 export type ChangeSignalPayload = Record<string, unknown>
 export interface SurfaceSnapshotPayload {
   surface: SurfaceEnvelope
+  resolved?: unknown[] | null
+  removed_mids?: string[] | null
 }
 export interface SurfacePatchPayload {
   surface_id: string
@@ -7102,6 +7149,17 @@ export interface CanvasViewport {
   x: number
   y: number
   zoom: number
+}
+export interface MockRefusedPayload {
+  name: string
+  surface_id?: string | null
+  failures: unknown[]
+}
+export interface MockPostersPayload {
+  surface_id: string
+  revision: number
+  posters: unknown[]
+  poster_status: string
 }
 export type ConnectorErrorReason = 'INVALID_PARAMS' | 'NOT_OWNER' | 'UNSUPPORTED_RUNTIME' | 'CONNECTOR_REQUEST_FAILED' | 'INVALID_CONNECTOR_RESPONSE' | 'UNKNOWN_TARGET' | 'LINK_STILL_VALID' | 'REISSUE_REFUSED' | 'UNKNOWN_OPERATION' | 'INVALID_ANSWER' | 'NEEDS_NOUS_AUTH' | 'CONNECTOR_NOT_FOUND' | 'TOOLS_UNAVAILABLE' | 'CONNECTORS_UNAVAILABLE' | 'CATALOG_UNAVAILABLE' | 'ACCOUNTS_UNAVAILABLE' | 'CONNECTION_NOT_FOUND' | 'POLICY_UNAVAILABLE' | 'POLICY_CONFLICT' | 'FORBIDDEN_SCOPE' | 'ORG_REQUIRED' | 'ORG_ACCESS_DENIED' | 'INVALID_POLICY' | 'ALIAS_TAKEN'
 
@@ -7629,6 +7687,14 @@ export interface RpcMethods {
   'ui.canvas.unwatch': { params: CanvasParams; result: CanvasUnwatchResult }
   /** The calling client has this canvas open: returns its facts and keeps them fresh with ui.canvas.facts until ui.canvas.unwatch or the end of the connection. */
   'ui.canvas.watch': { params: CanvasParams; result: CanvasWatchResult }
+  /** The PNG of one poster of a mock of this session. 4004 with data.reason unknown_surface or poster_unavailable (not rendered, or not one of this mock's posters). */
+  'ui.mock.poster.get': { params: MockPosterGetParams; result: MockPosterGetResult }
+  /** The owner keeps a target platform set for a mock from the Studio; stored on the next revision. A refusal is an error whose data.reason names the rule (unknown_surface, invalid_reason, ...). */
+  'ui.mock.targets': { params: MockTargetsParams; result: MockOwnerResult }
+  /** The owner removes a waiver; stored as the next revision, so the next edit lints that rule. A refusal is an error whose data.reason names the rule (unknown_surface, invalid_reason, ...). */
+  'ui.mock.unwaive': { params: MockUnwaiveParams; result: MockOwnerResult }
+  /** The owner waives one lint rule for one mock with a reason. The mock's latest refused attempt is linted again without it: stored as the next revision when it passes, else the remaining failures come back. The model's next turn is told. A refusal is an error whose data.reason names the rule (unknown_surface, invalid_reason, ...). */
+  'ui.mock.waive': { params: MockWaiveParams; result: MockOwnerResult }
   /** Send a surface's action to the agent: the answer to a waiting ui_ask form (kind answer), else a hidden turn (kind follow_up). Idempotent per request_id; a refusal is an error whose data.reason is unknown_surface, stale_revision, unknown_action, too_large, not_actionable or busy. */
   'ui.surface.action': { params: SurfaceActionParams; result: SurfaceActionResult }
   /** One surface of this session at its current revision; 4004 for any id that is not this session's. */
@@ -7937,6 +8003,10 @@ export const RPC_METHODS = [
   'ui.canvas.image.put',
   'ui.canvas.unwatch',
   'ui.canvas.watch',
+  'ui.mock.poster.get',
+  'ui.mock.targets',
+  'ui.mock.unwaive',
+  'ui.mock.waive',
   'ui.surface.action',
   'ui.surface.get',
   'ui.surface.list',
@@ -8339,6 +8409,10 @@ export interface BackendGatewayEventMap {
   'ui.canvas.facts': CanvasFactsPayload
   /** A transient pointer from the other editor: a selection and/or a viewport. Changes no revision. */
   'ui.canvas.hint': CanvasHintPayload
+  /** A mock revision's posters were rendered in the background: fetch them with ui.mock.poster.get. */
+  'ui.mock.posters': MockPostersPayload
+  /** A mock_render or mock_edit was refused by the lint rules; nothing was stored. The Studio's findings sheet shows the failures and offers the owner a waiver. */
+  'ui.mock.refused': MockRefusedPayload
   /** What takes a client from base_revision to revision: A2UI messages, or a canvas's operations. */
   'ui.surface.patch': SurfacePatchPayload
   /** The surface was removed; its transcript row keeps the fallback text. */
@@ -8443,6 +8517,8 @@ export const GATEWAY_EVENT_TYPES = [
   'tool.start',
   'ui.canvas.facts',
   'ui.canvas.hint',
+  'ui.mock.posters',
+  'ui.mock.refused',
   'ui.surface.patch',
   'ui.surface.removed',
   'ui.surface.snapshot',

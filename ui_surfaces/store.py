@@ -21,7 +21,17 @@ from .envelope import CANVAS_ACTIONS, Surface, new_surface_id, utc_now
 from .limits import (
     MAX_ACTION_RECORDS_PER_CONVERSATION, MAX_REVISIONS_PER_SURFACE, MAX_SURFACES_PER_CONVERSATION)
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+
+_DELETE_TRIGGER = """CREATE TRIGGER ui_surfaces_session_deleted AFTER DELETE ON sessions BEGIN
+            INSERT OR IGNORE INTO ui_surface_deleted (surface_id, conversation_id)
+                SELECT surface_id, conversation_id FROM ui_surfaces WHERE conversation_id = old.id;
+            DELETE FROM ui_surface_revisions WHERE surface_id IN
+                (SELECT surface_id FROM ui_surfaces WHERE conversation_id = old.id);
+            {extra}
+            DELETE FROM ui_surface_actions WHERE conversation_id = old.id;
+            DELETE FROM ui_surfaces WHERE conversation_id = old.id;
+        END"""
 
 # version -> (statements that reach it from the version below, statements that undo them)
 _MIGRATIONS: dict[int, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -75,17 +85,31 @@ _MIGRATIONS: dict[int, tuple[tuple[str, ...], tuple[str, ...]]] = {
         """CREATE TABLE ui_surface_deleted (
             surface_id TEXT PRIMARY KEY,
             conversation_id TEXT NOT NULL)""",
-        """CREATE TRIGGER ui_surfaces_session_deleted AFTER DELETE ON sessions BEGIN
-            INSERT OR IGNORE INTO ui_surface_deleted (surface_id, conversation_id)
-                SELECT surface_id, conversation_id FROM ui_surfaces WHERE conversation_id = old.id;
-            DELETE FROM ui_surface_revisions WHERE surface_id IN
-                (SELECT surface_id FROM ui_surfaces WHERE conversation_id = old.id);
-            DELETE FROM ui_surface_actions WHERE conversation_id = old.id;
-            DELETE FROM ui_surfaces WHERE conversation_id = old.id;
-        END""",
+        _DELETE_TRIGGER.format(extra=""),
     ), (
         "DROP TRIGGER IF EXISTS ui_surfaces_session_deleted",
         "DROP TABLE IF EXISTS ui_surface_deleted",
+    )),
+    # The owner's comments on a mock (``mock_comments``): numbered per mock and never reused, open until the
+    # agent closes one with a reply. They are no part of a revision. The delete trigger learns the table.
+    3: ((
+        """CREATE TABLE ui_mock_comments (
+            surface_id TEXT NOT NULL,
+            n INTEGER NOT NULL,
+            element_id TEXT NOT NULL,
+            label TEXT NOT NULL,
+            status TEXT NOT NULL,
+            reply TEXT,
+            created_at TEXT NOT NULL,
+            resolved_at TEXT,
+            PRIMARY KEY (surface_id, n))""",
+        "DROP TRIGGER IF EXISTS ui_surfaces_session_deleted",
+        _DELETE_TRIGGER.format(extra="DELETE FROM ui_mock_comments WHERE surface_id IN "
+                                     "(SELECT surface_id FROM ui_surfaces WHERE conversation_id = old.id);"),
+    ), (
+        "DROP TRIGGER IF EXISTS ui_surfaces_session_deleted",
+        _DELETE_TRIGGER.format(extra=""),
+        "DROP TABLE IF EXISTS ui_mock_comments",
     )),
 }
 

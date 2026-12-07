@@ -23,6 +23,7 @@ from . import (
     tools_commands,
     tools_mcp_plugins,
     ui_canvas,
+    ui_mock,
     ui_surfaces,
 )
 from . import canonical
