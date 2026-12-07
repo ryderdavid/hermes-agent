@@ -564,11 +564,12 @@ def _identity_parts(agent: Any, ctx_len: Optional[int]) -> tuple[list[str], bool
 
 
 def _design_deferred_names(agent: Any) -> frozenset:
-    """Tools the Open Design gate may count although they are not direct: only for a session that has
-    ``design_artifact_export`` and the ``tool_call`` bridge, and only names inside the session's own toolset
-    scope (the same set the bridge's dispatch and the executor unwrap enforce)."""
+    """Tools the Open Design gate, and the MCP card gate (an MCP server whose results Hermes draws), may count
+    although they are not direct: only for a session that has ``design_artifact_export`` or ``ui_render`` and
+    the ``tool_call`` bridge, and only names inside the session's own toolset scope (the same set the bridge's
+    dispatch and the executor unwrap enforce). MCP tools are deferred behind the bridge by default."""
     direct = set(agent.valid_tool_names or ())
-    if "design_artifact_export" not in direct:
+    if not {"design_artifact_export", "ui_render"} & direct:
         return frozenset()
     from tools.tool_search_catalog import TOOL_CALL_NAME
     if TOOL_CALL_NAME not in direct:
