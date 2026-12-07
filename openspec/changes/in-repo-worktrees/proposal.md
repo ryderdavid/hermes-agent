@@ -44,7 +44,14 @@ exclusively within a dot folder that's in the repository in question." The trees
   (`hermes_cli/worktree_guard.py`, fast path `python -I -m hermes_cli.worktree_guard`, CLI
   `hermes worktree guard`) with the same rule as the helper. The terminal tool runs the same check
   as built-in code (`worktrees.guard_shell_commands`, default true), so no hook is needed in Hermes.
-  Claude Code's PreToolUse hook calls the fast path. The rule is added to `~/.hermes/AGENTS.md`.
+  The rule is added to `~/.hermes/AGENTS.md`.
+- **Final rule for other apps (Ryder, 2026-12-06):** "They just shouldn't be in the main project
+  root ... Hermes just puts it on that repo." Worktrees never sit beside the projects in `~/Code`.
+  Each app keeps its default: Claude Code `<repo>/.claude/worktrees`, Codex `~/.codex/worktrees`,
+  Hermes `<repo>/.worktrees`. Claude Code's hook (`~/.local/bin/worktree-guard`) is a standalone
+  script that blocks only the projects-root sibling; it does not call the Hermes guard. The Hermes
+  guard (built in, plus `python -I -m hermes_cli.worktree_guard`) keeps the stricter
+  `<repo>/.worktrees` rule for Hermes agents.
 
 ## Out of scope
 
