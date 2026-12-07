@@ -211,10 +211,15 @@ def _mock_reannotate(db, transcript: str, outcome):
     return replace(outcome, surface=service.annotate_row(db, transcript, outcome.surface)) if outcome.new_revision else outcome
 
 
-def _mock_export(_session: dict, _surface) -> dict:
-    """``mock_edit`` ``export``: the standalone HTML file (filled in by the export step)."""
-    from ui_surfaces import mock_service
-    raise mock_service.MockRefused("export_unavailable", "Export is not available in this gateway.")
+def _mock_export(session: dict, surface) -> dict:
+    """``mock_edit`` ``export``: the standalone HTML file of the mock's current revision, under the home of the
+    session's profile; the model sends the returned ``media`` line."""
+    from hermes_constants import get_hermes_home
+    from ui_surfaces import mock_export
+    with _session_home_scope(session):
+        home = get_hermes_home()
+    done = mock_export.export(surface, home)
+    return {**done, "export_hint": "Send the media line, alone on its line, to deliver the file."}
 
 
 # ── the owner's own changes ───────────────────────────────────────────────────────────────────
