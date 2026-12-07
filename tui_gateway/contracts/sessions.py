@@ -8,7 +8,7 @@ from __future__ import annotations
 from pydantic import Field
 
 from .base import JsonValue, Params, Result, WireEnum
-from .common import (OpenModel, PendingApproval, ProfileParams, SessionLiveInfo, SessionParams, TranscriptMessage,
+from .common import (OpenModel, PendingApproval, ProfileParams, SessionLiveInfo, SessionParams, SessionScopeInfo, TranscriptMessage,
                      UndoRollbackHint, Usage)
 from .connectors_operation import ConnectionRequestPayload
 from .registry import method
@@ -79,6 +79,7 @@ class LiveSessionSnapshot(Result):
     messages: list[TranscriptMessage]
     info: SessionLiveInfo
     stored_session_id: str | None = None
+    scope: SessionScopeInfo | None = None
     resumed: str | None = None
     session_key: str | None = None
     messages_omitted: bool | None = None
@@ -137,6 +138,9 @@ class SessionCreateParams(ProfileParams):
     # #65410: stable caller-chosen key so a retried create (response lost in
     # transit) returns the SAME session instead of a duplicate child.
     idempotency_key: str | None = None
+    project_id: str | None = None
+    scope_mode: str | None = None
+    creation_mode: str | None = None
 
 
 class SessionCreateResult(Result):
@@ -145,6 +149,7 @@ class SessionCreateResult(Result):
     message_count: int
     messages: list[TranscriptMessage]
     info: SessionLiveInfo
+    scope: SessionScopeInfo | None = None
 
 
 method("session.create", params=SessionCreateParams, result=SessionCreateResult,
@@ -358,13 +363,19 @@ method("session.archive", params=SessionArchiveParams, result=SessionArchiveResu
 
 class SessionWorkspaceMoveParams(ProfileParams):
     session_key: str
-    cwd: str
+    cwd: str | None = None
+    project_id: str | None = None
+    scope_mode: str | None = None
+    expected_scope_revision: int | None = None
 
 
 class SessionWorkspaceMoveResult(Result):
     cwd: str
     branch: str | None = None
     git_repo_root: str | None = None
+    stored_session_id: str | None = None
+    scope: SessionScopeInfo | None = None
+    transcript_event: dict[str, JsonValue] | None = None
 
 
 method("session.workspace.move", params=SessionWorkspaceMoveParams, result=SessionWorkspaceMoveResult,

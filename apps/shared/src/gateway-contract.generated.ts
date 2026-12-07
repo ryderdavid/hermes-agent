@@ -557,6 +557,7 @@ export interface SessionLiveInfo {
   cwd?: string
   branch?: string | null
   project?: ProjectRef | null
+  scope?: SessionScopeInfo | null
   terminal_backend?: string
   personality?: string
   running?: boolean
@@ -584,6 +585,19 @@ export interface ProjectRef {
   slug: string
   name: string
   primary_path?: string | null
+}
+/** Authoritative gateway-owned scope snapshot for a canonical stored session. */
+export interface SessionScopeInfo {
+  session_id: string
+  mode?: string
+  project_id?: string | null
+  project_name?: string | null
+  allowed_roots?: string[]
+  scratch_dir?: string | null
+  revision?: number
+  creation_mode?: string
+  legacy_ambiguous?: boolean
+  protocol_version?: number
 }
 /** ``tui_gateway/server.py::_get_usage`` + ``agent/context_breakdown.py::context_usage_fields``. */
 export interface Usage {
@@ -3079,6 +3093,21 @@ export interface ProjectsRecordReposResult {
   discovery_policy?: RepoDiscoveryPolicy | null
   accepted: boolean
 }
+export interface ProjectsDiscoveryPolicyGetParams {
+  profile?: string | null
+}
+export interface ProjectsDiscoveryPolicyGetResult {
+  discovery_policy: RepoDiscoveryPolicy
+}
+export interface ProjectsDiscoveryPolicySetParams {
+  profile?: string | null
+  enabled?: boolean | null
+  roots?: string[] | null
+  exclude_paths?: string[] | null
+}
+export interface ProjectsDiscoveryPolicySetResult {
+  discovery_policy: RepoDiscoveryPolicy
+}
 export interface ProjectsTreeParams {
   profile?: string | null
   preview_limit?: number | null
@@ -3294,6 +3323,9 @@ export interface PromptSubmitParams {
   confirm_deep_truncate?: boolean | null
   rebind_survivor_row_ids?: number[] | null
   client_send_id?: string | null
+  expected_scope_revision?: number | null
+  expected_project_id?: string | null
+  expected_scope_mode?: string | null
 }
 /** What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b). */
 export interface SurfaceContext {
@@ -3312,6 +3344,8 @@ export interface PromptSubmitResult {
   turn_isolation?: boolean | null
   admission_id?: string | null
   forwarded?: boolean | null
+  stored_session_id?: string | null
+  scope?: SessionScopeInfo | null
 }
 export type PromptSubmitStatus = 'streaming' | 'queued' | 'steered' | 'redirected'
 export interface ClipboardPasteParams {
@@ -3336,6 +3370,9 @@ export interface ImageAttachParams {
   session_id: string
   profile?: string | null
   path: string
+  expected_scope_revision?: number | null
+  expected_project_id?: string | null
+  expected_scope_mode?: string | null
 }
 /** ``content_base64`` (or the ``data`` alias) carries the bytes; ``filename`` / ``ext`` only hint the extension — magic bytes decide. */
 export interface ImageAttachBytesParams {
@@ -3345,6 +3382,9 @@ export interface ImageAttachBytesParams {
   data?: string | null
   filename?: string | null
   ext?: string | null
+  expected_scope_revision?: number | null
+  expected_project_id?: string | null
+  expected_scope_mode?: string | null
 }
 /** Host ``path`` or base64 ``content_base64`` / ``data``; ``first_page`` / ``last_page`` bound the render (per-call page cap enforced server-side). */
 export interface PdfAttachParams {
@@ -3356,6 +3396,9 @@ export interface PdfAttachParams {
   filename?: string | null
   first_page?: number | null
   last_page?: number | null
+  expected_scope_revision?: number | null
+  expected_project_id?: string | null
+  expected_scope_mode?: string | null
 }
 export interface PdfAttachResult {
   attached: boolean
@@ -3381,6 +3424,9 @@ export interface FileAttachParams {
   data_url?: string | null
   name?: string | null
   staged_upload?: StagedFileUpload | null
+  expected_scope_revision?: number | null
+  expected_project_id?: string | null
+  expected_scope_mode?: string | null
 }
 /** Source identity returned by the browser upload route, checked against the live profile. */
 export interface StagedFileUpload {
@@ -3395,6 +3441,7 @@ export interface FileAttachResult {
   ref_path: string
   ref_text: string
   uploaded: boolean
+  scope?: SessionScopeInfo | null
 }
 export interface ImageDetachParams {
   session_id: string
@@ -3618,6 +3665,36 @@ export interface WakeFeedResult {
   reason?: string | null
   fed: boolean
 }
+export interface ScopeGetParams {
+  profile?: string | null
+  session_id?: string | null
+  stored_session_id?: string | null
+}
+export interface ScopeGetResult {
+  stored_session_id: string
+  scope: SessionScopeInfo
+  open_requests?: Record<string, unknown>[]
+}
+export interface ScopeDecisionRespondParams {
+  profile?: string | null
+  request_id: string
+  decision: string
+  session_id?: string | null
+  stored_session_id?: string | null
+  revision?: number | null
+  chosen_project_id?: string | null
+}
+export interface ScopeDecisionRespondResult {
+  request_id: string
+  decision: string
+  status: string
+  stored_session_id?: string | null
+  revision?: number | null
+  replayed?: boolean
+  grant_id?: string | null
+  scope?: SessionScopeInfo | null
+  transcript_event?: Record<string, unknown> | null
+}
 export interface SessionCreateParams {
   profile?: string | null
   cols?: number | null
@@ -3637,6 +3714,9 @@ export interface SessionCreateParams {
   room_plumbing?: boolean
   follow_profile_config?: boolean
   idempotency_key?: string | null
+  project_id?: string | null
+  scope_mode?: string | null
+  creation_mode?: string | null
 }
 /** One create-time transcript row (``session_history._coerce_seed_history``); ``text`` is the legacy alias of ``content``; only ``display_kind: "hidden"`` is accepted from the wire. Clients forward stored rows verbatim (``_row_id``, ``timestamp``, …) and the coercer drops what it does not use, so the row stays open. */
 export interface SeedMessage {
@@ -3652,6 +3732,7 @@ export interface SessionCreateResult {
   message_count: number
   messages: TranscriptMessage[]
   info: SessionLiveInfo
+  scope?: SessionScopeInfo | null
 }
 export interface SessionBranchStoredParams {
   profile?: string | null
@@ -3687,6 +3768,7 @@ export interface SessionResumeResult {
   messages: TranscriptMessage[]
   info: SessionLiveInfo
   stored_session_id?: string | null
+  scope?: SessionScopeInfo | null
   resumed?: string | null
   session_key?: string | null
   messages_omitted?: boolean | null
@@ -3762,6 +3844,7 @@ export interface SessionActivateResult {
   messages: TranscriptMessage[]
   info: SessionLiveInfo
   stored_session_id?: string | null
+  scope?: SessionScopeInfo | null
   resumed?: string | null
   session_key?: string | null
   messages_omitted?: boolean | null
@@ -3872,12 +3955,18 @@ export interface SessionArchiveResult {
 export interface SessionWorkspaceMoveParams {
   profile?: string | null
   session_key: string
-  cwd: string
+  cwd?: string | null
+  project_id?: string | null
+  scope_mode?: string | null
+  expected_scope_revision?: number | null
 }
 export interface SessionWorkspaceMoveResult {
   cwd: string
   branch?: string | null
   git_repo_root?: string | null
+  stored_session_id?: string | null
+  scope?: SessionScopeInfo | null
+  transcript_event?: Record<string, unknown> | null
 }
 export interface SessionCwdSetParams {
   session_id: string
@@ -3899,6 +3988,7 @@ export interface SessionCwdSetResult {
   cwd?: string
   branch?: string | null
   project?: ProjectRef | null
+  scope?: SessionScopeInfo | null
   terminal_backend?: string
   personality?: string
   running?: boolean
@@ -6216,6 +6306,40 @@ export interface ApprovalResult {
   choice: ApprovalChoice
   all?: boolean | null
 }
+/** Owner-only cross-project or first-repository access decision request. */
+export interface ScopeDecisionRequestParams {
+  session_id: string
+  request_id: string
+  stored_session_id: string
+  revision: number
+  current_scope: ScopeRefPayload
+  destination: ScopeDestinationPayload
+  actor?: string
+  subagent_id?: string | null
+  subagent_goal?: string | null
+  operation?: string
+  access_mode?: string
+  target_path?: string
+  effect_summary?: string
+  allowed_decisions?: ScopeDecisionChoice[]
+  expires_at?: number | null
+}
+export interface ScopeRefPayload {
+  mode?: string
+  project_id?: string | null
+  project_name?: string | null
+}
+export interface ScopeDestinationPayload {
+  project_id?: string | null
+  project_name?: string | null
+  root?: string | null
+}
+export type ScopeDecisionChoice = 'bind' | 'switch' | 'allow_once' | 'deny'
+export interface ScopeDecisionResult {
+  decision: ScopeDecisionChoice
+  chosen_project_id?: string | null
+  revision?: number | null
+}
 /** Original command, redacted server-side before any password-injection rewrite. */
 export interface SudoRequestParams {
   session_id: string
@@ -6390,6 +6514,12 @@ export interface GatewayReadyPayload {
   replay_epoch: string
   heartbeat?: boolean | null
   session_authority?: boolean | null
+  session_scope?: SessionScopeCapability | null
+}
+/** Advertised on ``gateway.ready`` when the gateway enforces versioned session project scope. */
+export interface SessionScopeCapability {
+  version?: number
+  decisions?: string[]
 }
 /** ``agent/onboarding_record.py::_transition``: the run ``run_id`` stopped being in progress. ``stored_session_id`` is its chat at the compression tip. ``done``: the first-task card was answered; ``skipped``: Skip setup; ``replaced``: a rerun opened a new run; ``deleted``: its chat was deleted. */
 export interface OnboardingEndedPayload {
@@ -7270,6 +7400,10 @@ export interface RpcMethods {
   'projects.delete': { params: ProjectIdParams; result: ProjectsPayload }
   /** Repos for the desktop overview: scanned-from-disk (cached) ∪ session-derived. */
   'projects.discover_repos': { params: ProjectsDiscoverReposParams; result: ProjectsDiscoverReposResult }
+  /** Read the profile's Project folders discovery policy (desktop.repo_scan_*); grants no chat access. */
+  'projects.discovery_policy.get': { params: ProjectsDiscoveryPolicyGetParams; result: ProjectsDiscoveryPolicyGetResult }
+  /** Update the profile's Project folders discovery policy (desktop.repo_scan_*); grants no chat access. */
+  'projects.discovery_policy.set': { params: ProjectsDiscoveryPolicySetParams; result: ProjectsDiscoveryPolicySetResult }
   /** Which project (if any) owns a directory, plus the resolved cwd and its git branch. */
   'projects.for_cwd': { params: ProjectsForCwdParams; result: ProjectsForCwdResult }
   /** One stored project with its folders. */
@@ -7308,6 +7442,10 @@ export interface RpcMethods {
   'rollback.list': { params: RollbackListParams; result: RollbackListResult }
   /** Restore the working tree (or one file) to a checkpoint by hash or 1-based index. */
   'rollback.restore': { params: RollbackRestoreParams; result: RollbackRestoreResult }
+  /** Submit an explicit authenticated owner decision for a pending scope request. */
+  'scope.decision.respond': { params: ScopeDecisionRespondParams; result: ScopeDecisionRespondResult }
+  /** Read the canonical project scope, revision, and open consent requests for a session. */
+  'scope.get': { params: ScopeGetParams; result: ScopeGetResult }
   /** Attach the frontend to a live session without closing the previously focused one. */
   'session.activate': { params: SessionActivateParams; result: SessionActivateResult }
   /** Live sessions in this process, insertion order (not a DB browser). */
@@ -7671,6 +7809,8 @@ export const RPC_METHODS = [
   'projects.create',
   'projects.delete',
   'projects.discover_repos',
+  'projects.discovery_policy.get',
+  'projects.discovery_policy.set',
   'projects.for_cwd',
   'projects.get',
   'projects.list',
@@ -7690,6 +7830,8 @@ export const RPC_METHODS = [
   'rollback.diff',
   'rollback.list',
   'rollback.restore',
+  'scope.decision.respond',
+  'scope.get',
   'session.activate',
   'session.active_list',
   'session.archive',
@@ -7964,6 +8106,8 @@ export interface ServerRequestMap {
   'preview.act': { params: PreviewActRequestParams; result: ValueResult }
   /** Read the in-app browser preview's text (JSON text answer). */
   'preview.read': { params: ReadRangeRequestParams; result: ValueResult }
+  /** An operation outside the session's current project scope awaits an explicit owner decision. */
+  scope_decision: { params: ScopeDecisionRequestParams; result: ScopeDecisionResult }
   /** Masked value for a named env var (skills / setup flows). */
   secret: { params: SecretRequestParams; result: ValueResult }
   /** The onboarding chat's card for one beat; blocks setup_beat until answered (300 s). */
@@ -7994,6 +8138,7 @@ export const SERVER_REQUEST_METHODS = [
   'display.install.sudo',
   'preview.act',
   'preview.read',
+  'scope_decision',
   'secret',
   'setup_beat',
   'sudo',

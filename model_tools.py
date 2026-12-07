@@ -933,6 +933,35 @@ def handle_function_call(
     if (run_worker_refusal := refuse_if_not_allowed(function_name, function_args)) is not None:
         # Direct callers (execute_code RPC, bridges) meet the same epic-run allowlist as the loop.
         return tool_error(run_worker_refusal)
+    from tools.scope_broker import enforce_tool_scope, scoped_tool_call_context
+    with scoped_tool_call_context():
+        if (scope_refusal := enforce_tool_scope(
+            function_name, function_args, task_id=task_id, session_id=session_id
+        )) is not None:
+            return scope_refusal
+        return _handle_function_call_scoped(
+            function_name, function_args, task_id=task_id, tool_call_id=tool_call_id,
+            session_id=session_id, turn_id=turn_id, api_request_id=api_request_id,
+            user_task=user_task, enabled_tools=enabled_tools,
+            skip_pre_tool_call_hook=skip_pre_tool_call_hook,
+            skip_tool_request_middleware=skip_tool_request_middleware,
+            skip_tool_execution_middleware=skip_tool_execution_middleware,
+            tool_request_middleware_trace=trace,
+            enabled_toolsets=enabled_toolsets, disabled_toolsets=disabled_toolsets,
+            conversation_id=conversation_id,
+        )
+
+
+def _handle_function_call_scoped(
+    function_name: str, function_args: dict[str, Any], task_id: Optional[str] = None,
+    tool_call_id: Optional[str] = None, session_id: Optional[str] = None, turn_id: Optional[str] = None,
+    api_request_id: Optional[str] = None, user_task: Optional[str] = None, enabled_tools: Optional[list[str]] = None,
+    skip_pre_tool_call_hook: bool = False, skip_tool_request_middleware: bool = False,
+    skip_tool_execution_middleware: bool = False, tool_request_middleware_trace: Optional[list[dict[str, Any]]] = None,
+    enabled_toolsets: Optional[list[str]] = None, disabled_toolsets: Optional[list[str]] = None,
+    conversation_id: Optional[str] = None,
+) -> str:
+    trace = list(tool_request_middleware_trace or [])
     ids = _CallIds(task_id, session_id, tool_call_id, turn_id, api_request_id, conversation_id)
     start = time.monotonic()
 

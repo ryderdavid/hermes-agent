@@ -681,8 +681,10 @@ def _merge_consecutive_users(messages: list[dict]) -> tuple[list[dict], int]:
             # retry/rewind; never mutate the persisted carrier (sanitizers merge copies later).
             and split_user_originated_turn(prev)[0] is None
             # A /steer row that ended the previous run is already persisted; merging the next
-            # prompt into it would rewrite it in place and re-break replay parity.
+            # prompt into it would rewrite it in place and re-break replay parity. Likewise,
+            # never merge a steer row into an earlier user row.
             and prev.get("display_kind") != STEER_DISPLAY_KIND
+            and msg.get("display_kind") != STEER_DISPLAY_KIND
             # Only merge plain-text content; leave multimodal (list or undecodable sentinel) content alone.
             and _plain_text(prev.get("content", "")) and _plain_text(msg.get("content", ""))
         ):
@@ -729,6 +731,25 @@ def _merge_consecutive_users(messages: list[dict]) -> tuple[list[dict], int]:
                 # display_kind is part of the persisted row; reclassifying stales it even
                 # when the merged bytes reproduce the persisted content (empty absorb).
                 prev.pop(_DB_PERSISTED_MARKER, None)
+            # Preserve the absorbed human admission identity across model-switch / user merges
+            # so persistence anchoring stays pinned to the original prompt row, never a steer.
+            from agent.message_integrity import (
+                ABSORBED_ADMISSION_IDS_KEY,
+                ADMISSION_EXPECTED_PARTS_KEY,
+                ADMISSION_ID_KEY,
+                ADMISSION_KIND_KEY,
+            )
+            if msg.get(ADMISSION_ID_KEY):
+                old_aid = prev.get(ADMISSION_ID_KEY)
+                if old_aid and old_aid != msg.get(ADMISSION_ID_KEY):
+                    absorbed_aids = prev.setdefault(ABSORBED_ADMISSION_IDS_KEY, [])
+                    if old_aid not in absorbed_aids:
+                        absorbed_aids.append(old_aid)
+                prev[ADMISSION_ID_KEY] = msg[ADMISSION_ID_KEY]
+                if msg.get(ADMISSION_KIND_KEY):
+                    prev[ADMISSION_KIND_KEY] = msg[ADMISSION_KIND_KEY]
+                if msg.get(ADMISSION_EXPECTED_PARTS_KEY):
+                    prev[ADMISSION_EXPECTED_PARTS_KEY] = msg[ADMISSION_EXPECTED_PARTS_KEY]
             # Pop the persist marker only when the durable row actually changed: a merge that
             # reproduces the persisted bytes (e.g. an empty incoming turn) keeps its stamp.
             if merged_content != prev_content or had_api_sidecar:

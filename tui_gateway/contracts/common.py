@@ -63,6 +63,21 @@ class ProjectRef(Result):
     primary_path: str | None = None
 
 
+class SessionScopeInfo(Result):
+    """Authoritative gateway-owned scope snapshot for a canonical stored session."""
+
+    session_id: str
+    mode: str = "unscoped"  # "project" | "unscoped" | "quick_chat"
+    project_id: str | None = None
+    project_name: str | None = None
+    allowed_roots: list[str] = Field(default_factory=list)
+    scratch_dir: str | None = None
+    revision: int = 1
+    creation_mode: str = "standard"
+    legacy_ambiguous: bool = False
+    protocol_version: int = 1
+
+
 class McpServerStatus(OpenModel):
     name: str = ""
     status: str | None = None
@@ -89,6 +104,7 @@ class SessionLiveInfo(OpenModel):
     cwd: str = ""
     branch: str | None = None
     project: ProjectRef | None = None
+    scope: SessionScopeInfo | None = None
     terminal_backend: str = ""
     personality: str = ""
     running: bool = False

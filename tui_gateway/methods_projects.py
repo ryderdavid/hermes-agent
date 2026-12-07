@@ -400,6 +400,40 @@ def _build_project_tree(
     return tree, active_id
 
 
+@_projects_method("projects.discovery_policy.get")
+def _(rid, params, pdb, conn) -> dict:
+    """Return the profile's Project folders discovery policy (desktop.repo_scan_*)."""
+    return _ok(rid, {"discovery_policy": _repo_discovery_policy()})
+
+
+@_projects_method("projects.discovery_policy.set")
+def _(rid, params, pdb, conn) -> dict:
+    """Update the profile's Project folders discovery policy (desktop.repo_scan_*)."""
+    cfg = _load_cfg_raw()
+    desktop = cfg.get("desktop")
+    if not isinstance(desktop, dict):
+        desktop = {}
+    if isinstance(params.get("enabled"), bool):
+        desktop["repo_scan_enabled"] = params["enabled"]
+    if isinstance(params.get("roots"), list):
+        desktop["repo_scan_roots"] = [
+            str(r).strip() for r in params["roots"] if isinstance(r, str) and str(r).strip()
+        ]
+    if isinstance(params.get("exclude_paths"), list):
+        desktop["repo_scan_exclude_paths"] = [
+            str(r).strip() for r in params["exclude_paths"] if isinstance(r, str) and str(r).strip()
+        ]
+    cfg["desktop"] = desktop
+    _save_cfg(cfg)
+    policy = _repo_discovery_policy(desktop)
+    pdb.reconcile_discovered_repos_policy(
+        conn,
+        _repo_discovery_policy_key(policy),
+        preserve_unversioned=_repo_discovery_policy_is_default(policy),
+    )
+    return _ok(rid, {"discovery_policy": policy})
+
+
 def register(server) -> None:
     """Publish this module's helpers + handlers onto ``server``, rebound to its globals."""
     bind_module(globals(), server, skip=("_",))

@@ -24,13 +24,26 @@ from agent.turn_truncation import boosted_output_cap
 logger = logging.getLogger("agent.conversation_loop")
 
 
-def _anchors_current_turn(messages: Any, idx: Any, user_message: Any) -> bool:
-    """True when ``messages[idx]`` is this turn's user row (verbatim, or its user-originated view)."""
+def _anchors_current_turn(
+    messages: Any,
+    idx: Any,
+    user_message: Any,
+    *,
+    admission_id: Any = None,
+) -> bool:
+    """True when ``messages[idx]`` is this turn's user row (by admission_id, verbatim, or user-originated view)."""
+    from agent.message_integrity import message_matches_admission
+    from agent.prompt_builder import STEER_DISPLAY_KIND
+
     if not isinstance(idx, int) or not 0 <= idx < len(messages):
         return False
     msg = messages[idx]
     if not (isinstance(msg, dict) and msg.get("role") == "user"):
         return False
+    if msg.get("display_kind") == STEER_DISPLAY_KIND:
+        return False
+    if admission_id and message_matches_admission(msg, admission_id):
+        return True
     if msg.get("content") == user_message:
         return True
     from agent.context_compressor import user_originated_turn_view
@@ -252,7 +265,12 @@ def prepare_iteration(
     # tool rows: prefix canonicalization then drops the assistant tool_call whose result fell past the
     # split, the orphaned result is sanitized away, and the model silently loses tool output that
     # state.db still holds. A valid index always lands on this turn's user row; re-anchor otherwise.
-    if user_message is not None and not _anchors_current_turn(messages, current_turn_user_idx, user_message):
+    if user_message is not None and not _anchors_current_turn(
+        messages,
+        current_turn_user_idx,
+        user_message,
+        admission_id=getattr(agent, "_persist_user_message_admission_id", None),
+    ):
         _reanchored_idx = _reanchor(agent, messages, user_message)
         request_logger.info(
             "Re-anchored stale current_turn_user_idx %s -> %s (session=%s)",

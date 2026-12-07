@@ -96,6 +96,14 @@ def durable_user_row_content(agent, msg: dict, content: Any, api_content: Any) -
     clean transcript, the live content is what the wire sent — so when they differ and nothing else was
     injected, the live bytes ARE the sidecar. Shared by the flush and the turn-start stamp so the stamp
     matches the row the flush wrote."""
+    from agent.message_integrity import ADMISSION_ID_KEY, message_matches_admission
+    from agent.prompt_builder import STEER_DISPLAY_KIND
+
+    if msg.get("display_kind") == STEER_DISPLAY_KIND:
+        return content, api_content
+    turn_aid = getattr(agent, "_persist_user_message_admission_id", None)
+    if turn_aid and msg.get(ADMISSION_ID_KEY) and not message_matches_admission(msg, turn_aid):
+        return content, api_content
     override = getattr(agent, "_persist_user_message_override", None)
     if _override_replaces_content(msg, content, override):
         if api_content is None and isinstance(content, str) and content != override:
@@ -498,6 +506,13 @@ class SessionPersistenceMixin:
             return
         msg = messages[idx] if 0 <= idx < len(messages) else None
         if not (isinstance(msg, dict) and msg.get("role") == "user"):
+            return
+        from agent.message_integrity import ADMISSION_ID_KEY, message_matches_admission
+        from agent.prompt_builder import STEER_DISPLAY_KIND
+        if msg.get("display_kind") == STEER_DISPLAY_KIND:
+            return
+        turn_aid = getattr(self, "_persist_user_message_admission_id", None)
+        if turn_aid and msg.get(ADMISSION_ID_KEY) and not message_matches_admission(msg, turn_aid):
             return
         if _override_replaces_content(msg, msg.get("content"), override):
             msg["content"] = _content_with_turn_override(msg, msg.get("content"), override)

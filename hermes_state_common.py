@@ -299,7 +299,7 @@ def _sql_session_last_active_by_id(session_id_expr: str) -> str:
 # executescript(SCHEMA_SQL) + _reconcile_columns() every writable open already runs (additive,
 # idempotent). The bump only records that the declared shape changed; a new table or column needs no bump.
 # v33: data-only — re-tag delegate subagent rows that lost ``_delegate_from`` (see _run_data_migrations).
-SCHEMA_VERSION = 33
+SCHEMA_VERSION = 34
 
 # Auto-maintenance VACUUMs only above this freelist fraction; below it a rewrite costs more I/O than it returns.
 # Auto-maintenance only VACUUMs when at least this fraction of the database file is reclaimable (``PRAGMA
@@ -760,6 +760,20 @@ CREATE TABLE IF NOT EXISTS async_delegations (
     origin_session_id TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS session_scopes (
+    session_id TEXT PRIMARY KEY,
+    mode TEXT NOT NULL DEFAULT 'unscoped',
+    project_id TEXT,
+    project_name TEXT,
+    allowed_roots_json TEXT NOT NULL DEFAULT '[]',
+    scratch_dir TEXT,
+    revision INTEGER NOT NULL DEFAULT 1,
+    creation_mode TEXT NOT NULL DEFAULT 'standard',
+    legacy_ambiguous INTEGER NOT NULL DEFAULT 0,
+    idempotency_key TEXT,
+    updated_at REAL NOT NULL DEFAULT 0
+);
+
 CREATE INDEX IF NOT EXISTS idx_sessions_source ON sessions(source);
 CREATE INDEX IF NOT EXISTS idx_sessions_source_id ON sessions(source, id);
 CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_session_id);
@@ -780,6 +794,9 @@ CREATE INDEX IF NOT EXISTS idx_session_model_usage_session ON session_model_usag
 CREATE INDEX IF NOT EXISTS idx_session_model_usage_model ON session_model_usage(model);
 CREATE INDEX IF NOT EXISTS idx_async_delegations_delivery
     ON async_delegations(delivery_state, completed_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_session_scopes_idempotency
+    ON session_scopes(idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
 """
 
 # Indexes on later-added columns must run AFTER _reconcile_columns(), or executescript fails on legacy DBs.

@@ -49,6 +49,13 @@ class SkinPayload(OpenPayload):
     help_header: str = ""
 
 
+class SessionScopeCapability(Payload):
+    """Advertised on ``gateway.ready`` when the gateway enforces versioned session project scope."""
+
+    version: int = 1
+    decisions: list[str] = Field(default_factory=lambda: ["bind", "switch", "allow_once", "deny"])
+
+
 class GatewayReadyPayload(Payload):
     """``tui_gateway/entry.py`` (stdio) / ``tui_gateway/ws.py`` (WebSocket) first frame."""
 
@@ -59,6 +66,7 @@ class GatewayReadyPayload(Payload):
     # WebSocket transport bound to a session authority: session verbs speak the canonical wire
     # (``runtime.describe`` / ``session.create source=…``), so an explicit attach must negotiate it.
     session_authority: bool | None = None
+    session_scope: SessionScopeCapability | None = None
 
 
 event("gateway.ready", GatewayReadyPayload,

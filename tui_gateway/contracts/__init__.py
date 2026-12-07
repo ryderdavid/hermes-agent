@@ -17,6 +17,7 @@ from . import (
     project_board,
     projects_pets,
     prompt_voice,
+    scope,
     server_requests,
     sessions,
     tools_commands,
