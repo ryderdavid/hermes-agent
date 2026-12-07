@@ -1,7 +1,8 @@
 """Turn entry point for ``api_mode == "antigravity_acp"`` (parallel to ``codex_runtime.run_codex_app_server_turn``).
 
 The child's whole turn runs in the user's unmodified ``agy acp``: Hermes sends the task text as the
-prompt (no system prompt, no tool bridge, no flattened history), projects the streamed updates into the
+prompt (no system prompt, no flattened history; Hermes' surface tools only through the surfaces MCP
+bridge, :mod:`agent.transports.surface_mcp_bridge`), projects the streamed updates into the
 child's messages and progress callbacks, and returns the chat_completions result shape. A failure is a
 terminal error naming its stage; nothing is retried on another model, backend, provider or credential.
 """
@@ -61,11 +62,13 @@ def _ensure_session(agent: Any, worker: AntigravityWorker, projector_ref: dict) 
     from agent.transports.antigravity_acp_session import AntigravitySession
     acquire_slot(worker)
     router = PermissionRouter(worker.owner_session_key, worker.subagent_id, worker.goal)
+    worker.surface_bridge = _surface_bridge(agent)
     worker.session = AntigravitySession(
         worker.settings, worker.executable, worker.agent_version, cwd=worker.cwd, owner_home=worker.owner_home,
         on_update=lambda update: projector_ref["p"].feed(update),
         on_permission=router.ask, on_permission_cancel=router.withdraw,
         on_state=lambda state: _guarded(agent, "_touch_activity", f"antigravity worker {state}"),
+        mcp_servers=(worker.surface_bridge.relay_server(),) if worker.surface_bridge is not None else (),
     )
     try:
         worker.session.start()
@@ -73,6 +76,18 @@ def _ensure_session(agent: Any, worker: AntigravityWorker, projector_ref: dict) 
     except AntigravityWorkerError:
         close_worker(worker, "startup_failed")
         raise
+
+
+def _surface_bridge(agent: Any) -> Any:
+    """The surfaces MCP bridge this session is offered (openspec surface-mcp-bridge), started before agy, which
+    waits only about 10 s for its MCP servers; ``None`` without one. A bridge that cannot start costs the
+    session its cards, never the turn."""
+    try:
+        from agent.transports.surface_mcp_bridge import bridge_for
+        return bridge_for(agent)
+    except Exception:
+        logger.warning("Antigravity: the surfaces bridge did not start; this session draws no cards", exc_info=True)
+        return None
 
 
 def _interrupted(agent: Any) -> bool:

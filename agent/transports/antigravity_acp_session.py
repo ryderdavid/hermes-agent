@@ -3,8 +3,9 @@ cancel and teardown.
 
 Hermes is an unmodified ACP client here: ``initialize`` advertises no client capabilities (no file
 system, no terminal), ``session/new`` gets the owning workspace and no MCP servers (unless a
-:class:`Launch` names them: the epic-run adapter's one Hermes server), and a prompt is the task
-text only. The worker's own agent loop, tools, sign-in and billing stay Antigravity's.
+:class:`Launch` names them: the epic-run adapter's one Hermes server; or the caller passes
+``mcp_servers``: the surfaces bridge, :mod:`agent.transports.surface_mcp_bridge`), and a prompt is the
+task text only. The worker's own agent loop, tools, sign-in and billing stay Antigravity's.
 Every failure raises :class:`AntigravityWorkerError` naming the stage; nothing is retried elsewhere.
 """
 
@@ -174,9 +175,10 @@ class AntigravitySession:
                  on_permission: Optional[PermissionHandler] = None,
                  on_permission_cancel: Optional[Callable[[dict], None]] = None,
                  on_state: Optional[Callable[[str], None]] = None,
-                 launch: Optional[Launch] = None) -> None:
+                 launch: Optional[Launch] = None, mcp_servers: tuple[dict, ...] = ()) -> None:
         self.settings = settings
         self.launch = launch
+        self.mcp_servers = tuple(mcp_servers)  # delegation's: the surfaces bridge (a Launch names its own)
         self.executable = executable
         self.agent_version = agent_version
         self.cwd = cwd
@@ -242,7 +244,7 @@ class AntigravitySession:
         """Spawn ``agy acp``, ``initialize`` and ``session/new`` within the startup timeout."""
         argv = inner = build_argv(self.executable, self.settings)
         env = worker_env(self.owner_home)
-        mcp_servers: list[dict] = []
+        mcp_servers: list[dict] = list(self.mcp_servers)
         if self.launch is not None:
             argv, env, mcp_servers = self.launch.argv(argv), self.launch.env(env), list(self.launch.mcp_servers)
         else:

@@ -39,6 +39,8 @@ class AntigravityWorker:
     state: str = "starting"
     # The latest plan the ACP session reported (``[{"status", "text"}]``, as reported); None until it reports one.
     plan: Optional[list[dict[str, str]]] = None
+    # The surfaces MCP bridge its ACP session was offered (agent/transports/surface_mcp_bridge.py), or None.
+    surface_bridge: Any = None
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def next_prompt(self, user_message: Any) -> str:
@@ -148,6 +150,10 @@ def close_worker(worker: AntigravityWorker, reason: str) -> None:
     if worker.session is not None:
         with contextlib.suppress(Exception):
             worker.session.close(reason)
+    if worker.surface_bridge is not None:
+        with contextlib.suppress(Exception):
+            worker.surface_bridge.close()
+        worker.surface_bridge = None
     worker.state = "terminal"
     release_slot(worker)
     if worker.subagent_id and worker.child is not None:

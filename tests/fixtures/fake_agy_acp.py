@@ -41,6 +41,8 @@ Modes:
                        MCP: <tool> <json args>   call a tool on the first MCP server
                        WAIT_CANCEL    keep the turn open until session/cancel
                      Results are agent_message_chunk lines (``RUN <cmd> -> exit 0``, ``READ <p> -> ok``).
+  mcp                qualify's MCP lines (MCPLIST:, MCP: <tool> <json>) and its starting of the stdio MCP
+                     servers session/new names, without the sign-in gate (the surfaces bridge tests)
   served             like ok, and each turn appends agy's records to ``--fake-store DIR/<sessionId>.db``: a user
                      step, then a reply step pointing (steps.metadata 20.3) at a new gen_metadata row naming the
                      current model and thinking level. A prompt containing ``fallback`` first switches the model
@@ -137,6 +139,11 @@ class Fake:
         self.reply(rid, result)
 
     def on_session_new(self, rid, params) -> None:
+        if self.mode == "mcp":  # the surfaces bridge tests: qualify's MCP lines, no sign-in gate
+            self.log(event="mcp_servers", servers=params.get("mcpServers"))
+            for server in params.get("mcpServers") or []:
+                self.mcp.append(McpClient(server))
+                self.log(event="mcp_initialized", result=self.mcp[-1].init)
         if self.mode == "qualify":
             self.log(event="mcp_servers", servers=params.get("mcpServers"))
             if not (Path(os.environ.get("HOME", "/nonexistent")) / ".fake-signed-in").exists():
@@ -305,6 +312,9 @@ class Fake:
     def say(self, text: str) -> None:
         self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text + "\n"}})
 
+    def _turn_mcp(self, text: str) -> str:
+        return self._turn_qualify(text)
+
     def _turn_qualify(self, text: str) -> str:
         for line in text.splitlines():
             line = line.strip()
@@ -388,8 +398,8 @@ class McpClient:
         self.proc = subprocess.Popen([server["command"], *server.get("args", [])], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, text=True, env=env)
         self.next_id = 0
-        self.call("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                 "clientInfo": {"name": "fake-agy", "version": "0"}})
+        self.init = self.call("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                             "clientInfo": {"name": "fake-agy", "version": "0"}})
         self.proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
         self.proc.stdin.flush()
 
