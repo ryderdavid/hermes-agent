@@ -11,7 +11,9 @@ stay there.
 * :class:`McpBridge` runs it. It listens on a Unix socket in a private folder; ``agy`` spawns the relay
   (``/usr/bin/nc -U <socket>``, the only thing inside the seal), and each connection gets a fresh
   server process whose stdin and stdout are that connection. The server is the bridge's child, not
-  agy's, so the seal never has to open the Hermes home to it.
+  agy's, so the seal never has to open the Hermes home to it. With ``inline`` a connection is served
+  on a thread of this process instead (the surfaces bridge, :mod:`agent.transports.surface_mcp_bridge`,
+  whose tools need the gateway's live sessions).
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from tools.run_worker_policy import RUN_HANDOFF_TOOL
 
@@ -117,13 +119,16 @@ def serve(stdin=None, stdout=None) -> int:
 # --------------------------------------------------------------------------- the bridge
 
 class McpBridge:
-    """Serves :func:`serve` to agy's relay over a Unix socket; one server process per connection."""
+    """Serves :func:`serve` to agy's relay over a Unix socket; one server process per connection, or,
+    with *inline*, ``inline(conn)`` on a thread of this process (it owns and closes the connection)."""
 
     def __init__(self, env: dict[str, str], *, log_path: Optional[str] = None,
-                 argv: Optional[list[str]] = None) -> None:
+                 argv: Optional[list[str]] = None,
+                 inline: Optional[Callable[[socket.socket], None]] = None) -> None:
         self.env = dict(env)
         self.argv = argv or [sys.executable, "-m", "agent.transports.antigravity_run_worker_mcp"]
         self.log_path = log_path
+        self.inline = inline
         # AF_UNIX paths are short (104 bytes on macOS): a private folder under /tmp.
         self.dir = tempfile.mkdtemp(prefix="hacp-", dir="/tmp")
         os.chmod(self.dir, 0o700)
@@ -167,6 +172,9 @@ class McpBridge:
                 conn, _ = self._sock.accept()
             except OSError:
                 return
+            if self.inline is not None:
+                threading.Thread(target=self.inline, args=(conn,), daemon=True, name="agy-acp-mcp-inline").start()
+                continue
             log = open(self.log_path, "ab") if self.log_path else subprocess.DEVNULL
             try:
                 self.servers.append(subprocess.Popen(
