@@ -251,8 +251,6 @@ def plan_sweep(repo_root: str, max_age_hours: int = 24, settings: Optional[dict]
     *older_than_days* (``hermes worktree prune --older-than``) only restricts: a tree idle for
     less than that is never archived or removed, whatever its tier.
     """
-    import re
-
     from hermes_cli import worktree_ops as ops
     settings = settings or sweep_settings()
     now = now or time.time()
@@ -269,9 +267,10 @@ def plan_sweep(repo_root: str, max_age_hours: int = 24, settings: Optional[dict]
             age = (now - entry.stat().st_mtime) / 3600
         except OSError:
             continue
-        kanban = re.match(r"^t_[0-9a-f]+$", entry.name)
-        decisions.append(Decision(entry.name, str(entry), "skip-kanban" if kanban else "skip-young",
-                                  "owned by kanban gc" if kanban else "younger than its age tier", round(age, 1)))
+        from hermes_cli.worktree_paths import KANBAN_TREE_RE, owned_elsewhere
+        owner = owned_elsewhere(entry.name)
+        kind = "skip-young" if owner is None else ("skip-kanban" if KANBAN_TREE_RE.match(entry.name) else "skip-run")
+        decisions.append(Decision(entry.name, str(entry), kind, owner or "younger than its age tier", round(age, 1)))
     verdicts = ops._classify_prune_candidates(repo_root, candidates) if candidates else []
     # archive_dirty: false is the classic pruner verbatim (I6), which has no process check.
     live = {} if classic_mode(settings) else live_process_pids([str(v[0]) for v in verdicts])

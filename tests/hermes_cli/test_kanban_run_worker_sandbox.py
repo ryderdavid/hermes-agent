@@ -106,9 +106,13 @@ def test_required_paths_name_the_config_key_to_change(conn, kanban_home, repo):
                                 checkout=checkout, image="img")
         required = {e["path"]: e["hint"] for e in json.loads(rw.terminal_scope(b)["TERMINAL_DOCKER_REQUIRED_PATHS"])}
         assert set(required) == {str(Path(checkout) / ".git"), b.git_dir, b.snapshot, b.web_cache}
-        for path in (b.snapshot, b.web_cache, str(Path(checkout) / ".git")):
+        for path in (b.snapshot, b.web_cache):
             assert "kanban.run_worker.run_artifacts_root" in required[path]
         assert "kanban.run_worker.vm_mounts" in required[b.git_dir]
+        # A checkout in <repo>/.worktrees names the repository's share; an old-location one, the root.
+        from hermes_cli.worktree_paths import is_managed_worktree
+        want = "vm_mounts" if is_managed_worktree(checkout) else "run_artifacts_root"
+        assert f"kanban.run_worker.{want}" in required[str(Path(checkout) / ".git")]
     finally:
         _restore_writable(shot.path)
 

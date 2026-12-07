@@ -968,13 +968,14 @@ def prune_tier_hours(name: str, max_age_hours: float) -> float:
 def _prune_candidates(wt_dir: Path, max_age_hours: int, now: float) -> list:
     """Phase 1, stat-only age filter -> ``[(entry, mtime, force)]`` for trees past their soft cutoff.
 
-    Kanban trees (``t_<hex>``) belong to the kanban gc. Hermes-made trees age on *max_age_hours*,
+    Kanban trees (``t_<hex>``) and epic-run checkouts (``run-…-attempt-<n>``) belong to other
+    lifecycles (:func:`hermes_cli.worktree_paths.owned_elsewhere`). Hermes-made trees age on *max_age_hours*,
     deliberately named trees at 3x (``prune_tier_hours``); *force* marks the hard (3x) tier.
     """
-    kanban_re = re.compile(r"^t_[0-9a-f]+$")
+    from hermes_cli.worktree_paths import owned_elsewhere
     candidates: list = []
     for entry in sorted(wt_dir.iterdir()):
-        if not entry.is_dir() or kanban_re.match(entry.name):
+        if not entry.is_dir() or owned_elsewhere(entry.name) is not None:
             continue
         tier_hours = prune_tier_hours(entry.name, max_age_hours)
         try:

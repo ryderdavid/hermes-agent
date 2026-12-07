@@ -203,10 +203,13 @@ def terminal_scope(boundary: RunWorkerBoundary, base: Optional[dict[str, str]] =
 
 def required_paths(boundary: RunWorkerBoundary) -> list[dict[str, str]]:
     """Paths the container must see (fail closed otherwise), each naming the config key to change.
-    The checkout, snapshot and web cache live under the run artifacts root; the Git dir lives in
-    the repository's own metadata."""
+    The checkout lives in the repository (``<repo>/.worktrees``, OpenSpec in-repo-worktrees) and
+    the Git dir in its metadata; the snapshot and web cache live under the run artifacts root. A
+    checkout recorded under the artifacts root before that move keeps the artifacts hint."""
     artifacts, repository = artifacts_hint(), repository_hint()
-    return [{"path": str(Path(boundary.checkout) / ".git"), "hint": artifacts},
+    from hermes_cli.worktree_paths import is_managed_worktree
+    checkout_hint = repository if is_managed_worktree(boundary.checkout) else artifacts
+    return [{"path": str(Path(boundary.checkout) / ".git"), "hint": checkout_hint},
             {"path": boundary.git_dir, "hint": repository},
             {"path": boundary.snapshot, "hint": artifacts},
             {"path": boundary.web_cache, "hint": artifacts}]

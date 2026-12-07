@@ -13,9 +13,14 @@
 
 ## 2. Milestone 2: epic-run checkouts
 
-- [ ] 2.1 Make the pruner and sweep skip `run-*` trees, like Kanban `t_<hex>` trees. Verify a run checkout older than the prune age is kept.
-- [ ] 2.2 Create attempt checkouts at `worktree_path(repo, f"run-{run_id}-{folder}")` (`kanban_run_checkouts.attempt_checkout`). Keep snapshots and attempt folders in `run_artifacts_root`. Keep reading recorded old checkout paths for verify and closeout.
-- [ ] 2.3 Bind the checkout from the repo in the run-worker container. Refuse a run whose repo is not inside a writable `vm_mounts` folder, with a short reason.
+- [x] 2.1 Make the pruner and sweep skip `run-*` trees, like Kanban `t_<hex>` trees. Verify a run checkout older than the prune age is kept.
+- [x] 2.2 Create attempt checkouts at `worktree_path(repo, f"run-{run_id}-{folder}")` (`kanban_run_checkouts.attempt_checkout`). Keep snapshots and attempt folders in `run_artifacts_root`. Keep reading recorded old checkout paths for verify and closeout.
+- [x] 2.3 Bind the checkout from the repo in the run-worker container. Refuse a run whose repo is not inside a writable `vm_mounts` folder, with a short reason.
+  - Done 2026-12-06 on `feat/run-checkouts-in-repo`, not deployed:
+    - Skipping: `worktree_paths.owned_elsewhere` names Kanban `t_<hex>` trees and run checkouts (`run-<run>-<task>-attempt-<n>`). The pruner's age filter, the sweep (new decision `skip-run`) and `hermes worktree prune` keep both.
+    - Creation: `attempt_checkout` makes checkouts at `worktree_path(repo, run_checkout_name(run, folder))`. `.worktrees/` is excluded through `info/exclude` (`ensure_worktrees_excluded`), so the main tree stays clean.
+    - Old location: a `run_checkout` event recorded at the old location is reused by a retried spawn of that attempt.
+    - Container: binds are unchanged. The checkout is mounted at its own path and the repo's `.git` read-only, which don't nest. `required_paths` now points a missing checkout at `vm_mounts` (the repository's share) for in-repo checkouts, and still at `run_artifacts_root` for old ones. The repository already had to be shared for its Git metadata.
 - [ ] 2.4 End to end on the epic-runner Colima profile: one run card's checkout lands in `<repo>/.worktrees/run-…`, the container writes to it, and closeout removes it.
 
 ## 3. Milestone 3: agent shell commands

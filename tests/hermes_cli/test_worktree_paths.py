@@ -167,3 +167,43 @@ def test_subagent_worktree_lands_in_the_owning_checkout(main_and_linked):
     if info is None:
         pytest.skip("subagent isolation unavailable here")
     assert Path(info["path"]).parent == linked / ".worktrees"
+
+
+# ── trees another lifecycle owns (milestone 2: epic-run checkouts) ──────────────────────────
+
+
+def test_owned_elsewhere_names_kanban_and_run_checkouts_only():
+    from hermes_cli.worktree_paths import owned_elsewhere, run_checkout_name
+    assert "kanban" in owned_elsewhere("t_0a1b2c")
+    assert "epic-run" in owned_elsewhere(run_checkout_name("er_ab12", "t_0a1b2c-attempt-3"))
+    for name in ("feat-x", "run-fast", "hermes-1234abcd", "run-er_1-t_2"):
+        assert owned_elsewhere(name) is None, name
+
+
+def test_the_pruner_never_ages_out_a_run_checkout(tmp_path):
+    import os, time
+    from hermes_cli.worktree_ops import _prune_candidates
+    from hermes_cli.worktree_paths import run_checkout_name
+    wt = tmp_path / ".worktrees"
+    old = time.time() - 30 * 24 * 3600
+    for name in (run_checkout_name("er_ab12", "t_0a1b2c-attempt-1"), "t_0a1b2c", "hermes-deadbeef"):
+        (wt / name).mkdir(parents=True)
+        os.utime(wt / name, (old, old))
+    names = [entry.name for entry, _mtime, _force in _prune_candidates(wt, 24, time.time())]
+    assert names == ["hermes-deadbeef"]
+
+
+@requires_git
+def test_worktrees_are_excluded_without_touching_tracked_files(tmp_path):
+    from hermes_cli.worktree_paths import ensure_worktrees_excluded
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / ".worktrees" / "x").mkdir(parents=True)
+    (repo / ".worktrees" / "x" / "f").write_text("y")
+    ensure_worktrees_excluded(repo)
+    ensure_worktrees_excluded(repo)  # idempotent
+    assert subprocess.run(["git", "-C", str(repo), "status", "--porcelain"], capture_output=True,
+                          text=True, check=True).stdout == ""
+    assert (repo / ".git" / "info" / "exclude").read_text().splitlines().count(".worktrees/") == 1
+    assert not (repo / ".gitignore").exists()

@@ -1,12 +1,17 @@
 """Per-attempt checkouts for epic-run cards (beads-epic-runner Durability Decision 5).
 
 A run card's every attempt works in its own linked worktree, made fresh when the dispatcher
-claims the attempt: ``<run artifacts root>/epic-runs/<run>/checkouts/<task>-attempt-<n>`` on branch
+claims the attempt: ``<repo>/.worktrees/run-<run>-<task>-attempt-<n>`` on branch
 ``wt/<task>-attempt-<n>``, where ``<n>`` is the card's own attempt number, 1 for its first attempt
 (:func:`~hermes_cli.kanban_run_cards.card_attempt`; the board-wide attempt id stays internal,
-hermes-agent-dkt.54), started at the run's expected head (else its base SHA). The run artifacts
-root is ``kanban.run_worker.run_artifacts_root``, else the board's folder, so the checkout sits
-with everything else the run-worker container binds (hermes-agent-dkt.40). A retry therefore never inherits a failed
+hermes-agent-dkt.54), started at the run's expected head (else its base SHA). The checkout lives in
+the repository like every Hermes worktree (OpenSpec in-repo-worktrees, milestone 2); the run's
+snapshot and attempt folders stay under ``kanban.run_worker.run_artifacts_root``, else the board's
+folder. The repository must therefore be a writable folder the run-worker's Docker VM shares
+(``vm_mounts``), as its Git metadata already had to be. A checkout recorded at the old location
+(``<run artifacts root>/epic-runs/<run>/checkouts/<task>-attempt-<n>``) is reused by a retried
+spawn of the same attempt. The pruner and sweep never touch these trees
+(:func:`hermes_cli.worktree_paths.owned_elsewhere`). A retry therefore never inherits a failed
 attempt's edits, and the failed attempt's checkout is left where it was: Kanban's workspace
 cleanup never removes a run card's checkout (:func:`preserve_checkout`). Ordinary cards are
 unchanged: they keep one worktree across attempts and the usual cleanup.
@@ -30,7 +35,6 @@ from pathlib import Path
 from typing import Optional
 
 from hermes_cli import kanban_db_workspace as kbw
-from hermes_cli.kanban_epic_snapshot import run_dir
 from hermes_cli.kanban_run_worker import run_card
 
 CHECKOUT_EVENT = "run_checkout"
@@ -137,6 +141,21 @@ def verify_checkout(repo_root: Path, checkout: Path, branch: str, base: str) -> 
         raise ValueError(f"attempt checkout {checkout} already has changes before the worker started")
 
 
+def _recorded_checkout(conn: sqlite3.Connection, task_id: str, attempt: int) -> Optional[dict]:
+    """The ``run_checkout`` event payload recorded for *attempt*, or None."""
+    for row in conn.execute(
+        "SELECT payload FROM task_events WHERE task_id = ? AND kind = ? ORDER BY id DESC",
+        (task_id, CHECKOUT_EVENT),
+    ):
+        try:
+            payload = json.loads(row["payload"] or "{}")
+        except ValueError:
+            continue
+        if int(payload.get("attempt") or 0) == attempt:
+            return payload
+    return None
+
+
 def _recorded_base(conn: sqlite3.Connection, task_id: str, attempt: int) -> Optional[str]:
     for row in conn.execute(
         "SELECT payload FROM task_events WHERE task_id = ? AND kind = ? ORDER BY id DESC",
@@ -174,9 +193,10 @@ def _artifacts_root(conn: sqlite3.Connection) -> Path:
 
 def attempt_checkout(conn: sqlite3.Connection, task, *, board: Optional[str] = None,
                      artifacts_root: Optional[os.PathLike] = None) -> Optional[tuple[Path, str]]:
-    """``(checkout, branch)`` for a claimed run card's attempt, made fresh; ``None`` for any other
-    card. Re-resolving the same attempt (a retried spawn) returns its existing checkout.
-    *artifacts_root* defaults to the configured run artifacts root."""
+    """``(checkout, branch)`` for a claimed run card's attempt, made fresh in
+    ``<repo>/.worktrees/run-<run>-<folder>``; ``None`` for any other card. Re-resolving the same
+    attempt (a retried spawn) returns its existing checkout, wherever it was recorded.
+    *artifacts_root* is accepted for callers that still pass it; checkouts no longer live there."""
     if task.workspace_kind != "worktree" or not task.current_run_id:
         return None
     card = run_card(conn, task.id)
@@ -187,8 +207,11 @@ def attempt_checkout(conn: sqlite3.Connection, task, *, board: Optional[str] = N
     attempt = int(task.current_run_id)
     number = card_attempt(conn, task.id, attempt) or attempt
     folder, branch = attempt_names(task.id, number)
-    root = Path(artifacts_root) if artifacts_root is not None else _artifacts_root(conn)
-    target = run_dir(root, card["run_id"]) / "checkouts" / folder
+    from hermes_cli.worktree_paths import ensure_worktrees_excluded, run_checkout_name, worktree_path
+    target = worktree_path(repo_root, run_checkout_name(card["run_id"], folder))
+    recorded = _recorded_checkout(conn, task.id, attempt)
+    if not target.exists() and recorded and recorded.get("checkout") and Path(recorded["checkout"]).exists():
+        target = Path(recorded["checkout"])  # recorded before checkouts moved into the repository
     if target.exists():
         # A retried spawn of the same attempt: the checkout it made must still be untouched.
         base = _recorded_base(conn, task.id, attempt) or _start_point(repo_root, card)
@@ -198,6 +221,7 @@ def attempt_checkout(conn: sqlite3.Connection, task, *, board: Optional[str] = N
     prereqs = prerequisites(conn, task.id, card["run_id"])
     _check_prerequisites(repo_root, base, prereqs)
     target.parent.mkdir(parents=True, exist_ok=True)
+    ensure_worktrees_excluded(repo_root)  # info/exclude, not .gitignore: the main tree stays clean
     if kbw._git_branch_exists(repo_root, branch):
         args = ["worktree", "add", str(target), branch]
     else:
