@@ -1,0 +1,36 @@
+<header class="pk-chrome pk-top-bar" data-mid="topbar">
+  <h1 data-mid="title">Runner pool</h1>
+  <button class="pk-button add-runner" data-mid="add_runner"><i class="pk-icon" data-icon="plus" data-mid="add_runner_icon"></i><span data-mid="add_runner_label">Add runner</span></button>
+</header>
+<nav class="pk-nav" aria-label="Primary" data-mid="nav">
+  <a class="pk-nav-item" href="#runners" aria-current="page" data-mid="nav_runners"><i class="pk-icon" data-icon="server" data-mid="nav_runners_icon"></i><span data-mid="nav_runners_label">Runners</span></a>
+  <a class="pk-nav-item" href="#jobs" data-mid="nav_jobs"><i class="pk-icon" data-icon="briefcase" data-mid="nav_jobs_icon"></i><span data-mid="nav_jobs_label">Jobs</span></a>
+</nav>
+<main class="pool" data-mid="content">
+  <div class="pk-metric queue-depth" data-window="last 15 min" data-mid="queue_depth">
+    <span class="metric-value" data-mid="queue_depth_value">3</span>
+    <span class="metric-label" data-mid="queue_depth_label">jobs queued, last 15 min</span>
+  </div>
+  <ul class="pk-list" data-state="populated" data-mid="runner_list">
+    <li class="pk-row" data-mid="row_1">
+      <span class="runner-name" data-mid="row_1_name">mac-studio-arm64</span>
+      <span class="runner-job" data-mid="row_1_job">Building the hermes-material release APK for the private channel, job 4812</span>
+      <time datetime="2026-12-07T21:14:00" data-mid="row_1_seen">21:14</time>
+    </li>
+    <li class="pk-row" data-mid="row_2">
+      <span class="runner-name" data-mid="row_2_name">linux-x64-03</span>
+      <span class="runner-job" data-optional data-mid="row_2_job"></span>
+      <time datetime="2026-12-07T20:58:00" data-mid="row_2_seen">20:58</time>
+    </li>
+  </ul>
+  <section class="state-panel" data-state="loading" data-mid="loading">
+    <p class="state-text" data-mid="loading_text">Asking the pool for runners.</p>
+  </section>
+  <section class="state-panel" data-state="empty" data-mid="empty">
+    <p class="state-text" data-mid="empty_text">No runners registered. Add one with a token from Settings.</p>
+  </section>
+  <section class="state-panel" data-state="error" data-mid="error">
+    <p class="state-text" data-mid="error_text">Lost contact with the pool. Retrying every 30 s.</p>
+    <button class="pk-button" data-mid="error_retry"><span data-mid="error_retry_label">Retry now</span></button>
+  </section>
+</main>

@@ -1,0 +1,109 @@
+<header class="pk-chrome pk-toolbar" data-mid="toolbar">
+  <h1 class="hud-title" data-mid="title">M31 Andromeda, session 3</h1>
+  <span class="pk-chip seq-state" data-mid="seq_state">Sequence running</span>
+  <button class="pk-button" data-mid="pause_sequence"><i class="pk-icon" data-icon="pause" data-mid="pause_icon"></i><span data-mid="pause_label">Pause</span></button>
+  <button class="pk-button" data-mid="abort_sequence"><span data-mid="abort_label">Abort</span></button>
+</header>
+<nav class="pk-nav" aria-label="Sequencer" data-mid="nav">
+  <a class="pk-nav-item" href="#imaging" aria-current="page" data-mid="nav_imaging"><i class="pk-icon" data-icon="camera" data-mid="nav_imaging_icon"></i><span data-mid="nav_imaging_label">Imaging</span></a>
+  <a class="pk-nav-item" href="#guiding" data-mid="nav_guiding"><i class="pk-icon" data-icon="target" data-mid="nav_guiding_icon"></i><span data-mid="nav_guiding_label">Guiding</span></a>
+  <a class="pk-nav-item" href="#mount" data-mid="nav_mount"><i class="pk-icon" data-icon="telescope" data-mid="nav_mount_icon"></i><span data-mid="nav_mount_label">Mount</span></a>
+  <a class="pk-nav-item" href="#log" data-mid="nav_log"><i class="pk-icon" data-icon="list" data-mid="nav_log_icon"></i><span data-mid="nav_log_label">Log</span></a>
+</nav>
+<main class="hud" data-mid="hud">
+  <section class="hud-card frame-card" data-state="populated" data-mid="frame_card">
+    <h2 data-mid="frame_heading">Current frame</h2>
+    <p class="frame-line" data-mid="frame_line">Light 47 of 120 · Ha 7nm · 300 s at gain 100</p>
+    <p class="frame-detail" data-mid="frame_detail">Autofocus runs before the next filter change: the sensor cooled 1.8 °C since the last run at 21:52.</p>
+    <div class="exposure-track" role="progressbar" aria-label="Exposure" aria-valuenow="212" aria-valuemin="0" aria-valuemax="300" data-mid="exposure_track"><span class="exposure-fill" data-mid="exposure_fill"></span></div>
+    <span class="exposure-time" data-mid="exposure_time">212 s of 300 s</span>
+  </section>
+  <figure class="hud-card histogram" data-state="populated" data-mid="histogram">
+    <figcaption data-mid="histogram_caption">Histogram of the last light (ADU, stretched)</figcaption>
+    <svg class="histogram-plot" viewBox="0 0 256 80" role="img" aria-label="Histogram with the sky peak near 18 percent of full scale" data-mid="histogram_svg">
+      <g class="hist-bars" data-mid="histogram_bars">
+        <rect class="hist-bar" x="0" y="78" width="7" height="2" data-mid="bin_01"></rect>
+        <rect class="hist-bar" x="8" y="77" width="7" height="3" data-mid="bin_02"></rect>
+        <rect class="hist-bar" x="16" y="73" width="7" height="7" data-mid="bin_03"></rect>
+        <rect class="hist-bar" x="24" y="59" width="7" height="21" data-mid="bin_04"></rect>
+        <rect class="hist-bar" x="32" y="34" width="7" height="46" data-mid="bin_05"></rect>
+        <rect class="hist-bar" x="40" y="9" width="7" height="71" data-mid="bin_06"></rect>
+        <rect class="hist-bar" x="48" y="7" width="7" height="73" data-mid="bin_07"></rect>
+        <rect class="hist-bar" x="56" y="28" width="7" height="52" data-mid="bin_08"></rect>
+        <rect class="hist-bar" x="64" y="54" width="7" height="26" data-mid="bin_09"></rect>
+        <rect class="hist-bar" x="72" y="68" width="7" height="12" data-mid="bin_10"></rect>
+        <rect class="hist-bar" x="80" y="73" width="7" height="7" data-mid="bin_11"></rect>
+        <rect class="hist-bar" x="88" y="73" width="7" height="7" data-mid="bin_12"></rect>
+        <rect class="hist-bar" x="96" y="73" width="7" height="7" data-mid="bin_13"></rect>
+        <rect class="hist-bar" x="104" y="72" width="7" height="8" data-mid="bin_14"></rect>
+        <rect class="hist-bar" x="112" y="72" width="7" height="8" data-mid="bin_15"></rect>
+        <rect class="hist-bar" x="120" y="72" width="7" height="8" data-mid="bin_16"></rect>
+        <rect class="hist-bar" x="128" y="72" width="7" height="8" data-mid="bin_17"></rect>
+        <rect class="hist-bar" x="136" y="72" width="7" height="8" data-mid="bin_18"></rect>
+        <rect class="hist-bar" x="144" y="72" width="7" height="8" data-mid="bin_19"></rect>
+        <rect class="hist-bar" x="152" y="73" width="7" height="7" data-mid="bin_20"></rect>
+        <rect class="hist-bar" x="160" y="73" width="7" height="7" data-mid="bin_21"></rect>
+        <rect class="hist-bar" x="168" y="74" width="7" height="6" data-mid="bin_22"></rect>
+        <rect class="hist-bar" x="176" y="74" width="7" height="6" data-mid="bin_23"></rect>
+        <rect class="hist-bar" x="184" y="75" width="7" height="5" data-mid="bin_24"></rect>
+        <rect class="hist-bar" x="192" y="75" width="7" height="5" data-mid="bin_25"></rect>
+        <rect class="hist-bar" x="200" y="76" width="7" height="4" data-mid="bin_26"></rect>
+        <rect class="hist-bar" x="208" y="76" width="7" height="4" data-mid="bin_27"></rect>
+        <rect class="hist-bar" x="216" y="77" width="7" height="3" data-mid="bin_28"></rect>
+        <rect class="hist-bar" x="224" y="77" width="7" height="3" data-mid="bin_29"></rect>
+        <rect class="hist-bar" x="232" y="77" width="7" height="3" data-mid="bin_30"></rect>
+        <rect class="hist-bar" x="240" y="77" width="7" height="3" data-mid="bin_31"></rect>
+        <rect class="hist-bar" x="248" y="78" width="7" height="2" data-mid="bin_32"></rect>
+      </g>
+      <line class="hist-median" x1="47" y1="0" x2="47" y2="80" data-mid="histogram_median"></line>
+    </svg>
+    <div class="hist-stats" data-mid="histogram_stats">
+      <span data-mid="stat_median">Median 1,812</span>
+      <span data-mid="stat_hfr">HFR 2.14 px</span>
+      <span data-mid="stat_stars">Stars 1,406</span>
+    </div>
+  </figure>
+  <section class="hud-card meridian" data-state="populated" data-mid="meridian">
+    <h2 data-mid="meridian_heading">Meridian flip</h2>
+    <svg class="meridian-dial" viewBox="0 0 120 70" role="img" aria-label="Hour angle minus 1 hour 42 minutes" data-mid="meridian_svg">
+      <path class="dial-arc" d="M 10 60 A 50 50 0 0 1 110 60" data-mid="meridian_arc"></path>
+      <line class="dial-meridian" x1="60" y1="4" x2="60" y2="18" data-mid="meridian_tick"></line>
+      <line class="dial-needle" x1="60" y1="60" x2="31" y2="20" data-mid="meridian_needle"></line>
+    </svg>
+    <div class="pk-metric" data-threshold="flip pauses guiding 5 min before" data-mid="flip_countdown">
+      <span class="metric-value" data-mid="flip_countdown_value">01:42:18</span>
+      <span class="metric-label" data-mid="flip_countdown_label">until the flip at <time datetime="2026-12-07T23:58:00" data-mid="flip_at">23:58</time></span>
+    </div>
+    <div class="pk-metric" data-window="last 10 min" data-mid="guiding_rms">
+      <span class="metric-value" data-mid="guiding_rms_value">0.62″</span>
+      <span class="metric-label" data-mid="guiding_rms_label">total RMS, last 10 min</span>
+    </div>
+  </section>
+  <section class="hud-card filter-wheel" data-state="populated" data-mid="filter_wheel">
+    <h2 data-mid="filter_heading">Filter wheel</h2>
+    <ul class="slots" data-mid="filter_slots">
+      <li class="pk-row slot" data-mid="slot_1"><span class="slot-pos" data-mid="slot_1_pos">1</span><span class="slot-name" data-mid="slot_1_name">L</span><span class="slot-offset" data-mid="slot_1_offset">offset 0</span></li>
+      <li class="pk-row slot" data-mid="slot_2"><span class="slot-pos" data-mid="slot_2_pos">2</span><span class="slot-name" data-mid="slot_2_name">R</span><span class="slot-offset" data-mid="slot_2_offset">offset +12</span></li>
+      <li class="pk-row slot" data-mid="slot_3"><span class="slot-pos" data-mid="slot_3_pos">3</span><span class="slot-name" data-mid="slot_3_name">G</span><span class="slot-offset" data-mid="slot_3_offset">offset +8</span></li>
+      <li class="pk-row slot" data-mid="slot_4"><span class="slot-pos" data-mid="slot_4_pos">4</span><span class="slot-name" data-mid="slot_4_name">B</span><span class="slot-offset" data-mid="slot_4_offset">offset +15</span></li>
+      <li class="pk-row slot slot-active" aria-current="true" data-mid="slot_5"><span class="slot-pos" data-mid="slot_5_pos">5</span><span class="slot-name" data-mid="slot_5_name">H-alpha 7nm</span><span class="slot-offset" data-mid="slot_5_offset">offset +41</span></li>
+      <li class="pk-row slot" data-mid="slot_6"><span class="slot-pos" data-mid="slot_6_pos">6</span><span class="slot-name" data-mid="slot_6_name">OIII 7nm</span><span class="slot-offset" data-mid="slot_6_offset">offset +37</span></li>
+      <li class="pk-row slot" data-mid="slot_7"><span class="slot-pos" data-mid="slot_7_pos">7</span><span class="slot-name" data-mid="slot_7_name">SII 7nm</span><span class="slot-offset" data-mid="slot_7_offset">offset +44</span></li>
+      <li class="pk-row slot slot-empty" data-mid="slot_8"><span class="slot-pos" data-mid="slot_8_pos">8</span><span class="slot-name" data-optional data-mid="slot_8_name"></span><span class="slot-offset" data-mid="slot_8_offset">no filter</span></li>
+    </ul>
+  </section>
+  <section class="hud-card" data-state="loading" data-mid="loading">
+    <h2 data-mid="loading_heading">Connecting</h2>
+    <p data-mid="loading_body">Waiting for the camera, mount and filter wheel drivers.</p>
+  </section>
+  <section class="hud-card" data-state="empty" data-mid="empty">
+    <h2 data-mid="empty_heading">No sequence loaded</h2>
+    <p data-mid="empty_body">Open a target from the planner to start imaging tonight.</p>
+    <button class="pk-button" data-mid="empty_open_planner"><span data-mid="empty_open_planner_label">Open planner</span></button>
+  </section>
+  <section class="hud-card hud-error" data-state="error" data-mid="error">
+    <h2 data-mid="error_heading">Camera stopped responding</h2>
+    <p data-mid="error_body">No frame since <time datetime="2026-12-07T22:41:00" data-mid="error_time">22:41</time> during light 47. The sequence is paused; the mount keeps tracking.</p>
+    <button class="pk-button" data-mid="error_reconnect"><span data-mid="error_reconnect_label">Reconnect camera</span></button>
+  </section>
+</main>

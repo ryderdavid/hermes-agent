@@ -1,0 +1,8 @@
+@font-face {
+  font-family: "Guide";
+  src: local("Helvetica");
+}
+.guide-card {
+  padding: var(--pk-space-3);
+  border-radius: var(--pk-radius-md);
+}

@@ -1,0 +1,369 @@
+{
+  "_comment": "A mock_edit sequence on the crafted Coordinator Threads mock (design.md MS6, MS7). Run the steps in order on one surface. r1 is mock_render of the case crafted_coordinator_threads. Each step's expect.html and expect.css is the stored fragment after the step: compare node trees, attributes as a set, with whitespace-only text nodes dropped. Refused steps leave the stored fragment and revision unchanged.",
+  "surface_name": "coordinator-threads",
+  "render_case": "crafted_coordinator_threads",
+  "steps": [
+    {
+      "id": "r1_to_r2",
+      "_comment": "One replace_text on a leaf: only row_2_title changes, in every state and pack.",
+      "tool_args": {
+        "name": "coordinator-threads",
+        "base_revision": 1,
+        "ops": [
+          {
+            "op": "replace_text",
+            "mid": "row_2_title",
+            "value": "Ship the canvas size hint to the Fold8 build"
+          }
+        ]
+      },
+      "expect": {
+        "result": "accept",
+        "revision": 2,
+        "html": "patches/threads_r2.html",
+        "css": "crafted/coordinator_threads.css",
+        "changed_mids": [
+          "row_2_title"
+        ]
+      }
+    },
+    {
+      "id": "r2_to_r3",
+      "_comment": "insert_subtree by index (0 = first element child), then remove. Applied in order, as one batch.",
+      "tool_args": {
+        "name": "coordinator-threads",
+        "base_revision": 2,
+        "ops": [
+          {
+            "op": "insert_subtree",
+            "parent_mid": "thread_list",
+            "index": 0,
+            "html": "<li class=\"pk-row\" data-mid=\"row_6\"><i class=\"pk-icon status-running\" data-icon=\"sync\" data-mid=\"row_6_icon\"></i><div class=\"row-text\" data-mid=\"row_6_text\"><span class=\"row-title\" data-mid=\"row_6_title\">Triage the overnight cron failures</span><span class=\"row-sub\" data-mid=\"row_6_sub\">Reading gateway.log since 02:00</span></div><span class=\"pk-chip status-running\" data-mid=\"row_6_status\">Running</span><time datetime=\"2026-12-07T21:20:00\" data-mid=\"row_6_time\">21:20</time></li>"
+          },
+          {
+            "op": "remove",
+            "mid": "row_5"
+          }
+        ]
+      },
+      "expect": {
+        "result": "accept",
+        "revision": 3,
+        "html": "patches/threads_r3.html",
+        "css": "crafted/coordinator_threads.css",
+        "removed_mids": [
+          "row_5",
+          "row_5_icon",
+          "row_5_text",
+          "row_5_title",
+          "row_5_sub",
+          "row_5_status",
+          "row_5_time"
+        ]
+      }
+    },
+    {
+      "id": "r3_to_r4",
+      "_comment": "move (index counts the parent's element children with the moved element taken out), set_attr, remove_attr, replace_subtree and set_css in one batch, closing comment 1. Comment 2 is about row_4, which moves, but it is not listed, so it stays open.",
+      "open_comments_before": [
+        {
+          "n": 1,
+          "element_id": "filter_waiting",
+          "label": "Waiting 1",
+          "comment": "show the waiting threads first"
+        },
+        {
+          "n": 2,
+          "element_id": "row_4",
+          "label": "Rotate the Tailscale auth key",
+          "comment": "failed threads belong near the top"
+        }
+      ],
+      "tool_args": {
+        "name": "coordinator-threads",
+        "base_revision": 3,
+        "ops": [
+          {
+            "op": "move",
+            "mid": "row_4",
+            "parent_mid": "thread_list",
+            "index": 1
+          },
+          {
+            "op": "set_attr",
+            "mid": "filter_running",
+            "name": "aria-pressed",
+            "value": "false"
+          },
+          {
+            "op": "set_attr",
+            "mid": "filter_waiting",
+            "name": "aria-pressed",
+            "value": "true"
+          },
+          {
+            "op": "set_attr",
+            "mid": "tokens_hour",
+            "name": "data-threshold",
+            "value": "warn above 250k"
+          },
+          {
+            "op": "remove_attr",
+            "mid": "tokens_hour",
+            "name": "data-window"
+          },
+          {
+            "op": "replace_subtree",
+            "mid": "error_body",
+            "html": "<p data-mid=\"error_body\">The gateway stopped answering at 21:16. Hermes retries every 30 s; last good refresh 21:09.</p>"
+          },
+          {
+            "op": "set_css",
+            "css": ".threads {\n  display: flex;\n  flex-direction: column;\n  gap: var(--pk-space-3);\n  padding: var(--pk-space-4);\n}\n.filters {\n  display: flex;\n  flex-wrap: wrap;\n  gap: var(--pk-space-2);\n}\n.pk-metric {\n  display: flex;\n  align-items: baseline;\n  gap: var(--pk-space-2);\n}\n.metric-value {\n  font: var(--pk-type-title-large);\n  font-variant-numeric: tabular-nums;\n}\n.metric-label {\n  color: var(--pk-on-surface-variant);\n}\n.pk-row {\n  display: grid;\n  grid-template-columns: auto 1fr auto auto;\n  align-items: center;\n  gap: var(--pk-space-3);\n}\n.row-text {\n  display: flex;\n  flex-direction: column;\n  min-width: 0;\n}\n.row-title {\n  font: var(--pk-type-body-large);\n}\n.row-sub {\n  color: var(--pk-on-surface-variant);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\ntime {\n  color: var(--pk-on-surface-variant);\n  font-variant-numeric: tabular-nums;\n}\n.status-running {\n  color: var(--pk-status-info);\n}\n.status-waiting {\n  color: var(--pk-status-warning);\n  font-weight: 600;\n}\n.status-done {\n  color: var(--pk-status-success);\n}\n.status-error {\n  color: var(--pk-status-error);\n}\n.screen-title {\n  color: #245a96;\n}\n.skeleton-bar {\n  display: block;\n  width: 70%;\n  height: 12px;\n  border-radius: var(--pk-radius-full);\n  background-color: var(--pk-surface-container-highest);\n}\n.state-panel {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: var(--pk-space-2);\n  padding: var(--pk-space-6) var(--pk-space-4);\n}\n"
+          }
+        ],
+        "resolves": [
+          {
+            "n": 1,
+            "reply": "Waiting is now the selected filter chip."
+          }
+        ]
+      },
+      "expect": {
+        "result": "accept",
+        "revision": 4,
+        "html": "patches/threads_r4.html",
+        "css": "patches/threads_r4.css",
+        "resolved": [
+          {
+            "n": 1,
+            "reply": "Waiting is now the selected filter chip."
+          }
+        ],
+        "open_comments_after": [
+          2
+        ]
+      }
+    },
+    {
+      "id": "stale_base_revision",
+      "_comment": "Edited from revision 3 while the mock is at 4: refused with the current revision and a summary of what changed; revision 4 is kept.",
+      "tool_args": {
+        "name": "coordinator-threads",
+        "base_revision": 3,
+        "ops": [
+          {
+            "op": "replace_text",
+            "mid": "row_1_title",
+            "value": "Fix the model picker"
+          }
+        ]
+      },
+      "expect": {
+        "result": "refuse_stale",
+        "current_revision": 4,
+        "revision": 4,
+        "html": "patches/threads_r4.html",
+        "css": "patches/threads_r4.css"
+      }
+    },
+    {
+      "id": "unknown_mid_is_atomic",
+      "_comment": "The first op is valid, the second names a data-mid that does not exist: the batch is refused, nothing in it is applied, and the refusal lists the nearest known ids.",
+      "tool_args": {
+        "name": "coordinator-threads",
+        "base_revision": 4,
+        "ops": [
+          {
+            "op": "replace_text",
+            "mid": "row_1_title",
+            "value": "Fix the model picker"
+          },
+          {
+            "op": "replace_text",
+            "mid": "row_9_title",
+            "value": "Archive old threads"
+          }
+        ]
+      },
+      "expect": {
+        "result": "refuse_unknown_mid",
+        "unknown_mid": "row_9_title",
+        "nearest_first_in": [
+          "row_1_title",
+          "row_2_title",
+          "row_3_title",
+          "row_4_title",
+          "row_6_title"
+        ],
+        "revision": 4,
+        "html": "patches/threads_r4.html",
+        "css": "patches/threads_r4.css"
+      }
+    },
+    {
+      "id": "inserted_subtree_is_sanitized",
+      "_comment": "insert_subtree by before_mid whose html loads a remote image: refused by structural check S1, nothing stored.",
+      "tool_args": {
+        "name": "coordinator-threads",
+        "base_revision": 4,
+        "ops": [
+          {
+            "op": "insert_subtree",
+            "parent_mid": "thread_list",
+            "before_mid": "row_1",
+            "html": "<li class=\"pk-row\" data-mid=\"row_7\"><img src=\"https://example.com/avatar.png\" alt=\"Avatar\" data-mid=\"row_7_avatar\"></li>"
+          }
+        ]
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "url_https",
+        "revision": 4,
+        "html": "patches/threads_r4.html",
+        "css": "patches/threads_r4.css"
+      }
+    },
+    {
+      "id": "result_is_linted",
+      "_comment": "The edit result goes through the 13 lint rules: a title of \"Dashboard\" is refused with SLOP-07 naming title, nothing stored.",
+      "tool_args": {
+        "name": "coordinator-threads",
+        "base_revision": 4,
+        "ops": [
+          {
+            "op": "replace_text",
+            "mid": "title",
+            "value": "Dashboard"
+          }
+        ]
+      },
+      "expect": {
+        "result": "refuse_lint",
+        "failures": [
+          {
+            "rule": "SLOP-07",
+            "mids": [
+              "title"
+            ]
+          }
+        ],
+        "revision": 4,
+        "html": "patches/threads_r4.html",
+        "css": "patches/threads_r4.css"
+      }
+    },
+    {
+      "id": "model_cannot_waive",
+      "_comment": "mock_edit has no waiver field (design.md MS3b): a call that carries one is refused as an unknown field and nothing is stored.",
+      "tool_args": {
+        "name": "coordinator-threads",
+        "base_revision": 4,
+        "ops": [
+          {
+            "op": "replace_text",
+            "mid": "title",
+            "value": "Dashboard"
+          }
+        ],
+        "waivers": [
+          {
+            "rule": "SLOP-07",
+            "reason": "the owner likes it"
+          }
+        ]
+      },
+      "expect": {
+        "result": "refuse_unknown_field",
+        "field": "waivers",
+        "revision": 4,
+        "html": "patches/threads_r4.html",
+        "css": "patches/threads_r4.css"
+      }
+    },
+    {
+      "id": "resolve_unknown_comment",
+      "_comment": "resolves names a number that is not an open comment on this mock: the whole call is refused, naming the open numbers.",
+      "tool_args": {
+        "name": "coordinator-threads",
+        "base_revision": 4,
+        "ops": [],
+        "resolves": [
+          {
+            "n": 9,
+            "reply": "Done."
+          }
+        ]
+      },
+      "expect": {
+        "result": "refuse_unknown_comment",
+        "unknown": [
+          9
+        ],
+        "open_comments": [
+          2
+        ],
+        "revision": 4,
+        "html": "patches/threads_r4.html",
+        "css": "patches/threads_r4.css"
+      }
+    },
+    {
+      "id": "answered_without_a_change",
+      "_comment": "Empty ops with resolves closes the comment and makes no new revision.",
+      "tool_args": {
+        "name": "coordinator-threads",
+        "base_revision": 4,
+        "ops": [],
+        "resolves": [
+          {
+            "n": 2,
+            "reply": "Done in r4: failed threads now sit under the newest running one."
+          }
+        ]
+      },
+      "expect": {
+        "result": "accept",
+        "revision": 4,
+        "new_revision": false,
+        "html": "patches/threads_r4.html",
+        "css": "patches/threads_r4.css",
+        "resolved": [
+          {
+            "n": 2,
+            "reply": "Done in r4: failed threads now sit under the newest running one."
+          }
+        ],
+        "open_comments_after": []
+      }
+    },
+    {
+      "id": "markup_in_text_is_text",
+      "_comment": "replace_text with a markup string stores it as one text node: no element is created and the Studio shows the characters (spec: Markup string in a text node).",
+      "tool_args": {
+        "name": "coordinator-threads",
+        "base_revision": 4,
+        "ops": [
+          {
+            "op": "replace_text",
+            "mid": "row_2_sub",
+            "value": "<img src=x onerror=alert(1)>"
+          }
+        ]
+      },
+      "expect": {
+        "result": "accept",
+        "revision": 5,
+        "html": "patches/threads_r5.html",
+        "css": "patches/threads_r4.css",
+        "changed_mids": [
+          "row_2_sub"
+        ],
+        "text_of": {
+          "row_2_sub": "<img src=x onerror=alert(1)>"
+        }
+      }
+    }
+  ]
+}

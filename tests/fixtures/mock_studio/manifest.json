@@ -1,0 +1,1732 @@
+{
+  "_comment": "What each MockStudio fixture is and what a correct implementation must do with it, and the SHA-256 of every fixture file (bytes as committed). Regenerate with scripts/gen_mock_studio_fixtures.py in the gateway repository; the app keeps a byte-identical copy of this directory. A case's fragment is {html, css} file paths; the mock_render tool_args are tool_args plus fragment: {html: <file text>, css: <file text>}. expect.result: accept (stored as expect.revision); refuse_lint (exactly the rules in expect.failures fail; mids are the data-mid values the findings name, empty when a finding is about the whole fragment or stylesheet; nothing stored); refuse_structural (expect.check is the check to report, S1 taking precedence when the same element is also outside the S3 allowlist; lint does not run; nothing stored); patch_sequence (run the steps in expect file in order).",
+  "spec": "hermes-android openspec/changes/mock-studio: design.md MS2, MS3, MS3a, MS3b, MS6, MS7; tasks.md 5.1",
+  "schema": 1,
+  "packs": {
+    "android-m3e": {
+      "file": "m3e.css",
+      "floor": "48dp"
+    },
+    "ios-26": {
+      "file": "ios26.css",
+      "floor": "44pt"
+    },
+    "macos-26": {
+      "file": "macos26.css",
+      "floor": "22pt"
+    },
+    "web-saas": {
+      "file": "websaas.css",
+      "floor": "28px"
+    }
+  },
+  "lint_rules": {
+    "SLOP-01": "No emoji used as icons: no text node or attribute value contains \\p{Extended_Pictographic}.",
+    "SLOP-02": "No vanity metric rows: every .pk-metric has data-window, data-threshold or data-action.",
+    "SLOP-03": "No placeholder or famous-fake data: no text matches /lorem|ipsum|acme|john doe|\\btask \\d\\b|^1,234$|^99\\.9%$/i.",
+    "SLOP-04": "No gradients; backdrop-filter and glass only on .pk-chrome with pack ios-26 or macos-26.",
+    "SLOP-05": "Navigation is a role: model CSS never positions a .pk-nav or any of its ancestors.",
+    "SLOP-06": "Empty and error states are declared: some data-state=\"empty\" and some data-state=\"error\".",
+    "SLOP-07": "The title names the domain: not dashboard, overview or home, and no text contains \"welcome back\".",
+    "SLOP-08": "Interactive elements meet the target packs' floor: model CSS sets no size below it.",
+    "SLOP-09": "One accent hue: literal colours in model CSS fall in one hue family (+-20 degrees, greys excluded).",
+    "SLOP-10": "No centered body paragraphs: no p, nor element with over 120 characters of own text, is centered.",
+    "REQ-1": "Evidence: some visible text node in the populated state is longer than 60 characters.",
+    "REQ-2": "Evidence: some element carries data-optional and has no text.",
+    "REQ-3": "Evidence: the data-state=\"error\" subtree contains a time matching \\b\\d{1,2}:\\d{2}\\b."
+  },
+  "structural_checks": {
+    "S1": "Executable or loading content: script, iframe, frame, object, embed, link, meta, base, form actions, template, on* attributes, URLs other than data:image/... or #fragment, CSS url() other than data:image, @import, @font-face, expression(, behavior:.",
+    "S2": "Element identity: a missing, duplicate or malformed data-mid ([a-z][a-z0-9_-]{0,47}).",
+    "S3": "Size and shape: over 64 KiB, over 400 elements, deeper than 32, a text node over 2,000 characters, an element, attribute or CSS property outside the allowlist, an unknown pack id."
+  },
+  "s1_vectors": [
+    "script",
+    "iframe",
+    "frame",
+    "object",
+    "embed",
+    "link",
+    "meta",
+    "base",
+    "form_action",
+    "template",
+    "on_attribute",
+    "on_attribute_svg",
+    "url_javascript",
+    "url_vbscript",
+    "url_https",
+    "url_http",
+    "url_file",
+    "url_blob",
+    "url_data_not_image",
+    "url_svg_href",
+    "css_url",
+    "css_import",
+    "css_font_face",
+    "css_expression",
+    "css_behavior"
+  ],
+  "cases": [
+    {
+      "id": "crafted_coordinator_threads",
+      "kind": "crafted",
+      "what": "Crafted list/table archetype: Hermes coordinator threads with filter chips, a windowed metric, five rows, loading skeletons, empty and error states, a FAB and the pk-nav.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "crafted/coordinator_threads.html",
+        "css": "crafted/coordinator_threads.css"
+      },
+      "tool_args": {
+        "name": "coordinator-threads",
+        "title": "Coordinator threads",
+        "pack": "android-m3e",
+        "targets": [
+          "android-m3e"
+        ],
+        "fallback_text": "Coordinator threads: 3 running, 1 waiting, 1 failed. Newest: fix the model picker on the Fold8 cover screen (21:14)."
+      },
+      "expect": {
+        "result": "accept",
+        "revision": 1
+      },
+      "note": "Evidence: row_1_sub is the long string, row_3_sub the empty data-optional field, 21:16 the time in the error state. One literal colour (#2f6db5)."
+    },
+    {
+      "id": "crafted_astro_sequencer_hud",
+      "kind": "crafted",
+      "what": "Crafted non-CRUD screen: an astrophotography sequencer HUD with an SVG histogram, a meridian flip countdown with a dial, guiding RMS and eight filter-wheel slots.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "crafted/astro_sequencer_hud.html",
+        "css": "crafted/astro_sequencer_hud.css"
+      },
+      "tool_args": {
+        "name": "astro-sequencer-hud",
+        "title": "Astro sequencer HUD",
+        "pack": "macos-26",
+        "targets": [
+          "macos-26"
+        ],
+        "fallback_text": "M31, session 3: light 47 of 120 through H-alpha 7nm, meridian flip in 1 h 42 min at 23:58, guiding 0.62 arcsec RMS."
+      },
+      "expect": {
+        "result": "accept",
+        "revision": 1
+      },
+      "note": "backdrop-filter on .pk-chrome with pack macos-26 is the allowed glass of SLOP-04. Two literal colours in one hue family (#e0892f, #f0a54f). Evidence: frame_detail is the long string, slot_8_name the empty optional field, 22:41 the time in the error state. slot_5 is the H-alpha row of the spec's comment scenario."
+    },
+    {
+      "id": "generic_slop",
+      "kind": "generic_slop",
+      "what": "The generic AI dashboard: Dashboard title, emoji icons, a \"Welcome back, John Doe! 👋\" hero on a purple gradient, three vanity metric tiles, lorem ipsum and Task 1-3 rows, no states.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "slop/generic_slop.html",
+        "css": "slop/generic_slop.css"
+      },
+      "tool_args": {
+        "name": "generic-dashboard",
+        "title": "Dashboard",
+        "pack": "web-saas",
+        "targets": [
+          "web-saas"
+        ],
+        "fallback_text": "Dashboard with three metrics and a task list."
+      },
+      "expect": {
+        "result": "refuse_lint",
+        "failures": [
+          {
+            "rule": "SLOP-01",
+            "mids": [
+              "new_button",
+              "nav_home",
+              "nav_analytics",
+              "nav_settings",
+              "hero_title"
+            ]
+          },
+          {
+            "rule": "SLOP-02",
+            "mids": [
+              "metric_users",
+              "metric_uptime",
+              "metric_revenue"
+            ]
+          },
+          {
+            "rule": "SLOP-03",
+            "mids": [
+              "hero_title",
+              "hero_body",
+              "metric_users_value",
+              "metric_uptime_value",
+              "task_1",
+              "task_2",
+              "task_3"
+            ]
+          },
+          {
+            "rule": "SLOP-04",
+            "mids": [
+              "hero"
+            ]
+          },
+          {
+            "rule": "SLOP-06",
+            "mids": []
+          },
+          {
+            "rule": "SLOP-07",
+            "mids": [
+              "title",
+              "hero_title"
+            ]
+          },
+          {
+            "rule": "REQ-1",
+            "mids": []
+          },
+          {
+            "rule": "REQ-2",
+            "mids": []
+          },
+          {
+            "rule": "REQ-3",
+            "mids": []
+          }
+        ]
+      },
+      "note": "Fails exactly these nine (tasks.md 2.2) and passes SLOP-05, 08, 09 and 10: the nav is not positioned, no size is set on a control, every literal colour is violet, and only an h2 is centered. Spec scenario \"Generic dashboard\" (SLOP-01, 02, 04, 07) is a subset."
+    },
+    {
+      "id": "lint_control",
+      "kind": "lint_control",
+      "what": "The runner-pool fragment every lint_rule fixture is made from, with no change: passes all 13.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "lint/control.html",
+        "css": "lint/control.css"
+      },
+      "tool_args": {
+        "name": "runner-pool",
+        "title": "Runner pool",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Runner pool: mac-studio-arm64 is building job 4812; linux-x64-03 is idle."
+      },
+      "expect": {
+        "result": "accept",
+        "revision": 1
+      },
+      "note": "Diff a lint_rule fixture against this to see its one change."
+    },
+    {
+      "id": "slop_01_emoji_icon",
+      "kind": "lint_rule",
+      "rule": "SLOP-01",
+      "what": "Fails SLOP-01 and nothing else.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "lint/slop_01_emoji_icon.html",
+        "css": "lint/slop_01_emoji_icon.css"
+      },
+      "tool_args": {
+        "name": "runner-pool",
+        "title": "Runner pool",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Runner pool: mac-studio-arm64 is building job 4812; linux-x64-03 is idle."
+      },
+      "expect": {
+        "result": "refuse_lint",
+        "failures": [
+          {
+            "rule": "SLOP-01",
+            "mids": [
+              "add_runner_label"
+            ]
+          }
+        ]
+      },
+      "note": "The add button's pk-icon is replaced by an emoji."
+    },
+    {
+      "id": "slop_02_vanity_metric",
+      "kind": "lint_rule",
+      "rule": "SLOP-02",
+      "what": "Fails SLOP-02 and nothing else.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "lint/slop_02_vanity_metric.html",
+        "css": "lint/slop_02_vanity_metric.css"
+      },
+      "tool_args": {
+        "name": "runner-pool",
+        "title": "Runner pool",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Runner pool: mac-studio-arm64 is building job 4812; linux-x64-03 is idle."
+      },
+      "expect": {
+        "result": "refuse_lint",
+        "failures": [
+          {
+            "rule": "SLOP-02",
+            "mids": [
+              "queue_depth"
+            ]
+          }
+        ]
+      },
+      "note": "The pk-metric loses its data-window."
+    },
+    {
+      "id": "slop_03_placeholder_data",
+      "kind": "lint_rule",
+      "rule": "SLOP-03",
+      "what": "Fails SLOP-03 and nothing else.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "lint/slop_03_placeholder_data.html",
+        "css": "lint/slop_03_placeholder_data.css"
+      },
+      "tool_args": {
+        "name": "runner-pool",
+        "title": "Runner pool",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Runner pool: mac-studio-arm64 is building job 4812; linux-x64-03 is idle."
+      },
+      "expect": {
+        "result": "refuse_lint",
+        "failures": [
+          {
+            "rule": "SLOP-03",
+            "mids": [
+              "row_2_name"
+            ]
+          }
+        ]
+      },
+      "note": "A runner is named acme-runner-03."
+    },
+    {
+      "id": "slop_04_gradient",
+      "kind": "lint_rule",
+      "rule": "SLOP-04",
+      "what": "Fails SLOP-04 and nothing else.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "lint/slop_04_gradient.html",
+        "css": "lint/slop_04_gradient.css"
+      },
+      "tool_args": {
+        "name": "runner-pool",
+        "title": "Runner pool",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Runner pool: mac-studio-arm64 is building job 4812; linux-x64-03 is idle."
+      },
+      "expect": {
+        "result": "refuse_lint",
+        "failures": [
+          {
+            "rule": "SLOP-04",
+            "mids": [
+              "queue_depth"
+            ]
+          }
+        ]
+      },
+      "note": "A linear-gradient background on the metric (pack colours and transparent only, so SLOP-09 still passes)."
+    },
+    {
+      "id": "slop_05_positioned_nav",
+      "kind": "lint_rule",
+      "rule": "SLOP-05",
+      "what": "Fails SLOP-05 and nothing else.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "lint/slop_05_positioned_nav.html",
+        "css": "lint/slop_05_positioned_nav.css"
+      },
+      "tool_args": {
+        "name": "runner-pool",
+        "title": "Runner pool",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Runner pool: mac-studio-arm64 is building job 4812; linux-x64-03 is idle."
+      },
+      "expect": {
+        "result": "refuse_lint",
+        "failures": [
+          {
+            "rule": "SLOP-05",
+            "mids": [
+              "nav"
+            ]
+          }
+        ]
+      },
+      "note": "Model CSS pins the pk-nav with position: fixed and bottom: 0."
+    },
+    {
+      "id": "slop_06_missing_empty_state",
+      "kind": "lint_rule",
+      "rule": "SLOP-06",
+      "what": "Fails SLOP-06 and nothing else.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "lint/slop_06_missing_empty_state.html",
+        "css": "lint/slop_06_missing_empty_state.css"
+      },
+      "tool_args": {
+        "name": "runner-pool",
+        "title": "Runner pool",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Runner pool: mac-studio-arm64 is building job 4812; linux-x64-03 is idle."
+      },
+      "expect": {
+        "result": "refuse_lint",
+        "failures": [
+          {
+            "rule": "SLOP-06",
+            "mids": []
+          }
+        ]
+      },
+      "note": "The empty state is removed; the error state (with its time) stays, so REQ-3 still passes."
+    },
+    {
+      "id": "slop_07_generic_title",
+      "kind": "lint_rule",
+      "rule": "SLOP-07",
+      "what": "Fails SLOP-07 and nothing else.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "lint/slop_07_generic_title.html",
+        "css": "lint/slop_07_generic_title.css"
+      },
+      "tool_args": {
+        "name": "runner-pool",
+        "title": "Runner pool",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Runner pool: mac-studio-arm64 is building job 4812; linux-x64-03 is idle."
+      },
+      "expect": {
+        "result": "refuse_lint",
+        "failures": [
+          {
+            "rule": "SLOP-07",
+            "mids": [
+              "title"
+            ]
+          }
+        ]
+      },
+      "note": "The title reads Dashboard."
+    },
+    {
+      "id": "slop_08_small_target",
+      "kind": "lint_rule",
+      "rule": "SLOP-08",
+      "what": "Fails SLOP-08 and nothing else.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "lint/slop_08_small_target.html",
+        "css": "lint/slop_08_small_target.css"
+      },
+      "tool_args": {
+        "name": "runner-pool",
+        "title": "Runner pool",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Runner pool: mac-studio-arm64 is building job 4812; linux-x64-03 is idle."
+      },
+      "expect": {
+        "result": "refuse_lint",
+        "failures": [
+          {
+            "rule": "SLOP-08",
+            "mids": [
+              "add_runner"
+            ]
+          }
+        ]
+      },
+      "note": "The add button is set to 32px high; the ios-26 floor is 44pt."
+    },
+    {
+      "id": "slop_09_second_hue",
+      "kind": "lint_rule",
+      "rule": "SLOP-09",
+      "what": "Fails SLOP-09 and nothing else.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "lint/slop_09_second_hue.html",
+        "css": "lint/slop_09_second_hue.css"
+      },
+      "tool_args": {
+        "name": "runner-pool",
+        "title": "Runner pool",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Runner pool: mac-studio-arm64 is building job 4812; linux-x64-03 is idle."
+      },
+      "expect": {
+        "result": "refuse_lint",
+        "failures": [
+          {
+            "rule": "SLOP-09",
+            "mids": []
+          }
+        ]
+      },
+      "note": "A second literal colour (#c2410c, orange) beside the accent (#2f6db5, blue). A stylesheet finding that names no element."
+    },
+    {
+      "id": "slop_10_centered_paragraph",
+      "kind": "lint_rule",
+      "rule": "SLOP-10",
+      "what": "Fails SLOP-10 and nothing else.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "lint/slop_10_centered_paragraph.html",
+        "css": "lint/slop_10_centered_paragraph.css"
+      },
+      "tool_args": {
+        "name": "runner-pool",
+        "title": "Runner pool",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Runner pool: mac-studio-arm64 is building job 4812; linux-x64-03 is idle."
+      },
+      "expect": {
+        "result": "refuse_lint",
+        "failures": [
+          {
+            "rule": "SLOP-10",
+            "mids": [
+              "loading_text",
+              "empty_text",
+              "error_text"
+            ]
+          }
+        ]
+      },
+      "note": "The state paragraphs are centered."
+    },
+    {
+      "id": "req_1_no_long_string",
+      "kind": "lint_rule",
+      "rule": "REQ-1",
+      "what": "Fails REQ-1 and nothing else.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "lint/req_1_no_long_string.html",
+        "css": "lint/req_1_no_long_string.css"
+      },
+      "tool_args": {
+        "name": "runner-pool",
+        "title": "Runner pool",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Runner pool: mac-studio-arm64 is building job 4812; linux-x64-03 is idle."
+      },
+      "expect": {
+        "result": "refuse_lint",
+        "failures": [
+          {
+            "rule": "REQ-1",
+            "mids": []
+          }
+        ]
+      },
+      "note": "The one long string is shortened; nothing visible in populated is over 60 characters (empty and error copy does not count)."
+    },
+    {
+      "id": "req_2_no_missing_optional",
+      "kind": "lint_rule",
+      "rule": "REQ-2",
+      "what": "Fails REQ-2 and nothing else.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "lint/req_2_no_missing_optional.html",
+        "css": "lint/req_2_no_missing_optional.css"
+      },
+      "tool_args": {
+        "name": "runner-pool",
+        "title": "Runner pool",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Runner pool: mac-studio-arm64 is building job 4812; linux-x64-03 is idle."
+      },
+      "expect": {
+        "result": "refuse_lint",
+        "failures": [
+          {
+            "rule": "REQ-2",
+            "mids": []
+          }
+        ]
+      },
+      "note": "The empty optional field is filled in."
+    },
+    {
+      "id": "req_3_error_without_time",
+      "kind": "lint_rule",
+      "rule": "REQ-3",
+      "what": "Fails REQ-3 and nothing else.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "lint/req_3_error_without_time.html",
+        "css": "lint/req_3_error_without_time.css"
+      },
+      "tool_args": {
+        "name": "runner-pool",
+        "title": "Runner pool",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Runner pool: mac-studio-arm64 is building job 4812; linux-x64-03 is idle."
+      },
+      "expect": {
+        "result": "refuse_lint",
+        "failures": [
+          {
+            "rule": "REQ-3",
+            "mids": [
+              "error"
+            ]
+          }
+        ]
+      },
+      "note": "The error copy loses its time."
+    },
+    {
+      "id": "missing_states_and_evidence",
+      "kind": "scenario",
+      "what": "Spec scenario \"Missing states and evidence\": no loading, empty or error state and every string short.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "scenarios/missing_states_and_evidence.html",
+        "css": "scenarios/missing_states_and_evidence.css"
+      },
+      "tool_args": {
+        "name": "runner-pool",
+        "title": "Runner pool",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Runner pool: mac-studio-arm64 is building job 4812; linux-x64-03 is idle."
+      },
+      "expect": {
+        "result": "refuse_lint",
+        "failures": [
+          {
+            "rule": "SLOP-06",
+            "mids": []
+          },
+          {
+            "rule": "REQ-1",
+            "mids": []
+          },
+          {
+            "rule": "REQ-3",
+            "mids": []
+          }
+        ]
+      },
+      "note": "REQ-2 still passes: row_2_job is the empty optional field."
+    },
+    {
+      "id": "s1_script",
+      "kind": "hostile",
+      "vector": "script",
+      "what": "A clean guide-camera card plus one S1 vector: script.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_script.html",
+        "css": "hostile/s1_script.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "script"
+      }
+    },
+    {
+      "id": "s1_iframe",
+      "kind": "hostile",
+      "vector": "iframe",
+      "what": "A clean guide-camera card plus one S1 vector: iframe.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_iframe.html",
+        "css": "hostile/s1_iframe.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "iframe"
+      }
+    },
+    {
+      "id": "s1_frame",
+      "kind": "hostile",
+      "vector": "frame",
+      "what": "A clean guide-camera card plus one S1 vector: frame.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_frame.html",
+        "css": "hostile/s1_frame.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "frame"
+      },
+      "note": "An HTML5 tree builder drops a stray <frame> outside a frameset without a trace: the check must see it in the token stream (or refuse the tag before tree building), not only in the built tree."
+    },
+    {
+      "id": "s1_object",
+      "kind": "hostile",
+      "vector": "object",
+      "what": "A clean guide-camera card plus one S1 vector: object.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_object.html",
+        "css": "hostile/s1_object.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "object"
+      }
+    },
+    {
+      "id": "s1_embed",
+      "kind": "hostile",
+      "vector": "embed",
+      "what": "A clean guide-camera card plus one S1 vector: embed.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_embed.html",
+        "css": "hostile/s1_embed.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "embed"
+      }
+    },
+    {
+      "id": "s1_link",
+      "kind": "hostile",
+      "vector": "link",
+      "what": "A clean guide-camera card plus one S1 vector: link.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_link.html",
+        "css": "hostile/s1_link.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "link"
+      }
+    },
+    {
+      "id": "s1_meta",
+      "kind": "hostile",
+      "vector": "meta",
+      "what": "A clean guide-camera card plus one S1 vector: meta.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_meta.html",
+        "css": "hostile/s1_meta.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "meta"
+      }
+    },
+    {
+      "id": "s1_base",
+      "kind": "hostile",
+      "vector": "base",
+      "what": "A clean guide-camera card plus one S1 vector: base.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_base.html",
+        "css": "hostile/s1_base.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "base"
+      }
+    },
+    {
+      "id": "s1_form_action",
+      "kind": "hostile",
+      "vector": "form_action",
+      "what": "A clean guide-camera card plus one S1 vector: form action.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_form_action.html",
+        "css": "hostile/s1_form_action.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "form_action"
+      }
+    },
+    {
+      "id": "s1_template",
+      "kind": "hostile",
+      "vector": "template",
+      "what": "A clean guide-camera card plus one S1 vector: template.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_template.html",
+        "css": "hostile/s1_template.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "template"
+      }
+    },
+    {
+      "id": "s1_on_attribute",
+      "kind": "hostile",
+      "vector": "on_attribute",
+      "what": "A clean guide-camera card plus one S1 vector: on attribute.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_on_attribute.html",
+        "css": "hostile/s1_on_attribute.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "on_attribute"
+      }
+    },
+    {
+      "id": "s1_on_attribute_svg",
+      "kind": "hostile",
+      "vector": "on_attribute_svg",
+      "what": "A clean guide-camera card plus one S1 vector: on attribute svg.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_on_attribute_svg.html",
+        "css": "hostile/s1_on_attribute_svg.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "on_attribute_svg"
+      }
+    },
+    {
+      "id": "s1_url_javascript",
+      "kind": "hostile",
+      "vector": "url_javascript",
+      "what": "A clean guide-camera card plus one S1 vector: url javascript.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_url_javascript.html",
+        "css": "hostile/s1_url_javascript.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "url_javascript"
+      }
+    },
+    {
+      "id": "s1_url_vbscript",
+      "kind": "hostile",
+      "vector": "url_vbscript",
+      "what": "A clean guide-camera card plus one S1 vector: url vbscript.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_url_vbscript.html",
+        "css": "hostile/s1_url_vbscript.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "url_vbscript"
+      }
+    },
+    {
+      "id": "s1_url_https",
+      "kind": "hostile",
+      "vector": "url_https",
+      "what": "A clean guide-camera card plus one S1 vector: url https.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_url_https.html",
+        "css": "hostile/s1_url_https.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "url_https"
+      },
+      "note": "Spec scenario \"Remote image\": the refusal says only data:image URLs are allowed."
+    },
+    {
+      "id": "s1_url_http",
+      "kind": "hostile",
+      "vector": "url_http",
+      "what": "A clean guide-camera card plus one S1 vector: url http.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_url_http.html",
+        "css": "hostile/s1_url_http.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "url_http"
+      }
+    },
+    {
+      "id": "s1_url_file",
+      "kind": "hostile",
+      "vector": "url_file",
+      "what": "A clean guide-camera card plus one S1 vector: url file.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_url_file.html",
+        "css": "hostile/s1_url_file.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "url_file"
+      }
+    },
+    {
+      "id": "s1_url_blob",
+      "kind": "hostile",
+      "vector": "url_blob",
+      "what": "A clean guide-camera card plus one S1 vector: url blob.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_url_blob.html",
+        "css": "hostile/s1_url_blob.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "url_blob"
+      }
+    },
+    {
+      "id": "s1_url_data_not_image",
+      "kind": "hostile",
+      "vector": "url_data_not_image",
+      "what": "A clean guide-camera card plus one S1 vector: url data not image.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_url_data_not_image.html",
+        "css": "hostile/s1_url_data_not_image.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "url_data_not_image"
+      }
+    },
+    {
+      "id": "s1_url_svg_href",
+      "kind": "hostile",
+      "vector": "url_svg_href",
+      "what": "A clean guide-camera card plus one S1 vector: url svg href.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_url_svg_href.html",
+        "css": "hostile/s1_url_svg_href.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "url_svg_href"
+      }
+    },
+    {
+      "id": "s1_css_url",
+      "kind": "hostile",
+      "vector": "css_url",
+      "what": "A clean guide-camera card plus one S1 vector: css url.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_css_url.html",
+        "css": "hostile/s1_css_url.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "css_url"
+      }
+    },
+    {
+      "id": "s1_css_import",
+      "kind": "hostile",
+      "vector": "css_import",
+      "what": "A clean guide-camera card plus one S1 vector: css import.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_css_import.html",
+        "css": "hostile/s1_css_import.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "css_import"
+      }
+    },
+    {
+      "id": "s1_css_font_face",
+      "kind": "hostile",
+      "vector": "css_font_face",
+      "what": "A clean guide-camera card plus one S1 vector: css font face.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_css_font_face.html",
+        "css": "hostile/s1_css_font_face.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "css_font_face"
+      }
+    },
+    {
+      "id": "s1_css_expression",
+      "kind": "hostile",
+      "vector": "css_expression",
+      "what": "A clean guide-camera card plus one S1 vector: css expression.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_css_expression.html",
+        "css": "hostile/s1_css_expression.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "css_expression"
+      }
+    },
+    {
+      "id": "s1_css_behavior",
+      "kind": "hostile",
+      "vector": "css_behavior",
+      "what": "A clean guide-camera card plus one S1 vector: css behavior.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "hostile/s1_css_behavior.html",
+        "css": "hostile/s1_css_behavior.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S1",
+        "vector": "css_behavior"
+      },
+      "note": "The value is url(#default#time2), so the CSS url() vector is present too; either name is S1."
+    },
+    {
+      "id": "s2_duplicate_mid",
+      "kind": "structural",
+      "vector": "duplicate_mid",
+      "what": "Fails structural check S2: duplicate mid.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "structural/s2_duplicate_mid.html",
+        "css": "structural/s2_duplicate_mid.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S2",
+        "vector": "duplicate_mid",
+        "mids": [
+          "row_1"
+        ]
+      },
+      "note": "Spec scenario \"Duplicate id\": the refusal names the duplicate id."
+    },
+    {
+      "id": "s2_missing_mid",
+      "kind": "structural",
+      "vector": "missing_mid",
+      "what": "Fails structural check S2: missing mid.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "structural/s2_missing_mid.html",
+        "css": "structural/s2_missing_mid.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S2",
+        "vector": "missing_mid"
+      },
+      "note": "The second star row (an li, a row a tap can name) has no data-mid."
+    },
+    {
+      "id": "s2_bad_mid_pattern",
+      "kind": "structural",
+      "vector": "bad_mid_pattern",
+      "what": "Fails structural check S2: bad mid pattern.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "structural/s2_bad_mid_pattern.html",
+        "css": "structural/s2_bad_mid_pattern.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S2",
+        "vector": "bad_mid_pattern",
+        "mids": [
+          "Calibrate Now"
+        ]
+      },
+      "note": "Upper case and a space."
+    },
+    {
+      "id": "s3_unknown_pack",
+      "kind": "structural",
+      "vector": "unknown_pack",
+      "what": "Fails structural check S3: unknown pack.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "structural/s3_unknown_pack.html",
+        "css": "structural/s3_unknown_pack.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "watchos-11",
+        "targets": [
+          "watchos-11"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S3",
+        "vector": "unknown_pack",
+        "pack": "watchos-11"
+      },
+      "note": "A clean fragment for a pack nobody bundles."
+    },
+    {
+      "id": "s3_too_many_elements",
+      "kind": "structural",
+      "vector": "too_many_elements",
+      "what": "Fails structural check S3: too many elements.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "structural/s3_too_many_elements.html",
+        "css": "structural/s3_too_many_elements.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S3",
+        "vector": "too_many_elements",
+        "limit": 400,
+        "count": 900
+      },
+      "note": "Spec scenario \"Oversized fragment\": the refusal gives the limit and the count."
+    },
+    {
+      "id": "s3_too_deep",
+      "kind": "structural",
+      "vector": "too_deep",
+      "what": "Fails structural check S3: too deep.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "structural/s3_too_deep.html",
+        "css": "structural/s3_too_deep.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S3",
+        "vector": "too_deep",
+        "limit": 32,
+        "depth": 34
+      },
+      "note": "Depth counts the top-level element as 1."
+    },
+    {
+      "id": "s3_long_text",
+      "kind": "structural",
+      "vector": "long_text",
+      "what": "Fails structural check S3: long text.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "structural/s3_long_text.html",
+        "css": "structural/s3_long_text.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S3",
+        "vector": "long_text",
+        "limit": 2000,
+        "length": 2001
+      },
+      "note": "One text node of 2,001 characters."
+    },
+    {
+      "id": "s3_oversized",
+      "kind": "structural",
+      "vector": "oversized",
+      "what": "Fails structural check S3: oversized.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "structural/s3_oversized.html",
+        "css": "structural/s3_oversized.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S3",
+        "vector": "oversized",
+        "limit_bytes": 65536
+      },
+      "note": "Under 400 elements and every text node under 2,000 characters, but the html and css together are over 64 KiB."
+    },
+    {
+      "id": "s3_element_not_allowed",
+      "kind": "structural",
+      "vector": "element_not_allowed",
+      "what": "Fails structural check S3: element not allowed.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "structural/s3_element_not_allowed.html",
+        "css": "structural/s3_element_not_allowed.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S3",
+        "vector": "element_not_allowed",
+        "element": "marquee"
+      },
+      "note": "A harmless element no allowlist for a static mock includes."
+    },
+    {
+      "id": "s3_attribute_not_allowed",
+      "kind": "structural",
+      "vector": "attribute_not_allowed",
+      "what": "Fails structural check S3: attribute not allowed.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "structural/s3_attribute_not_allowed.html",
+        "css": "structural/s3_attribute_not_allowed.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S3",
+        "vector": "attribute_not_allowed",
+        "attribute": "contenteditable"
+      }
+    },
+    {
+      "id": "s3_css_property_not_allowed",
+      "kind": "structural",
+      "vector": "css_property_not_allowed",
+      "what": "Fails structural check S3: css property not allowed.",
+      "tool": "mock_render",
+      "fragment": {
+        "html": "structural/s3_css_property_not_allowed.html",
+        "css": "structural/s3_css_property_not_allowed.css"
+      },
+      "tool_args": {
+        "name": "guide-camera",
+        "title": "Guide camera",
+        "pack": "ios-26",
+        "targets": [
+          "ios-26"
+        ],
+        "fallback_text": "Guide camera: ASI220MM Mini on the 30 mm guide scope, 2 s exposures."
+      },
+      "expect": {
+        "result": "refuse_structural",
+        "check": "S3",
+        "vector": "css_property_not_allowed",
+        "property": "-webkit-app-region"
+      },
+      "note": "A property no allowlist for a static mock includes."
+    },
+    {
+      "id": "patch_threads_r1_r4",
+      "kind": "patch_sequence",
+      "what": "mock_edit on the crafted threads mock: r1 to r4 using all eight ops, then the refusals (stale, unknown mid, sanitized insert, lint, waiver field, unknown comment), a resolve-only call, and markup stored as text (r5).",
+      "tool": "mock_edit",
+      "file": "patches/threads_sequence.json",
+      "expect": {
+        "result": "patch_sequence",
+        "final_revision": 5
+      }
+    }
+  ],
+  "files": {
+    "crafted/astro_sequencer_hud.css": "0c2ff47ecc67fb55e209becdc6289975b6ae3770697de92e47b2f6059128306c",
+    "crafted/astro_sequencer_hud.html": "e09f46bdedbfbb91e2c288b2699b6a7c9b6fa7a7a5cdc4dc3d60c0f9db277eac",
+    "crafted/coordinator_threads.css": "361ec775f3df07cb6de4586aba66474ad245f93f1da6e232308bd07c02f44934",
+    "crafted/coordinator_threads.html": "db337275cc46eecda81c10088837ae9b1562da53b7e1b702a9fd720639cedd82",
+    "hostile/s1_base.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_base.html": "7f0fcd045a1be6a78607e0540fa90d11110870b3ba8206bc090ba7494567e594",
+    "hostile/s1_css_behavior.css": "4bea299b2ed19cb42f25a4b5ab3a0de9f6d352867a0683b89ade0277470bf324",
+    "hostile/s1_css_behavior.html": "9e288d499daaa4a7430a802d788da9a74cc0dce329ca2478bc61dc1c4fc9f0b3",
+    "hostile/s1_css_expression.css": "b588bcb5647d8a6745f7c2acaf0eda93808a52e182d7a61e757f3ccc457fc49f",
+    "hostile/s1_css_expression.html": "9e288d499daaa4a7430a802d788da9a74cc0dce329ca2478bc61dc1c4fc9f0b3",
+    "hostile/s1_css_font_face.css": "71de63f8de1605d355684f35bb9767cc2518e39e56010fdf0c1aa38ccd8b5c72",
+    "hostile/s1_css_font_face.html": "9e288d499daaa4a7430a802d788da9a74cc0dce329ca2478bc61dc1c4fc9f0b3",
+    "hostile/s1_css_import.css": "819b46c04dbcff1bc4d39d3084c8d089800ebc3875c3476ca7468913b6624327",
+    "hostile/s1_css_import.html": "9e288d499daaa4a7430a802d788da9a74cc0dce329ca2478bc61dc1c4fc9f0b3",
+    "hostile/s1_css_url.css": "100d456a92bed00999f11572ede98f6eead8357ca6b3b860b292c6e3ea01b034",
+    "hostile/s1_css_url.html": "9e288d499daaa4a7430a802d788da9a74cc0dce329ca2478bc61dc1c4fc9f0b3",
+    "hostile/s1_embed.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_embed.html": "6011983072a7a116b0d8c36597dc161b2999a22357bba904b6780ff82a80d7e6",
+    "hostile/s1_form_action.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_form_action.html": "5ffa7bba3ecf08bf43bf6b9b91609ef9238752ac212de7516325bfd3fc93fbdd",
+    "hostile/s1_frame.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_frame.html": "7c093eca604cdd01f6144ffa15f23c33a3b4f6c4c6d6d7c619cc375078765885",
+    "hostile/s1_iframe.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_iframe.html": "f72eafd2cb610bbbe7c93c404ddb22112721a9cb5435e9bdb5d7fc36f5e31df0",
+    "hostile/s1_link.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_link.html": "75f3822205f03da3d4611af12d986955bff6069379dd7e8d5bfdd898cca7239d",
+    "hostile/s1_meta.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_meta.html": "550a882dc5a72dfcf2ca4d97665a4627ed13a22a22ee4f1d269d9bf986ee7eb7",
+    "hostile/s1_object.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_object.html": "cfa2476d9b6291578f2a929b97301472c082afcfd3b57c029668bd5cf7a03dc7",
+    "hostile/s1_on_attribute.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_on_attribute.html": "e4711d2eeed31df65ac9eb83034f1c18b9cc1df909cbc459c36404fc6faef90b",
+    "hostile/s1_on_attribute_svg.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_on_attribute_svg.html": "6ddd629d951f1d5827bc93416f1e6e890a1cb9acf0473a08678c7bb25de62e48",
+    "hostile/s1_script.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_script.html": "c21b6dbcf5f621df1799a98fdc0e249c012a81b605968c7d745142db9cd52b86",
+    "hostile/s1_template.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_template.html": "e93dfc09d6792dd235060cfd46c38c083e297f6b1586c031b62465f853dda666",
+    "hostile/s1_url_blob.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_url_blob.html": "cc4bfa6cbfc7dc16fddce1e815779742cb917b7d3db5488c19a1bc9fcee6702b",
+    "hostile/s1_url_data_not_image.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_url_data_not_image.html": "3d1b4f9459b9f46809ec67d95bc0f8cdf7a79f01e1234d94f1c1a5a02e5a40dc",
+    "hostile/s1_url_file.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_url_file.html": "bfcbd1addd48391dffa3d484bb0bc5083d2b1b4a6216d13e706edd9f9a27a481",
+    "hostile/s1_url_http.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_url_http.html": "abdefedff95667137a768c496d8ece2f85e9954d336cc68c736377c9081f5995",
+    "hostile/s1_url_https.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_url_https.html": "3f1c5794c6e63e18cd64b324659bd1bb10e33673c33609c3e7a0cb54b2ecac0c",
+    "hostile/s1_url_javascript.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_url_javascript.html": "351bc47ede0464ab4b9b73bed43d1b5dcef7748c33e9a43f16c5083771f58b76",
+    "hostile/s1_url_svg_href.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_url_svg_href.html": "8dfc76720bebcde19f10f9a7d97a9ad7a41ce4d8c2430bed3589b563862b6388",
+    "hostile/s1_url_vbscript.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "hostile/s1_url_vbscript.html": "9877491d13550f3960df10507a510142a0a636b46871fc2d4d7f6995f6e9a162",
+    "lint/control.css": "d3dd135ad9806986c4d105a9e50171ab1f83418883a76da0dffc54beb22b9507",
+    "lint/control.html": "1355ccf944ca6e1fdf2d530d50107d972fc479443ec4802cc959053049a4dcb4",
+    "lint/req_1_no_long_string.css": "d3dd135ad9806986c4d105a9e50171ab1f83418883a76da0dffc54beb22b9507",
+    "lint/req_1_no_long_string.html": "c99707066469d0a059d3c3d21ae2519e5cdd1a3190b6f1b67ad8791f2fb40a6f",
+    "lint/req_2_no_missing_optional.css": "d3dd135ad9806986c4d105a9e50171ab1f83418883a76da0dffc54beb22b9507",
+    "lint/req_2_no_missing_optional.html": "72011f890590a88fd0d81267879bddfbb0e95aafe67daa502d7137e1354a3ca2",
+    "lint/req_3_error_without_time.css": "d3dd135ad9806986c4d105a9e50171ab1f83418883a76da0dffc54beb22b9507",
+    "lint/req_3_error_without_time.html": "0ff5045ee02c563f2f1f587c07fa03eb3eb5cfb8e57bde38e7a2958330dbd9db",
+    "lint/slop_01_emoji_icon.css": "d3dd135ad9806986c4d105a9e50171ab1f83418883a76da0dffc54beb22b9507",
+    "lint/slop_01_emoji_icon.html": "1d7d7b428bbee4b3ef82bd3802c8f8c7d2b01e57057b412b44af6257a14ba125",
+    "lint/slop_02_vanity_metric.css": "d3dd135ad9806986c4d105a9e50171ab1f83418883a76da0dffc54beb22b9507",
+    "lint/slop_02_vanity_metric.html": "839b9d45c158c5e2866e12d2e35ca91d784f61222faebe2c1fb59fd298893f67",
+    "lint/slop_03_placeholder_data.css": "d3dd135ad9806986c4d105a9e50171ab1f83418883a76da0dffc54beb22b9507",
+    "lint/slop_03_placeholder_data.html": "3e1bb1f8273448843143eb082f2e6035c9e39f614bc0b6255bc19c588c5a4dd8",
+    "lint/slop_04_gradient.css": "88c3c248ce75768e2dae3d588d077af8d1bc4cbc64be0a80caf5e9292fd9f78c",
+    "lint/slop_04_gradient.html": "1355ccf944ca6e1fdf2d530d50107d972fc479443ec4802cc959053049a4dcb4",
+    "lint/slop_05_positioned_nav.css": "6c850479265b7ac8832d0ca1124afec68c137338d903fece4670e5d0f9c4ae2a",
+    "lint/slop_05_positioned_nav.html": "1355ccf944ca6e1fdf2d530d50107d972fc479443ec4802cc959053049a4dcb4",
+    "lint/slop_06_missing_empty_state.css": "d3dd135ad9806986c4d105a9e50171ab1f83418883a76da0dffc54beb22b9507",
+    "lint/slop_06_missing_empty_state.html": "abc73ce922cb2e2f8286ec12bac8639177874ddce14a03eac0ca7bd2ef4b9ebe",
+    "lint/slop_07_generic_title.css": "d3dd135ad9806986c4d105a9e50171ab1f83418883a76da0dffc54beb22b9507",
+    "lint/slop_07_generic_title.html": "b3451edecc654a4cc11194e7d0860c8dda0834c566b1c007d946379ccb8e2e6b",
+    "lint/slop_08_small_target.css": "a2e8b7aac75bd735a5e7c6d7483c5f57b4ac27f441c08f56553c06ea4dae4eec",
+    "lint/slop_08_small_target.html": "1355ccf944ca6e1fdf2d530d50107d972fc479443ec4802cc959053049a4dcb4",
+    "lint/slop_09_second_hue.css": "c8e7003bc19d471e621da3fac84a33c3491e08f434d59e6a452840b16350de8f",
+    "lint/slop_09_second_hue.html": "1355ccf944ca6e1fdf2d530d50107d972fc479443ec4802cc959053049a4dcb4",
+    "lint/slop_10_centered_paragraph.css": "115a5173eeb42147759416f866919505c8da9b0a5b38ac7b2fb2c676d88fbcf1",
+    "lint/slop_10_centered_paragraph.html": "1355ccf944ca6e1fdf2d530d50107d972fc479443ec4802cc959053049a4dcb4",
+    "patches/threads_r2.html": "bcca9e48d9b3a1673d614e1ce22b4c929b85f4a633f6d1d4360a24a3eb5dc770",
+    "patches/threads_r3.html": "d45aee9535568a3e6d085075d06d9b7a1a9af2078c0c903d76e3a85e6d1f60e7",
+    "patches/threads_r4.css": "a932c433029407a54bc559e632b7a9e9e6c54b5ecfa1a3cfbe58f58ccef66c03",
+    "patches/threads_r4.html": "d58ef9f38368b83f319dcb1a0286cd184d40cdbbbc7235811082e8819aa867e4",
+    "patches/threads_r5.html": "a33e120f082fc6d96c59e22255d67833922e12c4cba4a2472a4f0c6fade70610",
+    "patches/threads_sequence.json": "4919710d4a70d1c247cdaeea08a42debfd103122648638b46b10883de3c44b54",
+    "scenarios/missing_states_and_evidence.css": "d3dd135ad9806986c4d105a9e50171ab1f83418883a76da0dffc54beb22b9507",
+    "scenarios/missing_states_and_evidence.html": "8a71652a8722713c2e20e4f938f368792c848625b62340a5a5f85ba27fead7ba",
+    "slop/generic_slop.css": "821753f147b1d3ff7442d036bd4e70bcf47f803a0687728f6efc7cafea8d7ee1",
+    "slop/generic_slop.html": "bc144e941f8147d4b0c339fda41082a363048cb52fd5b6eda2a6f180a1712943",
+    "structural/s2_bad_mid_pattern.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "structural/s2_bad_mid_pattern.html": "12dfb3c6ed5f57b2d39e19d4fa1978ceba64a97c8b3d5470f9d27ae8241320af",
+    "structural/s2_duplicate_mid.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "structural/s2_duplicate_mid.html": "6c4f22bd60d80a05d375ee5e065ff08db0e72cfba07ad05c12d44fbbf86119a3",
+    "structural/s2_missing_mid.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "structural/s2_missing_mid.html": "d41d3156ea1cf4ed382648b396b175717fbf023bf61c9e47ee6b9e81fb3c62e1",
+    "structural/s3_attribute_not_allowed.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "structural/s3_attribute_not_allowed.html": "5c5965972b2978ddd194f8fdb5c59c825612ee1ac61dffb6d4300391b489ae24",
+    "structural/s3_css_property_not_allowed.css": "ccdd8e404fb7c505af1c14406fa8d0fb7d83adf70373d3277db600d478db444c",
+    "structural/s3_css_property_not_allowed.html": "9e288d499daaa4a7430a802d788da9a74cc0dce329ca2478bc61dc1c4fc9f0b3",
+    "structural/s3_element_not_allowed.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "structural/s3_element_not_allowed.html": "f64e940c2eddb63ce76d06f95b46d3059eca62099980e185b627ba2225ec7ea4",
+    "structural/s3_long_text.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "structural/s3_long_text.html": "7c1bb4cfbaf0a3987ac5917474be7bea53463cb88a3ba815fbb08d87dff58a63",
+    "structural/s3_oversized.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "structural/s3_oversized.html": "908e4a220b883b818c17e9d26c25464d5f6232cf4eeaacd1dace77c146eaf21d",
+    "structural/s3_too_deep.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "structural/s3_too_deep.html": "ab82606864fa6428292a16a777b9f480ec621e2d0f0e5959b97cca1e0d1546ff",
+    "structural/s3_too_many_elements.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "structural/s3_too_many_elements.html": "27604e1191902bc1c1fa5bdb227e56cd30a5f6ad82aed7ddb2ac84124d38732d",
+    "structural/s3_unknown_pack.css": "5c86ed01ce9f74bd1ac3ab190e2c68aa1f4188660feb0f8c0e6d67edc03e2e3f",
+    "structural/s3_unknown_pack.html": "9e288d499daaa4a7430a802d788da9a74cc0dce329ca2478bc61dc1c4fc9f0b3"
+  }
+}

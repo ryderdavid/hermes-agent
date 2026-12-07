@@ -1,0 +1,7 @@
+.guide-card {
+  padding: var(--pk-space-3);
+  border-radius: var(--pk-radius-md);
+}
+.guide-card {
+  -webkit-app-region: drag;
+}
