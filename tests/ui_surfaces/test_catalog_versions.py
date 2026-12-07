@@ -109,7 +109,22 @@ def test_express_without_provenance_is_refused_the_same_way(kind, source):
     with pytest.raises(a2ui.A2uiError) as caught:
         a2ui.compile_surface(source, surface_id=SID)
     assert caught.value.code == "missing_provenance"
-    assert caught.value.messages[0].startswith(f"{kind} has no provenance.")
+    assert caught.value.messages[0].startswith(f"{kind} 'root' has no provenance, unit or as_of.")
+    # Word for word what the same component written as JSON is refused with.
+    component = {"id": "root", "component": kind, **QUANTITATIVE[kind]}
+    assert caught.value.messages == refusal(component).messages
+
+
+def test_an_express_refusal_names_every_missing_honesty_field_of_every_component():
+    source = ('root = Column([a, b, c])\n'
+              'a = Metric("p95", "230 ms", unit="ms")\n'
+              'b = Sparkline([1, 2, 3], provenance="measured", unit="ms")\n'
+              'c = Metric("p50", "120 ms", provenance="measured", unit="ms", as_of="2026-12-07")')
+    with pytest.raises(a2ui.A2uiError) as caught:
+        a2ui.compile_surface(source, surface_id=SID)
+    assert caught.value.code == "missing_provenance"
+    assert [message.split(". ")[0] for message in caught.value.messages] == [
+        "Metric 'a' has no provenance or as_of", "Sparkline 'b' has no as_of"]
 
 
 def test_empty_or_invalid_honesty_values_are_refused():

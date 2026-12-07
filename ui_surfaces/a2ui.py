@@ -134,17 +134,20 @@ def _parse_json(text: str) -> list:
     return parsed
 
 
-def _compile_express(text: str, surface_id: str, catalog) -> list:
+def _compile_express(text: str, surface_id: str, catalog_id: str) -> list:
     from a2ui.core import A2uiError as SdkError
     from a2ui.inference_formats.express import ExpressParser
     from a2ui.parser.messages import to_message_dicts
+    catalog = _express_catalog(catalog_id)
     try:
         compiled = to_message_dicts(ExpressParser([catalog], surface_id=surface_id).compile(text))
     except SdkError as exc:
         from a2ui.core import A2uiParseError
         message = str(getattr(exc, "message", "") or exc).split(" - Help:")[0].split(" expecting {")[0]
         if found := _MISSING_HONESTY.search(message):
-            raise A2uiError("missing_provenance", catalog_checks.honesty_sentence(found[1], [found[2]])) from None
+            # The SDK stops at the first missing field; name every one, as a JSON payload's refusal does.
+            raise A2uiError("missing_provenance", _all_missing_honesty(text, surface_id, catalog_id)
+                            or catalog_checks.honesty_sentence(found[1], [found[2]])) from None
         if message.startswith("Unknown component"):
             raise A2uiError("unknown_component", [
                 f"A2UI Express: {message.split(' not defined in catalog')[0]}: the app's catalog does not have it.",
@@ -157,13 +160,22 @@ def _compile_express(text: str, surface_id: str, catalog) -> list:
     return compiled
 
 
+def _all_missing_honesty(text: str, surface_id: str, catalog_id: str) -> list[str]:
+    """Every honesty field the Express *text* leaves out, per component, read by compiling it with none of
+    them required; empty when it does not compile that way either."""
+    from a2ui.core import A2uiError as SdkError
+    from a2ui.inference_formats.express import ExpressParser
+    from a2ui.parser.messages import to_message_dicts
+    try:
+        compiled = to_message_dicts(ExpressParser([_lenient_catalog(catalog_id)], surface_id=surface_id).compile(text))
+    except SdkError:
+        return []
+    return catalog_checks.missing_provenance(_components(compiled))
+
+
 @functools.cache
-def _express_catalog(catalog_id: str):
-    """The catalog Express is compiled with. For a version 1 viewer it is 1.1 (its superset, with the same
-    argument order) with nothing 1.1 added required, so Express that names some of the additions compiles;
-    they are dropped afterwards (``_downgrade_to_v1``)."""
-    if catalog_id != HERMES_V1_CATALOG_ID:
-        return _catalog(catalog_id)
+def _lenient_catalog(catalog_id: str):
+    """Hermes 1.1 under *catalog_id* with nothing 1.1 added required (the argument order is unchanged)."""
     from a2ui.processor.catalog_providers import InMemoryCatalogProvider
     document = json.loads(HERMES_CATALOG_PATH.read_text(encoding="utf-8"))
     for (kind, path), names in _V1_1_ONLY.items():
@@ -171,6 +183,13 @@ def _express_catalog(catalog_id: str):
             spec = document["components"][kind]
             spec["required"] = [name for name in spec.get("required", ()) if name not in names]
     return InMemoryCatalogProvider({**document, "$id": catalog_id, "catalogId": catalog_id}, catalog_id=catalog_id).load()
+
+
+def _express_catalog(catalog_id: str):
+    """The catalog Express is compiled with. For a version 1 viewer it is 1.1 (its superset, with the same
+    argument order) with nothing 1.1 added required, so Express that names some of the additions compiles;
+    they are dropped afterwards (``_downgrade_to_v1``)."""
+    return _lenient_catalog(catalog_id) if catalog_id == HERMES_V1_CATALOG_ID else _catalog(catalog_id)
 
 
 def _normalise(messages: list, surface_id: str, catalog_id: str, data: dict | None) -> list[dict]:
@@ -260,7 +279,7 @@ def compile_surface(source: str, *, surface_id: str, catalog_id: str = HERMES_CA
         raise A2uiError("empty", "The a2ui argument is empty. Write A2UI Express, or a JSON array of A2UI v1.0 "
                         "messages.")
     catalog = _catalog(catalog_id)
-    raw = _parse_json(text) if text[0] in "[{" else _compile_express(text, surface_id, _express_catalog(catalog_id))
+    raw = _parse_json(text) if text[0] in "[{" else _compile_express(text, surface_id, catalog_id)
     if not raw:
         raise A2uiError("empty", "The a2ui argument defines no surface. Assign the top component to `root`.")
     messages = _normalise(raw, surface_id, catalog_id, data)

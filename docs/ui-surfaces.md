@@ -352,6 +352,9 @@ with the SDK's default progressive keys) and sends what the SDK emits.
   component can arrive again with a longer value, and an
   `updateComponents` or `updateDataModel` can arrive again with more in
   it. Apply each message as A2UI applies it (components by id).
+- Parts follow the snapshot's catalog rule (section 10): for a viewer that
+  draws version 1 only, what 1.1 added is dropped from each message before
+  it is checked and sent.
 - `revision` is the **pending** revision: the surface's committed revision
   plus one (1 for a new surface). The `surface_id` of a new surface is the
   id it will be stored under. `seq` counts the parts of one pending
@@ -917,7 +920,8 @@ viewer it is checked and stored against 1.1. For a viewer that draws
 version 1 only, the gateway drops what 1.1 added (`provenance`, `unit`,
 `as_of`, a series' `provenance` and `level`, a point's `interval`,
 `relayout`) before checking, so the stored payload is a version 1 payload
-and a write without the honesty fields is accepted. Stored surfaces are
+and a write without the honesty fields is accepted. Streamed parts follow
+the same rule (section 3). Stored surfaces are
 never checked again, so a version 1 surface stays as it was.
 
 What a renderer needs to know beyond the table:
@@ -971,8 +975,8 @@ node in two groups, repeated `OptionCompare` option ids or more than one
 that is no choice, and repeated `Table` column keys. Before the schema, so
 the model reads one plain sentence instead of the schema's message, it
 refuses a version 1.1 `Chart`, `Metric` or `Sparkline` without
-`provenance`, `unit` or `as_of` (`missing_provenance`, naming the missing
-fields, returned as the tool result like a missing `fallback_text`), and,
+`provenance`, `unit` or `as_of` (`missing_provenance`, naming every
+missing field of every such component, Express or JSON alike, returned as the tool result like a missing `fallback_text`), and,
 under either version, a chart that cannot be drawn by its `kind`: x values
 that mix numbers and text on a `line` or `scatter` chart (across all its
 series), more than 12 literal pie slices, an `interval` on an illustrative
