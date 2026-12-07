@@ -86,10 +86,11 @@ def _checked_arguments(args: dict) -> tuple[str, str, str, dict | None]:
 
 def render(db, session_key: str, args: dict, support: ViewerSupport, *, tool_call_id: str | None = None,
            session_id: str | None = None, status: str = "ready", worker: bool = False,
-           worker_file: str | None = None) -> Rendered:
+           worker_file: str | None = None, reserved_id: str | None = None) -> Rendered:
     """Create or update the surface ``args["name"]`` of *session_key*'s conversation. Nothing is stored
     when the call is refused. With *status* ``waiting`` (``ui_ask``) the surface must define an action:
-    a form nobody can submit would hold its turn until the timeout."""
+    a form nobody can submit would hold its turn until the timeout. *reserved_id* is the id a new surface
+    takes: the one its streamed parts already carried (``streaming``)."""
     name = _text(args, "name")
     try:
         name, title, fallback, data = _checked_arguments(args)
@@ -109,7 +110,7 @@ def render(db, session_key: str, args: dict, support: ViewerSupport, *, tool_cal
             if existing is not None and existing.renderer != a2ui.RENDERER:
                 raise RenderRefused("name_in_use", [
                     f"{name} is a {existing.renderer} surface in this chat. Use another name."])
-            surface_id = existing.surface_id if existing else store.reserve_id(conversation, name)
+            surface_id = existing.surface_id if existing else reserved_id or store.reserve_id(conversation, name)
             try:
                 # A form's payload later gains its answer (the submitted context, at most
                 # MAX_ACTION_CONTEXT_BYTES): room for it is kept now, so an answer never passes the limit.

@@ -1081,6 +1081,7 @@ def _release_turn_scopes(sid: str, session: dict, st: _TurnRun) -> None:
             _persist_live_session_system_prompt(session)
         except Exception:
             logger.debug("TUI one-turn model restore failed", exc_info=True)
+    _surface_stream_end_turn(sid, session)  # methods_surfaces: a card still streaming is withdrawn
     scopes = st.scopes
     with contextlib.suppress(Exception):
         if scopes.approval is not None:

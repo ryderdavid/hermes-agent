@@ -465,7 +465,8 @@ def test_surface_events_are_ordinary_async_events_and_no_turn_recovery_page_exis
     assert not [name for name in server._methods if name.startswith("turn.")]
     from tui_gateway.contracts.registry import EVENTS
     assert {name for name in EVENTS if name.startswith("ui.surface.")} == {
-        "ui.surface.snapshot", "ui.surface.patch", "ui.surface.status", "ui.surface.removed"}
+        "ui.surface.snapshot", "ui.surface.patch", "ui.surface.status", "ui.surface.removed",
+        "ui.surface.stream", "ui.surface.stream_abort"}  # the last two only to clients that advertised streaming
 
 
 # ── actions ─────────────────────────────────────────────────────────────────

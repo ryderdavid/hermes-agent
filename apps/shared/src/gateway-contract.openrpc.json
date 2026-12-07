@@ -13693,6 +13693,21 @@
             ],
             "default": null,
             "title": "Max Payload Bytes"
+          },
+          "capabilities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Capabilities"
           }
         },
         "required": [
@@ -51030,6 +51045,71 @@
         "title": "SurfaceStatusPayload",
         "type": "object"
       },
+      "SurfaceStreamAbortPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "surface_id",
+          "revision",
+          "reason"
+        ],
+        "title": "SurfaceStreamAbortPayload",
+        "type": "object"
+      },
+      "SurfaceStreamPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "messages": {
+            "items": {},
+            "title": "Messages",
+            "type": "array"
+          },
+          "size_hint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SizeHint"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "surface_id",
+          "revision",
+          "seq",
+          "messages"
+        ],
+        "title": "SurfaceStreamPayload",
+        "type": "object"
+      },
       "SurfaceSummary": {
         "additionalProperties": false,
         "description": "The envelope without its payload (``ui.surface.list`` rows).",
@@ -58228,6 +58308,30 @@
           "name": "payload",
           "schema": {
             "$ref": "#/components/schemas/SurfaceStatusPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ui.surface.stream",
+      "summary": "Provisional A2UI messages of a surface's pending revision while the model writes it; sent only to a client that advertised ui.surface.stream. Committed by the snapshot at that revision.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/SurfaceStreamPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ui.surface.stream_abort",
+      "summary": "The pending revision's streamed parts are withdrawn: show the last committed revision, or nothing.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/SurfaceStreamAbortPayload"
           }
         }
       ]

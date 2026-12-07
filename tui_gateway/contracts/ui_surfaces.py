@@ -27,6 +27,7 @@ class ClientSurfaces(_Advertised):
     schema_version: int = Field(alias="schema")
     renderers: dict[str, SurfaceRendererSupport] = Field(default_factory=dict)
     max_payload_bytes: int | None = None
+    capabilities: list[str] | None = None  # optional surface features: ``ui.surface.stream``
 
 
 class GatewaySurfaces(Result):
@@ -196,3 +197,26 @@ class SurfaceRemovedPayload(Payload):
 
 
 event("ui.surface.removed", SurfaceRemovedPayload, doc="The surface was removed; its transcript row keeps the fallback text.")
+
+
+class SurfaceStreamPayload(Payload):
+    surface_id: str
+    revision: int  # the pending revision: the committed revision plus one
+    seq: int  # 0, 1, 2, … within one pending revision
+    messages: list[JsonValue]  # whole A2UI messages, as the SDK emitted them, in its order
+    size_hint: SizeHint | None = None  # present when the structure so far changed it
+
+
+event("ui.surface.stream", SurfaceStreamPayload,
+      doc="Provisional A2UI messages of a surface's pending revision while the model writes it; sent only to "
+          "a client that advertised ui.surface.stream. Committed by the snapshot at that revision.")
+
+
+class SurfaceStreamAbortPayload(Payload):
+    surface_id: str
+    revision: int
+    reason: str  # invalid, error, stopped, retried, superseded, not_drawn
+
+
+event("ui.surface.stream_abort", SurfaceStreamAbortPayload,
+      doc="The pending revision's streamed parts are withdrawn: show the last committed revision, or nothing.")

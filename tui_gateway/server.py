@@ -1550,8 +1550,8 @@ def _session_info(agent, session: dict | None = None) -> dict:
         info["credential_warning"] = warn
     # methods_threads, methods_surfaces, methods_session_branch, methods_prompt, methods_scope
     info.update(coordinator_mode=_coordinator_mode(sess),
-                capabilities=[*THREAD_CAPABILITIES, *SURFACE_CAPABILITIES, *BRANCH_CAPABILITIES,
-                              *PROMPT_CAPABILITIES, *SESSION_SCOPE_CAPABILITIES])
+                capabilities=[*THREAD_CAPABILITIES, *SURFACE_CAPABILITIES, *_surface_stream_capabilities(sess.get("agent") or agent),
+                              *BRANCH_CAPABILITIES, *PROMPT_CAPABILITIES, *SESSION_SCOPE_CAPABILITIES])
     return info
 
 
