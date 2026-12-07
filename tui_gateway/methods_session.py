@@ -357,13 +357,17 @@ def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> 
                     # copied transcript on the wire — its result contract forbids
                     # ``messages``, and serializing the parent's history through the
                     # renderer is exactly what the method exists to avoid.
+                    scope_wire, scope_err = _check_idempotent_create_scope(rid, session, params)
+                    if scope_err is not None:
+                        return scope_err
                     return _ok(rid, {
                         "session_id": existing_sid, "stored_session_id": session["session_key"],
                         "message_count": len(history),
+                        "scope": scope_wire,
                         **({"messages_omitted": True} if copy_parent_history
                            else {"messages": _history_to_messages(history, profile_home=session.get("profile_home"))}),
                         "info": {**_lazy_info_route(session, override), "tools": {}, "skills": {}, "cwd": session["cwd"], "branch": git_probe.branch(session["cwd"]),
-                                 "project": _project_info_for_cwd(session["cwd"]), "lazy": True,
+                                 "project": _project_info_for_cwd(session["cwd"]), "scope": scope_wire, "lazy": True,
                                  "desktop_contract": DESKTOP_BACKEND_CONTRACT,
                                  "profile_name": _response_profile_name(profile)}})
                 # The session was closed between the original create and the retry —
@@ -392,6 +396,11 @@ def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> 
     # Only a chosen workspace persists as cwd; the launch-dir fallback is "No workspace"
     # (#108205: the desktop arm lets the client vouch for a host-invisible path, #52589 provenance).
     explicit_cwd, session_cwd, remote_cwd = _resolve_create_cwd(params, source, profile_home)
+    key, explicit_cwd, session_cwd, scope_dict, scope_err = _prepare_create_scope(
+        rid, params, key, explicit_cwd, session_cwd, profile_home, idem_key
+    )
+    if scope_err is not None:
+        return scope_err
     _enable_gateway_prompts()
     from .methods_session_model_guard import create_overrides
     try:
@@ -429,6 +438,8 @@ def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> 
             "transport": current_transport() or _stdio_transport,
             "auth_user_id": _transport_auth_user_id(current_transport())}
         _register_session_cwd(_sessions[sid])
+        if scope_dict is not None:
+            _bind_live_session_scope(sid, _sessions[sid], scope_dict)
         if idem_key is not None:
             _idempotency_keys[idem_key] = (sid, now)
     if session_model_override:
@@ -468,11 +479,13 @@ def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> 
     cwd = _sessions[sid]["cwd"]
     override = session_model_override or {}
     messages = _history_to_messages(history, profile_home=profile_home)  # hidden seed rows are not on the wire; count what is (as resume does)
+    scope_wire = _session_scope_wire(_sessions[sid])
     return _ok(rid, {
         "session_id": sid, "stored_session_id": key, "message_count": len(messages),
+        "scope": scope_wire,
         **({"messages_omitted": True} if copy_parent_history else {"messages": messages}),
         "info": {**_lazy_info_route(_sessions[sid], override), "tools": {}, "skills": {}, "cwd": cwd, "branch": git_probe.branch(cwd),
-                 "project": _project_info_for_cwd(cwd), "lazy": True, "desktop_contract": DESKTOP_BACKEND_CONTRACT,
+                 "project": _project_info_for_cwd(cwd), "scope": scope_wire, "lazy": True, "desktop_contract": DESKTOP_BACKEND_CONTRACT,
                  "profile_name": _response_profile_name(profile)}})
 
 
@@ -877,6 +890,7 @@ def _resume_reuse_live_locked(ctx: _Resume, sid: str, session: dict) -> dict:
                                     transport=current_transport() or _stdio_transport,
                                     inline_images=ctx.inline_images)
     payload["resumed"] = ctx.target
+    _attach_resume_scope(ctx, sid, session, payload)
     if ctx.defer_history:
         payload.update(messages=[], hydrating=bool(session.get("resume_hydrating")),
                        message_count=int(session.get("resume_message_count") or payload["message_count"]))
@@ -900,6 +914,7 @@ def _resume_response(
                **({"messages_omitted": ctx.omit_messages} if hydrating is None else {"hydrating": hydrating}),
                "info": info, "inflight": None, "running": running, "session_key": ctx.target,
                "started_at": record["created_at"] if started_at is None else started_at, "status": status}
+    _attach_resume_scope(ctx, sid, record, payload)
     if auto_continue is not None:
         payload["auto_continue"] = auto_continue
     return _ok(ctx.rid, _attach_todo_state(payload, record))
@@ -1095,44 +1110,7 @@ def _(rid, params: dict, session: dict) -> dict:
 
 @method("session.workspace.move")
 def _(rid, params: dict) -> dict:
-    """Re-home a STORED session's workspace (by ``session_key``; no live agent required). git branch/root are
-    REPLACED (a stale ``git_repo_root`` kept the session under the project it left); a live agent follows even
-    mid-turn (refusing made the UI claim success while state.db kept the old cwd)."""
-    if not (target := _str_param(params, "session_key")):
-        return _err(rid, 4007, "session_key required")
-    if not (raw := _str_param(params, "cwd")):
-        return _err(rid, 4016, "cwd required")
-    from hermes_constants import translate_cwd_for_wsl_backend
-    # Snapshot under the lock — concurrent RPCs mutate _sessions.
-    with _sessions_lock:
-        live_sid, live = next(
-            ((sid, sess) for sid, sess in list(_sessions.items()) if sess.get("session_key") == target), ("", None))
-    # The live session's profile decides (as _set_session_cwd below does); an ssh workspace is never host-validated.
-    home = live.get("profile_home") if live is not None else _profile_home(params.get("profile"))
-    try:
-        target_cwd = _workspace_cwd(home, translate_cwd_for_wsl_backend(raw))
-    except ValueError:
-        return _err(rid, 4017, f"working directory does not exist: {raw}")
-    branch, root = git_probe.branch(target_cwd), git_probe.common_repo_root(target_cwd)
-    with _profile_db(params, writer=True) as db:
-        if db is None:
-            return _db_unavailable_error(rid, code=5007)
-        # A draft has no row yet; the live re-home still applies (row inherits cwd on write).
-        if not db.get_session(target):
-            if live is None:
-                return _err(rid, 4007, "session not found")
-        else:
-            try:
-                db.update_session_cwd(target, target_cwd, branch, root, replace_git_meta=True)
-            except Exception as e:
-                return _err(rid, 5007, f"move failed: {e}")
-    if live is not None:
-        try:
-            _set_session_cwd(live, target_cwd)
-        except ValueError as e:
-            return _err(rid, 4017, str(e))
-        _emit("session.info", live_sid, _cwd_info(live, target_cwd, branch=branch))
-    return _ok(rid, {"cwd": target_cwd, "branch": branch, "git_repo_root": root})
+    return _handle_workspace_move(rid, params)
 
 
 @method("session.active_list")

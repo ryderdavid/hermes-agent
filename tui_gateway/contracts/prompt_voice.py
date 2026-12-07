@@ -10,7 +10,7 @@ from __future__ import annotations
 from pydantic import Field
 
 from .base import JsonValue, Params, Result, WireEnum
-from .common import OpenModel, PendingApproval, SessionParams
+from .common import OpenModel, PendingApproval, SessionParams, SessionScopeInfo
 from .registry import method
 
 # ── prompt.submit ─────────────────────────────────────────────────────────────────────────────
@@ -59,6 +59,9 @@ class PromptSubmitParams(SessionParams):
     # phase of this send. Never changes admission. Sent only to a gateway advertising
     # ``prompt.submit.client_send_id`` (an older one refuses the unknown key).
     client_send_id: str | None = None
+    expected_scope_revision: int | None = None
+    expected_project_id: str | None = None
+    expected_scope_mode: str | None = None
     # In-process only: injected by the hosted-room / bot-relay handlers, never accepted from a
     # client (a client dict for ``_turn_author`` answers 4124). Excluded from the rendered wire.
     hosted_task: JsonValue | None = Field(default=None, exclude=True, alias="_hosted_task")
@@ -92,6 +95,8 @@ class PromptSubmitResult(Result):
     # the OWNER's FIFO (``status: queued``) and runs there after the current turn; nothing runs here.
     admission_id: str | None = None
     forwarded: bool | None = None
+    stored_session_id: str | None = None
+    scope: SessionScopeInfo | None = None
 
 
 method("prompt.submit", params=PromptSubmitParams, result=PromptSubmitResult,
@@ -132,6 +137,9 @@ method("clipboard.paste", params=ClipboardPasteParams, result=AttachedImageResul
 
 class ImageAttachParams(SessionParams):
     path: str  # a host path, optionally followed by remainder text (drop syntax accepted)
+    expected_scope_revision: int | None = None
+    expected_project_id: str | None = None
+    expected_scope_mode: str | None = None
 
 
 method("image.attach", params=ImageAttachParams, result=AttachedImageResult,
@@ -146,6 +154,9 @@ class ImageAttachBytesParams(SessionParams):
     data: str | None = None
     filename: str | None = None
     ext: str | None = None
+    expected_scope_revision: int | None = None
+    expected_project_id: str | None = None
+    expected_scope_mode: str | None = None
 
 
 method("image.attach_bytes", params=ImageAttachBytesParams, result=AttachedImageResult,
@@ -162,6 +173,9 @@ class PdfAttachParams(SessionParams):
     filename: str | None = None
     first_page: int | None = None
     last_page: int | None = None
+    expected_scope_revision: int | None = None
+    expected_project_id: str | None = None
+    expected_scope_mode: str | None = None
 
 
 class PdfPage(ImageMeta):
@@ -198,6 +212,9 @@ class FileAttachParams(SessionParams):
     data_url: str | None = None
     name: str | None = None
     staged_upload: StagedFileUpload | None = None
+    expected_scope_revision: int | None = None
+    expected_project_id: str | None = None
+    expected_scope_mode: str | None = None
 
 
 class FileAttachResult(Result):
@@ -207,6 +224,7 @@ class FileAttachResult(Result):
     ref_path: str
     ref_text: str
     uploaded: bool
+    scope: SessionScopeInfo | None = None
 
 
 method("file.attach", params=FileAttachParams, result=FileAttachResult,

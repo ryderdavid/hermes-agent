@@ -199,6 +199,57 @@ server_request("approval", params=ApprovalRequestParams, result=ApprovalResult,
                doc="A dangerous command awaits the user's decision.")
 
 
+# ── scope_decision (owner-only project scope consent) ─────────────────────────────────────────
+
+
+class ScopeDecisionChoice(WireEnum):
+    bind = "bind"
+    switch = "switch"
+    allow_once = "allow_once"
+    deny = "deny"
+
+
+class ScopeRefPayload(Params):
+    mode: str = "unscoped"
+    project_id: str | None = None
+    project_name: str | None = None
+
+
+class ScopeDestinationPayload(Params):
+    project_id: str | None = None
+    project_name: str | None = None
+    root: str | None = None
+
+
+class ScopeDecisionRequestParams(ServerRequestParams):
+    """Owner-only cross-project or first-repository access decision request."""
+
+    request_id: str
+    stored_session_id: str
+    revision: int
+    current_scope: ScopeRefPayload
+    destination: ScopeDestinationPayload
+    actor: str = "parent"
+    subagent_id: str | None = None
+    subagent_goal: str | None = None
+    operation: str = ""
+    access_mode: str = "read"
+    target_path: str = ""
+    effect_summary: str = ""
+    allowed_decisions: list[ScopeDecisionChoice] = Field(default_factory=list)
+    expires_at: float | None = None
+
+
+class ScopeDecisionResult(Result):
+    decision: ScopeDecisionChoice
+    chosen_project_id: str | None = None
+    revision: int | None = None
+
+
+server_request("scope_decision", params=ScopeDecisionRequestParams, result=ScopeDecisionResult,
+               doc="An operation outside the session's current project scope awaits an explicit owner decision.")
+
+
 # ── one-string prompts ────────────────────────────────────────────────────────────────────────
 
 

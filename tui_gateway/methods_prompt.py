@@ -896,7 +896,7 @@ def _admit_prompt_submit(rid, params: dict, client_send_id: str | None = None) -
         # Client-side barge-in: latch so this turn's model message carries the note.
         from tools.tts_streaming import mark_speech_interrupted
         mark_speech_interrupted()
-    session, err = _sess_nowait(params, rid)
+    session, err = _sess_nowait_scoped(params, rid)
     if err:
         return err
     from tools.bot_relay import DeliveryAuthor
@@ -1028,7 +1028,15 @@ def _admit_prompt_submit(rid, params: dict, client_send_id: str | None = None) -
     # Handle lets session.interrupt tell a live turn from a stuck `running` flag.
     session["_run_thread"] = run_thread
     run_thread.start()
-    return _ok(rid, {"status": "streaming", **survivor_fields})
+    return _ok(
+        rid,
+        {
+            "status": "streaming",
+            "stored_session_id": session.get("session_key"),
+            "scope": _session_scope_wire(session),
+            **survivor_fields,
+        },
+    )
 
 
 @method("clipboard.paste")
@@ -1060,6 +1068,8 @@ def _(rid, params: dict) -> dict:
     session, err = _sess_building(params, rid)
     if err:
         return err
+    if (scope_err := _validate_admission_scope(rid, session, params)) is not None:
+        return scope_err
     raw = str(params.get("path", "") or "").strip()
     if not raw:
         return _err(rid, 4015, "path required")
@@ -1090,6 +1100,8 @@ def _(rid, params: dict) -> dict:
     session, err = _sess_building(params, rid)
     if err:
         return err
+    if (scope_err := _validate_admission_scope(rid, session, params)) is not None:
+        return scope_err
     raw_b64 = str(params.get("content_base64") or params.get("data") or "").strip()
     if not raw_b64:
         return _err(rid, 4015, "content_base64 required")
@@ -1124,6 +1136,8 @@ def _(rid, params: dict) -> dict:
     session, err = _sess_building(params, rid)
     if err:
         return err
+    if (scope_err := _validate_admission_scope(rid, session, params)) is not None:
+        return scope_err
     if shutil.which("pdftoppm") is None:
         return _err(rid, 5028, "pdftoppm not installed (poppler-utils package required)")
     raw_path = str(params.get("path", "") or "").strip()
@@ -1174,23 +1188,28 @@ def _(rid, params: dict) -> dict:
 
 @method("file.attach")
 def _(rid, params: dict) -> dict:
-    """Stage a non-image file into the session workspace; returns a workspace-relative
-    ``@file:`` ref.  ``data_url`` carries the bytes when ``path`` isn't gateway-visible."""
+    """Stage a non-image file into the session workspace (or lazy private scratch for Quick Chat);
+    returns a workspace-relative ``@file:`` ref and acknowledged scope."""
     session, err = _sess_building(params, rid)
     if err:
         return err
+    if (scope_err := _validate_admission_scope(rid, session, params)) is not None:
+        return scope_err
     raw, data_url, name = (
         str(params.get(k, "") or "").strip() for k in ("path", "data_url", "name"))
     if not raw and not data_url:
         return _err(rid, 4015, "path or data_url required")
     try:
+        scratch_path = _ensure_lazy_scratch_for_session(session)
+        if scratch_path is not None:
+            session["cwd"] = str(scratch_path)
         stored_path, uploaded = _stage_session_file_attachment(
             session, raw_path=raw, data_url=data_url, name=name)
         ref_path = _attachment_ref_path(session, stored_path)
         return _ok(rid, {
             "attached": True, "name": stored_path.name, "path": str(stored_path),
             "ref_path": ref_path, "ref_text": f"@file:{_format_ref_value(ref_path)}",
-            "uploaded": uploaded})
+            "uploaded": uploaded, "scope": _session_scope_wire(session)})
     except Exception as e:
         return _err(rid, 5028, str(e))
 
@@ -1212,7 +1231,7 @@ def _(rid, params: dict) -> dict:
 
 @method("input.detect_drop")
 def _(rid, params: dict) -> dict:
-    session, err = _sess_nowait(params, rid)
+    session, err = _sess_nowait_scoped(params, rid)
     if err:
         return err
     try:

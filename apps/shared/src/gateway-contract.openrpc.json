@@ -2887,6 +2887,42 @@
       }
     },
     {
+      "name": "projects.discovery_policy.get",
+      "summary": "Read the profile's Project folders discovery policy (desktop.repo_scan_*); grants no chat access.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ProjectsDiscoveryPolicyGetParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ProjectsDiscoveryPolicyGetResult"
+        }
+      }
+    },
+    {
+      "name": "projects.discovery_policy.set",
+      "summary": "Update the profile's Project folders discovery policy (desktop.repo_scan_*); grants no chat access.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ProjectsDiscoveryPolicySetParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ProjectsDiscoveryPolicySetResult"
+        }
+      }
+    },
+    {
       "name": "projects.for_cwd",
       "summary": "Which project (if any) owns a directory, plus the resolved cwd and its git branch.",
       "params": [
@@ -3225,6 +3261,42 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/RollbackRestoreResult"
+        }
+      }
+    },
+    {
+      "name": "scope.decision.respond",
+      "summary": "Submit an explicit authenticated owner decision for a pending scope request.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ScopeDecisionRespondParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ScopeDecisionRespondResult"
+        }
+      }
+    },
+    {
+      "name": "scope.get",
+      "summary": "Read the canonical project scope, revision, and open consent requests for a session.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ScopeGetParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ScopeGetResult"
         }
       }
     },
@@ -20396,6 +20468,42 @@
               }
             ],
             "default": null
+          },
+          "expected_scope_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Scope Revision"
+          },
+          "expected_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Project Id"
+          },
+          "expected_scope_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Scope Mode"
           }
         },
         "required": [
@@ -20430,6 +20538,17 @@
           "uploaded": {
             "title": "Uploaded",
             "type": "boolean"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionScopeInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -21063,6 +21182,17 @@
             ],
             "default": null,
             "title": "Session Authority"
+          },
+          "session_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionScopeCapability"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -23383,6 +23513,42 @@
             ],
             "default": null,
             "title": "Ext"
+          },
+          "expected_scope_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Scope Revision"
+          },
+          "expected_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Project Id"
+          },
+          "expected_scope_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Scope Mode"
           }
         },
         "required": [
@@ -23413,6 +23579,42 @@
           "path": {
             "title": "Path",
             "type": "string"
+          },
+          "expected_scope_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Scope Revision"
+          },
+          "expected_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Project Id"
+          },
+          "expected_scope_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Scope Mode"
           }
         },
         "required": [
@@ -28786,6 +28988,42 @@
             ],
             "default": null,
             "title": "Last Page"
+          },
+          "expected_scope_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Scope Revision"
+          },
+          "expected_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Project Id"
+          },
+          "expected_scope_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Scope Mode"
           }
         },
         "required": [
@@ -35570,6 +35808,112 @@
         "title": "ProjectsDiscoverReposResult",
         "type": "object"
       },
+      "ProjectsDiscoveryPolicyGetParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          }
+        },
+        "title": "ProjectsDiscoveryPolicyGetParams",
+        "type": "object"
+      },
+      "ProjectsDiscoveryPolicyGetResult": {
+        "additionalProperties": false,
+        "properties": {
+          "discovery_policy": {
+            "$ref": "#/components/schemas/RepoDiscoveryPolicy"
+          }
+        },
+        "required": [
+          "discovery_policy"
+        ],
+        "title": "ProjectsDiscoveryPolicyGetResult",
+        "type": "object"
+      },
+      "ProjectsDiscoveryPolicySetParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Enabled"
+          },
+          "roots": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Roots"
+          },
+          "exclude_paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Exclude Paths"
+          }
+        },
+        "title": "ProjectsDiscoveryPolicySetParams",
+        "type": "object"
+      },
+      "ProjectsDiscoveryPolicySetResult": {
+        "additionalProperties": false,
+        "properties": {
+          "discovery_policy": {
+            "$ref": "#/components/schemas/RepoDiscoveryPolicy"
+          }
+        },
+        "required": [
+          "discovery_policy"
+        ],
+        "title": "ProjectsDiscoveryPolicySetResult",
+        "type": "object"
+      },
       "ProjectsForCwdParams": {
         "additionalProperties": false,
         "description": "Absent ``cwd`` resolves the gateway's default completion cwd.",
@@ -36403,6 +36747,42 @@
             ],
             "default": null,
             "title": "Client Send Id"
+          },
+          "expected_scope_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Scope Revision"
+          },
+          "expected_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Project Id"
+          },
+          "expected_scope_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Scope Mode"
           }
         },
         "required": [
@@ -36529,6 +36909,29 @@
             ],
             "default": null,
             "title": "Forwarded"
+          },
+          "stored_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stored Session Id"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionScopeInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "title": "PromptSubmitResult",
@@ -39079,6 +39482,475 @@
         "title": "RuntimeDescribeResult",
         "type": "object"
       },
+      "ScopeDecisionChoice": {
+        "enum": [
+          "bind",
+          "switch",
+          "allow_once",
+          "deny"
+        ],
+        "title": "ScopeDecisionChoice",
+        "type": "string"
+      },
+      "ScopeDecisionRequestParams": {
+        "additionalProperties": false,
+        "description": "Owner-only cross-project or first-repository access decision request.",
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "stored_session_id": {
+            "title": "Stored Session Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "current_scope": {
+            "$ref": "#/components/schemas/ScopeRefPayload"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/ScopeDestinationPayload"
+          },
+          "actor": {
+            "default": "parent",
+            "title": "Actor",
+            "type": "string"
+          },
+          "subagent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Subagent Id"
+          },
+          "subagent_goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Subagent Goal"
+          },
+          "operation": {
+            "default": "",
+            "title": "Operation",
+            "type": "string"
+          },
+          "access_mode": {
+            "default": "read",
+            "title": "Access Mode",
+            "type": "string"
+          },
+          "target_path": {
+            "default": "",
+            "title": "Target Path",
+            "type": "string"
+          },
+          "effect_summary": {
+            "default": "",
+            "title": "Effect Summary",
+            "type": "string"
+          },
+          "allowed_decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ScopeDecisionChoice"
+            },
+            "title": "Allowed Decisions",
+            "type": "array"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expires At"
+          }
+        },
+        "required": [
+          "session_id",
+          "request_id",
+          "stored_session_id",
+          "revision",
+          "current_scope",
+          "destination"
+        ],
+        "title": "ScopeDecisionRequestParams",
+        "type": "object"
+      },
+      "ScopeDecisionRespondParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Session Id"
+          },
+          "stored_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stored Session Id"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Revision"
+          },
+          "chosen_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Chosen Project Id"
+          }
+        },
+        "required": [
+          "request_id",
+          "decision"
+        ],
+        "title": "ScopeDecisionRespondParams",
+        "type": "object"
+      },
+      "ScopeDecisionRespondResult": {
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "stored_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stored Session Id"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Revision"
+          },
+          "replayed": {
+            "default": false,
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "grant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Grant Id"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionScopeInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "transcript_event": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Transcript Event"
+          }
+        },
+        "required": [
+          "request_id",
+          "decision",
+          "status"
+        ],
+        "title": "ScopeDecisionRespondResult",
+        "type": "object"
+      },
+      "ScopeDecisionResult": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/ScopeDecisionChoice"
+          },
+          "chosen_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Chosen Project Id"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Revision"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "ScopeDecisionResult",
+        "type": "object"
+      },
+      "ScopeDestinationPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Project Id"
+          },
+          "project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Project Name"
+          },
+          "root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Root"
+          }
+        },
+        "title": "ScopeDestinationPayload",
+        "type": "object"
+      },
+      "ScopeGetParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Session Id"
+          },
+          "stored_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stored Session Id"
+          }
+        },
+        "title": "ScopeGetParams",
+        "type": "object"
+      },
+      "ScopeGetResult": {
+        "additionalProperties": false,
+        "properties": {
+          "stored_session_id": {
+            "title": "Stored Session Id",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/SessionScopeInfo"
+          },
+          "open_requests": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Open Requests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "stored_session_id",
+          "scope"
+        ],
+        "title": "ScopeGetResult",
+        "type": "object"
+      },
+      "ScopeRefPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "default": "unscoped",
+            "title": "Mode",
+            "type": "string"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Project Id"
+          },
+          "project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Project Name"
+          }
+        },
+        "title": "ScopeRefPayload",
+        "type": "object"
+      },
       "SecretRequestParams": {
         "additionalProperties": false,
         "properties": {
@@ -39242,6 +40114,17 @@
             ],
             "default": null,
             "title": "Stored Session Id"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionScopeInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "resumed": {
             "anyOf": [
@@ -40947,6 +41830,42 @@
             ],
             "default": null,
             "title": "Idempotency Key"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Project Id"
+          },
+          "scope_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scope Mode"
+          },
+          "creation_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Creation Mode"
           }
         },
         "title": "SessionCreateParams",
@@ -40976,6 +41895,17 @@
           },
           "info": {
             "$ref": "#/components/schemas/SessionLiveInfo"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionScopeInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -41104,6 +42034,17 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ProjectRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionScopeInfo"
               },
               {
                 "type": "null"
@@ -42146,6 +43087,17 @@
             ],
             "default": null
           },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionScopeInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "terminal_backend": {
             "default": "",
             "title": "Terminal Backend",
@@ -42827,6 +43779,17 @@
             "default": null,
             "title": "Stored Session Id"
           },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionScopeInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "resumed": {
             "anyOf": [
               {
@@ -43058,6 +44021,109 @@
           }
         },
         "title": "SessionSaveResult",
+        "type": "object"
+      },
+      "SessionScopeCapability": {
+        "additionalProperties": false,
+        "description": "Advertised on ``gateway.ready`` when the gateway enforces versioned session project scope.",
+        "properties": {
+          "version": {
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "decisions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Decisions",
+            "type": "array"
+          }
+        },
+        "title": "SessionScopeCapability",
+        "type": "object"
+      },
+      "SessionScopeInfo": {
+        "additionalProperties": false,
+        "description": "Authoritative gateway-owned scope snapshot for a canonical stored session.",
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "mode": {
+            "default": "unscoped",
+            "title": "Mode",
+            "type": "string"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Project Id"
+          },
+          "project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Project Name"
+          },
+          "allowed_roots": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Roots",
+            "type": "array"
+          },
+          "scratch_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scratch Dir"
+          },
+          "revision": {
+            "default": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "creation_mode": {
+            "default": "standard",
+            "title": "Creation Mode",
+            "type": "string"
+          },
+          "legacy_ambiguous": {
+            "default": false,
+            "title": "Legacy Ambiguous",
+            "type": "boolean"
+          },
+          "protocol_version": {
+            "default": 1,
+            "title": "Protocol Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "title": "SessionScopeInfo",
         "type": "object"
       },
       "SessionSetHiddenParams": {
@@ -44127,13 +45193,56 @@
             "type": "string"
           },
           "cwd": {
-            "title": "Cwd",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cwd"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Project Id"
+          },
+          "scope_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scope Mode"
+          },
+          "expected_scope_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Scope Revision"
           }
         },
         "required": [
-          "session_key",
-          "cwd"
+          "session_key"
         ],
         "title": "SessionWorkspaceMoveParams",
         "type": "object"
@@ -44168,6 +45277,42 @@
             ],
             "default": null,
             "title": "Git Repo Root"
+          },
+          "stored_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stored Session Id"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionScopeInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "transcript_event": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Transcript Event"
           }
         },
         "required": [
@@ -55773,6 +56918,24 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/ValueResult"
+        }
+      }
+    },
+    {
+      "name": "scope_decision",
+      "summary": "An operation outside the session's current project scope awaits an explicit owner decision.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ScopeDecisionRequestParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ScopeDecisionResult"
         }
       }
     },
