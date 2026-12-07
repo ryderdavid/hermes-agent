@@ -10,11 +10,15 @@ Subclasses customise the launch defaults and vendor quirks through class attribu
 ``marker_base_url``, ``placeholder_model``, ``label``, ``missing_command_hint``,
 ``unsupported_transport_hint``) and two hooks (:meth:`ACPClient.model_entry_disabled`,
 :meth:`ACPClient.early_exit_error`).
+
+A client bound to the agent it serves (:meth:`ACPClient.bind_surface_owner`) offers each prompt's session
+the surfaces MCP bridge when that agent is granted one (openspec surface-mcp-bridge MB8).
 """
 
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import errno
 import json
 import logging
@@ -26,6 +30,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import weakref
 from collections import deque
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -50,6 +55,11 @@ _ROLE_LABELS = {"system": "System", "user": "User", "assistant": "Assistant", "t
 # Probe verdicts per binary path (~50ms --help paid once per process). Only definitive
 # True/False is cached, so a CLI installed mid-session is picked up.
 _ACP_PROBE_CACHE: dict[str, bool] = {}
+# The MCP servers the next ``session/new`` in this context names: the surfaces bridge for one prompt
+# (openspec surface-mcp-bridge MB8), else none. A context variable, so concurrent callers of one shared
+# client never see each other's.
+_SESSION_MCP_SERVERS: contextvars.ContextVar[tuple[dict[str, Any], ...]] = contextvars.ContextVar(
+    "acp_session_mcp_servers", default=())
 _PROMPT_PREAMBLE = (
     "You are being used as the active ACP agent backend for Hermes.",
     "Use ACP capabilities to complete tasks.",
@@ -202,6 +212,15 @@ def _format_messages_as_prompt(
     return "\n\n".join(section.strip() for section in sections if section and section.strip())
 
 
+def _tool_names(tools: list[dict[str, Any]] | None) -> set[str]:
+    names = set()
+    for tool in tools or []:
+        fn = tool.get("function") if isinstance(tool, dict) else None
+        if isinstance(fn, dict) and isinstance(fn.get("name"), str):
+            names.add(fn["name"].strip())
+    return names
+
+
 def _render_message_content(content: Any) -> str:
     if content is None:
         return ""
@@ -300,6 +319,33 @@ class ACPClient:
     unsupported_transport_hint: str = (
         "Either install a CLI release that supports --acp, or point the provider at a working command/args pair.")
 
+    #: The agent whose turns this client serves (:meth:`bind_surface_owner`); None for discovery and
+    #: auxiliary clients, which are never offered the surfaces bridge.
+    _surface_owner: Callable[[], Any] | None = None
+
+    def bind_surface_owner(self, agent: Any) -> None:
+        """Serve *agent*'s turns: a prompt that forwards its surface tools runs in an ACP session offered the
+        surfaces MCP bridge instead, when :func:`agent.transports.surface_mcp_bridge.bridge_for` grants one
+        (openspec surface-mcp-bridge MB8: every ACP agent, decided by viewer and model locality only)."""
+        try:
+            self._surface_owner = weakref.ref(agent)
+        except TypeError:  # not weakly referenceable (a test stand-in)
+            self._surface_owner = lambda: agent
+
+    def _surface_bridge(self, tools: list[dict[str, Any]] | None) -> Any:
+        """A started bridge for this prompt, or None. Only a request that forwards a surface tool gets one, so
+        a summary or title call on the same client never draws."""
+        owner = self._surface_owner() if self._surface_owner is not None else None
+        if owner is None:
+            return None
+        try:
+            from agent.transports.surface_mcp_bridge import CHAT_TOOLS, bridge_for
+            return bridge_for(owner) if _tool_names(tools) & set(CHAT_TOOLS) else None
+        except Exception:  # a bridge that cannot start costs the turn its MCP cards, never the turn
+            logger.warning("%s: the surfaces bridge did not start; surface tools stay in the prompt", self.label,
+                           exc_info=True)
+            return None
+
     def model_entry_disabled(self, entry: dict[str, Any]) -> bool:
         """True when an advertised model entry is unavailable to this account (vendor ``_meta``)."""
         return False
@@ -376,8 +422,18 @@ class ACPClient:
         self, *, model: str | None = None, messages: list[dict[str, Any]] | None = None, timeout: float | None = None,
         tools: list[dict[str, Any]] | None = None, tool_choice: Any = None, stream: bool = False, **_: Any,
     ) -> Any:
+        bridge = self._surface_bridge(tools)
+        servers = (bridge.relay_server(),) if bridge is not None else ()
+        if bridge is not None:  # the bridge serves these tools; forwarding them too would offer each twice
+            tools = [t for t in tools or [] if not _tool_names([t]) & set(bridge.scope.tools)]
         prompt_text = _format_messages_as_prompt(messages or [], model=model, tools=tools, tool_choice=tool_choice)
-        response_text, reasoning = self._run_prompt(prompt_text, timeout_seconds=_effective_timeout(timeout), model=model)
+        token = _SESSION_MCP_SERVERS.set(servers)
+        try:
+            response_text, reasoning = self._run_prompt(prompt_text, timeout_seconds=_effective_timeout(timeout), model=model)
+        finally:
+            _SESSION_MCP_SERVERS.reset(token)
+            if bridge is not None:
+                bridge.close()
         tool_calls, cleaned_text = _extract_tool_calls_from_text(response_text)
         message = SimpleNamespace(
             content=cleaned_text, tool_calls=tool_calls, reasoning=reasoning or None, reasoning_content=reasoning or None,
@@ -488,7 +544,7 @@ class ACPClient:
 
         try:
             _request("initialize", _INITIALIZE_PARAMS)
-            session = _request("session/new", {"cwd": self._acp_cwd, "mcpServers": []}) or {}
+            session = _request("session/new", {"cwd": self._acp_cwd, "mcpServers": list(_SESSION_MCP_SERVERS.get())}) or {}
             if not str(session.get("sessionId") or "").strip():
                 raise RuntimeError(f"{self.label} did not return a sessionId.")
             yield session, _request
