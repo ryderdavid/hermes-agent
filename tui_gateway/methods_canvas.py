@@ -389,6 +389,8 @@ def _canvas_tool_edit(args: dict, tool_call_id: str | None, *, worker_target=Non
     sid, session = worker_target[:2] if worker_target is not None else _surface_tool_session()
     if session is None:
         raise canvas_service.EditRefused("no_session", "This chat cannot show a canvas. Answer in text.")
+    if worker_target is None:
+        _surface_refuse_local_turn(sid, session, "canvas_edit", tool_call_id)  # methods_surfaces
     done = _canvas_apply(sid, session, args.get("ops"), agent=True, name=args.get("surface"),
                          worker_target=worker_target,
                          base_revision=args.get("base_revision"), title=args.get("title"),

@@ -20,6 +20,11 @@ ANSWER_RESERVE_BYTES = MAX_ACTION_CONTEXT_BYTES + 512
 # The tools whose result row a surface is anchored to. A row of any other tool is never annotated, whatever
 # its call id: annotation makes the API server expose the row's display metadata.
 SURFACE_TOOLS = ("ui_render", "ui_ask", "canvas_edit")
+# A turn a local model serves draws nothing (docs/ui-surfaces.md §1): the refusal the model reads, and the
+# key its tool-result row is marked with (§6).
+LOCAL_MODEL_REFUSAL = ("This turn is answered by a local model, which replies in text only: nothing was drawn. "
+                       "Answer in text.")
+TEXT_ONLY_KEY = "text_only"
 # One render at a time per conversation (``locks.conversation_lock``): a surface id is chosen from the
 # name before the payload is compiled against it, and two calls with one new name must not choose two ids.
 
@@ -42,6 +47,15 @@ class Rendered:
 def _text(args: dict, key: str) -> str:
     value = args.get(key)
     return value.strip() if isinstance(value, str) else ""
+
+
+def refuse_local_turn(local_turn: bool, *, session_id: str | None = None, renderer: str = a2ui.RENDERER) -> None:
+    """Refuse a ``ui_render`` / ``ui_ask`` call from a turn a local model serves; the gateway asks first,
+    before anything is checked or stored. The tools are withheld from an agent built for a local model;
+    this covers one that a fallback or a model switch moved there."""
+    if local_turn:
+        diagnostics.log("render_refused", session_id=session_id, renderer=renderer, reason="local_model")
+        raise RenderRefused("local_model", [LOCAL_MODEL_REFUSAL])
 
 
 def _checked_arguments(args: dict) -> tuple[str, str, str, dict | None]:
