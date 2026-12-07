@@ -29,6 +29,11 @@ Done 2026-12-06 20:29 with Ryder's go-ahead ("Approved to work this to completio
 
 - [x] 4.1 Update `~/Code/handoffs/epic-runner-live-deploy.sh` to fetch the target SHA from `devclone` first.
 - [ ] 4.2 Rehearse a deploy of the current SHA and a rollback. Show the health check ok and the dashboard model picker answering.
+  - 2026-12-06, partly done:
+    - Deploy path proven: `c2afa138b1`, which the live clone did not have, was fetched from `devclone` and deployed healthy at 20:33.
+    - The script's automatic rollback ran twice, and both times returned a healthy `c2afa138b1`.
+    - Not done: a spaced manual rollback (deploy `0208f4a8ed`, then forward again). The run was refused by the permission check and is waiting for Ryder. The model picker is not checked either; it needs a dashboard sign-in.
+    - Finding, a separate issue: a deploy that restarts a gateway only about 30 s old fails. The new gateway can't bind `0.0.0.0:8642` ("address already in use"), parks `api_server` and stays DEGRADED, so the health check fails. Seen at 20:34 and 20:43, both right after a restart. Deploys spaced minutes apart worked all day. What holds the port is unknown; a guess is a child of the old gateway.
 
 ## 5. Docs and tooling
 
