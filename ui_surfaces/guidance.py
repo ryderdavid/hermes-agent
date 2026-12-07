@@ -120,22 +120,24 @@ def escalation_guidance(names: set[str]) -> str:
 # are accepted whatever the prompt asks for.
 DIRECT_JSON_GUIDANCE = (
     "## Writing a card\n"
-    "Write the a2ui argument of ui_render and ui_ask as Direct JSON: a JSON array of A2UI v1.0 messages "
-    "holding one createSurface with a flat components list and an optional dataModel (the gateway fills in "
-    "surfaceId and catalogId). Each component is an object with an id, its component name and the arguments "
-    "the tool description lists, as named properties; the top one has id \"root\", and child or children "
-    "name other ids. A binding is {\"@path\": \"/a\"}, a function call {\"@call\": \"add\", \"args\": "
-    "{\"a\": 1, \"b\": {\"@path\": \"/b\"}}}, an action {\"event\": {\"name\": \"explain\", \"context\": {}}}. "
-    "For example:\n"
-    "[{\"version\": \"1.0\", \"createSurface\": {\"components\": [{\"id\": \"root\", \"component\": \"Card\", "
-    "\"child\": \"sum\"}, {\"id\": \"sum\", \"component\": \"Metric\", \"label\": \"Sum\", \"value\": "
-    "{\"@call\": \"formatNumber\", \"args\": {\"value\": {\"@path\": \"/sum\"}}}, \"provenance\": "
-    "\"measured\", \"unit\": \"count\", \"as_of\": \"your inputs\"}], \"dataModel\": "
-    "{\"sum\": 5}}}]"
+    "Write the a2ui argument of ui_render and ui_ask as Direct JSON: a JSON array of A2UI v1.0 messages. First "
+    "a createSurface with only the root component (id \"root\") and an optional dataModel, then one "
+    "updateComponents with the rest in a flat list, parents before children, so the card draws as you write "
+    "(the gateway sets surfaceId and catalogId). A component is an object: id, component name and the tool "
+    "description's arguments as named properties; child and children name ids. A binding is "
+    "{\"@path\": \"/a\"}, a function call {\"@call\": \"add\", \"args\": {\"a\": 1, \"b\": {\"@path\": "
+    "\"/b\"}}}, an action {\"event\": {\"name\": \"explain\", \"context\": {}}}. For example:\n"
+    "[{\"version\":\"1.0\",\"createSurface\":{\"components\":[{\"id\":\"root\",\"component\":\"Card\","
+    "\"child\":\"sum\"}],\"dataModel\":{\"sum\":5}}},{\"version\":\"1.0\","
+    "\"updateComponents\":{\"components\":[{\"id\":\"sum\",\"component\":\"Metric\",\"label\":\"Sum\","
+    "\"value\":{\"@call\":\"formatNumber\",\"args\":{\"value\":{\"@path\":\"/sum\"}}},"
+    "\"provenance\":\"measured\",\"unit\":\"count\",\"as_of\":\"your inputs\"}]}}]"
 )
 EXPRESS_GUIDANCE = (
     "## Writing a card\n"
-    "Write the a2ui argument of ui_render and ui_ask in A2UI Express, as the tool description shows."
+    "Write the a2ui argument of ui_render and ui_ask in A2UI Express, as the tool description shows: starting "
+    "values first, then root, then the components it names, parents before children, so the card draws "
+    "while you write it."
 )
 _PAYLOAD_FORM_GUIDANCE = {DIRECT_JSON: DIRECT_JSON_GUIDANCE, EXPRESS: EXPRESS_GUIDANCE}
 
