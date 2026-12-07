@@ -87,7 +87,7 @@ _KEPT_FORMS = (("canvas_edit", "the canvas"), ("mock_render", "a UI mock"), ("de
                                                                           "a durable document"))
 ESCALATION_NO_KEPT_FORM = "4. Something kept (a canvas, a UI mock, a document) cannot be made here: stay at 3 or below.\n"
 ESCALATION_CANVAS_NOTE = (
-    "- A structure too big for a card (a graph of more than 40 nodes) goes to the canvas, with the main "
+    "- A structure too big for a card (a graph of more than 200 nodes) goes to the canvas, with the main "
     "finding in text."
 )
 
@@ -129,8 +129,9 @@ MOCK_GUIDANCE = (
 )
 
 
-# openspec hermes-catalog-v1-1 (C3-D10): the honesty and diagram rules, with ui_render. The 40-node line is
-# chosen by whether the canvas is offered.
+# openspec hermes-catalog-v1-1 (C3-D10): the honesty and diagram rules, with ui_render. The line for a graph a
+# Diagram cannot take (over 200 nodes, or over 40 for an app on catalog 1, C3-D8) is chosen by whether the
+# canvas is offered.
 HONEST_NUMBERS_GUIDANCE = (
     "## Honest numbers\n"
     "Every Chart, Metric and Sparkline says where its numbers come from; the app shows it under the card.\n"
@@ -156,19 +157,19 @@ _DIAGRAM_HEAD = (
     "note) instead of drawing a card per step. The user steps through them on the device; nothing is sent.\n"
     "- To change a diagram, update it under the same name: nodes already drawn keep their places. Pass "
     "relayout=true only when the user asks to tidy it up.\n"
+    "- A Diagram holds up to 200 nodes; over 40, the app shows it as a card that opens it in the canvas, so keep "
+    "one meant to be read in place to 40.\n"
 )
-DIAGRAM_CANVAS_LINE = (
-    "- A Diagram holds at most 40 nodes: a bigger graph goes on the canvas with canvas_edit, with the main "
-    "finding in text."
-)
+_DIAGRAM_TOO_BIG = "- Past 200 nodes, or when one over 40 is refused because the app draws catalog 1 only, "
+DIAGRAM_CANVAS_LINE = _DIAGRAM_TOO_BIG + "put the graph on the canvas with canvas_edit, with the main finding in text."
 DIAGRAM_NO_CANVAS_LINE = (
-    "- A Diagram holds at most 40 nodes and there is no canvas here: draw the part that matters and say in "
-    "text what was left out."
+    _DIAGRAM_TOO_BIG + "you have no canvas tool: draw the part that matters and say in text what was left out."
 )
 
 
 def diagram_guidance(names: set[str]) -> str:
-    """The diagram block, its 40-node line chosen by whether *names* has the canvas tool."""
+    """The diagram block, its line for a graph too big for a Diagram chosen by whether *names* has the canvas
+    tool."""
     return _DIAGRAM_HEAD + (DIAGRAM_CANVAS_LINE if "canvas_edit" in names else DIAGRAM_NO_CANVAS_LINE)
 
 

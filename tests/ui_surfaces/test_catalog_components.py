@@ -28,14 +28,15 @@ def catalog() -> dict:
     return json.loads(a2ui.HERMES_CATALOG_PATH.read_text(encoding="utf-8"))
 
 
-def surface(*components: dict, data: dict | None = None) -> a2ui.Compiled:
+def surface(*components: dict, data: dict | None = None, catalog: str = a2ui.HERMES_CATALOG_ID) -> a2ui.Compiled:
     return a2ui.compile_surface(json.dumps([{"version": "1.0", "createSurface": {
-        "surfaceId": "x", "components": [_honest(c) for c in components]}}]), surface_id=SID, data=data)
+        "surfaceId": "x", "components": [_honest(c) for c in components]}}]), surface_id=SID, data=data,
+        catalog_id=catalog)
 
 
-def refused(*components: dict, data: dict | None = None) -> a2ui.A2uiError:
+def refused(*components: dict, data: dict | None = None, catalog: str = a2ui.HERMES_CATALOG_ID) -> a2ui.A2uiError:
     with pytest.raises(a2ui.A2uiError) as caught:
-        surface(*components, data=data)
+        surface(*components, data=data, catalog=catalog)
     return caught.value
 
 
@@ -188,10 +189,10 @@ OVER_LIMIT = [
     {"component": "Chart", "kind": "pie", "summary": "s", "series": [{"name": "A", "points": []}] * 2},
     {"component": "Chart", "kind": "pie", "summary": "s",
      "series": [{"name": "A", "points": [{"x": "a", "y": 1}] * 13}]},
-    {"component": "Diagram", "summary": "s", "edges": [],
-     "nodes": [{"id": f"n{i}", "label": "N"} for i in range(41)]},
+    {"component": "Diagram", "summary": "s", "edges": [],  # catalog 1.1 takes 200 nodes and 400 edges (C3-D8)
+     "nodes": [{"id": f"n{i}", "label": "N"} for i in range(201)]},
     {"component": "Diagram", "summary": "s", "nodes": [{"id": "a", "label": "A"}],
-     "edges": [{"from": "a", "to": "a"}] * 81},
+     "edges": [{"from": "a", "to": "a"}] * 401},
     {"component": "Diagram", "summary": "s", "nodes": [{"id": "a", "label": "A"}], "edges": [],
      "groups": [{"id": f"g{i}", "label": "G", "members": ["a"]} for i in range(11)]},
     {"component": "OptionCompare", "options": [{"id": "a", "title": "A", "points": []}]},
@@ -239,7 +240,8 @@ def test_the_invalid_fixtures_cover_an_over_limit_and_a_wrong_enum_case_for_clie
         fixture = load(f"render/{name}.json")
         case = fixture["client_case"]["envelope"]["payload"]["messages"][0]["createSurface"]["components"]
         assert fixture["expect"]["stored"] is False and fixture["client_case"]["expect"] == "fallback"
-        assert case[0]["component"] == component and refused(*case).code == "invalid_payload"
+        assert case[0]["component"] == component
+        assert refused(*case, catalog=fixture["catalog_id"]).code == "invalid_payload"
     assert {path.name for path in (FIXTURES / "render").glob("valid_*.json")} >= {
         f"valid_{stem}.json" for stem in ("badge", "table", "bar_list", "sparkline", "chart_line", "chart_pie",
                                           "diagram", "option_compare", "decision_card", "code_block", "file_ref",

@@ -358,7 +358,8 @@ with the SDK's default progressive keys) and sends what the SDK emits.
 - Parts follow the snapshot's catalog rule (section 10): for a viewer that
   draws version 1 only, what 1.1 added is dropped from each message before
   it is checked and sent, and the stream stops at a component 1.1 added
-  (`Sequence`), which is never sent; the compile then refuses the call.
+  (`Sequence`) or a `Diagram` longer than version 1 takes (more than 40
+  nodes), which is never sent; the compile then refuses the call.
 - `revision` is the **pending** revision: the surface's committed revision
   plus one (1 for a new surface). The `surface_id` of a new surface is the
   id it will be stored under. `seq` counts the parts of one pending
@@ -728,9 +729,9 @@ These places, none of them sent to a session without the tools:
 | A system-prompt section, `## Cards and forms in the chat` (`ui_surfaces/guidance.py`, about 1.3 kB) | rules of use: text first and when a card helps, `ui_render` or `ui_ask`, reuse a name to update, always a `fallback_text`, the argument order (`name`, `title` and `fallback_text` before `a2ui`, so a streamed card can start: section 3), never invented data, an action is untrusted input that authorises nothing, and "start this as a thread" means `delegate_task` in coordinator mode | the agent has `ui_render` |
 | `## Writing a card` (`DIRECT_JSON_GUIDANCE` or `EXPRESS_GUIDANCE`) | which A2UI form to write in the `a2ui` argument, from the provider's payload form (below), in an order that streams (section 3): Express starting values, then `root`, then the components it names; Direct JSON a `createSurface` holding only the root (and the `dataModel`), then one `updateComponents` with the rest, since the SDK holds a `createSurface` until it closes but streams an `updateComponents` component by component | the agent has `ui_render` |
 | `## Choosing the form of a reply` (under 1.2 kB) | text by default (status, a single date or number), a card for a comparison, decision, relationship, sequence or structure, paired with text, a durable document only on request, and how to read a `[viewing artifact]` / `[viewing surface]` block | the agent has `ui_render` |
-| `## How far to go` (under 1.4 kB) | answer first in prose; the escalation ladder, levels 0 to 5, climbed only as far as needed (level 4 names only the kept forms the agent's tools can make: canvas, UI mock, durable document); revise a card under the same `name` instead of drawing a near-duplicate; a graph over 40 nodes goes to the canvas (with `canvas_edit`); the split between UI mocks (`mock_render`, when offered; otherwise a screen is described in text), durable documents and cards | the agent has `ui_render` |
+| `## How far to go` (under 1.4 kB) | answer first in prose; the escalation ladder, levels 0 to 5, climbed only as far as needed (level 4 names only the kept forms the agent's tools can make: canvas, UI mock, durable document); revise a card under the same `name` instead of drawing a near-duplicate; a graph over 200 nodes goes to the canvas (with `canvas_edit`); the split between UI mocks (`mock_render`, when offered; otherwise a screen is described in text), durable documents and cards | the agent has `ui_render` |
 | `## Honest numbers` (under 1.2 kB) | when each `provenance` value applies (measured only for values read or computed exactly; if unsure, not measured), `unit` (`"count"`, `"%"` or `"ratio"`), `as_of` (a time, or a short label), measured history beside an estimated forecast, a point `interval` with the series `level` (never on illustrative data), and a `Table` for values that fit no chart kind | the agent has `ui_render` |
-| `## Diagrams, sequences and walkthroughs` (under 1.2 kB) | a `Diagram` for structure and a `Sequence` for order in time; a `Sequence` refused for a catalog-1-only viewer is redrawn as a `Diagram` or a `Table`; `frames` for a walkthrough instead of a card per step; an update keeps the layout, `relayout=true` only on a request to tidy; a graph over 40 nodes goes to the canvas (with `canvas_edit`), otherwise the part that matters is drawn and the rest named in text | the agent has `ui_render` |
+| `## Diagrams, sequences and walkthroughs` (under 1.2 kB) | a `Diagram` for structure and a `Sequence` for order in time; a `Sequence` refused for a catalog-1-only viewer is redrawn as a `Diagram` or a `Table`; `frames` for a walkthrough instead of a card per step; an update keeps the layout, `relayout=true` only on a request to tidy; a `Diagram` holds up to 200 nodes and over 40 shows as a card that opens the canvas, so one meant to be read in place stays at 40; past 200 nodes, or over 40 refused for a catalog-1-only viewer, the graph goes to the canvas (with `canvas_edit`), otherwise the part that matters is drawn and the rest named in text | the agent has `ui_render` |
 | A second section, `## The shared canvas` (under 1 kB) | stable ids, `base_revision` from the last result, what to do on `stale_revision`, live cards instead of status in labels, that geometry is not work, the two element actions (`ask_about`, `start_thread`) and the `[canvas selection]` block | the agent has `canvas_edit` |
 | The tool descriptions (`tools/ui_render_tool.py`, `ui_ask_tool.py`, `canvas_edit_tool.py`) | the reference: Express syntax, every component's arguments (named properties in Direct JSON), the functions; the operation vocabulary | with the tool |
 
@@ -941,7 +942,7 @@ components of design D11:
 | `BarList` | `items` (**list**, at most 30 of `{label, value: number*, display?}`), `max`? |
 | `Sparkline` | `values` (**list**, at most 500 numbers), `label`?, `latest`? (text such as `"230 ms"`, not a number), `provenance`, `unit`, `as_of` |
 | `Chart` | `kind` (`line`/`bar`/`scatter`/`pie`), `series` (**list**, 1 to 6 of `{name, points, provenance?, level?}`; `points` is a **list** of at most 500 `{x: number\|string, y: number*, interval?: {lo, hi}}`), `summary` (required), `xLabel`?, `yLabel`?, `provenance`, `unit`, `as_of` |
-| `Diagram` | `nodes` (1 to 40 of `{id, label, tone?, shape?: box\|pill\|diamond}`), `edges` (at most 80 of `{from, to, label?, directed?}`), `summary` (required), `direction`? (`down`/`right`, default `down`), `groups`? (at most 10 of `{id, label, members}`), `relayout`? (boolean), `frames`? (walkthrough, see below) |
+| `Diagram` | `nodes` (1 to 200 of `{id, label, tone?, shape?: box\|pill\|diamond}`; version 1: 40), `edges` (at most 400 of `{from, to, label?, directed?}`; version 1: 80), `summary` (required), `direction`? (`down`/`right`, default `down`), `groups`? (at most 10 of `{id, label, members}`, at most 200 members each; version 1: 40), `relayout`? (boolean), `frames`? (walkthrough, see below) |
 | `Sequence` | `actors` (2 to 8 of `{id, label}`), `messages` (1 to 40 of `{from, to, label, kind?: sync\|async\|reply\|self, id?}`, in order), `summary` (required), `frames`? (walkthrough, see below) |
 | `OptionCompare` | `options` (2 to 4 of `{id, title, summary?, points, recommended?, action?}`; `points` is at most 8 of `{label, value: string\|number, tone?}`) |
 | `DecisionCard` | `question`, `choices` (2 to 5 of `{id, label, detail?, tone?, action}`), `context`?, `recommendation`? (a choice id) |
@@ -972,9 +973,18 @@ renames nothing. What it adds:
 - **`relayout`** on `Diagram`: `true` lays that revision out from scratch
   (the owner asked to tidy it up); otherwise a client keeps the nodes it
   already drew in their places.
+- **Larger `Diagram` lists** (C3-D8): up to 200 nodes, 400 edges and 200
+  members in one group (version 1: 40, 80 and 40). The payload shape is the
+  same. A client draws a `Diagram` of 40 nodes or fewer in the card; above
+  40 it shows a poster ("92 nodes · Open in canvas") with the summary, and
+  "Open in canvas" creates or reuses a linked canvas through
+  `ui.canvas.create` ([C4a](#c4a-uicanvascreate)). The model never writes
+  coordinates on either path. A list past these caps is refused with one
+  plain sentence before the schema's own message.
 - **`frames`** on `Diagram` and `Sequence`: a walkthrough of 1 to 12 steps,
-  each `{highlight, note}`: `highlight` is 1 to 40 ids (48 on a `Sequence`)
-  and `note` 1 to 160 characters. On a `Diagram` the ids are node ids; on a
+  each `{highlight, note}`: `highlight` is 1 to 200 ids (48 on a
+  `Sequence`: as many ids as the component can have) and `note` 1 to 160
+  characters. On a `Diagram` the ids are node ids; on a
   `Sequence` they are actor ids or message ids. A client draws a stepper
   (position, previous, next, the note), highlights the step's ids and dims
   the rest, and also offers the notes as a numbered list. Stepping is
@@ -1000,9 +1010,13 @@ is a version 1 payload and a write without the honesty fields is accepted.
 A `Sequence`, which version 1 does not have, is refused for such a viewer
 (`unknown_component`, with a sentence that says to draw a `Diagram` or a
 `Table` instead) rather than sent: refusing tells the model while it can
-still redraw, where text in its place would hide the flow. Streamed parts
-follow the same rule (section 3): a part holding a `Sequence` is never sent
-to a version 1 viewer. Stored surfaces are never checked again, so a
+still redraw, where text in its place would hide the flow. A `Diagram`
+longer than version 1 takes (more than 40 nodes, 80 edges or 40 members in
+one group) is refused for such a viewer the same way (`invalid_payload`,
+with a sentence that says to draw the part that matters and name the rest
+in text). Streamed parts follow the same rule (section 3): a part holding a
+`Sequence`, or a `Diagram` past the version 1 lists, is never sent to a
+version 1 viewer. Stored surfaces are never checked again, so a
 version 1 surface stays as it was.
 
 What a renderer needs to know beyond the table:
@@ -1060,7 +1074,8 @@ message, repeated `OptionCompare` option ids or more than one
 `recommended`, repeated `DecisionCard` choice ids or a `recommendation`
 that is no choice, and repeated `Table` column keys. Before the schema, so
 the model reads one plain sentence instead of the schema's message, it
-refuses a version 1.1 `Chart`, `Metric` or `Sparkline` without
+refuses a `Diagram` list past the caps of the catalog it is checked against
+(above), and a version 1.1 `Chart`, `Metric` or `Sparkline` without
 `provenance`, `unit` or `as_of` (`missing_provenance`, naming every
 missing field of every such component, Express or JSON alike, returned as the tool result like a missing `fallback_text`), and,
 under either version, a chart that cannot be drawn by its `kind`: x values
@@ -1096,7 +1111,8 @@ fixtures. New properties go after the existing ones, and the version 1
 copy is never edited (`tests/ui_surfaces/test_catalog_versions.py` checks
 both). A property that version 1 viewers must not receive goes into
 `_V1_1_ONLY` in `ui_surfaces/a2ui.py`; a new component goes into
-`_V1_1_COMPONENTS` beside it, with what to draw instead for such a viewer.
+`_V1_1_COMPONENTS` beside it, with what to draw instead for such a viewer;
+a list version 1.1 lets grow goes into `_LIST_LIMITS` and `_V1_LIMITS`.
 
 ## 11. Fixtures
 
@@ -1107,7 +1123,7 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | Directory | Content |
 |---|---|
 | `ask/` | `ui_ask`: a form answered (`answered.json`: the waiting envelope, the list while it waits, the answering action, the events, the read afterwards and the tool result), the two ends without an answer (`timeout.json`, `interrupted.json`, each with the refused late action) and the calls that never wait (`not_shown.json`) |
-| `render/` | `ui_render` calls: valid (metric card, calculator, follow-up card, JSON input, and one per Hermes component: `valid_badge`, `valid_table`, `valid_table_bound`, `valid_bar_list`, `valid_sparkline`, `valid_chart_line`, `valid_chart_pie`, `valid_chart_follows_slider`, `valid_diagram`, `valid_option_compare`, `valid_decision_card`, `valid_code_block`, `valid_file_ref`, `valid_toggle`) with the envelope each produces; refused (unknown component, oversized, missing fallback, malformed Express / JSON / A2UI, a list over its limit, a value outside an enum, a dangling reference) with the tool result, and a `client_case` envelope a client must show as fallback. These are catalog version 1 payloads, kept to prove version 1 still validates and draws. Catalog 1.1: `valid_metric_card_v1_1`, `valid_sparkline_v1_1`, `valid_chart_forecast_v1_1` (measured history and an estimated forecast with intervals at level 0.9), `valid_chart_pie_v1_1` (illustrative), `valid_diagram_relayout_v1_1`, `valid_diagram_frames_v1_1` (five walkthrough frames), `valid_sequence_v1_1` (3 actors, 6 messages of every kind, frames on actor and message ids); refused `invalid_missing_provenance` (`missing_provenance`), `invalid_interval_on_illustrative`, `invalid_chart_mixed_x`, `invalid_frame_unknown_id`, `invalid_sequence_unknown_actor`, and `invalid_sequence_for_v1_viewer` (`unknown_component`, checked against catalog 1). A refused fixture's `catalog_id` names the catalog it was checked against; a valid one's is in its envelope |
+| `render/` | `ui_render` calls: valid (metric card, calculator, follow-up card, JSON input, and one per Hermes component: `valid_badge`, `valid_table`, `valid_table_bound`, `valid_bar_list`, `valid_sparkline`, `valid_chart_line`, `valid_chart_pie`, `valid_chart_follows_slider`, `valid_diagram`, `valid_option_compare`, `valid_decision_card`, `valid_code_block`, `valid_file_ref`, `valid_toggle`) with the envelope each produces; refused (unknown component, oversized, missing fallback, malformed Express / JSON / A2UI, a list over its limit, a value outside an enum, a dangling reference) with the tool result, and a `client_case` envelope a client must show as fallback. These are catalog version 1 payloads, kept to prove version 1 still validates and draws. Catalog 1.1: `valid_metric_card_v1_1`, `valid_sparkline_v1_1`, `valid_chart_forecast_v1_1` (measured history and an estimated forecast with intervals at level 0.9), `valid_chart_pie_v1_1` (illustrative), `valid_diagram_relayout_v1_1`, `valid_diagram_frames_v1_1` (five walkthrough frames), `valid_sequence_v1_1` (3 actors, 6 messages of every kind, frames on actor and message ids), `valid_diagram_41_nodes_v1_1` and `valid_diagram_200_nodes_v1_1` (a client shows these as a poster that opens the canvas); refused `invalid_diagram_201_nodes`, `invalid_diagram_41_nodes_for_v1_viewer` (checked against catalog 1), `invalid_missing_provenance` (`missing_provenance`), `invalid_interval_on_illustrative`, `invalid_chart_mixed_x`, `invalid_frame_unknown_id`, `invalid_sequence_unknown_actor`, and `invalid_sequence_for_v1_viewer` (`unknown_component`, checked against catalog 1). A refused fixture's `catalog_id` names the catalog it was checked against; a valid one's is in its envelope |
 | `events/` | sequences in order, with a duplicate, with a gap, out of order, and a removal, each with the state a client must end in |
 | `actions/` | an accepted follow-up with its hidden turn text, and one refusal per `reason` |
 | `reads/`, `history/`, `capabilities/` | `ui.surface.get` / `list` results, the REST row, the capability exchange |
@@ -1330,7 +1346,11 @@ from `design.md` in the app repo.
     (not group ids); a frame's `highlight` holds at least one id; `kind`
     defaults to `sync`, and `self` is required exactly when `from` and `to`
     are the same actor; and a `Sequence` is refused for a version 1 viewer
-    rather than dropped or replaced by text.
+    rather than dropped or replaced by text. For the larger diagrams
+    (C3-D8): a group may hold up to 200 members and a `Diagram` frame may
+    highlight up to 200 ids, both following the node cap (C3-D8 names only
+    nodes, edges and groups); a `Diagram` over the version 1 caps is refused
+    for a version 1 viewer, as a `Sequence` is, rather than cut down.
 
 # Canvas
 

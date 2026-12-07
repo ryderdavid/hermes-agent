@@ -337,9 +337,10 @@ def build() -> dict[str, object]:
 
     too_many = [{"id": f"n{index}", "label": f"Step {index}"} for index in range(41)]
     files["render/invalid_over_limit.json"] = _refused(
-        "A list over its catalog limit: a Diagram with 41 nodes (the most is 40). Every bounded list of the "
-        "catalog is refused the same way. `client_case` is that payload in an envelope: a client must show "
-        "the fallback text, not a partial diagram.",
+        "A list over its catalog limit: a Diagram with 41 nodes for a viewer that draws catalog 1 only (the most "
+        "there is 40; catalog 1.1 takes 200, render/valid_diagram_41_nodes_v1_1.json). Every bounded list of the "
+        "catalog is refused the same way. `client_case` is that payload in an envelope: a client on catalog 1 "
+        "must show the fallback text, not a partial diagram.",
         {"name": "big_flow", "title": "Flow", "fallback_text": "A flow of 41 steps.",
          "a2ui": json.dumps(broken([{"id": "root", "component": "Diagram", "nodes": too_many, "edges": [],
                                      "summary": "A flow of 41 steps."}])["payload"]["messages"])},
@@ -724,6 +725,7 @@ def _v1_1_files() -> dict[str, object]:
                  '[{from: "client", to: "server", label: "hello"}, {from: "server", to: "client", label: "hello back", '
                  'kind: "reply"}], "The client says hello; the server answers.")'},
         "unknown_component", catalog_id=a2ui.HERMES_V1_CATALOG_ID)
+    files.update(_spillover_files())
     files["render/invalid_missing_provenance.json"] = _refused(
         "Catalog 1.1: a Chart with no provenance, unit or as_of is refused with reason missing_provenance, "
         "the way a call without fallback_text is refused. For a viewer that draws only catalog 1, the same "
@@ -748,6 +750,57 @@ def _v1_1_files() -> dict[str, object]:
                  '{x: 3, y: 4}]}], "Requests per day: 3, 5, 4.", provenance="measured", unit="count", '
                  'as_of="2026-11-28T08:00:00Z")'},
         "invalid_payload", catalog_id=v11)
+    return files
+
+
+def _big_diagram(count: int, *, groups: bool = False) -> str:
+    """A Diagram of *count* nodes in Direct JSON: a chain of stages, each linked to the next and every other one to the stage after next."""
+    nodes = [{"id": f"n{index}", "label": f"Stage {index}"} for index in range(count)]
+    edges = [{"from": f"n{index}", "to": f"n{index + 1}"} for index in range(count - 1)]
+    edges += [{"from": f"n{index}", "to": f"n{index + 2}", "directed": False} for index in range(0, count - 2, 2)]
+    component = {"id": "root", "component": "Diagram", "nodes": nodes, "edges": edges,
+                 "summary": f"A chain of {count} stages, each linked to the next and every other one to the stage "
+                            "after next.", "direction": "right"}
+    if groups:
+        component["groups"] = [{"id": "first_half", "label": "First half",
+                                "members": [node["id"] for node in nodes[:count // 2]]}]
+    return json.dumps([{"version": "1.0", "createSurface": {"surfaceId": "main", "components": [component]}}])
+
+
+def _spillover_files() -> dict[str, object]:
+    """Catalog 1.1 raised a Diagram's caps to 200 nodes, 400 edges and 200 members per group (openspec
+    hermes-catalog-v1-1, C3-D8, task 7.1); a client draws 40 nodes or fewer in the card and a bigger diagram as a
+    poster that opens it in the canvas."""
+    v11 = a2ui.HERMES_CATALOG_ID
+    files: dict[str, object] = {}
+    files["render/valid_diagram_41_nodes_v1_1.json"] = _valid(
+        "Catalog 1.1: a Diagram of 41 nodes, one over what a client draws in the card. A client shows a poster "
+        "(\"41 nodes · Open in canvas\") with the summary instead of drawing it natively; \"Open in canvas\" makes "
+        "a linked canvas through ui.canvas.create. Its one group has 20 members.",
+        "s_b03c9e5d7186",
+        {"name": "build_chain", "title": "Build chain", "fallback_text": "A chain of 41 build stages.",
+         "a2ui": _big_diagram(41, groups=True)},
+        catalog_id=v11)
+    files["render/valid_diagram_200_nodes_v1_1.json"] = _valid(
+        "Catalog 1.1: a Diagram at its cap of 200 nodes (298 edges, a group of 100 members). A client shows it as "
+        "a poster that opens it in the canvas.",
+        "s_c14daf6e8297",
+        {"name": "build_chain", "title": "Build chain", "fallback_text": "A chain of 200 build stages.",
+         "a2ui": _big_diagram(200, groups=True)},
+        catalog_id=v11)
+    files["render/invalid_diagram_201_nodes.json"] = _refused(
+        "Catalog 1.1: a Diagram of 201 nodes is over the cap of 200 and is refused with one plain sentence (before "
+        "the schema's own message), as are more than 400 edges or more than 200 members in one group.",
+        {"name": "build_chain", "title": "Build chain", "fallback_text": "A chain of 201 build stages.",
+         "a2ui": _big_diagram(201)},
+        "invalid_payload", catalog_id=v11)
+    files["render/invalid_diagram_41_nodes_for_v1_viewer.json"] = _refused(
+        "A Diagram of 41 nodes when every viewer that can draw draws catalog 1 only: version 1 takes 40, so the "
+        "write is refused with a sentence that says so, and nothing is sent to the viewer, streamed parts "
+        "included. The same call is accepted for a catalog 1.1 viewer (render/valid_diagram_41_nodes_v1_1.json).",
+        {"name": "build_chain", "title": "Build chain", "fallback_text": "A chain of 41 build stages.",
+         "a2ui": _big_diagram(41, groups=True)},
+        "invalid_payload", catalog_id=a2ui.HERMES_V1_CATALOG_ID)
     return files
 
 

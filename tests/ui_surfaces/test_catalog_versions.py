@@ -242,7 +242,7 @@ def sequence(messages=None, actors=None, **extra) -> dict:
 
 def test_version_1_1_adds_frames_to_diagram_and_the_sequence_component():
     components = json.loads(a2ui.HERMES_CATALOG_PATH.read_text(encoding="utf-8"))["components"]
-    for name, most in (("Diagram", 40), ("Sequence", 48)):
+    for name, most in (("Diagram", 200), ("Sequence", 48)):  # every id the component can have
         frames = components[name]["properties"]["frames"]
         assert frames["maxItems"] == 12 and frames["items"]["required"] == ["highlight", "note"]
         assert frames["items"]["properties"]["note"]["maxLength"] == 160

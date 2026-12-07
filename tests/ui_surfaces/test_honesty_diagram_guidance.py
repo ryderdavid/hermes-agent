@@ -53,7 +53,9 @@ FIXTURES = [
     ("diagram update keeps its layout; relayout only on request", [
         "update it under the same name: nodes already drawn keep their places",
         "relayout=true only when the user asks to tidy it up"]),
-    ("diagram over 40 nodes", ["A Diagram holds at most 40 nodes"]),
+    ("diagram caps: 200 nodes, opened in the canvas over 40", [
+        "A Diagram holds up to 200 nodes", "over 40, the app shows it as a card that opens it in the canvas",
+        "Past 200 nodes, or when one over 40 is refused because the app draws catalog 1 only"]),
 ]
 
 
@@ -87,6 +89,16 @@ def test_a_graph_over_40_nodes_goes_to_the_canvas_only_when_there_is_one():
     assert DIAGRAM_NO_CANVAS_LINE in PROMPT and DIAGRAM_CANVAS_LINE not in PROMPT and "canvas_edit" not in PROMPT
     assert "say in text what was left out" in PROMPT
     assert ESCALATION_CANVAS_NOTE in WITH_CANVAS  # the ladder's line stays as it was
+
+
+def test_the_40_node_rule_matches_what_the_gateway_says_to_a_catalog_1_viewer():
+    """The guidance promises that a Diagram over 40 nodes is refused only for an app on catalog 1, saying so."""
+    nodes = ", ".join(f'{{id: "n{index}", label: "N{index}"}}' for index in range(41))
+    card = f'root = Diagram([{nodes}], [{{from: "n0", to: "n1"}}], "41 stages.")'
+    a2ui.compile_surface(card, surface_id="s_aaaaaaaaaaaa")  # catalog 1.1 takes it
+    with pytest.raises(a2ui.A2uiError) as refused:
+        a2ui.compile_surface(card, surface_id="s_aaaaaaaaaaaa", catalog_id=a2ui.HERMES_V1_CATALOG_ID)
+    assert "catalog 1 only" in refused.value.messages[0] and "say in text what was left out" in refused.value.messages[0]
 
 
 def test_the_blocks_stay_short():
