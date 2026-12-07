@@ -1114,6 +1114,39 @@ both). A property that version 1 viewers must not receive goes into
 `_V1_1_COMPONENTS` beside it, with what to draw instead for such a viewer;
 a list version 1.1 lets grow goes into `_LIST_LIMITS` and `_V1_LIMITS`.
 
+### Vega-Lite (checked, not served yet)
+
+A statistical view the `Chart` vocabulary cannot express is a Vega-Lite
+specification drawn by the app's bundled `vega`, `vega-lite` and
+`vega-interpreter` in the trusted page, a T1 renderer (C3-D9; section 13).
+No tool or envelope renderer serves one yet; `ui_surfaces/vega_lite.py`
+is the check every write of one goes through (`vega_lite.check`, which
+raises `VegaLiteError` with `code` and sentences for the model, and
+`vega_lite.problems`). The payload is a Hermes wrapper:
+
+```json
+{"provenance": "measured", "unit": "ms", "as_of": "2026-12-07T14:02:00Z",
+ "spec": {"data": {"values": [{"suite": "parse", "ms": 41}]}, "mark": "bar",
+          "encoding": {"x": {"field": "ms", "type": "quantitative"}}}}
+```
+
+`provenance`, `unit` and `as_of` follow the `Chart` rules
+(`missing_provenance` when one is absent). The spec is held to a closed
+allowlist, stricter than the Vega-Lite JSON Schema the design names (the
+schema is not vendored; the page's own Vega-Lite compile checks the rest):
+
+| Reason | Refused |
+|---|---|
+| `remote_data` | a `url` key anywhere (`data.url`, a lookup's `from.data.url`, the `url` channel); outside the inline rows, any string that starts with an address scheme (`https:`, `data:`, `javascript:` and the like) or `//`, or holds `url(`; an address inside an expression |
+| `outside_view` | `href` (channel or mark property), the `image` mark, `usermeta`, Vega `signals`, a `bind` other than `"legend"`, `"scales"`, `{legend: <events>}` or an input widget without `element`, an event stream (`on`, `clear`, a legend binding) on a source other than the view, the scope, a mark type or a named mark (`window:`, `document:`, a CSS selector, `{source: "window"}`), an expression naming a page global (`window`, `document`, `eval`, `Function`, `fetch`, `constructor` …) |
+| `invalid_spec` | a view property outside the Vega-Lite list (`mark`, `encoding`, `data`, `transform`, `params`, `layer`, `facet`, `repeat`, `concat`/`hconcat`/`vconcat`, `spec`, `resolve`, `projection`, sizing, `title`, `config` …; Vega's `marks`, `scales`, `axes`, `legends` are named as such), a mark outside `arc`, `area`, `bar`, `boxplot`, `circle`, `errorband`, `errorbar`, `geoshape`, `line`, `point`, `rect`, `rule`, `square`, `text`, `tick`, `trail`; `data` with no inline source (`values`, a `name` that is an entry of the top-level `datasets`, or a `sequence`/`sphere`/`graticule` generator); a `$schema` other than Vega-Lite 5 or 6; a spec that draws nothing; `__proto__`, `constructor` or `prototype` as a key; more than 32 levels or 32 views; a wrapper key other than the four |
+| `too_large` | more than 5000 inline rows, or a payload over the viewer's byte limit |
+
+The reason is the most serious one found (in the table's order), and up
+to five sentences are returned. Strings inside the inline rows are data:
+only their keys are checked. The cases are in
+`tests/fixtures/ui_surfaces/vega_lite/`.
+
 ## 11. Fixtures
 
 `tests/fixtures/ui_surfaces/` holds golden JSON for clients and for this
@@ -1128,6 +1161,7 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | `actions/` | an accepted follow-up with its hidden turn text, and one refusal per `reason` |
 | `reads/`, `history/`, `capabilities/` | `ui.surface.get` / `list` results, the REST row, the capability exchange |
 | `catalog/`, `functions/` | a byte-identical copy of the Hermes catalog (version 1.1; its SHA-256 in `manifest.json` is the recorded hash a client checks its own copy against), and the arithmetic cases |
+| `vega_lite/` | Hermes-wrapped Vega-Lite views and the check's answer (`expect.ok`, or `reason` and `error`): valid faceted benchmarks, a forecast band, brushing with a legend binding and `datasets`, a generator; refused `data.url`, a lookup URL, an address string, the `image` mark, an `href` channel, a window event, a bind to a page element, a page global in an expression, `usermeta`, a Vega spec, an unknown dataset name, a missing provenance (section 10, "Vega-Lite") |
 | `canvas/` | section C10 |
 | `canvas_page/` | when present: a byte-identical copy of the canvas page's own fixtures (`web/canvas/fixtures/` in the app repo), checked against this contract by `tests/ui_surfaces/test_canvas_fixtures.py` |
 
@@ -1138,6 +1172,7 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | Envelope, limits, store and migration | `ui_surfaces/envelope.py`, `limits.py`, `store.py` |
 | Size hint | `ui_surfaces/size_hint.py`; `tests/ui_surfaces/test_size_hint.py` |
 | A2UI compile and validation, catalog | `ui_surfaces/a2ui.py`, `ui_surfaces/catalog_checks.py`, `ui_surfaces/catalogs/hermes_v1.json` (version 1.1), `ui_surfaces/catalogs/hermes_v1_0.json` (version 1, frozen); `tests/ui_surfaces/test_catalog_versions.py`, `tests/tui_gateway/test_ui_surfaces_catalog_versions.py` |
+| Vega-Lite check (section 10) | `ui_surfaces/vega_lite.py`; `tests/ui_surfaces/test_vega_lite.py` |
 | Viewer capabilities | `ui_surfaces/capabilities.py` |
 | `ui_render` | `tools/ui_render_tool.py`, `ui_surfaces/service.py`, toolset `ui_surfaces` in `toolsets.py` |
 | Prompt guidance | `ui_surfaces/guidance.py`, hooked in `agent/system_prompt.py`; `tests/tui_gateway/test_ui_surfaces_prompt.py` |
@@ -1245,7 +1280,8 @@ envelope: it is a `MEDIA:<path>` line in the reply text that names an
 - A renderer missing from this table has no tier. The app draws only the
   surface's `fallback_text` for it.
 - Planned, not served yet: Vega-Lite and MockStudio (T1, their input is
-  data or scriptless markup) and `mcp_app` (T3). A change that adds a
+  data or scriptless markup) and `mcp_app` (T3). The check a Vega-Lite
+  write goes through is in section 10. A change that adds a
   renderer states its tier in its design and adds its row here.
   `tests/ui_surfaces/test_trust_tiers_doc.py` fails when a renderer in
   `ui_surfaces/` has no row, or a row has other than one tier.

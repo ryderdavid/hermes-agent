@@ -24,7 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ui_surfaces import a2ui, actions, arithmetic, limits
+from ui_surfaces import a2ui, actions, arithmetic, limits, vega_lite
 from ui_surfaces.envelope import Surface
 
 OUT = ROOT / "tests" / "fixtures" / "ui_surfaces"
@@ -337,10 +337,9 @@ def build() -> dict[str, object]:
 
     too_many = [{"id": f"n{index}", "label": f"Step {index}"} for index in range(41)]
     files["render/invalid_over_limit.json"] = _refused(
-        "A list over its catalog limit: a Diagram with 41 nodes for a viewer that draws catalog 1 only (the most "
-        "there is 40; catalog 1.1 takes 200, render/valid_diagram_41_nodes_v1_1.json). Every bounded list of the "
-        "catalog is refused the same way. `client_case` is that payload in an envelope: a client on catalog 1 "
-        "must show the fallback text, not a partial diagram.",
+        "A list over its catalog limit: a Diagram of 41 nodes for a viewer on catalog 1 (the most there is 40; 1.1 "
+        "takes 200). Every bounded list of the catalog is refused the same way. `client_case` is that payload in an "
+        "envelope: a client on catalog 1 must show the fallback text, not a partial diagram.",
         {"name": "big_flow", "title": "Flow", "fallback_text": "A flow of 41 steps.",
          "a2ui": json.dumps(broken([{"id": "root", "component": "Diagram", "nodes": too_many, "edges": [],
                                      "summary": "A flow of 41 steps."}])["payload"]["messages"])},
@@ -368,7 +367,7 @@ def build() -> dict[str, object]:
                  '"Build, then ship.")'},
         "invalid_payload", envelope=broken(dangling),
         client_expect="An envelope whose Diagram has an edge to a node that is not there.")
-    files.update(_v1_1_files())
+    files.update(_v1_1_files() | _vega_lite_files())
 
     # ── event sequences ─────────────────────────────────────────────────────────────────────
     card = follow_up["envelope"]
@@ -801,6 +800,111 @@ def _spillover_files() -> dict[str, object]:
         {"name": "build_chain", "title": "Build chain", "fallback_text": "A chain of 41 build stages.",
          "a2ui": _big_diagram(41, groups=True)},
         "invalid_payload", catalog_id=a2ui.HERMES_V1_CATALOG_ID)
+    return files
+
+
+_BENCH = [{"suite": suite, "runtime": runtime, "ms": ms}
+          for suite, values in (("parse", (41, 38, 52)), ("render", (120, 104, 131)), ("sync", (75, 69, 88)))
+          for runtime, ms in zip(("cpython 3.14", "pypy 7.4", "graalpy 25"), values)]
+_MEASURED = {"provenance": "measured", "unit": "ms", "as_of": "2026-12-07T14:02:00Z"}
+
+
+def _vega(comment: str, payload: dict, reason: str | None = None) -> dict:
+    """A Vega-Lite fixture: the Hermes-wrapped payload and what the gateway's check says of it."""
+    found = vega_lite.problems(payload)
+    if reason is None and found:
+        raise SystemExit(f"Vega-Lite fixture expected to pass was refused: {found}")
+    if reason is not None and (not found or found[0][0] != reason):
+        raise SystemExit(f"Vega-Lite fixture expected {reason}, got {found}")
+    expect = {"ok": True} if reason is None else {
+        "ok": False, "reason": reason, "error": " ".join(vega_lite.VegaLiteError(found).messages)}
+    return {"_comment": comment, "payload": payload, "expect": expect}
+
+
+def _vega_lite_files() -> dict[str, object]:
+    """Vega-Lite views for the trusted page and the gateway's check of them (openspec hermes-catalog-v1-1, C3-D9,
+    task 7.5; ``ui_surfaces/vega_lite.py``). A client's page draws every valid one with no network and no eval."""
+    schema = "https://vega.github.io/schema/vega-lite/v5.json"
+    bars = {"mark": "bar", "encoding": {"x": {"field": "ms", "type": "quantitative", "title": "Median time (ms)"},
+                                        "y": {"field": "runtime", "type": "nominal", "title": None}}}
+    files: dict[str, object] = {}
+    files["vega_lite/valid_faceted_benchmarks.json"] = _vega(
+        "A faceted view of benchmark results (the spec's \"Faceted analysis\" scenario): one row of bars per suite, "
+        "data inline in data.values. Inline it is a static preview; in the workspace it is live.",
+        {**_MEASURED, "spec": {"$schema": schema, "title": "Median time per suite", "data": {"values": _BENCH},
+                               "facet": {"row": {"field": "suite", "type": "nominal"}}, "spec": bars,
+                               "resolve": {"scale": {"x": "independent"}}}})
+    files["vega_lite/valid_forecast_band.json"] = _vega(
+        "An estimated forecast with its 90% band: an errorband layer under a dashed line. The wrapper's provenance "
+        "(estimated) is shown in the provenance chip.",
+        {"provenance": "estimated", "unit": "USD", "as_of": "model, 2026-12", "spec": {
+            "$schema": schema, "data": {"values": [{"month": m, "cost": c, "lo": c - 6, "hi": c + 6}
+                                                   for m, c in ((4, 55), (5, 59), (6, 63))]},
+            "encoding": {"x": {"field": "month", "type": "ordinal"}},
+            "layer": [{"mark": {"type": "errorband", "opacity": 0.2},
+                       "encoding": {"y": {"field": "lo", "type": "quantitative", "title": "Cost (USD)"},
+                                    "y2": {"field": "hi"}}},
+                      {"mark": {"type": "line", "strokeDash": [6, 4]},
+                       "encoding": {"y": {"field": "cost", "type": "quantitative"}}}]}})
+    files["vega_lite/valid_brush_datasets.json"] = _vega(
+        "Brushing and a legend filter, live in the workspace only: an interval selection driven by events on the "
+        "view, a point selection bound to the legend, a calculate transform, and rows in a top-level datasets entry "
+        "named by data.name.",
+        {**_MEASURED, "spec": {
+            "$schema": schema, "datasets": {"bench": _BENCH}, "data": {"name": "bench"},
+            "transform": [{"calculate": "datum.ms / 1000", "as": "seconds"}],
+            "params": [{"name": "span", "select": {"type": "interval", "encodings": ["x"],
+                                                   "on": "[mousedown, mouseup] > mousemove"}},
+                       {"name": "pick", "select": {"type": "point", "fields": ["suite"]}, "bind": "legend"}],
+            "mark": "point",
+            "encoding": {"x": {"field": "seconds", "type": "quantitative"}, "y": {"field": "runtime", "type": "nominal"},
+                         "color": {"field": "suite", "type": "nominal"},
+                         "opacity": {"condition": {"param": "pick", "value": 1}, "value": 0.2}}}})
+    files["vega_lite/valid_generator.json"] = _vega(
+        "An illustrative curve from a sequence generator: no rows at all, nothing loaded.",
+        {"provenance": "illustrative", "unit": "ratio", "as_of": "example", "spec": {
+            "data": {"sequence": {"start": 0, "stop": 12.7, "step": 0.1, "as": "x"}},
+            "transform": [{"calculate": "sin(datum.x)", "as": "y"}], "mark": "line",
+            "encoding": {"x": {"field": "x", "type": "quantitative"}, "y": {"field": "y", "type": "quantitative"}}}})
+
+    def refused(stem: str, comment: str, spec: dict, reason: str, **wrapper) -> None:
+        files[f"vega_lite/invalid_{stem}.json"] = _vega(comment, {**_MEASURED, **wrapper, "spec": spec}, reason)
+
+    refused("data_url", "data.url (the spec's \"Remote data\" scenario) is refused and the reason returned: data is "
+            "inline.", {"data": {"url": "https://example.com/bench.json"}, **bars}, "remote_data")
+    refused("lookup_url", "A lookup transform whose from.data loads an address is refused the same way.",
+            {"data": {"values": _BENCH}, "transform": [{"lookup": "suite", "from": {
+                "data": {"url": "data/suites.csv"}, "key": "suite", "fields": ["owner"]}}], **bars}, "remote_data")
+    refused("address_string", "A string outside the inline rows that is an address or holds url(...) is refused: the "
+            "page loads nothing.", {"data": {"values": _BENCH}, "background": "url(https://example.com/bg.png)",
+                                     **bars}, "remote_data")
+    refused("image_mark", "An image mark loads pictures from addresses; it is not drawn here.",
+            {"data": {"values": _BENCH}, "mark": "image", "encoding": {"x": {"field": "ms", "type": "quantitative"}}},
+            "outside_view")
+    refused("href_channel", "An href channel makes a click leave the view.",
+            {"data": {"values": _BENCH}, **bars, "encoding": {**bars["encoding"], "href": {"field": "suite"}}},
+            "outside_view")
+    refused("window_event", "A selection driven by events on the window reaches outside the view.",
+            {"data": {"values": _BENCH}, **bars, "params": [{"name": "span", "select": {
+                "type": "interval", "on": "window:mousemove"}}]}, "outside_view")
+    refused("bind_element", "An input bound to a page element (bind.element) reaches outside the view.",
+            {"data": {"values": _BENCH}, **bars, "params": [{"name": "cut", "value": 50, "bind": {
+                "input": "range", "min": 0, "max": 150, "element": "#controls"}}]}, "outside_view")
+    refused("expression_global", "An expression that names a page global (window, document, eval ...) is refused.",
+            {"data": {"values": _BENCH}, "transform": [{"calculate": "window.location.href", "as": "here"}], **bars},
+            "outside_view")
+    refused("usermeta", "usermeta carries settings for the embedding page and is refused.",
+            {"data": {"values": _BENCH}, **bars, "usermeta": {"embedOptions": {"loader": {"baseURL": "x"}}}},
+            "outside_view")
+    refused("vega_spec", "A Vega spec (signals, marks, scales) is not Vega-Lite and is refused.",
+            {"data": {"values": _BENCH}, "signals": [{"name": "hover", "on": [{"events": "window:mousemove",
+                                                                                 "update": "1"}]}],
+             "marks": [{"type": "rect"}], "scales": []}, "outside_view")
+    refused("unknown_dataset", "data.name must name an entry of the top-level datasets: the page supplies no "
+            "named data of its own.", {"data": {"name": "bench"}, **bars}, "invalid_spec")
+    files["vega_lite/invalid_missing_provenance.json"] = _vega(
+        "A Vega-Lite view says where its numbers come from, their unit and when they were read, as a Chart does.",
+        {"unit": "ms", "spec": {"data": {"values": _BENCH}, **bars}}, "missing_provenance")
     return files
 
 

@@ -56,7 +56,7 @@
     "render/invalid_malformed_json.json": "5a32f61bebf2dc808e95449d41849fda23f822f2d9652c71710c0e38002a2b45",
     "render/invalid_missing_fallback.json": "ffb30f33b5b28d607b4a976df39f552916fb6756b25cb0d9eed2a4155e99ceea",
     "render/invalid_missing_provenance.json": "c167cef516493f8ec887eb3606df097cbe42499ee3dd329dd83191d12f74aca3",
-    "render/invalid_over_limit.json": "64ccfecd4b2c62f16ff43e80eba5e306e33063e1878fa6a66e514c6210973b71",
+    "render/invalid_over_limit.json": "f1975900fccac7d6ea47abf85358660290317a5ad72b8e2b4bf73d1d3dd0e682",
     "render/invalid_oversized.json": "0ad19bff80cf57ddb6a08def64aff3316d1b23795c8d167bbff6c4e711b03dae",
     "render/invalid_sequence_for_v1_viewer.json": "46c4bd0533fcbe824a4887cd06f2472f82ce04260166c7e16bd35f7e0e79eaa4",
     "render/invalid_sequence_unknown_actor.json": "daf42f3a4b401410f7e736ed4ba0747651d888cf2a0c5151c8efcc98a177c9c5",
@@ -88,6 +88,22 @@
     "render/valid_sparkline_v1_1.json": "37947ce6b2134577d67d1cf90c0b34acbe21efa9bd689a3d1a241e6de7c3a39d",
     "render/valid_table.json": "2939114c3026fe2e9656910fec45e5512b8d35e8c0b6b904e9e888b8994ea542",
     "render/valid_table_bound.json": "ff453236ede36c82b5eca74eab5559495e8f554de72181ddb11a525ced915134",
-    "render/valid_toggle.json": "4e35e8930bb37b3417ef80f893f5374c21b6a397ef80002344d13399a8bc0729"
+    "render/valid_toggle.json": "4e35e8930bb37b3417ef80f893f5374c21b6a397ef80002344d13399a8bc0729",
+    "vega_lite/invalid_address_string.json": "69c487572ac8129dd7b4fcf6bbb6477e029bfe42208084153ae30c3edfb4b27e",
+    "vega_lite/invalid_bind_element.json": "158d6dc3ed066e50dcbd2dffc2d7405bdc498c32c1edeea3552cf020873a3c12",
+    "vega_lite/invalid_data_url.json": "c644e467a52339f9069b60742a1424e591b3b192185e83f5be008ecd65ead0e6",
+    "vega_lite/invalid_expression_global.json": "7a33b337b9154d66cf249b1e553b1a0edf1b4f83f852d43c51ddcd7778bc427d",
+    "vega_lite/invalid_href_channel.json": "622b996fb22f3b54857c1dd49bc9da4504252d704f0fcf9a6f02014a3db57e50",
+    "vega_lite/invalid_image_mark.json": "ee77bb5393495ac5b9637d52cdd1bba777b9e3d8011bdfd442d59eeeedf4d547",
+    "vega_lite/invalid_lookup_url.json": "6b91ecfb0034c567f66bedf03a62c831754f3b9b33b6730494e2025032dac0eb",
+    "vega_lite/invalid_missing_provenance.json": "b40fefab28fa8c0b9dc2ea0f40778e745e556f15f04b431a5c45f5448a018b14",
+    "vega_lite/invalid_unknown_dataset.json": "53822c24adedb238d48cf1f1f043397dc507536fb847433133700c174b93d165",
+    "vega_lite/invalid_usermeta.json": "e69acefb3ae1ef8058c1f01f6bbc5336996a76dcdbc500e7782d9e0c9f22cc37",
+    "vega_lite/invalid_vega_spec.json": "2c9189ff6ec7c99a555c557d208df65f9a1aa61c84b29a165218d22a57252d14",
+    "vega_lite/invalid_window_event.json": "14ae5cf467e17014ebfe3d471796b236c0082c8a428865a2ff87d7955e2f6a05",
+    "vega_lite/valid_brush_datasets.json": "96edeb512ae0756289210fbc979bea6c468c8a54e752e3ea95b1afcba19bfa79",
+    "vega_lite/valid_faceted_benchmarks.json": "6b4a5f9b60a594e24d6b66629fd486319f49d1466f23c6e1a3d0342c82dfd07d",
+    "vega_lite/valid_forecast_band.json": "8012eeb24c161cb47bdf8f776840c6eceabaad3a060236a43f5897dbb3fbd33b",
+    "vega_lite/valid_generator.json": "79c2db43c9b9c75800c6270c9441ea4ea89c0a01eb3f4f88eec90b9b70297256"
   }
 }

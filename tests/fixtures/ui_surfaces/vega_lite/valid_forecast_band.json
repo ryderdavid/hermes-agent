@@ -1,0 +1,75 @@
+{
+  "_comment": "An estimated forecast with its 90% band: an errorband layer under a dashed line. The wrapper's provenance (estimated) is shown in the provenance chip.",
+  "payload": {
+    "provenance": "estimated",
+    "unit": "USD",
+    "as_of": "model, 2026-12",
+    "spec": {
+      "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+      "data": {
+        "values": [
+          {
+            "month": 4,
+            "cost": 55,
+            "lo": 49,
+            "hi": 61
+          },
+          {
+            "month": 5,
+            "cost": 59,
+            "lo": 53,
+            "hi": 65
+          },
+          {
+            "month": 6,
+            "cost": 63,
+            "lo": 57,
+            "hi": 69
+          }
+        ]
+      },
+      "encoding": {
+        "x": {
+          "field": "month",
+          "type": "ordinal"
+        }
+      },
+      "layer": [
+        {
+          "mark": {
+            "type": "errorband",
+            "opacity": 0.2
+          },
+          "encoding": {
+            "y": {
+              "field": "lo",
+              "type": "quantitative",
+              "title": "Cost (USD)"
+            },
+            "y2": {
+              "field": "hi"
+            }
+          }
+        },
+        {
+          "mark": {
+            "type": "line",
+            "strokeDash": [
+              6,
+              4
+            ]
+          },
+          "encoding": {
+            "y": {
+              "field": "cost",
+              "type": "quantitative"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": {
+    "ok": true
+  }
+}

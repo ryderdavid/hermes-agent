@@ -1,5 +1,5 @@
 {
-  "_comment": "A list over its catalog limit: a Diagram with 41 nodes for a viewer that draws catalog 1 only (the most there is 40; catalog 1.1 takes 200, render/valid_diagram_41_nodes_v1_1.json). Every bounded list of the catalog is refused the same way. `client_case` is that payload in an envelope: a client on catalog 1 must show the fallback text, not a partial diagram.",
+  "_comment": "A list over its catalog limit: a Diagram of 41 nodes for a viewer on catalog 1 (the most there is 40; 1.1 takes 200). Every bounded list of the catalog is refused the same way. `client_case` is that payload in an envelope: a client on catalog 1 must show the fallback text, not a partial diagram.",
   "tool": "ui_render",
   "tool_args": {
     "name": "big_flow",
