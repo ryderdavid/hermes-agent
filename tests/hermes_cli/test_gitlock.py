@@ -776,3 +776,58 @@ def test_a_live_hermes_shallow_lock_holder_keeps_its_lock(repo: Path) -> None:
     with _ShallowLock(repo / ".git" / "shallow"):
         assert release_dead_fetch_locks(repo) == []
         assert (repo / ".git" / "shallow.lock").exists()
+
+
+# ── linked worktrees (OpenSpec separate-live-install): .git is a ``gitdir:`` file ────────────────
+
+
+@pytest.fixture
+def linked(repo: Path, tmp_path: Path) -> Path:
+    """A linked worktree of ``repo`` in another folder: its ``.git`` is a ``gitdir:`` file."""
+    tree = tmp_path / "linked"
+    subprocess.run(["git", "worktree", "add", "-q", "-b", "side", str(tree)], cwd=repo, check=True)
+    assert (tree / ".git").is_file()
+    return tree
+
+
+def test_git_dirs_resolves_a_linked_worktree_and_a_plain_checkout(repo: Path, linked: Path) -> None:
+    from hermes_cli.gitlock import git_dirs
+
+    assert git_dirs(repo) == (repo / ".git", repo / ".git")
+    own, common = git_dirs(linked)
+    assert own.resolve() == (repo / ".git" / "worktrees" / "linked").resolve()
+    assert common.resolve() == (repo / ".git").resolve()
+
+
+def test_clear_sweeps_a_linked_worktree_own_and_shared_locks(
+        repo: Path, linked: Path, no_git_running: None) -> None:
+    """It used to build ``<root>/.git/...`` and silently remove nothing when ``.git`` is a file."""
+    from hermes_cli.gitlock import git_dirs
+
+    own, common = git_dirs(linked)
+    stale = STALE_LOCK_MIN_AGE_SECONDS + 60
+    locks = [own / "index.lock", own / "HEAD.lock", common / "shallow.lock",
+             common / "objects" / "info" / "commit-graph.lock", common / "packed-refs.lock"]
+    for lock in locks:
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        _touch(lock, stale)
+    removed = {Path(p).resolve() for p in clear_stale_git_locks(linked)}
+    assert removed == {lock.resolve() for lock in locks}
+    assert not any(lock.exists() for lock in locks)
+
+
+def test_a_linked_worktree_sweep_leaves_another_checkouts_index_lock(
+        repo: Path, linked: Path, no_git_running: None) -> None:
+    """The main checkout's index.lock belongs to the main checkout's git, not the linked one's."""
+    _touch(repo / ".git" / "index.lock", STALE_LOCK_MIN_AGE_SECONDS + 60)
+    clear_stale_git_locks(linked)
+    assert (repo / ".git" / "index.lock").exists()
+
+
+def test_tmp_pack_sweep_finds_a_linked_worktrees_object_store(
+        repo: Path, linked: Path, no_git_running: None) -> None:
+    from hermes_cli.gitlock import STALE_TMP_PACK_MIN_AGE_SECONDS, clear_stale_tmp_packs
+
+    debris = repo / ".git" / "objects" / "pack" / "tmp_pack_abc123"
+    _touch(debris, STALE_TMP_PACK_MIN_AGE_SECONDS + 60)
+    assert [Path(p).resolve() for p in clear_stale_tmp_packs(linked)] == [debris.resolve()]

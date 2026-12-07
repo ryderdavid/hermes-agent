@@ -56,5 +56,89 @@
   works per clone.
 - **`hermes update` and `ai.hermes.autoupdate`** must still treat the live clone as parked. Check
   `updates.auto_switch_parked_branch` and the deploy branch name.
-- **Other clones point at the live install** (for example `~/Code/hermes-agent-coordinator`). List
-  their remotes before the move and re-point them at `~/Code/hermes-agent`.
+- **Other clones pointing at the live install:** none found on 2026-12-06 (no repo directly in
+  `~/Code` has a remote URL naming `~/.hermes/hermes-agent`). The live install's `coordinator` remote
+  names `~/Code/hermes-agent-coordinator`, which no longer exists. It stays in the moved repository's
+  config and is not copied into the live clone.
+
+## Rehearsed procedure (2026-12-06)
+
+The whole move is one script, `~/Code/handoffs/hermes-split-live-install.sh`, so the rehearsal and
+the real run use the same commands. On the real live install it refuses unless `CONFIRM=yes`, and on
+any checkout with uncommitted changes or a prunable worktree it refuses outright.
+
+Real move (Ryder's go-ahead, no Hermes turn running):
+
+```bash
+CONFIRM=yes ~/Code/handoffs/hermes-split-live-install.sh ~/.hermes/hermes-agent ~/Code/hermes-agent
+```
+
+What it does, in order:
+
+1. **Checks** both checkouts are clean, that `~/Code/hermes-agent` is a worktree of the live install,
+   and that no worktree is prunable. It records the live branch and SHA and the canonical branch and SHA.
+2. **Backs up** into `~/Code/handoffs/hermes-split-backup-<time>/`:
+   - a tar of `~/.hermes/hermes-agent/.git` (1.2 GB today)
+   - `git worktree list --porcelain`
+   - the live remotes
+   - `~/Code/hermes-agent/.git` (the `gitdir:` file)
+   - `facts.env`, with both folders' branches and SHAs
+3. **Moves** `~/.hermes/hermes-agent/.git` to `~/Code/hermes-agent/.git`. This is a rename, since
+   both folders are on the same disk.
+   - The canonical checkout's own entry (`worktrees/hermes-agent-epic-runner`) supplies `HEAD`,
+     `index` and `logs/HEAD`, then the entry is removed.
+   - The self-referencing `devclone` remote is removed.
+4. **Repairs** with `git worktree repair` from `~/Code/hermes-agent`, which rewrites every linked
+   worktree's `.git` file to the new location. It never prunes.
+5. **Live clone.** `git init` in `~/.hermes/hermes-agent`, adds remote `devclone` =
+   `~/Code/hermes-agent` (plus `origin`), fetches the deploy branch, points `HEAD` at it, and runs
+   `git reset` (mixed) so only the index is rebuilt. The working files, venv and runtime state are
+   not touched.
+6. **Verifies:**
+   - `~/Code/hermes-agent` is a `.git` folder, on its branch and SHA, and clean
+   - worktrees registered = before - 1 (the live install leaves the list), none prunable
+   - the live install is a standalone `.git` folder, on its deploy branch and SHA, and clean
+
+No service restart is needed: the live install's files do not change.
+
+Rollback (restores the exact starting state; rehearsed):
+
+```bash
+~/Code/handoffs/hermes-split-live-install.sh --rollback ~/Code/handoffs/hermes-split-backup-<time>
+```
+
+- It restores the live `.git` from the tar and puts back the `gitdir:` file, then re-runs
+  `git worktree repair`.
+- The post-move git folders are set aside inside the backup folder, never inside a working folder.
+- Commits made in `~/Code/hermes-agent` after the move exist only in that set-aside folder, so roll
+  back before doing new work, or recover them from there.
+
+Rehearsal: a synthetic copy of the real shape, in a scratch folder:
+- a main checkout on a deploy branch, with ignored `venv/` and `state/` folders, 1-2 stashes, and an
+  `origin` remote plus a dead `coordinator` remote
+- a linked canonical checkout with its own commit and a nested `.worktrees/feat`
+- two archive worktrees elsewhere, one locked
+
+Results:
+- **Move.** All 7 checks passed. Every worktree, including the nested and the locked one, pointed
+  at the new repository and reported its branch. The stashes and the lock moved with it. The venv
+  and state files were intact. The live remotes were `devclone` and `origin`.
+- **Deploy path.** After a new commit in the canonical checkout, the live clone fetched from
+  `devclone`, checked out that SHA, and rolled back to the previous one.
+- **Rollback.** A snapshot of `worktree list --porcelain`, both statuses and the `gitdir:` file was
+  identical before the move and after the rollback.
+- **Guards.** A dirty checkout and the real live install without `CONFIRM=yes` were refused before
+  anything changed.
+
+The real run differs from the rehearsal in scale (about 80 worktrees, 1.2 GB) and timing: the first
+fetch into the new live clone copies the full history locally, a minute or two. During the move,
+anything that runs git in the live install fails until step 5 finishes, so run it with no Hermes
+turn running.
+
+Deploy script change for task 4.1, not yet applied. Before the checkout in
+`~/Code/handoffs/epic-runner-live-deploy.sh`, add:
+
+```bash
+git fetch -q devclone '+refs/heads/*:refs/remotes/devclone/*' || echo "WARNING: fetch from devclone failed"
+git cat-file -e "$TARGET^{commit}" || { echo "target $TARGET not found after fetch"; exit 2; }
+```

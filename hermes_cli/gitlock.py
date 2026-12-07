@@ -144,16 +144,39 @@ def _sweep_locks(git_dir: Path, names: Iterable[str], min_age_seconds: Optional[
     )
 
 
+#: Locks git keeps per checkout (in a linked worktree's own git dir); the rest live in the common dir.
+_PER_CHECKOUT_LOCK_NAMES = ("index.lock", "HEAD.lock", "MERGE_HEAD.lock")
+
+
+def git_dirs(repo_root: Path) -> tuple[Path, Path]:
+    """``(checkout git dir, common git dir)`` for ``repo_root``, without running git.
+
+    A ``.git`` folder is both. A linked worktree's ``.git`` file (``gitdir: <dir>``) names its own
+    git dir, whose ``commondir`` file names the shared one (objects, refs, ``shallow``)."""
+    from hermes_cli._early_recovery import _git_dir
+
+    own = _git_dir(Path(repo_root))
+    try:
+        rel = (own / "commondir").read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        return own, own
+    return own, (own / rel) if rel else own
+
+
 def clear_stale_git_locks(repo_root: Path, *, min_age_seconds: Optional[int] = None) -> list[str]:
     """Remove abandoned ``.git`` lock files under ``repo_root``; returns the removed paths.
 
     Removes only when older than the age floor AND no git process is running. Never raises: a lock we cannot
     stat/unlink is skipped (it may have been re-created between the age check and the unlink; skipping is safe).
+    A linked worktree (``.git`` is a ``gitdir:`` file) is swept too: its own locks in its git dir, the
+    shared ones (``shallow.lock``, object store, refs) in the common dir.
     """
-    git_dir = Path(repo_root) / ".git"
+    git_dir, common = git_dirs(Path(repo_root))
+    shared = tuple(n for n in LOCK_NAMES if n not in _PER_CHECKOUT_LOCK_NAMES)
     return _sweep_stale(
-        git_dir, lambda: [*(git_dir / name for name in (*LOCK_NAMES, *OBJECT_STORE_LOCK_NAMES)),
-                          *ref_lock_files(git_dir)],
+        git_dir, lambda: [*(git_dir / name for name in _PER_CHECKOUT_LOCK_NAMES),
+                          *(common / name for name in (*shared, *OBJECT_STORE_LOCK_NAMES)),
+                          *ref_lock_files(common)],
         min_age_seconds=min_age_seconds, default_age=STALE_LOCK_MIN_AGE_SECONDS,
         skip_msg="git process running; skipping stale-lock sweep",
         log_removed=lambda p, _size: logger.info("Removed stale git lock %s", p),
@@ -322,8 +345,10 @@ def _windows_git_in_checkout(root: Path) -> bool | None:
 
 
 def _pack_dir(repo_root: Path) -> Path:
-    git_dir = Path(repo_root) / ".git"
-    return (git_dir if git_dir.is_dir() else Path(repo_root)) / "objects" / "pack"
+    """``objects/pack`` of a checkout's common git dir (linked worktrees included), else of a bare repo."""
+    if (Path(repo_root) / ".git").exists():
+        return git_dirs(Path(repo_root))[1] / "objects" / "pack"
+    return Path(repo_root) / "objects" / "pack"
 
 
 def mark_unmarked_packs_promisor(repo_root: Path) -> int:

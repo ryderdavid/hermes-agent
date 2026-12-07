@@ -186,3 +186,15 @@ def test_a_refused_or_killed_erase_leaves_git_reading_and_is_finished_later(
     assert all(p.with_suffix(".pack").exists() for p in pack_dir.glob("pack-*.*")), \
         "leftovers of an interrupted erase survived the next run"
     assert _objects(clone) == held
+
+
+def test_a_linked_worktree_of_the_install_is_tidied_too(clone: Path, tmp_path: Path) -> None:
+    """``.git`` as a ``gitdir:`` file (OpenSpec separate-live-install): the packs live in the common
+    dir. It used to look for ``<root>/.git/objects/pack`` and quietly do nothing."""
+    linked = tmp_path / "linked"
+    _git("worktree", "add", "-q", "--no-checkout", "-b", "side", str(linked), "main", cwd=clone)
+    assert (linked / ".git").is_file()
+    held, before = _objects(clone), _packs(clone)
+    result = tidy.tidy_partial_clone_packs(linked)
+    assert result.erased > 0 and len(_packs(clone)) == len(before) - result.erased
+    assert _objects(clone) == held
