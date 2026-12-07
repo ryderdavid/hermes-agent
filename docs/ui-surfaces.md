@@ -54,8 +54,10 @@ A client that can draw surfaces adds one optional key:
   absent, or whose `versions` is empty, is unsupported. The gateway serves
   `canvas` version `"1"` (part [Canvas](#canvas)).
 - `catalogs` are A2UI catalog ids. The Hermes catalog id is
-  `https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json`.
-  It is an identifier and is never fetched. The gateway also knows the A2UI
+  `https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json`
+  (version 1.1); a client that draws both versions also lists the version 1
+  id, `https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json`
+  (section 10). An id is an identifier and is never fetched. The gateway also knows the A2UI
   v1.0 basic catalog,
   `https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json`.
 - `max_payload_bytes` is the largest `payload` the client accepts. The
@@ -783,7 +785,8 @@ the model can correct its call. Nothing is stored or sent on refusal.
 `unsupported_message`, `unsupported_version`, `unknown_component`,
 `invalid_action_name` (an `Event` name that is not `[a-z][a-z0-9_]{0,47}`:
 the name is written into the action's block, so it is an identifier),
-`invalid_payload`, `too_large`, `too_many_surfaces`, `no_shared_catalog`,
+`missing_provenance` (catalog 1.1: a `Chart`, `Metric` or `Sparkline`
+without `provenance`, `unit` or `as_of`, section 10), `invalid_payload`, `too_large`, `too_many_surfaces`, `no_shared_catalog`,
 `name_in_use` (the name is a canvas in this chat), `no_session`,
 `storage_unavailable`, `local_model` (a local model serves this turn:
 section 1; checked before everything else).
@@ -912,26 +915,66 @@ value that is not a short identifier is written as `<redacted>`.
 ## 10. The Hermes catalog
 
 Source of truth: `ui_surfaces/catalogs/hermes_v1.json`, an A2UI v1.0
-catalog file (`protocolVersion: "1.0"`, `instructions` in Markdown). It is
-the A2UI v1.0 basic catalog of the pinned `a2ui-agent-sdk` without `Video`
-and `AudioPlayer`, plus the components of design D11:
+catalog file (`protocolVersion: "1.0"`, `instructions` in Markdown), at
+**version 1.1**: catalog id
+`https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json`
+(openspec `hermes-catalog-v1-1`). It is the A2UI v1.0 basic catalog of the
+pinned `a2ui-agent-sdk` without `Video` and `AudioPlayer`, plus the
+components of design D11:
 
 | Component | Properties (Express order) |
 |---|---|
-| `Metric` | `label`, `value`, `delta`?, `trend`? (`up`/`down`/`flat`), `caption`?. Nothing else: a state (OK, degraded) is a `StatusRow` or a `Badge`, and the tool description and the catalog instructions say so |
+| `Metric` | `label`, `value`, `delta`?, `trend`? (`up`/`down`/`flat`), `caption`?, `provenance`, `unit`, `as_of`. Nothing else: a state (OK, degraded) is a `StatusRow` or a `Badge`, and the tool description and the catalog instructions say so |
 | `StatusRow` | `label`, `status` (`ok`/`warning`/`error`/`info`/`pending`/`running`), `detail`? |
 | `Progress` | `value`? (0 to `max`; absent means indeterminate), `max`? (default 100), `label`? |
 | `Badge` | `label`, `tone`? (`neutral`/`ok`/`warn`/`bad`/`info`, default `neutral`) |
 | `Table` | `columns` (1 to 8 of `{key, label, align?: start\|end, format?: text\|number}`), `rows` (**list**, at most 200 objects of string, number, boolean or null cells), `caption`? |
 | `BarList` | `items` (**list**, at most 30 of `{label, value: number*, display?}`), `max`? |
-| `Sparkline` | `values` (**list**, at most 500 numbers), `label`?, `latest`? |
-| `Chart` | `kind` (`line`/`bar`/`scatter`/`pie`), `series` (**list**, 1 to 6 of `{name, points}`; `points` is a **list** of at most 500 `{x: number\|string, y: number*}`), `summary` (required), `xLabel`?, `yLabel`? |
-| `Diagram` | `nodes` (1 to 40 of `{id, label, tone?, shape?: box\|pill\|diamond}`), `edges` (at most 80 of `{from, to, label?, directed?}`), `summary` (required), `direction`? (`down`/`right`, default `down`), `groups`? (at most 10 of `{id, label, members}`) |
+| `Sparkline` | `values` (**list**, at most 500 numbers), `label`?, `latest`? (text such as `"230 ms"`, not a number), `provenance`, `unit`, `as_of` |
+| `Chart` | `kind` (`line`/`bar`/`scatter`/`pie`), `series` (**list**, 1 to 6 of `{name, points, provenance?, level?}`; `points` is a **list** of at most 500 `{x: number\|string, y: number*, interval?: {lo, hi}}`), `summary` (required), `xLabel`?, `yLabel`?, `provenance`, `unit`, `as_of` |
+| `Diagram` | `nodes` (1 to 40 of `{id, label, tone?, shape?: box\|pill\|diamond}`), `edges` (at most 80 of `{from, to, label?, directed?}`), `summary` (required), `direction`? (`down`/`right`, default `down`), `groups`? (at most 10 of `{id, label, members}`), `relayout`? (boolean) |
 | `OptionCompare` | `options` (2 to 4 of `{id, title, summary?, points, recommended?, action?}`; `points` is at most 8 of `{label, value: string\|number, tone?}`) |
 | `DecisionCard` | `question`, `choices` (2 to 5 of `{id, label, detail?, tone?, action}`), `context`?, `recommendation`? (a choice id) |
 | `CodeBlock` | `code` (at most 20000 characters), `language`?, `wrap`? |
 | `FileRef` | `path`, `label`?, `kind`? (`file`/`image`/`artifact`, default `file`) |
 | `Toggle` | `label`, `value` (two-way boolean), `detail`?, `icon`? (a name of the basic `Icon` enum), `action`? |
+
+### Version 1.1 and version 1
+
+Version 1.1 is additive: it adds properties after the existing ones (so
+every version 1 Express argument keeps its position) and removes or
+renames nothing. What it adds:
+
+- **`provenance`, `unit`, `as_of`**, required on `Chart`, `Metric` and
+  `Sparkline`. `provenance` is `measured` (read, or computed exactly from
+  known values such as the user's inputs), `estimated` (a forecast,
+  projection or rough figure) or `illustrative` (made up to show a shape).
+  `unit` is 1 to 24 characters (`"count"` for counts, `"ratio"` or `"%"`
+  for ratios). `as_of` is 1 to 40 characters: an ISO 8601 time, which a
+  client shows in the reader's time zone, or a short label for data with
+  no reading time (`"model, 2026-12"`, `"your inputs"`). All three are
+  plain literals, not bindings.
+- **Per series** on a `Chart`: `provenance` (overrides the chart's, so one
+  chart holds measured history and an estimated forecast) and `level`
+  (above 0 and below 1: the confidence level of the series' intervals).
+- **Per point** on a `Chart`: `interval: {lo, hi}` (numbers), the range
+  drawn as a band. Not allowed on illustrative data.
+- **`relayout`** on `Diagram`: `true` lays that revision out from scratch
+  (the owner asked to tidy it up); otherwise a client keeps the nodes it
+  already drew in their places.
+
+A client renders version 1 and version 1.1 payloads with one renderer; a
+version 1 `Chart`, `Metric` or `Sparkline` has no provenance, and a client
+says so ("Source not stated"). Version 1 is kept frozen at
+`ui_surfaces/catalogs/hermes_v1_0.json` (the gateway's copy only; clients
+need not keep it). A write is checked against the catalog every capable
+viewer advertised, preferring 1.1 (`a2ui.choose_catalog`); with no capable
+viewer it is checked and stored against 1.1. For a viewer that draws
+version 1 only, the gateway drops what 1.1 added (`provenance`, `unit`,
+`as_of`, a series' `provenance` and `level`, a point's `interval`,
+`relayout`) before checking, so the stored payload is a version 1 payload
+and a write without the honesty fields is accepted. Stored surfaces are
+never checked again, so a version 1 surface stays as it was.
 
 What a renderer needs to know beyond the table:
 
@@ -981,7 +1024,16 @@ Beyond the schema the gateway refuses (`invalid_payload`,
 groups share one namespace), an edge or group member that names no node, a
 node in two groups, repeated `OptionCompare` option ids or more than one
 `recommended`, repeated `DecisionCard` choice ids or a `recommendation`
-that is no choice, and repeated `Table` column keys.
+that is no choice, and repeated `Table` column keys. Before the schema, so
+the model reads one plain sentence instead of the schema's message, it
+refuses a version 1.1 `Chart`, `Metric` or `Sparkline` without
+`provenance`, `unit` or `as_of` (`missing_provenance`, naming the missing
+fields, returned as the tool result like a missing `fallback_text`), and,
+under either version, a chart that cannot be drawn by its `kind`: x values
+that mix numbers and text on a `line` or `scatter` chart (across all its
+series), more than 12 literal pie slices, an `interval` on an illustrative
+series, and an `interval` whose `lo` is above its `hi`. Points read from
+the first data model are checked the same way.
 
 The catalog also has the pure functions `add`, `subtract`, `multiply`,
 `divide`, `min`, `max` (arguments `a`, `b`), `round` (`value`,
@@ -996,12 +1048,20 @@ number counts as 0, `divide` by 0 and `percent` of a 0 total return 0, and
 The catalog's `instructions` say when to draw a surface at all, give one
 Express example per Hermes component, and explain actions and local
 calculation; `tests/ui_surfaces/test_catalog_components.py` compiles every
-example in them.
+example in them. The `ui_render` tool description (`A2UI_GUIDE` in
+`tools/ui_render_tool.py`) repeats the facts a model most often got wrong:
+the honesty fields, `Text` `variant` `caption`/`body`, `Diagram`
+`direction` `down`/`right`, a `DecisionCard` `recommendation` that is a
+choice id, `Sparkline` `latest` as text, and function calls nested at most
+5 deep.
 
 To extend the catalog, add the component or function entry and its
 `$ref` in `$defs.anyComponent` / `$defs.anyFunction`
 (`tests/ui_surfaces/test_catalog.py` checks both), then regenerate the
-fixtures.
+fixtures. New properties go after the existing ones, and the version 1
+copy is never edited (`tests/ui_surfaces/test_catalog_versions.py` checks
+both). A property that version 1 viewers must not receive goes into
+`_V1_1_ONLY` in `ui_surfaces/a2ui.py`.
 
 ## 11. Fixtures
 
@@ -1012,11 +1072,11 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | Directory | Content |
 |---|---|
 | `ask/` | `ui_ask`: a form answered (`answered.json`: the waiting envelope, the list while it waits, the answering action, the events, the read afterwards and the tool result), the two ends without an answer (`timeout.json`, `interrupted.json`, each with the refused late action) and the calls that never wait (`not_shown.json`) |
-| `render/` | `ui_render` calls: valid (metric card, calculator, follow-up card, JSON input, and one per Hermes component: `valid_badge`, `valid_table`, `valid_table_bound`, `valid_bar_list`, `valid_sparkline`, `valid_chart_line`, `valid_chart_pie`, `valid_chart_follows_slider`, `valid_diagram`, `valid_option_compare`, `valid_decision_card`, `valid_code_block`, `valid_file_ref`, `valid_toggle`) with the envelope each produces; refused (unknown component, oversized, missing fallback, malformed Express / JSON / A2UI, a list over its limit, a value outside an enum, a dangling reference) with the tool result, and a `client_case` envelope a client must show as fallback |
+| `render/` | `ui_render` calls: valid (metric card, calculator, follow-up card, JSON input, and one per Hermes component: `valid_badge`, `valid_table`, `valid_table_bound`, `valid_bar_list`, `valid_sparkline`, `valid_chart_line`, `valid_chart_pie`, `valid_chart_follows_slider`, `valid_diagram`, `valid_option_compare`, `valid_decision_card`, `valid_code_block`, `valid_file_ref`, `valid_toggle`) with the envelope each produces; refused (unknown component, oversized, missing fallback, malformed Express / JSON / A2UI, a list over its limit, a value outside an enum, a dangling reference) with the tool result, and a `client_case` envelope a client must show as fallback. These are catalog version 1 payloads, kept to prove version 1 still validates and draws. Catalog 1.1: `valid_metric_card_v1_1`, `valid_sparkline_v1_1`, `valid_chart_forecast_v1_1` (measured history and an estimated forecast with intervals at level 0.9), `valid_chart_pie_v1_1` (illustrative), `valid_diagram_relayout_v1_1`; refused `invalid_missing_provenance` (`missing_provenance`), `invalid_interval_on_illustrative` and `invalid_chart_mixed_x`. A refused fixture's `catalog_id` names the catalog it was checked against; a valid one's is in its envelope |
 | `events/` | sequences in order, with a duplicate, with a gap, out of order, and a removal, each with the state a client must end in |
 | `actions/` | an accepted follow-up with its hidden turn text, and one refusal per `reason` |
 | `reads/`, `history/`, `capabilities/` | `ui.surface.get` / `list` results, the REST row, the capability exchange |
-| `catalog/`, `functions/` | a byte-identical copy of the Hermes catalog, and the arithmetic cases |
+| `catalog/`, `functions/` | a byte-identical copy of the Hermes catalog (version 1.1; its SHA-256 in `manifest.json` is the recorded hash a client checks its own copy against), and the arithmetic cases |
 | `canvas/` | section C10 |
 | `canvas_page/` | when present: a byte-identical copy of the canvas page's own fixtures (`web/canvas/fixtures/` in the app repo), checked against this contract by `tests/ui_surfaces/test_canvas_fixtures.py` |
 
@@ -1026,7 +1086,7 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 |---|---|
 | Envelope, limits, store and migration | `ui_surfaces/envelope.py`, `limits.py`, `store.py` |
 | Size hint | `ui_surfaces/size_hint.py`; `tests/ui_surfaces/test_size_hint.py` |
-| A2UI compile and validation, catalog | `ui_surfaces/a2ui.py`, `ui_surfaces/catalog_checks.py`, `ui_surfaces/catalogs/hermes_v1.json` |
+| A2UI compile and validation, catalog | `ui_surfaces/a2ui.py`, `ui_surfaces/catalog_checks.py`, `ui_surfaces/catalogs/hermes_v1.json` (version 1.1), `ui_surfaces/catalogs/hermes_v1_0.json` (version 1, frozen); `tests/ui_surfaces/test_catalog_versions.py`, `tests/tui_gateway/test_ui_surfaces_catalog_versions.py` |
 | Viewer capabilities | `ui_surfaces/capabilities.py` |
 | `ui_render` | `tools/ui_render_tool.py`, `ui_surfaces/service.py`, toolset `ui_surfaces` in `toolsets.py` |
 | Prompt guidance | `ui_surfaces/guidance.py`, hooked in `agent/system_prompt.py`; `tests/tui_gateway/test_ui_surfaces_prompt.py` |
@@ -1218,6 +1278,17 @@ from `design.md` in the app repo.
     design D11 in three ways: list and number values that can be bound
     (`Chart` `series` / `points` / `y`, `BarList` `value`), reference
     checks outside the schema, and `Toggle` without `@checks`.
+20. **Catalog 1.1** (section 10) differs from openspec `hermes-catalog-v1-1`
+    in these ways: version 1 is kept as a second, frozen file
+    (`hermes_v1_0.json`) for checking writes for version 1 viewers; for
+    such a viewer the gateway drops the fields 1.1 added instead of
+    refusing them, so a model taught the 1.1 fields still draws for an
+    older app; a missing honesty field has its own refusal reason,
+    `missing_provenance`; with no capable viewer a write is checked
+    against 1.1; `unit` and `as_of` are plain literals, not bindings;
+    `level` is a per-series number; `relayout` on `Diagram` (from the
+    app's tidy-up layout) is part of the bump; and the pie-slice and
+    mixed-x checks apply under version 1 too.
 
 # Canvas
 

@@ -14,6 +14,13 @@ from ui_surfaces import a2ui, catalog_checks
 SID = "s_aaaaaaaaaaaa"
 D11 = HERMES_COMPONENTS - {"Metric", "StatusRow", "Progress"}
 CHOICE = {"event": {"name": "decide", "context": {"choice": "a"}}}
+# Catalog 1.1 asks every Chart, Metric and Sparkline where its numbers come from; the checks here are others.
+HONEST = {"provenance": "measured", "unit": "ms", "as_of": "2026-12-07T14:02:00Z"}
+HONEST_EXPRESS = 'provenance="measured", unit="ms", as_of="2026-12-07T14:02:00Z"'
+
+
+def _honest(component: dict) -> dict:
+    return {**HONEST, **component} if component.get("component") in catalog_checks.QUANTITATIVE else component
 
 
 @pytest.fixture(scope="module")
@@ -23,7 +30,7 @@ def catalog() -> dict:
 
 def surface(*components: dict, data: dict | None = None) -> a2ui.Compiled:
     return a2ui.compile_surface(json.dumps([{"version": "1.0", "createSurface": {
-        "surfaceId": "x", "components": list(components)}}]), surface_id=SID, data=data)
+        "surfaceId": "x", "components": [_honest(c) for c in components]}}]), surface_id=SID, data=data)
 
 
 def refused(*components: dict, data: dict | None = None) -> a2ui.A2uiError:
@@ -79,17 +86,19 @@ def test_the_instructions_say_when_to_draw_and_every_example_in_them_compiles(ca
 def test_express_positions_are_the_ones_the_tool_description_teaches():
     from tools.ui_render_tool import A2UI_GUIDE
     for signature in ("Badge(label, tone?)", "Table(columns, rows, caption?)", "BarList(items, max?)",
-                      "Sparkline(values, label?, latest?)", "Chart(kind, series, summary, xLabel?, yLabel?)",
-                      "Diagram(nodes, edges, summary, direction?, groups?)", "OptionCompare(options)",
+                      "Sparkline(values, label?, latest?, provenance, unit, as_of)",
+                      "Chart(kind, series, summary, xLabel?, yLabel?, provenance, unit, as_of)",
+                      "Diagram(nodes, edges, summary, direction?, groups?, relayout?)", "OptionCompare(options)",
                       "DecisionCard(question, choices, context?, recommendation?)",
                       "CodeBlock(code, language?, wrap?)", "FileRef(path, label?, kind?)",
                       "Toggle(label, value, detail?, icon?, action?)"):
         assert signature in A2UI_GUIDE, signature
     compiled = a2ui.compile_surface(
         'b = Badge("beta", "info")\nt = Table([{key: "k", label: "K"}], [{k: 1}], "cap")\n'
-        'l = BarList([{label: "A", value: 1}], 5)\ns = Sparkline([1, 2], "lat", "2 ms")\n'
-        'c = Chart("bar", [{name: "A", points: [{x: "a", y: 1}]}], "One bar.", "X", "Y")\n'
-        'd = Diagram([{id: "a", label: "A"}], [], "One node.", "right", [{id: "g", label: "G", members: ["a"]}])\n'
+        'l = BarList([{label: "A", value: 1}], 5)\ns = Sparkline([1, 2], "lat", "2 ms", "measured", "ms", "now")\n'
+        'c = Chart("bar", [{name: "A", points: [{x: "a", y: 1}]}], "One bar.", "X", "Y", "estimated", "USD", "now")\n'
+        'd = Diagram([{id: "a", label: "A"}], [], "One node.", "right", [{id: "g", label: "G", members: ["a"]}], '
+        'true)\n'
         'k = CodeBlock("x = 1", "python", true)\nf = FileRef("a/b.txt", "B", "file")\n'
         'g = Toggle("Dark", $/dark, "Use dark colours", "visibility", Event("set_dark", {on: $/dark}))\n'
         'q = DecisionCard("Go?", [{id: "a", label: "A", action: Event("decide", {choice: "a"})}, '
@@ -98,9 +107,10 @@ def test_express_positions_are_the_ones_the_tool_description_teaches():
     by_id = {c["id"]: c for c in compiled.messages[0]["createSurface"]["components"]}
     assert by_id["b"] == {"id": "b", "component": "Badge", "label": "beta", "tone": "info"}
     assert by_id["t"]["caption"] == "cap" and by_id["l"]["max"] == 5
-    assert (by_id["s"]["label"], by_id["s"]["latest"]) == ("lat", "2 ms")
+    assert (by_id["s"]["label"], by_id["s"]["latest"], by_id["s"]["unit"]) == ("lat", "2 ms", "ms")
     assert (by_id["c"]["summary"], by_id["c"]["xLabel"], by_id["c"]["yLabel"]) == ("One bar.", "X", "Y")
-    assert (by_id["d"]["summary"], by_id["d"]["direction"]) == ("One node.", "right")
+    assert (by_id["c"]["provenance"], by_id["c"]["unit"], by_id["c"]["as_of"]) == ("estimated", "USD", "now")
+    assert (by_id["d"]["summary"], by_id["d"]["direction"], by_id["d"]["relayout"]) == ("One node.", "right", True)
     assert by_id["k"] == {"id": "k", "component": "CodeBlock", "code": "x = 1", "language": "python", "wrap": True}
     assert by_id["f"] == {"id": "f", "component": "FileRef", "path": "a/b.txt", "label": "B", "kind": "file"}
     assert by_id["g"] == {"id": "g", "component": "Toggle", "label": "Dark", "value": {"@path": "/dark"},
@@ -129,8 +139,9 @@ def test_dynamic_values_lists_from_the_data_model_and_numbers_from_functions():
     slider = load("render/valid_chart_follows_slider.json")["envelope"]["payload"]["messages"][0]["createSurface"]
     chart = next(c for c in slider["components"] if c["component"] == "Chart")
     assert chart["series"][0]["points"][1]["y"]["@call"] == "add"
-    for source in ('root = BarList($/bars)', 'root = Sparkline($/values)', 'root = Chart("line", $/series, "s")',
-                   'root = Chart("line", [{name: "A", points: $/points}], "s")',
+    for source in ('root = BarList($/bars)', f'root = Sparkline($/values, {HONEST_EXPRESS})',
+                   f'root = Chart("line", $/series, "s", {HONEST_EXPRESS})',
+                   f'root = Chart("line", [{{name: "A", points: $/points}}], "s", {HONEST_EXPRESS})',
                    'root = BarList([{label: "A", value: percent($/a, $/b)}])'):
         a2ui.compile_surface(source, surface_id=SID)
 

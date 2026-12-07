@@ -124,7 +124,7 @@ def test_either_form_is_accepted_whatever_the_provider_was_told(tmp_path, monkey
     """A provider told Direct JSON that writes Express still gets its card: compiling never asks the table."""
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     assert payload_form.for_provider("anthropic") == payload_form.DIRECT_JSON
-    express = 'root = Card(Metric("Sum", formatNumber(add($/a, 3))))'
+    express = 'root = Card(Metric("Sum", formatNumber(add($/a, 3)), provenance="measured", unit="count", as_of="now"))'
     from_express = a2ui.compile_surface(express, surface_id="s_aaaaaaaaaaaa", data={"a": 2})
     direct = json.dumps(from_express.messages)
     assert a2ui.compile_surface(direct, surface_id="s_aaaaaaaaaaaa").messages == from_express.messages

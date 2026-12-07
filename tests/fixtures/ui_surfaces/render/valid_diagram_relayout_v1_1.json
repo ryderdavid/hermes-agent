@@ -1,0 +1,84 @@
+{
+  "_comment": "Catalog 1.1: a Diagram revision with relayout true, sent when the user asks to tidy the diagram up. Without it a client keeps the nodes already drawn in their places.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "release_flow",
+    "title": "Release flow",
+    "fallback_text": "Build, test, ship.",
+    "a2ui": "root = Diagram([{id: \"build\", label: \"Build\"}, {id: \"test\", label: \"Test\"}, {id: \"ship\", label: \"Ship\", shape: \"pill\"}], [{from: \"build\", to: \"test\"}, {from: \"test\", to: \"ship\"}], \"Build, then test, then ship.\", relayout=true)"
+  },
+  "surface_id": "s_8d0f6b2a4e53",
+  "expect": {
+    "ok": true,
+    "revision": 1,
+    "actions": []
+  },
+  "envelope": {
+    "schema": 1,
+    "surface_id": "s_8d0f6b2a4e53",
+    "name": "release_flow",
+    "renderer": "a2ui",
+    "renderer_version": "1.0",
+    "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+    "revision": 1,
+    "title": "Release flow",
+    "fallback_text": "Build, test, ship.",
+    "status": "ready",
+    "actions": [],
+    "payload": {
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_8d0f6b2a4e53",
+            "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+            "components": [
+              {
+                "id": "root",
+                "component": "Diagram",
+                "nodes": [
+                  {
+                    "id": "build",
+                    "label": "Build"
+                  },
+                  {
+                    "id": "test",
+                    "label": "Test"
+                  },
+                  {
+                    "id": "ship",
+                    "label": "Ship",
+                    "shape": "pill"
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "build",
+                    "to": "test"
+                  },
+                  {
+                    "from": "test",
+                    "to": "ship"
+                  }
+                ],
+                "summary": "Build, then test, then ship.",
+                "relayout": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "size_hint": {
+      "v": 1,
+      "blocks": [
+        {
+          "kind": "diagram",
+          "aspect": 0.54
+        }
+      ]
+    },
+    "created_at": "2026-11-28T08:00:00Z",
+    "updated_at": "2026-11-28T08:00:00Z"
+  }
+}

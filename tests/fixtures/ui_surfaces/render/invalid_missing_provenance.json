@@ -1,0 +1,21 @@
+{
+  "_comment": "Catalog 1.1: a Chart with no provenance, unit or as_of is refused with reason missing_provenance, the way a call without fallback_text is refused. For a viewer that draws only catalog 1, the same call is accepted (render/valid_chart_line.json).",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "monthly_cost",
+    "title": "Monthly cost",
+    "fallback_text": "Cost rose from $40 to $51.",
+    "a2ui": "[{\"version\": \"1.0\", \"createSurface\": {\"surfaceId\": \"main\", \"components\": [{\"id\": \"root\", \"component\": \"Chart\", \"kind\": \"line\", \"series\": [{\"name\": \"2026\", \"points\": [{\"x\": 1, \"y\": 40}, {\"x\": 2, \"y\": 44}, {\"x\": 3, \"y\": 51}]}], \"summary\": \"Cost rose from $40 to $51.\"}]}}]"
+  },
+  "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+  "expect": {
+    "ok": false,
+    "reason": "missing_provenance",
+    "tool_result": {
+      "error": "Chart 'root' has no provenance, unit or as_of. Every Chart, Metric and Sparkline says where its numbers come from (provenance: measured, estimated or illustrative), their unit (for example \"ms\", or \"count\" for counts) and when they were read (as_of: an ISO 8601 time, or a short label such as \"model, 2026-12\").",
+      "reason": "missing_provenance"
+    },
+    "stored": false,
+    "events": []
+  }
+}

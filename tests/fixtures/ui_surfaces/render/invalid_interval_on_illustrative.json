@@ -1,0 +1,21 @@
+{
+  "_comment": "Catalog 1.1: an illustrative series has no measured spread, so its points take no interval.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "example_trend",
+    "title": "Example",
+    "fallback_text": "An example trend.",
+    "a2ui": "root = Chart(\"line\", [{name: \"Example\", points: [{x: 1, y: 2, interval: {lo: 1, hi: 3}}, {x: 2, y: 4}]}], \"An example trend.\", provenance=\"illustrative\", unit=\"count\", as_of=\"example\")"
+  },
+  "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+  "expect": {
+    "ok": false,
+    "reason": "invalid_payload",
+    "tool_result": {
+      "error": "Chart series 'Example' is illustrative, so its points take no interval: an illustration has no measured spread. Remove the intervals, or mark the series estimated.",
+      "reason": "invalid_payload"
+    },
+    "stored": false,
+    "events": []
+  }
+}

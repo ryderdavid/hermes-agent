@@ -17,7 +17,8 @@ from evals.surface_payload_form import cards, harness, prompts, report, routes
 from evals.surface_payload_form.harness import run_card, validate
 from evals.surface_payload_form.routes import RouteUnavailable, ScriptedRoute, codex_access_token
 
-GOOD_EXPRESS = 'root = Card(Column([Text("Hello"), Metric("Total", "4,500")]))'
+GOOD_EXPRESS = ('root = Card(Column([Text("Hello"), Metric("Total", "4,500", provenance="measured", unit="USD", '
+                'as_of="2026-12-07T14:02:00Z")]))')
 GOOD_JSON = json.dumps([{"version": "1.0", "createSurface": {"components": [
     {"id": "root", "component": "Card", "child": "t"}, {"id": "t", "component": "Text", "text": "Hello"}]}}])
 BAD_COMPONENT = 'root = Card(Column([Gauge("CPU", 63)]))'

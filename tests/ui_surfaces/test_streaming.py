@@ -213,7 +213,7 @@ def test_size_hint_comes_with_a_part_when_the_structure_changes_it():
 
 
 def test_the_data_argument_written_first_fills_the_data_model():
-    source = '$/total = 1\nroot = Metric("Total", formatNumber($/total))\nother = Text("x")'
+    source = '$/total = 1\nroot = Metric("Total", formatNumber($/total), provenance="measured", unit="count", as_of="now")\nother = Text("x")'
     raw = json.dumps({"name": "plans", "data": '{"total": 42}', "a2ui": source, "title": "T"})
     _stream, parts = _run(raw, 4)
     create = next(m["createSurface"] for part in parts for m in part["messages"] if "createSurface" in m)

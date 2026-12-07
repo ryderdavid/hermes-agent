@@ -7,6 +7,7 @@
     "fallback_text": "Build ok.",
     "a2ui": "[{\"version\": \"1.0\", \"createSurface\": {\"surfaceId\": \"main\", \"components\": ["
   },
+  "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
   "expect": {
     "ok": false,
     "reason": "malformed_json",

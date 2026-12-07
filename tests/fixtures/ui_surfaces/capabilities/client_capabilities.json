@@ -14,6 +14,7 @@
               "1.0"
             ],
             "catalogs": [
+              "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
               "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json"
             ]
           }

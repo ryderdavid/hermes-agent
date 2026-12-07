@@ -129,7 +129,8 @@ DIRECT_JSON_GUIDANCE = (
     "For example:\n"
     "[{\"version\": \"1.0\", \"createSurface\": {\"components\": [{\"id\": \"root\", \"component\": \"Card\", "
     "\"child\": \"sum\"}, {\"id\": \"sum\", \"component\": \"Metric\", \"label\": \"Sum\", \"value\": "
-    "{\"@call\": \"formatNumber\", \"args\": {\"value\": {\"@path\": \"/sum\"}}}}], \"dataModel\": "
+    "{\"@call\": \"formatNumber\", \"args\": {\"value\": {\"@path\": \"/sum\"}}}, \"provenance\": "
+    "\"measured\", \"unit\": \"count\", \"as_of\": \"your inputs\"}], \"dataModel\": "
     "{\"sum\": 5}}}]"
 )
 EXPRESS_GUIDANCE = (

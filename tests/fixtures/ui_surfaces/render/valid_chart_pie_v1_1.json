@@ -1,0 +1,81 @@
+{
+  "_comment": "Catalog 1.1: an illustrative pie: made-up shares that show a shape, drawn as an illustration.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "spend_example",
+    "title": "Example split",
+    "fallback_text": "An example split: compute 60%, storage 30%, network 10% (illustration, not your data).",
+    "a2ui": "root = Chart(\"pie\", [{name: \"Spend\", points: [{x: \"Compute\", y: 60}, {x: \"Storage\", y: 30}, {x: \"Network\", y: 10}]}], \"An illustrative split: compute 60%, storage 30%, network 10%.\", provenance=\"illustrative\", unit=\"%\", as_of=\"example\")"
+  },
+  "surface_id": "s_7c9e5a1f3d42",
+  "expect": {
+    "ok": true,
+    "revision": 1,
+    "actions": []
+  },
+  "envelope": {
+    "schema": 1,
+    "surface_id": "s_7c9e5a1f3d42",
+    "name": "spend_example",
+    "renderer": "a2ui",
+    "renderer_version": "1.0",
+    "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+    "revision": 1,
+    "title": "Example split",
+    "fallback_text": "An example split: compute 60%, storage 30%, network 10% (illustration, not your data).",
+    "status": "ready",
+    "actions": [],
+    "payload": {
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_7c9e5a1f3d42",
+            "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+            "components": [
+              {
+                "id": "root",
+                "component": "Chart",
+                "kind": "pie",
+                "series": [
+                  {
+                    "name": "Spend",
+                    "points": [
+                      {
+                        "x": "Compute",
+                        "y": 60
+                      },
+                      {
+                        "x": "Storage",
+                        "y": 30
+                      },
+                      {
+                        "x": "Network",
+                        "y": 10
+                      }
+                    ]
+                  }
+                ],
+                "summary": "An illustrative split: compute 60%, storage 30%, network 10%.",
+                "provenance": "illustrative",
+                "unit": "%",
+                "as_of": "example"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "size_hint": {
+      "v": 1,
+      "blocks": [
+        {
+          "kind": "chart",
+          "aspect": 2.0
+        }
+      ]
+    },
+    "created_at": "2026-11-28T08:00:00Z",
+    "updated_at": "2026-11-28T08:00:00Z"
+  }
+}

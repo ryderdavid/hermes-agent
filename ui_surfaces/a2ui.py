@@ -24,15 +24,25 @@ from .limits import MAX_PAYLOAD_BYTES, NAME_RE
 
 RENDERER = "a2ui"
 VERSION = "1.0"
-HERMES_CATALOG_ID = "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json"
+# The Hermes catalog is version 1.1 (openspec hermes-catalog-v1-1, C3-D1): additive over version 1, which is
+# kept frozen beside it for viewers that advertise version 1 only.
+HERMES_CATALOG_ID = "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json"
+HERMES_V1_CATALOG_ID = "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json"
 BASIC_CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
 HERMES_CATALOG_PATH = Path(__file__).parent / "catalogs" / "hermes_v1.json"
+HERMES_V1_CATALOG_PATH = Path(__file__).parent / "catalogs" / "hermes_v1_0.json"
+# What version 1.1 added to the components of version 1: (component, path to a list of objects or "") ->
+# properties. A write for a version-1-only viewer drops them, so that viewer gets a version 1 payload.
+_V1_1_ONLY = {("Chart", ""): ("provenance", "unit", "as_of"), ("Chart", "series"): ("provenance", "level"),
+              ("Chart", "series.points"): ("interval",), ("Metric", ""): ("provenance", "unit", "as_of"),
+              ("Sparkline", ""): ("provenance", "unit", "as_of"), ("Diagram", ""): ("relayout",)}
 
 _ALLOWED_MESSAGES = ("createSurface", "updateComponents", "updateDataModel")
 _OTHER_MESSAGES = ("deleteSurface", "callRendererFunction", "agentFunctionResponse")
 _WRAPPERS = (re.compile(r"^\s*<a2ui(?:-json)?>\s*(.*?)\s*</a2ui(?:-json)?>\s*$", re.DOTALL),
              re.compile(r"^\s*```[a-zA-Z0-9_-]*\s*\n(.*?)\n?```\s*$", re.DOTALL))
 _MAX_ERRORS, _MAX_ERROR_CHARS = 5, 400
+_MISSING_HONESTY = re.compile(r"Component '(Chart|Metric|Sparkline)' missing required property '(provenance|unit|as_of)'")
 
 
 class A2uiError(Exception):
@@ -65,9 +75,10 @@ def _clip(text: str) -> str:
 
 @functools.cache
 def _catalog(catalog_id: str):
-    if catalog_id == HERMES_CATALOG_ID:
+    if catalog_id in (HERMES_CATALOG_ID, HERMES_V1_CATALOG_ID):
         from a2ui.processor.catalog_providers import FileSystemCatalogProvider
-        return FileSystemCatalogProvider(str(HERMES_CATALOG_PATH), catalog_id=HERMES_CATALOG_ID).load()
+        path = HERMES_CATALOG_PATH if catalog_id == HERMES_CATALOG_ID else HERMES_V1_CATALOG_PATH
+        return FileSystemCatalogProvider(str(path), catalog_id=catalog_id).load()
     if catalog_id == BASIC_CATALOG_ID:
         from a2ui.core.basic_catalog.v1_0 import BasicCatalog
         return BasicCatalog()
@@ -76,7 +87,12 @@ def _catalog(catalog_id: str):
 
 def known_catalog_ids() -> tuple[str, ...]:
     """Catalogs this gateway can check a payload against, preferred first."""
-    return (HERMES_CATALOG_ID, BASIC_CATALOG_ID)
+    return (HERMES_CATALOG_ID, HERMES_V1_CATALOG_ID, BASIC_CATALOG_ID)
+
+
+def requires_provenance(catalog_id: str) -> bool:
+    """Whether a write against *catalog_id* must say where its numbers come from (Hermes 1.1 and later)."""
+    return catalog_id == HERMES_CATALOG_ID
 
 
 def choose_catalog(advertised: Sequence[str] | None) -> str | None:
@@ -127,6 +143,8 @@ def _compile_express(text: str, surface_id: str, catalog) -> list:
     except SdkError as exc:
         from a2ui.core import A2uiParseError
         message = str(getattr(exc, "message", "") or exc).split(" - Help:")[0].split(" expecting {")[0]
+        if found := _MISSING_HONESTY.search(message):
+            raise A2uiError("missing_provenance", catalog_checks.honesty_sentence(found[1], [found[2]])) from None
         if message.startswith("Unknown component"):
             raise A2uiError("unknown_component", [
                 f"A2UI Express: {message.split(' not defined in catalog')[0]}: the app's catalog does not have it.",
@@ -137,6 +155,22 @@ def _compile_express(text: str, surface_id: str, catalog) -> list:
         raise A2uiError("malformed_express", "A2UI Express: nothing is assigned to `root`. Assign the top "
                         "component to the variable `root`.")
     return compiled
+
+
+@functools.cache
+def _express_catalog(catalog_id: str):
+    """The catalog Express is compiled with. For a version 1 viewer it is 1.1 (its superset, with the same
+    argument order) with nothing 1.1 added required, so Express that names some of the additions compiles;
+    they are dropped afterwards (``_downgrade_to_v1``)."""
+    if catalog_id != HERMES_V1_CATALOG_ID:
+        return _catalog(catalog_id)
+    from a2ui.processor.catalog_providers import InMemoryCatalogProvider
+    document = json.loads(HERMES_CATALOG_PATH.read_text(encoding="utf-8"))
+    for (kind, path), names in _V1_1_ONLY.items():
+        if not path:
+            spec = document["components"][kind]
+            spec["required"] = [name for name in spec.get("required", ()) if name not in names]
+    return InMemoryCatalogProvider({**document, "$id": catalog_id, "catalogId": catalog_id}, catalog_id=catalog_id).load()
 
 
 def _normalise(messages: list, surface_id: str, catalog_id: str, data: dict | None) -> list[dict]:
@@ -175,6 +209,24 @@ def _components(messages: list[dict]) -> Iterable[dict]:
                 yield component
 
 
+def _downgrade_to_v1(messages: list[dict]) -> None:
+    """Drop, in place, what Hermes 1.1 added from every component, for a viewer that draws version 1 only."""
+    def strip(node: Any, path: list[str], names: tuple[str, ...]) -> None:
+        if not isinstance(node, dict):
+            return
+        if not path:
+            for name in names:
+                node.pop(name, None)
+        elif isinstance(items := node.get(path[0]), list):  # a list bound to the data model is left as it is
+            for item in items:
+                strip(item, path[1:], names)
+
+    for component in _components(messages):
+        for (kind, path), names in _V1_1_ONLY.items():
+            if component.get("component") == kind:
+                strip(component, path.split(".") if path else [], names)
+
+
 def _check_component_types(messages: list[dict], catalog_id: str) -> None:
     known = set(component_names(catalog_id))
     unknown = sorted({str(c.get("component")) for c in _components(messages)
@@ -208,16 +260,24 @@ def compile_surface(source: str, *, surface_id: str, catalog_id: str = HERMES_CA
         raise A2uiError("empty", "The a2ui argument is empty. Write A2UI Express, or a JSON array of A2UI v1.0 "
                         "messages.")
     catalog = _catalog(catalog_id)
-    raw = _parse_json(text) if text[0] in "[{" else _compile_express(text, surface_id, catalog)
+    raw = _parse_json(text) if text[0] in "[{" else _compile_express(text, surface_id, _express_catalog(catalog_id))
     if not raw:
         raise A2uiError("empty", "The a2ui argument defines no surface. Assign the top component to `root`.")
     messages = _normalise(raw, surface_id, catalog_id, data)
+    if catalog_id == HERMES_V1_CATALOG_ID:
+        _downgrade_to_v1(messages)
     _check_component_types(messages, catalog_id)
+    # Plain sentences before the schema's own messages, for the rules a model most often breaks.
+    if requires_provenance(catalog_id) and (missing := catalog_checks.missing_provenance(_components(messages))):
+        raise A2uiError("missing_provenance", missing)
+    model = messages[0]["createSurface"].get("dataModel")
+    if unfit := catalog_checks.unfit_charts(_components(messages), model):
+        raise A2uiError("invalid_payload", unfit)
     try:
         validate_payload([catalog], messages)
     except SdkError as exc:
         raise A2uiError("invalid_payload", f"A2UI validation: {exc}") from None
-    if found := catalog_checks.problems(_components(messages), messages[0]["createSurface"].get("dataModel")):
+    if found := catalog_checks.problems(_components(messages), model):
         raise A2uiError("invalid_payload", found)
     size = payload_bytes({"messages": messages})
     if size > max_payload_bytes:
