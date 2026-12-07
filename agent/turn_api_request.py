@@ -190,6 +190,8 @@ def build_api_request(
         api_request_id=api_request_id, effective_task_id=effective_task_id, turn_id=turn_id,
     )
     api_kwargs, api_messages, _moa_prepared_request = built.api_kwargs, built.api_messages, built._moa_prepared_request
+    from agent.message_integrity import verify_outbound_admitted_messages
+    verify_outbound_admitted_messages(messages, api_kwargs)
     _fire_pre_api_request_hook(
         agent, api_kwargs, api_messages, built._llm_middleware_trace, messages=messages,
         original_user_message=original_user_message, approx_tokens=approx_tokens,

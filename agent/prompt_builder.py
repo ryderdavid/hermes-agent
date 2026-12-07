@@ -642,8 +642,15 @@ def steer_user_row(steer_text: str) -> dict[str, Any]:
     result). Its own row — never smeared onto the already-persisted tool row, which append-only
     persistence would leave divergent from the live request — and typed so the alternation repair
     never merges the next real prompt into it and history renderers can label it."""
-    return {"role": "user", "content": format_steer_marker(steer_text).lstrip(),
-            "display_kind": STEER_DISPLAY_KIND}
+    from agent.message_integrity import stamp_admission
+
+    row: dict[str, Any] = {
+        "role": "user",
+        "content": format_steer_marker(steer_text).lstrip(),
+        "display_kind": STEER_DISPLAY_KIND,
+    }
+    stamp_admission(row, steer_text, kind="steer")
+    return row
 
 
 STEER_CHANNEL_NOTE = (
@@ -1790,7 +1797,12 @@ def build_context_files_prompt(
     if safe_worker_enabled():
         return ""
     cwd_path = Path(cwd if cwd is not None else os.getcwd()).resolve()
-    if _project_context_suppressed(cwd, cwd_path, allow_install_tree_fallback):
+    from agent.session_scope import allowed_context_roots_for_scope, get_task_scope, path_within_roots
+    _active_scope = get_task_scope()
+    _scope_roots = allowed_context_roots_for_scope(_active_scope, str(cwd_path)) if _active_scope is not None else None
+    if _scope_roots is not None and (not _scope_roots or not path_within_roots(cwd_path, _scope_roots)):
+        sections = []
+    elif _project_context_suppressed(cwd, cwd_path, allow_install_tree_fallback):
         logger.warning(
             "skipping project-context discovery: working-directory resolution fell back to the Hermes "
             "install tree (%s) — set terminal.cwd to your project directory", cwd_path,
