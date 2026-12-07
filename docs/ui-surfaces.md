@@ -18,7 +18,8 @@ rejected with `4000`, and fields documented "absent" are omitted, not
 
 Status of this file: everything in it is served. Sections 1–12 are
 milestone A, with `ui_ask` (section 7a) and the full catalog (section 10)
-added since; the part [Canvas](#canvas) at the end is milestone C.
+added since; section 13 (trust tiers) is from `surface-guardrails-and-baseline`;
+the part [Canvas](#canvas) at the end is milestone C.
 [Deviations](#deviations)
 lists where the implementation differs from the first draft of this file;
 [Canvas deviations](#c11-canvas-deviations) does the same for the canvas
@@ -906,6 +907,7 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | `ui_ask` | `tools/ui_ask_tool.py`, `ui_surfaces/asks.py` (the waiting forms and the wait), `_surface_tool_ask` and `_surface_answer` in `tui_gateway/methods_surfaces.py` |
 | Action checks, follow-up text | `ui_surfaces/actions.py` |
 | Diagnostics | `ui_surfaces/diagnostics.py` |
+| Trust tiers (section 13) | renderer names: `RENDERER` in `ui_surfaces/a2ui.py`, `ui_surfaces/canvas.py`; `MEDIA:` HTML from `tools/design_artifact_export.py`; `tests/ui_surfaces/test_trust_tiers_doc.py` |
 | RPCs, events, toolset fold-in, capability keys | `tui_gateway/methods_surfaces.py` |
 | Local-model guardrail (withhold at build, refuse at write, `text_only` mark) | `agent/inference_locality.py`, `ProviderProfile.local` in `providers/base.py`, `_surface_session_toolsets` and `_surface_refuse_local_turn` in `tui_gateway/methods_surfaces.py`, `refuse_local_turn` in `ui_surfaces/service.py` and `canvas_service.py` |
 | Row annotation | `hermes_state_display.py` (`SessionDB.set_message_display`, `tool_result_row_ids`) |
@@ -956,6 +958,71 @@ lives in a payload), the remembered request ids, and the canvas images.
 
 Tests: `tests/ui_surfaces/test_session_delete.py`,
 `tests/tui_gateway/test_ui_canvas_session_delete.py`.
+
+## 13. Trust tiers
+
+From `surface-guardrails-and-baseline` in the app repo (design GB-D1 and
+GB-D2, capability `surface-trust-tiers`). A tier names who wrote the code
+that draws a surface, and that decides which bridge the surface may have
+and where it may appear. A **bridge** is any channel from the drawing
+code back to the app or the gateway.
+
+Every surface gets exactly one tier when it is rendered. The tier comes
+from the renderer, never from the payload: a model-written HTML file that
+calls itself trusted, or carries the `hermes-artifact` identity meta, is
+still T2.
+
+| Tier | Data from | Code from | Bridge | Inline in chat |
+|---|---|---|---|---|
+| T0 native | agent or an MCP server | Hermes (Flutter) | actions only (genUI D8), local bindings | live |
+| T1 trusted page | agent | Hermes (bundled JS) | typed, origin-scoped channel (genUI D15) | poster; live on expand |
+| T2 model code | agent | the model | none; injected CSP | poster; live on expand |
+| T3 third-party code | MCP server | MCP server | MCP Apps JSON-RPC, mediated | desktop; phone opt-in only |
+
+**The bridge invariant.** A bridge never points at code the model or a
+third party wrote unless policy mediates every message. T2 gets no bridge
+at all. T3 gets one only through a host that applies policy to every
+message. No renderer both runs model-written or third-party code and
+holds an unmediated bridge.
+
+### Every renderer and its tier
+
+The renderers this gateway serves. `a2ui` and `canvas` are envelope
+renderers (the `renderer` field, section 2). `MEDIA:` HTML is not an
+envelope: it is a `MEDIA:<path>` line in the reply text that names an
+`.html` file, and the app previews it.
+
+| Renderer | Reaches the client as | Tier | Bridge | Today |
+|---|---|---|---|---|
+| `a2ui` | envelope from `ui_render` and `ui_ask` (sections 7, 7a) | T0 | actions only: `ui.surface.action` (section 5); local bindings in the app | matches: live card inline |
+| `canvas` | envelope from `canvas_edit` and `ui.canvas.create` ([Canvas](#canvas)) | T1 | the bundled canvas page's typed channel in the app's trusted host, relayed by the app to `ui.canvas.apply` and the other canvas methods | matches: a static native preview inline, the bundled page in the workspace |
+| `MEDIA:` HTML | a `MEDIA:` line naming an `.html` file: an Open Design revision from `design_artifact_export`, or any HTML file the agent sends | T2 | none: no host channel, navigation blocked | deviation: the inline preview is a live, bridgeless WebView, not a poster. `transcript-placement-and-streaming` moves it to a poster |
+
+- What a renderer draws inside a surface has the surface's tier: canvas
+  images (C6, raster only; SVG and HTML are refused) and live cards (C7)
+  are T1 with their canvas; A2UI `Image` and `Video` are T0.
+- Other `MEDIA:` files (images, audio, documents) are attachments, not
+  surfaces, and have no tier here.
+- A renderer missing from this table has no tier. The app draws only the
+  surface's `fallback_text` for it.
+- Planned, not served yet: Vega-Lite and MockStudio (T1, their input is
+  data or scriptless markup) and `mcp_app` (T3). A change that adds a
+  renderer states its tier in its design and adds its row here.
+  `tests/ui_surfaces/test_trust_tiers_doc.py` fails when a renderer in
+  `ui_surfaces/` has no row, or a row has other than one tier.
+
+### Placement by tier and posture
+
+| Tier | Phone (< 600dp) | Fold unfolded (≥ 840dp) | Desktop |
+|---|---|---|---|
+| T0 | live card inline (one-axis controls only) | live card inline; Expand docks in the right pane | live card inline |
+| T1 | poster inline; live full screen on Expand | poster inline; live in the right split pane | live in the workspace |
+| T2 | poster inline; live full screen on Expand | poster inline; live in the right split pane | live in the workspace |
+| T3 | text result plus "Open on the Mac" unless opted in | same as phone unless opted in | mediated host |
+
+Medium widths (600–839dp) follow the phone column, as the workspace host
+does today (split at 840dp, genUI D12). Placement is the app's to apply;
+the gateway sends the same envelope whatever the posture.
 
 ## Deviations
 
