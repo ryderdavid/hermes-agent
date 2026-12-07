@@ -98,6 +98,36 @@ def obj(value):
     return value
 
 
+def _unstreamed_calls(calls, streamed, dropped_ok):
+    """The final chunk's `tool_calls`: what Hermes has not been sent yet. A call that streamed must be the
+    call the message ends with; the final chunk then adds nothing, or only its arguments when none streamed
+    (a call with empty input). A call that never streamed is sent whole, after the streamed ones. A streamed
+    call the message no longer holds is a mismatch, except where the message dropped it on purpose
+    (*dropped_ok*: a refusal or a max_tokens cut, whose finish reason keeps Hermes from running it)."""
+    by_id = {entry[0]: (slot, entry) for slot, entry in enumerate(streamed)}
+    out, ended, extra = [], set(), 0
+    for call in calls:
+        slot_entry = by_id.get(call['id'])
+        if slot_entry is None:
+            out.append(dict(call, index=len(streamed) + extra))
+            extra += 1
+            continue
+        slot, (_id, name, arguments) = slot_entry
+        ended.add(call['id'])
+        final = call['function']['arguments']
+        try:
+            same = name == call['function']['name'] and (json.loads(arguments) if arguments.strip() else {}) == json.loads(final)
+        except ValueError:
+            same = False
+        if not same:
+            raise RuntimeError('Native final tool call differs from incremental stream')
+        if not arguments.strip():
+            out.append({'index': slot, 'function': {'arguments': final}})
+    if not dropped_ok and set(by_id) - ended:
+        raise RuntimeError('Native final tool calls differ from incremental stream')
+    return out
+
+
 def projection(message):
     calls = []
     for tc in message.get('tool_calls') or []:
@@ -705,6 +735,9 @@ def process_workdir():
 class Client:
     HERMES_SKIP_TRANSPORT_WRAP = True
     HERMES_SKIP_ASYNC_WRAP = True
+    # Tool-call arguments reach Hermes as OpenAI `tool_calls` deltas while Claude writes them, so a host can
+    # read a call before it is finished (Hermes: streamed UI surfaces). Hermes asks before it relies on it.
+    streams_tool_arguments = True
 
     def __init__(self, command=None, args=None, env=None, timeout=180, **_):
         # Hermes snapshots routing metadata from client-shaped objects; this is not a credential.
@@ -963,6 +996,9 @@ class Client:
                                 break
                 send(None)
                 assistants, results, stopped, emitted = [], [], False, ''
+                # Tool calls passed on while they streamed: content index of the current message -> call slot,
+                # and per slot [id, host name, arguments so far].
+                streamed_blocks, streamed_calls = {}, []
                 native_error = native_error_code = None
                 fast = False
                 while True:
@@ -985,8 +1021,24 @@ class Client:
                         native = event['event']
                         if native['type'] == 'message_stop':
                             stopped = True
+                        elif native['type'] == 'message_start':
+                            streamed_blocks = {}
                         delta = native.get('delta', {})
-                        if delta.get('type') == 'text_delta':
+                        block = native.get('content_block') or {}
+                        if native['type'] == 'content_block_start' and block.get('type') == 'tool_use' and block.get('id'):
+                            # Named as the final call will be: prefix removed, a bare host name mapped (#62).
+                            bare = str(block.get('name') or '').removeprefix(PREFIX)
+                            streamed_blocks[native.get('index')] = len(streamed_calls)
+                            streamed_calls.append([block['id'], hermes_names.get(bare, bare), ''])
+                            yield self._chunk(kwargs['model'], {'tool_calls': [{
+                                'index': len(streamed_calls) - 1, 'id': block['id'], 'type': 'function',
+                                'function': {'name': streamed_calls[-1][1], 'arguments': ''}}]})
+                        elif delta.get('type') == 'input_json_delta' and native.get('index') in streamed_blocks:
+                            slot = streamed_blocks[native['index']]
+                            fragment = delta.get('partial_json') or ''
+                            streamed_calls[slot][2] += fragment
+                            yield self._chunk(kwargs['model'], {'tool_calls': [{'index': slot, 'function': {'arguments': fragment}}]} if fragment else {})
+                        elif delta.get('type') == 'text_delta':
                             emitted += delta['text']
                             yield self._chunk(kwargs['model'], {'content': delta['text']})
                         elif delta.get('type') == 'thinking_delta':
@@ -1093,7 +1145,7 @@ class Client:
                     normalized_usage['native_admission']['unrestored'] = admission.unrestored
                 finish = 'content_filter' if refused else 'tool_calls' if calls else ('length' if any(a.get('stop_reason') in ('max_tokens', 'model_context_window_exceeded') for a in assistants) else 'stop')
                 response = obj({'id': assistants[-1].get('id', 'claude-native'), 'model': kwargs['model'], 'object': 'chat.completion', 'choices': [{'index': 0, 'finish_reason': finish, 'message': message}], 'usage': normalized_usage})
-                chunk = self._chunk(kwargs['model'], {'content': None, 'tool_calls': [dict(tc, index=i) for i, tc in enumerate(calls)] or None, 'reasoning_details': [carrier], **({'refusal': message['refusal']} if refused else {})}, finish, normalized_usage)
+                chunk = self._chunk(kwargs['model'], {'content': None, 'tool_calls': _unstreamed_calls(calls, streamed_calls, refused or finish == 'length') or None, 'reasoning_details': [carrier], **({'refusal': message['refusal']} if refused else {})}, finish, normalized_usage)
                 chunk._response = response
                 # Fast return removes these per-request files while native drains: safe on POSIX;
                 # ignore_cleanup_errors already tolerates files still held open on Windows.
