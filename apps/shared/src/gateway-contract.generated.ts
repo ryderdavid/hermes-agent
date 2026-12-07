@@ -3342,12 +3342,19 @@ export interface PromptSubmitParams {
   expected_project_id?: string | null
   expected_scope_mode?: string | null
 }
-/** What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b). */
+/** What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b), or the owner's numbered comments on a mock. */
 export interface SurfaceContext {
   surface_id: string
   revision: number
-  element_ids: string[]
+  element_ids?: string[] | null
   labels?: string[] | null
+  comments?: SurfaceComment[] | null
+}
+/** One of the owner's numbered comments on a mock (docs/ui-surfaces.md, part "Mock"). */
+export interface SurfaceComment {
+  n: number
+  element_id: string
+  label?: string | null
 }
 /** ``status`` is absent only on the typed-stop-phrase reply (``voice_stopped``). After a truncation the survivor row ids let the client rebind its cached ``rowId``s (``None`` map entries: drop the cached id). ``turn_isolation`` marks a compute-host dispatch. */
 export interface PromptSubmitResult {

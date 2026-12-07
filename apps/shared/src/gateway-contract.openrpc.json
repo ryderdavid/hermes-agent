@@ -50870,9 +50870,41 @@
         "title": "SurfaceActionResult",
         "type": "object"
       },
+      "SurfaceComment": {
+        "additionalProperties": false,
+        "description": "One of the owner's numbered comments on a mock (docs/ui-surfaces.md, part \"Mock\").",
+        "properties": {
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "element_id": {
+            "title": "Element Id",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Label"
+          }
+        },
+        "required": [
+          "n",
+          "element_id"
+        ],
+        "title": "SurfaceComment",
+        "type": "object"
+      },
       "SurfaceContext": {
         "additionalProperties": false,
-        "description": "What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b).",
+        "description": "What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b), or the\nowner's numbered comments on a mock.",
         "properties": {
           "surface_id": {
             "title": "Surface Id",
@@ -50883,11 +50915,19 @@
             "type": "integer"
           },
           "element_ids": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Element Ids",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Element Ids"
           },
           "labels": {
             "anyOf": [
@@ -50903,12 +50943,26 @@
             ],
             "default": null,
             "title": "Labels"
+          },
+          "comments": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SurfaceComment"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Comments"
           }
         },
         "required": [
           "surface_id",
-          "revision",
-          "element_ids"
+          "revision"
         ],
         "title": "SurfaceContext",
         "type": "object"

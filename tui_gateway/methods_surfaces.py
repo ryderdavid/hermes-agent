@@ -768,15 +768,25 @@ def _surface_follow_up(rid, sid: str, session: dict, surface, action: str, reque
 def _surface_selection_block(sid: str, session: dict, chosen) -> str:
     """The model-only block for a ``surface_context``, or ``""`` when its canvas is not this session's
     (missing, another session's, removed, not a canvas): a message is never refused for that."""
-    from ui_surfaces import canvas_service, diagnostics, selection
+    from ui_surfaces import canvas_service, diagnostics, mock_service, selection
     with _surface_store(session) as (_db, store, conversation, _transcript):
         surface = store.get(conversation, chosen.surface_id) if store is not None else None
-    if not canvas_service.is_canvas(surface):
+    on_mock = mock_service.is_mock(surface)
+    if not (on_mock if chosen.comments else canvas_service.is_canvas(surface) or on_mock):
         diagnostics.log("selection", session_id=sid, reason="unknown_surface" if store is not None else "no_storage")
         return ""
     diagnostics.log("selection", session_id=sid, surface_id=surface.surface_id, name=surface.name,
-                    revision=surface.revision, elements=len(chosen.element_ids), reason="attached")
-    return selection.note(surface, chosen)
+                    revision=surface.revision, elements=len(chosen.element_ids) + len(chosen.comments),
+                    reason="attached")
+    return selection.mock_note(surface, chosen) if on_mock else selection.note(surface, chosen)
+
+
+def _surface_record_comments(session: dict, chosen) -> None:
+    """The comments of a delivered message are open on their mock from now on (MS7)."""
+    from ui_surfaces import mock_comments
+    with _surface_store(session) as (_db, store, conversation, _transcript):
+        if store is not None:
+            mock_comments.record(store, conversation, chosen.surface_id, list(chosen.comments))
 
 
 def _surface_context_submit(inner):
@@ -807,6 +817,8 @@ def _surface_context_submit(inner):
             # Refused, steered into the running turn, or run by another process: no turn here will carry it.
             selection.withdraw(session, staged)
             diagnostics.log("selection", session_id=sid, surface_id=chosen.surface_id, reason="not_delivered")
+        elif staged is not None and chosen.comments:
+            _surface_record_comments(session, chosen)
         return response
     return submit
 

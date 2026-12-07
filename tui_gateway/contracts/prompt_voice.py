@@ -23,13 +23,23 @@ class ClientSurface(WireEnum):
     voice_live = "voice-live"
 
 
+class SurfaceComment(Params):
+    """One of the owner's numbered comments on a mock (docs/ui-surfaces.md, part "Mock")."""
+
+    n: int  # the number the comment carries in the message text; per mock, never reused
+    element_id: str  # the data-mid it is about
+    label: str | None = None  # the part's visible text, at most 200 characters
+
+
 class SurfaceContext(Params):
-    """What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b)."""
+    """What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b), or the
+    owner's numbered comments on a mock."""
 
     surface_id: str
     revision: int
-    element_ids: list[str]  # at most 20
+    element_ids: list[str] | None = None  # at most 20; required for a canvas
     labels: list[str] | None = None  # one per element id, same order; each at most 200 characters
+    comments: list[SurfaceComment] | None = None  # a mock only: 1 to 20 comments, in the message's order
 
 
 class PromptSubmitParams(SessionParams):
