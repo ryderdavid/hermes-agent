@@ -127,6 +127,30 @@ def test_express_positions_are_the_ones_the_tool_description_teaches():
     assert compiled.actions == ("set_dark", "decide")
 
 
+def test_every_enum_value_in_the_catalog_is_taught_by_the_tool_description(catalog):
+    """A value list the guide leaves out is one a model guesses (Diagram shape "circle", TextField variant
+    "multiline"; hermes-agent-dc5.29). Each enum is taught as one a|b|c list with exactly its values, or every
+    value quoted (the provenance sentence)."""
+    from tools.ui_render_tool import A2UI_GUIDE
+    lists = [set(found.split("|")) for found in re.findall(r"\w+(?:\|\w+)+", A2UI_GUIDE)]
+    quoted = set(re.findall(r'"(\w+)"', A2UI_GUIDE))
+    enums = [(path, set(node["enum"])) for path, node in _walk(catalog["components"]) if "enum" in node]
+    assert len(enums) > 30  # the walk reaches nested items and allOf branches
+    untaught = {path: sorted(values) for path, values in enums if values not in lists and not values <= quoted}
+    assert not untaught, untaught
+
+
+def test_the_guide_says_a_check_needs_a_condition_and_its_example_compiles():
+    from tools.ui_render_tool import A2UI_GUIDE
+    example = re.search(r"checks=\[\{condition: .*?\}\]", A2UI_GUIDE).group(0)
+    assert "every check needs both condition and message" in A2UI_GUIDE
+    compiled = a2ui.compile_surface(f'$/a = ""\nroot = TextField("Title", $/a, variant="longText", {example})',
+                                    surface_id=SID)
+    field = compiled.messages[0]["createSurface"]["components"][0]
+    assert field["checks"] == [{"condition": {"@call": "required", "args": {"value": {"@path": "/a"}}},
+                                "message": "Required"}]
+
+
 def test_actions_inside_options_and_choices_are_surface_actions():
     """An action is an ordinary A2UI event action on each item, so its name is in the envelope's
     ``actions`` and ``ui.surface.action`` accepts it."""

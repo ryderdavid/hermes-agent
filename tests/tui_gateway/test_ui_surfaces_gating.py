@@ -104,6 +104,41 @@ def test_a_delegated_child_needs_an_explicit_visual_target(gw):
     assert SURFACE_TOOLS & _names(enabled, disabled) == {"ui_render"}
 
 
+@pytest.mark.parametrize("route, offered", [
+    ({}, True),  # inherits the parent's cloud route
+    ({"override_provider": "custom", "override_base_url": "http://127.0.0.1:1234/v1"}, False),  # LM Studio
+    ({"override_provider": "custom", "override_base_url": "http://studio.tail1234.ts.net:11434/v1"}, False),
+])
+def test_a_worker_on_a_local_model_is_not_offered_them_whatever_its_parent_grants(gw, monkeypatch, route, offered):
+    """surface-guardrails-and-baseline GB-D3 at build: the grant is dropped with the tools, the mock tools never."""
+    import socket
+    import threading
+    from unittest.mock import MagicMock, patch
+    from tools.delegate_tool import _build_child_agent
+    from tools.worker_visuals import VisualTargets
+
+    def _no_network(*_args, **_kwargs):
+        raise AssertionError("no network in this test")
+    monkeypatch.setattr(socket.socket, "connect", _no_network)
+    parent = MagicMock(base_url="https://openrouter.ai/api/v1", api_key="***", provider="openrouter",
+                       requested_provider="openrouter", api_mode="chat_completions", model="anthropic/claude-sonnet-4",
+                       enabled_toolsets=["file", "terminal", "ui_surfaces", "ui_canvas", "ui_mock"],
+                       disabled_toolsets=None, providers_allowed=None, providers_ignored=None, providers_order=None,
+                       provider_sort=None, _session_db=None, _delegate_depth=0, _active_children=[],
+                       _active_children_lock=threading.Lock(), _print_fn=None, tool_progress_callback=None)
+    grant = VisualTargets(card="proof", canvas="plan", project_id="project", artifact_id="preview")
+    with patch("run_agent.AIAgent") as built:
+        child = _build_child_agent(task_index=0, goal="Draw a preview", context=None, toolsets=None, model=None,
+                                   max_iterations=5, task_count=1, parent_agent=parent, visual_targets=grant, **route)
+    kwargs = built.call_args.kwargs
+    names = _names(kwargs["enabled_toolsets"], kwargs["disabled_toolsets"])
+    assert not {"mock_render", "mock_edit"} & names and "ui_mock" not in kwargs["enabled_toolsets"]
+    if offered:
+        assert SURFACE_TOOLS & names == SURFACE_TOOLS - {"ui_ask"} and child._visual_targets is grant
+    else:
+        assert not SURFACE_TOOLS & names and child._visual_targets is None
+
+
 def test_a_child_of_an_unrestricted_session_with_a_viewer_never_inherits_them(gw):
     from tools.delegate_tool_toolsets import DELEGATE_BLOCKED_TOOLS, _resolve_child_toolsets
     gw.advertise()
