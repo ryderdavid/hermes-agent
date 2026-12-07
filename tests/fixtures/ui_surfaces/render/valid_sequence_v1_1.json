@@ -1,0 +1,139 @@
+{
+  "_comment": "Catalog 1.1: a Sequence of 3 actors and 6 messages with walkthrough frames. A client draws one column and lifeline per actor and one row per message, in order: `sync` a solid arrow, `async` an open arrowhead, `reply` a dashed arrow, `self` a loop on one lifeline (`from` and `to` the same). A message `id` is optional and exists so a frame can highlight the message; frames name actor and message ids.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "turn_sequence",
+    "title": "A turn, in order",
+    "fallback_text": "The phone sends a prompt; the gateway checks limits and asks the model; the model's reply streams back; the gateway sends the surface parts and then says the turn is done.",
+    "a2ui": "root = Sequence([{id: \"phone\", label: \"Phone\"}, {id: \"gateway\", label: \"Gateway\"}, {id: \"model\", label: \"Model\"}], [{from: \"phone\", to: \"gateway\", label: \"prompt\", id: \"ask\"}, {from: \"gateway\", to: \"gateway\", label: \"check limits\", kind: \"self\", id: \"check\"}, {from: \"gateway\", to: \"model\", label: \"request\", id: \"request\"}, {from: \"model\", to: \"gateway\", label: \"streamed reply\", kind: \"reply\", id: \"stream\"}, {from: \"gateway\", to: \"phone\", label: \"surface parts\", kind: \"async\", id: \"parts\"}, {from: \"gateway\", to: \"phone\", label: \"turn done\", kind: \"reply\"}], \"The phone sends a prompt to the gateway, which checks its limits and asks the model; the reply streams back, the gateway sends the surface parts without waiting, then answers that the turn is done.\", [{highlight: [\"phone\", \"ask\"], note: \"The turn starts on the phone.\"}, {highlight: [\"check\"], note: \"The gateway checks limits before any model call.\"}, {highlight: [\"stream\", \"parts\"], note: \"Parts reach the phone while the model is still writing.\"}])"
+  },
+  "surface_id": "s_af2b8d4c6075",
+  "expect": {
+    "ok": true,
+    "revision": 1,
+    "actions": []
+  },
+  "envelope": {
+    "schema": 1,
+    "surface_id": "s_af2b8d4c6075",
+    "name": "turn_sequence",
+    "renderer": "a2ui",
+    "renderer_version": "1.0",
+    "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+    "revision": 1,
+    "title": "A turn, in order",
+    "fallback_text": "The phone sends a prompt; the gateway checks limits and asks the model; the model's reply streams back; the gateway sends the surface parts and then says the turn is done.",
+    "status": "ready",
+    "actions": [],
+    "payload": {
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_af2b8d4c6075",
+            "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+            "components": [
+              {
+                "id": "root",
+                "component": "Sequence",
+                "actors": [
+                  {
+                    "id": "phone",
+                    "label": "Phone"
+                  },
+                  {
+                    "id": "gateway",
+                    "label": "Gateway"
+                  },
+                  {
+                    "id": "model",
+                    "label": "Model"
+                  }
+                ],
+                "messages": [
+                  {
+                    "from": "phone",
+                    "to": "gateway",
+                    "label": "prompt",
+                    "id": "ask"
+                  },
+                  {
+                    "from": "gateway",
+                    "to": "gateway",
+                    "label": "check limits",
+                    "kind": "self",
+                    "id": "check"
+                  },
+                  {
+                    "from": "gateway",
+                    "to": "model",
+                    "label": "request",
+                    "id": "request"
+                  },
+                  {
+                    "from": "model",
+                    "to": "gateway",
+                    "label": "streamed reply",
+                    "kind": "reply",
+                    "id": "stream"
+                  },
+                  {
+                    "from": "gateway",
+                    "to": "phone",
+                    "label": "surface parts",
+                    "kind": "async",
+                    "id": "parts"
+                  },
+                  {
+                    "from": "gateway",
+                    "to": "phone",
+                    "label": "turn done",
+                    "kind": "reply"
+                  }
+                ],
+                "summary": "The phone sends a prompt to the gateway, which checks its limits and asks the model; the reply streams back, the gateway sends the surface parts without waiting, then answers that the turn is done.",
+                "frames": [
+                  {
+                    "highlight": [
+                      "phone",
+                      "ask"
+                    ],
+                    "note": "The turn starts on the phone."
+                  },
+                  {
+                    "highlight": [
+                      "check"
+                    ],
+                    "note": "The gateway checks limits before any model call."
+                  },
+                  {
+                    "highlight": [
+                      "stream",
+                      "parts"
+                    ],
+                    "note": "Parts reach the phone while the model is still writing."
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "size_hint": {
+      "v": 1,
+      "blocks": [
+        {
+          "kind": "table",
+          "count": 6
+        },
+        {
+          "kind": "control",
+          "count": 1
+        }
+      ]
+    },
+    "created_at": "2026-11-28T08:00:00Z",
+    "updated_at": "2026-11-28T08:00:00Z"
+  }
+}

@@ -604,7 +604,8 @@ def _ask_files() -> dict[str, object]:
 
 def _v1_1_files() -> dict[str, object]:
     """Catalog 1.1: quantitative components with provenance, unit and as_of, a forecast with intervals, a
-    tidied diagram, and the writes the gateway refuses (openspec hermes-catalog-v1-1)."""
+    tidied diagram, walkthrough frames, a Sequence, and the writes the gateway refuses (openspec
+    hermes-catalog-v1-1)."""
     v11 = a2ui.HERMES_CATALOG_ID
     honest = 'provenance="measured", unit="USD", as_of="2026-11-28T08:00:00Z"'
     files: dict[str, object] = {}
@@ -656,6 +657,73 @@ def _v1_1_files() -> dict[str, object]:
                  '{id: "ship", label: "Ship", shape: "pill"}], [{from: "build", to: "test"}, '
                  '{from: "test", to: "ship"}], "Build, then test, then ship.", relayout=true)'},
         catalog_id=v11)
+    files["render/valid_diagram_frames_v1_1.json"] = _valid(
+        "Catalog 1.1: a Diagram with five walkthrough frames. Each frame highlights node ids and carries a note; "
+        "a client draws a stepper (position, previous, next, note), highlights the frame's nodes and dims the "
+        "rest. Stepping is local: it sends no turn and never autoplays. The notes are also a numbered list.",
+        "s_9e1a7c3b5f64",
+        {"name": "turn_path", "title": "Turn path", "fallback_text": "A turn goes from the phone to the gateway, "
+         "which checks limits, asks the model and streams the reply back to the phone.",
+         "a2ui": 'root = Diagram([{id: "phone", label: "Phone", shape: "pill"}, {id: "gateway", label: "Gateway"}, '
+                 '{id: "limits", label: "Within limits?", shape: "diamond"}, {id: "model", label: "Model"}, '
+                 '{id: "refuse", label: "Refuse", tone: "bad"}], [{from: "phone", to: "gateway", label: "prompt"}, '
+                 '{from: "gateway", to: "limits"}, {from: "limits", to: "model", label: "yes"}, '
+                 '{from: "limits", to: "refuse", label: "no"}, {from: "model", to: "phone", label: "reply"}], '
+                 '"A turn goes from the phone to the gateway, which checks limits; within them the model answers '
+                 'and the reply streams back, otherwise the turn is refused.", "right", frames=['
+                 '{highlight: ["phone"], note: "The owner sends a prompt from the phone."}, '
+                 '{highlight: ["gateway", "limits"], note: "The gateway checks the turn against its limits."}, '
+                 '{highlight: ["refuse"], note: "Over a limit, the turn is refused with a reason."}, '
+                 '{highlight: ["model"], note: "Within them, the model writes the reply."}, '
+                 '{highlight: ["model", "phone"], note: "The reply streams back to the phone as it is written."}])'},
+        catalog_id=v11)
+    files["render/valid_sequence_v1_1.json"] = _valid(
+        "Catalog 1.1: a Sequence of 3 actors and 6 messages with walkthrough frames. A client draws one column "
+        "and lifeline per actor and one row per message, in order: `sync` a solid arrow, `async` an open "
+        "arrowhead, `reply` a dashed arrow, `self` a loop on one lifeline (`from` and `to` the same). A message "
+        "`id` is optional and exists so a frame can highlight the message; frames name actor and message ids.",
+        "s_af2b8d4c6075",
+        {"name": "turn_sequence", "title": "A turn, in order",
+         "fallback_text": "The phone sends a prompt; the gateway checks limits and asks the model; the model's reply "
+                          "streams back; the gateway sends the surface parts and then says the turn is done.",
+         "a2ui": 'root = Sequence([{id: "phone", label: "Phone"}, {id: "gateway", label: "Gateway"}, '
+                 '{id: "model", label: "Model"}], [{from: "phone", to: "gateway", label: "prompt", id: "ask"}, '
+                 '{from: "gateway", to: "gateway", label: "check limits", kind: "self", id: "check"}, '
+                 '{from: "gateway", to: "model", label: "request", id: "request"}, '
+                 '{from: "model", to: "gateway", label: "streamed reply", kind: "reply", id: "stream"}, '
+                 '{from: "gateway", to: "phone", label: "surface parts", kind: "async", id: "parts"}, '
+                 '{from: "gateway", to: "phone", label: "turn done", kind: "reply"}], '
+                 '"The phone sends a prompt to the gateway, which checks its limits and asks the model; the reply '
+                 'streams back, the gateway sends the surface parts without waiting, then answers that the turn '
+                 'is done.", [{highlight: ["phone", "ask"], note: "The turn starts on the phone."}, '
+                 '{highlight: ["check"], note: "The gateway checks limits before any model call."}, '
+                 '{highlight: ["stream", "parts"], note: "Parts reach the phone while the model is still '
+                 'writing."}])'},
+        catalog_id=v11)
+    files["render/invalid_frame_unknown_id.json"] = _refused(
+        "Catalog 1.1: a walkthrough frame that highlights an id the Diagram does not have is refused, naming the "
+        "id. The same holds for a Sequence, whose frames name actor and message ids.",
+        {"name": "release_flow", "title": "Release flow", "fallback_text": "Build, then ship.",
+         "a2ui": 'root = Diagram([{id: "build", label: "Build"}, {id: "ship", label: "Ship"}], '
+                 '[{from: "build", to: "ship"}], "Build, then ship.", frames=[{highlight: ["build"], '
+                 'note: "First the build."}, {highlight: ["deploy"], note: "Then the deploy."}])'},
+        "invalid_payload", catalog_id=v11)
+    files["render/invalid_sequence_unknown_actor.json"] = _refused(
+        "Catalog 1.1: a Sequence message from or to an actor that is not listed is refused, naming the id.",
+        {"name": "handshake", "title": "Handshake", "fallback_text": "The client says hello; the server answers.",
+         "a2ui": 'root = Sequence([{id: "client", label: "Client"}, {id: "server", label: "Server"}], '
+                 '[{from: "client", to: "server", label: "hello"}, {from: "server", to: "proxy", label: "hello back", '
+                 'kind: "reply"}], "The client says hello; the server answers.")'},
+        "invalid_payload", catalog_id=v11)
+    files["render/invalid_sequence_for_v1_viewer.json"] = _refused(
+        "Sequence is new in catalog 1.1. When every viewer that can draw draws catalog 1 only, the write is checked "
+        "against catalog 1, so a Sequence is refused (unknown_component) with what to draw instead; nothing is "
+        "sent to the viewer, streamed parts included. Frames on a Diagram are dropped for such a viewer instead.",
+        {"name": "handshake", "title": "Handshake", "fallback_text": "The client says hello; the server answers.",
+         "a2ui": 'root = Sequence([{id: "client", label: "Client"}, {id: "server", label: "Server"}], '
+                 '[{from: "client", to: "server", label: "hello"}, {from: "server", to: "client", label: "hello back", '
+                 'kind: "reply"}], "The client says hello; the server answers.")'},
+        "unknown_component", catalog_id=a2ui.HERMES_V1_CATALOG_ID)
     files["render/invalid_missing_provenance.json"] = _refused(
         "Catalog 1.1: a Chart with no provenance, unit or as_of is refused with reason missing_provenance, "
         "the way a call without fallback_text is refused. For a viewer that draws only catalog 1, the same "

@@ -143,6 +143,17 @@ def _sparkline(c: dict, _model: Any) -> list[dict]:
     return (_text(1) if c.get("label") or c.get("latest") else []) + [{"kind": "chart", "aspect": SPARKLINE_ASPECT}]
 
 
+def _stepper(c: dict) -> list[dict]:
+    """The walkthrough stepper (previous, next, the note) under a Diagram or Sequence with frames."""
+    return [{"kind": "control", "count": 1}] if c.get("frames") else []
+
+
+def _sequence(c: dict, _model: Any) -> list[dict]:
+    """Actor headings, then one row per message, like a table's header and rows: its height does not depend
+    on the width, since the app shows at most four columns inline and scrolls the rest."""
+    return [{"kind": "table", "count": len(c.get("messages") or ())}, *_stepper(c)]
+
+
 _ROW = [{"kind": "rows", "count": 1}]
 _CONTROL = [{"kind": "control", "count": 1}]
 _LEAVES: dict[str, Callable[[dict, Any], list[dict]]] = {
@@ -158,7 +169,8 @@ _LEAVES: dict[str, Callable[[dict, Any], list[dict]]] = {
     + [{"kind": "control", "count": len(c.get("choices") or ())}],
     "Chart": lambda c, _m: [{"kind": "chart", "aspect": PIE_ASPECT if c.get("kind") == "pie" else CHART_ASPECT}],
     "Sparkline": _sparkline,
-    "Diagram": lambda c, _m: [{"kind": "diagram", "aspect": _diagram_aspect(c)}],
+    "Diagram": lambda c, _m: [{"kind": "diagram", "aspect": _diagram_aspect(c)}, *_stepper(c)],
+    "Sequence": _sequence,
     "Image": lambda _c, _m: [{"kind": "media"}], "Video": lambda _c, _m: [{"kind": "media"}],
     **{name: (lambda _c, _m: _CONTROL) for name in _CONTROLS},
     **{name: (lambda _c, _m: []) for name in _SILENT},

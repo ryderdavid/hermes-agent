@@ -239,7 +239,7 @@ def test_a_payload_past_the_limit_stops_streaming():
 # ── a version 1 viewer: the same rule as the snapshot (hermes-catalog-v1-1) ──────────────
 
 V1_TARGET = (SURFACE_ID, 3, a2ui.HERMES_V1_CATALOG_ID)
-_V1_1_KEYS = ("provenance", "unit", "as_of", "interval", "level", "relayout")
+_V1_1_KEYS = ("provenance", "unit", "as_of", "interval", "level", "relayout", "frames")
 HONEST_EXPRESS = (
     'root = Card(Column([forecast, p95, notes]))\n'
     'forecast = Chart("line", [{name: "Actual", points: [{x: 1, y: 40}, {x: 2, y: 44}]}, {name: "Forecast", '
@@ -288,6 +288,42 @@ def test_a_v1_viewer_gets_streamed_parts_with_what_1_1_added_dropped_as_the_snap
     state = RendererState([a2ui._catalog(a2ui.HERMES_V1_CATALOG_ID)])
     for message in messages:
         state.apply([message])
+
+
+# The Sequence is not the last statement or message: the last one is only complete in the snapshot.
+SEQUENCE_EXPRESS = (
+    'root = Card(Column([intro, flow, outro]))\n'
+    'intro = Text("How a turn moves between the phone, the gateway and the model.")\n'
+    'flow = Sequence([{id: "phone", label: "Phone"}, {id: "gw", label: "Gateway"}], [{from: "phone", to: "gw", '
+    'label: "prompt"}, {from: "gw", to: "phone", label: "reply", kind: "reply"}], "The phone asks; the gateway '
+    'answers.")\n'
+    'outro = Text("The reply streams back while the model writes it.")')
+SEQUENCE_JSON = json.dumps([
+    {"version": "1.0", "createSurface": {"components": [
+        {"id": "root", "component": "Card", "child": "col"},
+        {"id": "col", "component": "Column", "children": ["intro", "flow", "outro"]},
+        {"id": "intro", "component": "Text", "text": "How a turn moves between the phone and the gateway."}]}},
+    {"version": "1.0", "updateComponents": {"components": [
+        {"id": "flow", "component": "Sequence", "summary": "The phone asks; the gateway answers.",
+         "actors": [{"id": "phone", "label": "Phone"}, {"id": "gw", "label": "Gateway"}],
+         "messages": [{"from": "phone", "to": "gw", "label": "prompt"}]}]}},
+    {"version": "1.0", "updateComponents": {"components": [
+        {"id": "outro", "component": "Text", "text": "The reply streams back while the model writes it."}]}}])
+
+
+@pytest.mark.parametrize("source", [SEQUENCE_EXPRESS, SEQUENCE_JSON], ids=["express", "direct_json"])
+@pytest.mark.parametrize("size", [5, 64])
+def test_a_v1_viewer_is_never_streamed_a_sequence(source, size):
+    stream, parts = _run(json.dumps(_args(source)), size, resolve=lambda _name: V1_TARGET)
+
+    streamed = [c for part in parts for m in part["messages"]
+                for c in (m.get("createSurface") or m.get("updateComponents") or {}).get("components", ())]
+    assert all(c["component"] != "Sequence" for c in streamed)
+    assert stream._dead  # the compile refuses the call; the parts already sent are withdrawn with it
+    # A version 1.1 viewer gets it.
+    _stream, parts = _run(json.dumps(_args(source)), size)
+    assert any(c["component"] == "Sequence" for part in parts for m in part["messages"]
+               for c in (m.get("createSurface") or m.get("updateComponents") or {}).get("components", ()))
 
 
 def test_a_v1_1_viewer_still_gets_the_honesty_fields_streamed():

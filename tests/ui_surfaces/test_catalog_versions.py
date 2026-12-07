@@ -221,3 +221,133 @@ def test_the_checks_tolerate_any_shape_because_they_run_before_the_schema():
            {"component": "Metric", "id": ["x"]}]
     assert catalog_checks.unfit_charts(odd, None) == []
     assert len(catalog_checks.missing_provenance(odd)) == 4
+
+
+# ── frames and Sequence (tasks 5.1 and 6.1, hermes-agent-dc5.7) ───────────────────────────
+
+ACTORS = [{"id": "app", "label": "App"}, {"id": "gw", "label": "Gateway"}]
+
+
+def diagram(**extra) -> dict:
+    return {"id": "root", "component": "Diagram", "summary": "A, then B.", "nodes": [
+        {"id": "a", "label": "A"}, {"id": "b", "label": "B"}], "edges": [{"from": "a", "to": "b"}], **extra}
+
+
+def sequence(messages=None, actors=None, **extra) -> dict:
+    messages = messages or [{"from": "app", "to": "gw", "label": "prompt", "id": "ask"},
+                            {"from": "gw", "to": "app", "label": "answer", "kind": "reply"}]
+    return {"id": "root", "component": "Sequence", "actors": actors or ACTORS, "messages": messages,
+            "summary": "The app asks; the gateway answers.", **extra}
+
+
+def test_version_1_1_adds_frames_to_diagram_and_the_sequence_component():
+    components = json.loads(a2ui.HERMES_CATALOG_PATH.read_text(encoding="utf-8"))["components"]
+    for name, most in (("Diagram", 40), ("Sequence", 48)):
+        frames = components[name]["properties"]["frames"]
+        assert frames["maxItems"] == 12 and frames["items"]["required"] == ["highlight", "note"]
+        assert frames["items"]["properties"]["note"]["maxLength"] == 160
+        assert frames["items"]["properties"]["highlight"]["maxItems"] == most
+        assert "frames" not in components[name]["required"]
+    spec = components["Sequence"]
+    assert spec["required"] == ["component", "actors", "messages", "summary"]
+    props = spec["properties"]
+    assert (props["actors"]["minItems"], props["actors"]["maxItems"]) == (2, 8)
+    assert (props["messages"]["minItems"], props["messages"]["maxItems"]) == (1, 40)
+    message = props["messages"]["items"]
+    assert message["properties"]["kind"]["enum"] == ["sync", "async", "reply", "self"]
+    assert message["required"] == ["from", "to", "label"]
+    assert "Sequence" not in a2ui.component_names(a2ui.HERMES_V1_CATALOG_ID)
+
+
+def test_the_frame_and_sequence_fixtures_compile_to_their_envelopes():
+    for name in ("valid_diagram_frames_v1_1", "valid_sequence_v1_1"):
+        fixture = load(f"render/{name}.json")
+        assert fixture["envelope"]["catalog_id"] == a2ui.HERMES_CATALOG_ID
+        compiled = a2ui.compile_surface(fixture["tool_args"]["a2ui"], surface_id=fixture["surface_id"])
+        assert compiled.payload == fixture["envelope"]["payload"]
+    (seq,) = load("render/valid_sequence_v1_1.json")["envelope"]["payload"]["messages"][0]["createSurface"]["components"]
+    assert len(seq["actors"]) == 3 and len(seq["messages"]) == 6
+    assert {m.get("kind", "sync") for m in seq["messages"]} == {"sync", "async", "reply", "self"}
+    (flow,) = load("render/valid_diagram_frames_v1_1.json")["envelope"]["payload"]["messages"][0]["createSurface"]["components"]
+    assert len(flow["frames"]) == 5
+
+
+def test_a_frame_naming_an_id_that_does_not_exist_is_refused_naming_it():
+    error = refusal(diagram(frames=[{"highlight": ["a"], "note": "First A."}, {"highlight": ["c", "b"], "note": "x"}]))
+    assert error.code == "invalid_payload"
+    assert error.messages == ["Diagram frames highlight ids that do not exist: c. A frame names node ids."]
+    # A group id is no node: a Diagram frame highlights nodes.
+    grouped = diagram(groups=[{"id": "g", "label": "G", "members": ["a"]}], frames=[{"highlight": ["g"], "note": "G."}])
+    assert "do not exist: g." in refusal(grouped).messages[0]
+    compile_json(diagram(frames=[{"highlight": ["a", "b"], "note": "Both."}]))
+
+    error = refusal(sequence(frames=[{"highlight": ["ask", "nobody"], "note": "The ask."}]))
+    assert error.messages == ["Sequence frames highlight ids that do not exist: nobody. A frame names actor ids and "
+                              "message ids."]
+    compile_json(sequence(frames=[{"highlight": ["gw"], "note": "The gateway."}, {"highlight": ["ask"], "note": "Ask."}]))
+
+
+@pytest.mark.parametrize("frames", [
+    [{"highlight": ["a"], "note": "n"}] * 13,
+    [{"highlight": ["a"], "note": "x" * 161}],
+    [{"highlight": [], "note": "n"}],
+    [{"highlight": ["a"]}],
+    [{"highlight": ["a"], "note": "n", "autoplay": True}],
+], ids=["13_frames", "long_note", "no_ids", "no_note", "extra_key"])
+def test_frames_are_bounded_by_the_schema(frames):
+    assert refusal(diagram(frames=frames)).code == "invalid_payload"
+    on_actors = json.loads(json.dumps(frames).replace('["a"]', '["app"]'))
+    assert refusal(sequence(frames=on_actors)).code == "invalid_payload"
+
+
+@pytest.mark.parametrize("component", [
+    sequence(actors=ACTORS[:1], messages=[{"from": "app", "to": "app", "label": "x", "kind": "self"}]),
+    sequence(actors=[{"id": f"a{i}", "label": "A"} for i in range(9)], messages=[{"from": "a0", "to": "a1", "label": "x"}]),
+    sequence(messages=[{"from": "app", "to": "gw", "label": "x"}] * 41),
+    {**sequence(), "messages": []},
+    sequence(messages=[{"from": "app", "to": "gw", "label": "x", "kind": "callback"}]),
+    sequence(messages=[{"from": "app", "to": "gw", "label": "x", "x": 10}]),
+    {key: value for key, value in sequence().items() if key != "summary"},
+    sequence(messages=[{"from": "app", "to": "gw"}]),
+], ids=["one_actor", "nine_actors", "41_messages", "no_messages", "bad_kind", "coordinates", "no_summary", "no_label"])
+def test_a_sequence_outside_its_schema_is_refused(component):
+    assert refusal(component).code == "invalid_payload"
+
+
+def test_a_sequence_names_actors_that_exist_with_unique_ids():
+    error = refusal(sequence(messages=[{"from": "app", "to": "db", "label": "query"}]))
+    assert error.messages == ["Sequence messages name actors that do not exist: db."]
+    error = refusal(sequence(messages=[{"from": "app", "to": "gw", "label": "a", "id": "gw"},
+                                       {"from": "app", "to": "gw", "label": "b", "id": "m"},
+                                       {"from": "gw", "to": "app", "label": "c", "id": "m"}]))
+    assert error.messages == ["Sequence ids must be unique across actors and messages; repeated: gw, m."]
+
+
+def test_a_self_message_has_the_same_sender_and_receiver_and_only_it():
+    for message in ({"from": "app", "to": "gw", "label": "think", "kind": "self"},
+                    {"from": "app", "to": "app", "label": "think"},
+                    {"from": "app", "to": "app", "label": "think", "kind": "async"}):
+        error = refusal(sequence(messages=[message]))
+        assert error.code == "invalid_payload" and "a 'self' message has the same 'from' and 'to'" in error.messages[0]
+    compile_json(sequence(messages=[{"from": "app", "to": "app", "label": "think", "kind": "self"}]))
+
+
+@pytest.mark.parametrize("form", ["express", "json"])
+def test_a_v1_only_viewer_is_never_sent_a_sequence_and_the_model_is_told_what_to_draw(form):
+    source = (load("render/valid_sequence_v1_1.json")["tool_args"]["a2ui"] if form == "express" else _json(sequence()))
+    with pytest.raises(a2ui.A2uiError) as caught:
+        a2ui.compile_surface(source, surface_id=SID, catalog_id=a2ui.HERMES_V1_CATALOG_ID)
+    assert caught.value.code == "unknown_component"
+    assert caught.value.messages == ["Sequence is new in Hermes catalog 1.1, and the app showing this chat draws catalog "
+                                     "1 only. Draw a Diagram or a Table of the steps in order instead."]
+    fixture = load("render/invalid_sequence_for_v1_viewer.json")
+    assert fixture["catalog_id"] == a2ui.HERMES_V1_CATALOG_ID and fixture["expect"]["reason"] == "unknown_component"
+
+
+def test_a_v1_only_viewer_gets_a_diagram_with_its_frames_dropped():
+    source = load("render/valid_diagram_frames_v1_1.json")["tool_args"]["a2ui"]
+    v1 = a2ui.compile_surface(source, surface_id=SID, catalog_id=a2ui.HERMES_V1_CATALOG_ID)
+    (component,) = v1.messages[0]["createSurface"]["components"]
+    assert "frames" not in component and len(component["nodes"]) == 5
+    assert "frames" not in compile_json(diagram(frames=[{"highlight": ["zz"], "note": "x"}]),
+                                        catalog=a2ui.HERMES_V1_CATALOG_ID).messages[0]["createSurface"]["components"][0]

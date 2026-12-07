@@ -1,5 +1,5 @@
 """The Hermes components of design D11 (Badge, Table, BarList, Sparkline, Chart, Diagram, OptionCompare,
-DecisionCard, CodeBlock, FileRef, Toggle): closed and bounded schemas, the Express order the model is
+DecisionCard, CodeBlock, FileRef, Toggle) and Sequence (catalog 1.1): closed and bounded schemas, the Express order the model is
 taught, the examples in the catalog's own instructions, and the checks a schema cannot make."""
 
 import json
@@ -88,7 +88,8 @@ def test_express_positions_are_the_ones_the_tool_description_teaches():
     for signature in ("Badge(label, tone?)", "Table(columns, rows, caption?)", "BarList(items, max?)",
                       "Sparkline(values, label?, latest?, provenance, unit, as_of)",
                       "Chart(kind, series, summary, xLabel?, yLabel?, provenance, unit, as_of)",
-                      "Diagram(nodes, edges, summary, direction?, groups?, relayout?)", "OptionCompare(options)",
+                      "Diagram(nodes, edges, summary, direction?, groups?, relayout?, frames?)",
+                      "Sequence(actors, messages, summary, frames?)", "OptionCompare(options)",
                       "DecisionCard(question, choices, context?, recommendation?)",
                       "CodeBlock(code, language?, wrap?)", "FileRef(path, label?, kind?)",
                       "Toggle(label, value, detail?, icon?, action?)"):
@@ -98,12 +99,14 @@ def test_express_positions_are_the_ones_the_tool_description_teaches():
         'l = BarList([{label: "A", value: 1}], 5)\ns = Sparkline([1, 2], "lat", "2 ms", "measured", "ms", "now")\n'
         'c = Chart("bar", [{name: "A", points: [{x: "a", y: 1}]}], "One bar.", "X", "Y", "estimated", "USD", "now")\n'
         'd = Diagram([{id: "a", label: "A"}], [], "One node.", "right", [{id: "g", label: "G", members: ["a"]}], '
-        'true)\n'
+        'true, [{highlight: ["a"], note: "The only node."}])\n'
+        'e = Sequence([{id: "x", label: "X"}, {id: "y", label: "Y"}], [{from: "x", to: "y", label: "hi", id: "m"}], '
+        '"X greets Y.", [{highlight: ["m"], note: "The greeting."}])\n'
         'k = CodeBlock("x = 1", "python", true)\nf = FileRef("a/b.txt", "B", "file")\n'
         'g = Toggle("Dark", $/dark, "Use dark colours", "visibility", Event("set_dark", {on: $/dark}))\n'
         'q = DecisionCard("Go?", [{id: "a", label: "A", action: Event("decide", {choice: "a"})}, '
         '{id: "b", label: "B", action: Event("decide", {choice: "b"})}], "Context", "a")\n'
-        'root = Column([b, t, l, s, c, d, k, f, g, q])', surface_id=SID)
+        'root = Column([b, t, l, s, c, d, e, k, f, g, q])', surface_id=SID)
     by_id = {c["id"]: c for c in compiled.messages[0]["createSurface"]["components"]}
     assert by_id["b"] == {"id": "b", "component": "Badge", "label": "beta", "tone": "info"}
     assert by_id["t"]["caption"] == "cap" and by_id["l"]["max"] == 5
@@ -111,6 +114,10 @@ def test_express_positions_are_the_ones_the_tool_description_teaches():
     assert (by_id["c"]["summary"], by_id["c"]["xLabel"], by_id["c"]["yLabel"]) == ("One bar.", "X", "Y")
     assert (by_id["c"]["provenance"], by_id["c"]["unit"], by_id["c"]["as_of"]) == ("estimated", "USD", "now")
     assert (by_id["d"]["summary"], by_id["d"]["direction"], by_id["d"]["relayout"]) == ("One node.", "right", True)
+    assert by_id["d"]["frames"] == [{"highlight": ["a"], "note": "The only node."}]
+    assert by_id["e"] == {"id": "e", "component": "Sequence", "actors": [{"id": "x", "label": "X"}, {"id": "y", "label": "Y"}],
+                          "messages": [{"from": "x", "to": "y", "label": "hi", "id": "m"}], "summary": "X greets Y.",
+                          "frames": [{"highlight": ["m"], "note": "The greeting."}]}
     assert by_id["k"] == {"id": "k", "component": "CodeBlock", "code": "x = 1", "language": "python", "wrap": True}
     assert by_id["f"] == {"id": "f", "component": "FileRef", "path": "a/b.txt", "label": "B", "kind": "file"}
     assert by_id["g"] == {"id": "g", "component": "Toggle", "label": "Dark", "value": {"@path": "/dark"},
