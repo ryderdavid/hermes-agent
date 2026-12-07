@@ -190,7 +190,8 @@ class ArgumentReader:
 
 def _json_stream_class():
     """The SDK's Direct JSON response stream, with the gateway's surface and catalog ids put on each message
-    before the SDK checks it, as ``a2ui.compile_surface`` does: the model leaves them out, or names its own."""
+    before the SDK checks it, as ``a2ui.compile_surface`` does: the model leaves them out, or names its own.
+    For a version 1 viewer, what catalog 1.1 added is dropped before the check, as the snapshot drops it."""
     from a2ui.inference_formats.direct_json.response_stream import DirectJsonResponseStream
 
     class GatewayIdsJsonStream(DirectJsonResponseStream):
@@ -206,6 +207,8 @@ def _json_stream_class():
                         if kind == "createSurface":
                             body["catalogId"] = self._catalog_id
                 envelope.setdefault("version", a2ui.VERSION)
+                if self._catalog_id == a2ui.HERMES_V1_CATALOG_ID:
+                    a2ui._downgrade_to_v1([envelope])
             return super()._check(envelope, closed=closed)
 
     return GatewayIdsJsonStream
@@ -213,7 +216,8 @@ def _json_stream_class():
 
 def open_sdk_stream(source_start: str, surface_id: str, catalog_id: str):
     """The SDK response stream for a payload that starts with *source_start* (its first non-blank
-    character), or ``None`` for a form that is not streamed (a tagged ``<a2ui>`` wrapper)."""
+    character), or ``None`` for a form that is not streamed (a tagged ``<a2ui>`` wrapper). Each form reads
+    against the catalog its snapshot compile uses (``a2ui.compile_surface``)."""
     catalog = a2ui._catalog(catalog_id)
     if source_start in "[{":
         from a2ui.constants import DEFAULT_PROGRESSIVE_KEYS
@@ -225,7 +229,7 @@ def open_sdk_stream(source_start: str, surface_id: str, catalog_id: str):
     if source_start == "<":
         return None
     from a2ui.inference_formats.express import ExpressParser
-    return ExpressParser([catalog], surface_id=surface_id).open_stream(wrapped=False)
+    return ExpressParser([a2ui._express_catalog(catalog_id)], surface_id=surface_id).open_stream(wrapped=False)
 
 
 class SurfaceStream:
@@ -322,7 +326,10 @@ class SurfaceStream:
         for part in parts:
             messages = getattr(part, "a2ui", None)
             if messages:
-                for message in to_message_dicts(messages):
+                messages = to_message_dicts(messages)
+                if self.catalog_id == a2ui.HERMES_V1_CATALOG_ID:
+                    a2ui._downgrade_to_v1(messages)  # Express names 1.1 additions; a version 1 viewer drops them
+                for message in messages:
                     self._add(message)
 
     def _add(self, message: dict) -> None:

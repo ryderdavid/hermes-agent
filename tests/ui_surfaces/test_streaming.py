@@ -234,3 +234,129 @@ def test_a_payload_past_the_limit_stops_streaming():
     parts = [part for fragment in _fragments(json.dumps(_args(EXPRESS)), 5) for part in stream.feed(fragment)]
     total = sum(len(json.dumps(m, separators=(",", ":"))) for part in parts for m in part["messages"])
     assert total <= 600
+
+
+# ── a version 1 viewer: the same rule as the snapshot (hermes-catalog-v1-1) ──────────────
+
+V1_TARGET = (SURFACE_ID, 3, a2ui.HERMES_V1_CATALOG_ID)
+_V1_1_KEYS = ("provenance", "unit", "as_of", "interval", "level", "relayout")
+HONEST_EXPRESS = (
+    'root = Card(Column([forecast, p95, notes]))\n'
+    'forecast = Chart("line", [{name: "Actual", points: [{x: 1, y: 40}, {x: 2, y: 44}]}, {name: "Forecast", '
+    'provenance: "estimated", level: 0.9, points: [{x: 3, y: 51, interval: {lo: 47, hi: 55}}]}], '
+    '"Cost rose from $40 to $44; the forecast is about $51.", provenance="measured", unit="USD", '
+    'as_of="2026-11-28T08:00:00Z")\n'
+    'p95 = Metric("p95", "230 ms", provenance="measured", unit="ms", as_of="2026-12-07T14:02:00Z")\n'
+    'notes = Text("The forecast assumes the current growth holds through the quarter.")')
+HONEST_JSON = json.dumps([
+    {"version": "1.0", "createSurface": {"components": [
+        {"id": "root", "component": "Card", "child": "col"},
+        {"id": "col", "component": "Column", "children": ["p95", "spark", "notes"]}]}},
+    {"version": "1.0", "updateComponents": {"components": [
+        {"id": "p95", "component": "Metric", "label": "p95", "value": "230 ms",
+         "provenance": "measured", "unit": "ms", "as_of": "2026-12-07T14:02:00Z"},
+        {"id": "spark", "component": "Sparkline", "values": [1, 2, 3],
+         "provenance": "measured", "unit": "ms", "as_of": "2026-12-07T14:02:00Z"},
+        {"id": "notes", "component": "Text", "text": "Latency held steady all week."}]}}])
+
+
+def _snapshot_components(source: str, catalog_id: str) -> dict[str, dict]:
+    compiled = a2ui.compile_surface(source, surface_id=SURFACE_ID, catalog_id=catalog_id)
+    return {c["id"]: c for c in a2ui._components(compiled.messages)}
+
+
+@pytest.mark.parametrize("source", [HONEST_EXPRESS, HONEST_JSON], ids=["express", "direct_json"])
+@pytest.mark.parametrize("size", [5, 11])
+def test_a_v1_viewer_gets_streamed_parts_with_what_1_1_added_dropped_as_the_snapshot_does(source, size):
+    from a2ui.utils import RendererState
+    raw = json.dumps(_args(source))
+
+    stream, parts = _run(raw, size, resolve=lambda _name: V1_TARGET)
+
+    messages = [message for part in parts for message in part["messages"]]
+    assert stream.sent and messages
+    assert messages[0]["createSurface"]["catalogId"] == a2ui.HERMES_V1_CATALOG_ID
+    text = json.dumps(messages)
+    assert not any(f'"{key}"' in text for key in _V1_1_KEYS)
+    # The stream reached the components that name 1.1 fields: it did not abort at the first one.
+    streamed = {c["id"]: c for m in messages for c in (m.get("createSurface") or m.get("updateComponents"))["components"]}
+    assert {"p95", "notes"} <= set(streamed)
+    # Each component, as last streamed, is what the snapshot holds for it, at the size it had reached.
+    snapshot = _snapshot_components(source, a2ui.HERMES_V1_CATALOG_ID)
+    assert set(streamed["p95"]) == set(snapshot["p95"])
+    # A renderer that holds version 1 only accepts every part as it arrives.
+    state = RendererState([a2ui._catalog(a2ui.HERMES_V1_CATALOG_ID)])
+    for message in messages:
+        state.apply([message])
+
+
+def test_a_v1_1_viewer_still_gets_the_honesty_fields_streamed():
+    _stream, parts = _run(json.dumps(_args(HONEST_EXPRESS)), 7)
+    streamed = {c["id"]: c for part in parts for m in part["messages"]
+                for c in (m.get("createSurface") or m.get("updateComponents"))["components"]}
+    assert streamed["p95"]["provenance"] == "measured" and streamed["forecast"]["series"][1]["level"] == 0.9
+
+
+# ── the guidance's own examples stream (hermes-agent-dc5.25) ────────────────────────────
+
+def _guide_express() -> str:
+    from tools.ui_render_tool import A2UI_GUIDE
+    return "\n".join(line.strip() for line in A2UI_GUIDE.split("Rules:")[0].splitlines()[1:] if line.strip())
+
+
+def _guide_direct_json() -> str:
+    from ui_surfaces.guidance import DIRECT_JSON_GUIDANCE
+    return DIRECT_JSON_GUIDANCE[DIRECT_JSON_GUIDANCE.index("[{"):]
+
+
+def _last_component(source: str) -> str:
+    """The text of the source's last component as written: its last Express statement, or the JSON of the
+    last component of its last message."""
+    if source.startswith("["):
+        last = json.loads(source)[-1]
+        body = next(v for k, v in last.items() if k != "version")
+        return next(text for seps in ((",", ":"), (", ", ": "))
+                    if (text := json.dumps(body["components"][-1], separators=seps)) in source)
+    return source.splitlines()[-1]
+
+
+def _first_part_at(source: str, size: int) -> tuple[int | None, int, list[dict]]:
+    """Where, in the call's argument text, the first part went out (the end of the fragment that produced it),
+    where the source's last component starts, and every part."""
+    raw = json.dumps(_args(source))
+    last_starts = raw.index(json.dumps(_last_component(source))[1:-1])
+    stream = SurfaceStream("ui_render", "call_1", lambda _name: TARGET, clock=_Clock(1.0))
+    first, parts = None, []
+    for start in range(0, len(raw), size):
+        sent = stream.feed(raw[start:start + size])
+        if sent and first is None:
+            first = start + size
+        parts += sent
+    return first, last_starts, parts
+
+
+@pytest.mark.parametrize("example", [_guide_express, _guide_direct_json], ids=["express", "direct_json"])
+@pytest.mark.parametrize("size", [4, 16])
+def test_the_guidance_example_draws_its_root_before_its_last_component_is_written(example, size):
+    source = example()
+    a2ui.compile_surface(source, surface_id=SURFACE_ID)  # the example is a valid card
+
+    first, last_starts, parts = _first_part_at(source, size)
+
+    assert first is not None and first <= last_starts  # the card started while the model was still writing
+    create = parts[0]["messages"][0]["createSurface"]
+    assert create["components"][0]["id"] == "root" and create["dataModel"]  # the root, with its starting values
+
+
+@pytest.mark.parametrize("source", [
+    # The order the guidance asked for before: root last in Express, everything in one createSurface in JSON.
+    '$/sum = 5\nsum = Metric("Sum", formatNumber($/sum), provenance="measured", unit="count", as_of="x")\n'
+    'root = Card(sum)',
+    json.dumps([{"version": "1.0", "createSurface": {"components": [
+        {"id": "root", "component": "Card", "child": "sum"},
+        {"id": "sum", "component": "Metric", "label": "Sum", "value": "5", "provenance": "measured",
+         "unit": "count", "as_of": "x"}], "dataModel": {"sum": 5}}}]),
+], ids=["express_root_last", "direct_json_one_create"])
+def test_the_old_order_draws_nothing_until_the_last_component_is_written(source):
+    first, last_starts, _parts = _first_part_at(source, 4)
+    assert first is None or first > last_starts

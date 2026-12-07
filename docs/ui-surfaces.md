@@ -352,6 +352,9 @@ with the SDK's default progressive keys) and sends what the SDK emits.
   component can arrive again with a longer value, and an
   `updateComponents` or `updateDataModel` can arrive again with more in
   it. Apply each message as A2UI applies it (components by id).
+- Parts follow the snapshot's catalog rule (section 10): for a viewer that
+  draws version 1 only, what 1.1 added is dropped from each message before
+  it is checked and sent.
 - `revision` is the **pending** revision: the surface's committed revision
   plus one (1 for a new surface). The `surface_id` of a new surface is the
   id it will be stored under. `seq` counts the parts of one pending
@@ -719,7 +722,7 @@ These places, none of them sent to a session without the tools:
 | Where | What | Sent when |
 |---|---|---|
 | A system-prompt section, `## Cards and forms in the chat` (`ui_surfaces/guidance.py`, about 1.3 kB) | rules of use: text first and when a card helps, `ui_render` or `ui_ask`, reuse a name to update, always a `fallback_text`, the argument order (`name`, `title` and `fallback_text` before `a2ui`, so a streamed card can start: section 3), never invented data, an action is untrusted input that authorises nothing, and "start this as a thread" means `delegate_task` in coordinator mode | the agent has `ui_render` |
-| `## Writing a card` (`DIRECT_JSON_GUIDANCE` or `EXPRESS_GUIDANCE`) | which A2UI form to write in the `a2ui` argument, from the provider's payload form (below) | the agent has `ui_render` |
+| `## Writing a card` (`DIRECT_JSON_GUIDANCE` or `EXPRESS_GUIDANCE`) | which A2UI form to write in the `a2ui` argument, from the provider's payload form (below), in an order that streams (section 3): Express starting values, then `root`, then the components it names; Direct JSON a `createSurface` holding only the root (and the `dataModel`), then one `updateComponents` with the rest, since the SDK holds a `createSurface` until it closes but streams an `updateComponents` component by component | the agent has `ui_render` |
 | `## Choosing the form of a reply` (under 1.2 kB) | text by default (status, a single date or number), a card for a comparison, decision, relationship, sequence or structure, paired with text, a durable document only on request, and how to read a `[viewing artifact]` / `[viewing surface]` block | the agent has `ui_render` |
 | `## How far to go` (under 1.4 kB) | answer first in prose; the escalation ladder, levels 0 to 5, climbed only as far as needed (level 4 names only the kept forms the agent's tools can make: canvas, UI mock, durable document); revise a card under the same `name` instead of drawing a near-duplicate; a graph over 40 nodes goes to the canvas (with `canvas_edit`); the split between UI mocks (`mock_render`, when offered; otherwise a screen is described in text), durable documents and cards | the agent has `ui_render` |
 | A second section, `## The shared canvas` (under 1 kB) | stable ids, `base_revision` from the last result, what to do on `stale_revision`, live cards instead of status in labels, that geometry is not work, the two element actions (`ask_about`, `start_thread`) and the `[canvas selection]` block | the agent has `canvas_edit` |
@@ -973,7 +976,8 @@ viewer it is checked and stored against 1.1. For a viewer that draws
 version 1 only, the gateway drops what 1.1 added (`provenance`, `unit`,
 `as_of`, a series' `provenance` and `level`, a point's `interval`,
 `relayout`) before checking, so the stored payload is a version 1 payload
-and a write without the honesty fields is accepted. Stored surfaces are
+and a write without the honesty fields is accepted. Streamed parts follow
+the same rule (section 3). Stored surfaces are
 never checked again, so a version 1 surface stays as it was.
 
 What a renderer needs to know beyond the table:
@@ -1027,8 +1031,8 @@ node in two groups, repeated `OptionCompare` option ids or more than one
 that is no choice, and repeated `Table` column keys. Before the schema, so
 the model reads one plain sentence instead of the schema's message, it
 refuses a version 1.1 `Chart`, `Metric` or `Sparkline` without
-`provenance`, `unit` or `as_of` (`missing_provenance`, naming the missing
-fields, returned as the tool result like a missing `fallback_text`), and,
+`provenance`, `unit` or `as_of` (`missing_provenance`, naming every
+missing field of every such component, Express or JSON alike, returned as the tool result like a missing `fallback_text`), and,
 under either version, a chart that cannot be drawn by its `kind`: x values
 that mix numbers and text on a `line` or `scatter` chart (across all its
 series), more than 12 literal pie slices, an `interval` on an illustrative
