@@ -9,7 +9,7 @@
 - [x] 1.5 Point the folder scans (pruner, sweep, gc, cron maintenance) and TUI resume at `worktrees_dir`.
 - [x] 1.6 Add the enforcement test. Only the helper and folder skip-lists may spell `".worktrees"`.
 - [x] 1.7 Run the worktree, Kanban, dashboard-git and subagent tests against the baseline. Gate: no new failures.
-- [ ] 1.8 Deploy with `~/Code/handoffs/epic-runner-live-deploy.sh <sha>` (Ryder's go-ahead). Show `git worktree list` with a dashboard new worktree and a `hermes -w` tree landing in `~/Code/hermes-agent/.worktrees/`.
+- [x] 1.8 Deploy with `~/Code/handoffs/epic-runner-live-deploy.sh <sha>` (Ryder's go-ahead). Show `git worktree list` with a dashboard new worktree and a `hermes -w` tree landing in `~/Code/hermes-agent/.worktrees/`. Done 2026-12-06: deployed `56e58f1085` (healthy); `web_git.worktree_add` and `_setup_worktree` on `~/Code/hermes-agent` made `.worktrees/verify-dashboard-m1` and `.worktrees/verify-hermes-w-m1`, nothing under the live install; both removed. The dashboard model picker was not checked (needs a dashboard sign-in).
 
 ## 2. Milestone 2: epic-run checkouts
 
