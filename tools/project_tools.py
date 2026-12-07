@@ -86,8 +86,23 @@ def _calling_session_project_id(conn, task_id: Optional[str]) -> tuple[bool, Opt
 
 
 def project_list(task_id: Optional[str] = None) -> str:
+    from agent.session_scope import get_task_scope
     from hermes_cli import projects_db as pdb
+    scope = get_task_scope(task_id=task_id)
     with pdb.connect_closing() as conn:
+        if scope is not None:
+            if scope.mode != "project" or not scope.project_id:
+                return json.dumps({"active_id": None, "projects": []})
+            proj = pdb.get_project(conn, scope.project_id)
+            if proj is None:
+                return json.dumps({"active_id": scope.project_id, "projects": []})
+            return json.dumps({
+                "active_id": proj.id,
+                "projects": [{
+                    "id": proj.id, "slug": proj.slug, "name": proj.name,
+                    "primary_path": _primary_path(proj), "active": True,
+                }],
+            })
         # Another tab's switch moves the profile-global pointer; this chat's project is its own cwd.
         scoped, active = _calling_session_project_id(conn, task_id)
         if not scoped:
@@ -102,6 +117,47 @@ def project_list(task_id: Optional[str] = None) -> str:
             for p in projects]})
 
 
+def _require_owner_project_consent(
+    task_id: Optional[str],
+    *,
+    operation: str,
+    target_path: str,
+    destination_project_id: Optional[str],
+    destination_project_name: Optional[str],
+) -> Optional[str]:
+    """Gate model-callable project create/switch on an explicit owner decision.
+
+    Smart approval, YOLO, and allowlists have ZERO authority here.
+    """
+    from agent.session_scope import get_task_scope
+    from agent.session_scope_confinement import get_scope_consent_manager
+
+    scope = get_task_scope(task_id=task_id)
+    if scope is None:
+        return None
+    if scope.mode == "project" and destination_project_id and scope.project_id == destination_project_id:
+        return None
+    outcome = get_scope_consent_manager().request_decision(
+        scope,
+        operation=operation,
+        access_mode="git",
+        target_path=target_path or destination_project_name or "",
+        destination_project_id=destination_project_id,
+        destination_project_name=destination_project_name,
+        destination_root=target_path or None,
+        effect_summary=f"Request to {operation} project '{destination_project_name or destination_project_id}'",
+    )
+    decision = str(outcome.get("decision") or "deny").lower()
+    if decision in ("bind", "switch") and outcome.get("status") == "resolved":
+        return None
+    return json.dumps({
+        "success": False,
+        "scope_error": "scope_denied",
+        "error": f"Owner consent required to {operation} project (decision: {decision}).",
+        "decision": decision,
+    })
+
+
 def project_create(name: str, path: Optional[str] = None, task_id: Optional[str] = None) -> str:
     name = (name or "").strip()
     if not name:
@@ -110,6 +166,14 @@ def project_create(name: str, path: Optional[str] = None, task_id: Optional[str]
     folder = (path or "").strip()
     if folder:
         folder = os.path.abspath(os.path.expanduser(folder))
+    if denied := _require_owner_project_consent(
+        task_id,
+        operation="desktop_project",
+        target_path=folder or name,
+        destination_project_id=None,
+        destination_project_name=name,
+    ):
+        return denied
     try:
         with pdb.connect_closing() as conn:
             existing = pdb.find_by_primary_path(conn, folder) if folder else None
@@ -138,8 +202,17 @@ def project_switch(project: str, task_id: Optional[str] = None) -> str:
         proj = _resolve(conn, project)
         if proj is None:
             return json.dumps({"success": False, "error": f"no project matching '{project}'"})
+        primary = _primary_path(proj) or ""
+        if denied := _require_owner_project_consent(
+            task_id,
+            operation="desktop_project",
+            target_path=primary,
+            destination_project_id=proj.id,
+            destination_project_name=proj.name,
+        ):
+            return denied
         # Same rule as create.
-        if not _moves_session(task_id, _primary_path(proj)):
+        if not _moves_session(task_id, primary):
             pdb.set_active(conn, proj.id)
     return _activated(proj, task_id)
 

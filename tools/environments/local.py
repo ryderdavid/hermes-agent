@@ -1168,6 +1168,15 @@ class LocalEnvironment(BaseEnvironment):
             cmd_string = _prepend_shell_init(cmd_string, _resolve_shell_init_files())
         args = [bash, *(["-l"] if login else []), "-c", cmd_string]
         self._recover_cwd()
+        from tools.scope_broker import confine_local_argv_if_scoped
+        _confined = confine_local_argv_if_scoped(
+            cmd_string,
+            shell=bash,
+            task_id=getattr(self, "task_id", None) or run_env.get("HERMES_TASK_ID"),
+            session_id=run_env.get("HERMES_SESSION_ID"),
+        )
+        if _confined is not None:
+            args = _confined
         # Not spawn_owned: an awaited command needs no spawn-ledger entry; own_process_groups below hands
         # its group to the owner-death supervisor and _wait_for_process releases it.
         proc = subprocess.Popen(

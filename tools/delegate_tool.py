@@ -418,31 +418,66 @@ def _run_single_child(
         owner_session_record=owner_session_record,
     )
     run = _ChildRun(child, parent_agent, task_index, goal, _subagent_id, child_progress_cb, heartbeat=heartbeat)
+    from agent.session_scope import (
+        clear_task_scope,
+        get_task_scope,
+        inherit_child_scope,
+        is_scope_revision_current,
+        session_scope_context,
+    )
+    _parent_scope = get_task_scope(
+        session_id=owner_session_id or getattr(parent_agent, "session_id", None)
+    )
+    _child_scope = (
+        inherit_child_scope(
+            _parent_scope,
+            child_task_id=run.child_task_id,
+            subagent_id=_subagent_id or f"subagent-{task_index}",
+            subagent_goal=goal,
+        )
+        if _parent_scope is not None
+        else None
+    )
     # Set when a timed-out Future still owns the child: closing it from this
     # thread before the worker settles races the conversation's finally path.
     _child_close_deferred = False
     try:
-        heartbeat.start()
-        _safe_progress(child_progress_cb, "subagent.start", preview=goal)
-        run.seed_workspace()
-        result, failure_entry, _child_close_deferred = run.await_child()
-        if failure_entry is not None:
-            return failure_entry
+        with session_scope_context(_child_scope):
+            heartbeat.start()
+            _safe_progress(child_progress_cb, "subagent.start", preview=goal)
+            run.seed_workspace()
+            result, failure_entry, _child_close_deferred = run.await_child()
+            if failure_entry is not None:
+                return failure_entry
+            if _child_scope is not None and not is_scope_revision_current(_child_scope):
+                return run.finish_failed(
+                    _fabricated_entry(
+                        task_index,
+                        "fenced",
+                        "Subagent result fenced: parent session project scope changed during execution.",
+                        child,
+                        run.elapsed(),
+                    ),
+                    run.close_steering(),
+                    preview="Subagent fenced after project switch",
+                    summary="Subagent result fenced: parent session project scope changed.",
+                    status="failed",
+                )
 
-        schema = _validate_child_output_schema(child, result, task_index, run.child_task_id, run.relay_text)
-        _merge_late_steer(result, _subagent_id, child)
-        # Flush any remaining batched progress to gateway
-        if child_progress_cb and hasattr(child_progress_cb, "_flush"):
-            with _quiet("Progress callback flush failed: %s"):
-                child_progress_cb._flush()
+            schema = _validate_child_output_schema(child, result, task_index, run.child_task_id, run.relay_text)
+            _merge_late_steer(result, _subagent_id, child)
+            # Flush any remaining batched progress to gateway
+            if child_progress_cb and hasattr(child_progress_cb, "_flush"):
+                with _quiet("Progress callback flush failed: %s"):
+                    child_progress_cb._flush()
 
-        duration = run.elapsed()
-        entry = _build_result_entry(child, result, task_index, duration, schema)
-        _record_worker_identity(entry, _subagent_id, child)  # the ids a client opens or continues the thread by
-        run.append_sibling_write_reminder(entry)
-        run.account_background_processes(entry)
-        run.emit_complete(result, entry, duration)
-        return run.attach_worktree(entry)
+            duration = run.elapsed()
+            entry = _build_result_entry(child, result, task_index, duration, schema)
+            _record_worker_identity(entry, _subagent_id, child)  # the ids a client opens or continues the thread by
+            run.append_sibling_write_reminder(entry)
+            run.account_background_processes(entry)
+            run.emit_complete(result, entry, duration)
+            return run.attach_worktree(entry)
     except Exception as exc:
         # Close steer acceptance before any completion callback (see _merge_late_steer).
         _late_pending_steer = run.close_steering()
@@ -453,6 +488,9 @@ def _run_single_child(
             preview=str(exc), summary=str(exc), status="failed",
         )
     finally:
+        if _child_scope is not None:
+            with _quiet("Child scope cleanup failed: %s"):
+                clear_task_scope(run.child_task_id)
         from tools.async_delegation_messages import child_finished
         child_finished(_subagent_id)  # held updates reach the parent before this child's completion
         run.cleanup(heartbeat=heartbeat, child_pool=child_pool, leased_cred_id=leased_cred_id, close_deferred=_child_close_deferred)
