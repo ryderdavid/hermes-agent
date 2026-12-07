@@ -138,3 +138,12 @@ def test_only_a2ui_envelopes_with_a_payload_carry_it():
     assert "size_hint" in _surface(payload).envelope()
     assert "size_hint" not in _surface(payload).envelope(with_payload=False)
     assert "size_hint" not in _surface({"document": {"elements": []}}, renderer="canvas").envelope()
+
+
+def test_a_sequence_is_a_table_of_its_messages_and_frames_add_the_stepper():
+    """Catalog 1.1 (hermes-agent-dc5.7): a Sequence's height is its rows, whatever its width; a walkthrough
+    adds one control row under a Diagram or a Sequence."""
+    assert _blocks(load("render/valid_sequence_v1_1.json")["envelope"]["payload"]) == [
+        {"kind": "table", "count": 6}, {"kind": "control", "count": 1}]
+    framed = _blocks(load("render/valid_diagram_frames_v1_1.json")["envelope"]["payload"])
+    assert framed[0]["kind"] == "diagram" and framed[1:] == [{"kind": "control", "count": 1}]

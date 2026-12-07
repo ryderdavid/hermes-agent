@@ -1,0 +1,21 @@
+{
+  "_comment": "Catalog 1.1: a walkthrough frame that highlights an id the Diagram does not have is refused, naming the id. The same holds for a Sequence, whose frames name actor and message ids.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "release_flow",
+    "title": "Release flow",
+    "fallback_text": "Build, then ship.",
+    "a2ui": "root = Diagram([{id: \"build\", label: \"Build\"}, {id: \"ship\", label: \"Ship\"}], [{from: \"build\", to: \"ship\"}], \"Build, then ship.\", frames=[{highlight: [\"build\"], note: \"First the build.\"}, {highlight: [\"deploy\"], note: \"Then the deploy.\"}])"
+  },
+  "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+  "expect": {
+    "ok": false,
+    "reason": "invalid_payload",
+    "tool_result": {
+      "error": "Diagram frames highlight ids that do not exist: deploy. A frame names node ids.",
+      "reason": "invalid_payload"
+    },
+    "stored": false,
+    "events": []
+  }
+}

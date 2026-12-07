@@ -262,7 +262,9 @@ column width.
   choice; every input component one control; `Chart` aspect 1.6 (a pie
   2.0), `Sparkline` aspect 6.4 under a line for its label; `Diagram` the
   aspect of its layers (the app's longest-path layering) with nominal
-  node boxes; `Image` and `Video` media. `Divider` and `Icon` count for
+  node boxes; `Sequence` a table of one row per message (actor headings,
+  then rows); a `Diagram` or `Sequence` with `frames` one control more,
+  for the stepper; `Image` and `Video` media. `Divider` and `Icon` count for
   nothing. A `Row` (or horizontal `List`) is as tall as its tallest
   child; `Tabs` is a control for the tab bar and its first tab; a `Modal`
   is its trigger; a list read from the data model (a `Table`'s `rows`, a
@@ -354,7 +356,8 @@ with the SDK's default progressive keys) and sends what the SDK emits.
   it. Apply each message as A2UI applies it (components by id).
 - Parts follow the snapshot's catalog rule (section 10): for a viewer that
   draws version 1 only, what 1.1 added is dropped from each message before
-  it is checked and sent.
+  it is checked and sent, and the stream stops at a component 1.1 added
+  (`Sequence`), which is never sent; the compile then refuses the call.
 - `revision` is the **pending** revision: the surface's committed revision
   plus one (1 for a new surface). The `surface_id` of a new surface is the
   id it will be stored under. `seq` counts the parts of one pending
@@ -935,7 +938,8 @@ components of design D11:
 | `BarList` | `items` (**list**, at most 30 of `{label, value: number*, display?}`), `max`? |
 | `Sparkline` | `values` (**list**, at most 500 numbers), `label`?, `latest`? (text such as `"230 ms"`, not a number), `provenance`, `unit`, `as_of` |
 | `Chart` | `kind` (`line`/`bar`/`scatter`/`pie`), `series` (**list**, 1 to 6 of `{name, points, provenance?, level?}`; `points` is a **list** of at most 500 `{x: number\|string, y: number*, interval?: {lo, hi}}`), `summary` (required), `xLabel`?, `yLabel`?, `provenance`, `unit`, `as_of` |
-| `Diagram` | `nodes` (1 to 40 of `{id, label, tone?, shape?: box\|pill\|diamond}`), `edges` (at most 80 of `{from, to, label?, directed?}`), `summary` (required), `direction`? (`down`/`right`, default `down`), `groups`? (at most 10 of `{id, label, members}`), `relayout`? (boolean) |
+| `Diagram` | `nodes` (1 to 40 of `{id, label, tone?, shape?: box\|pill\|diamond}`), `edges` (at most 80 of `{from, to, label?, directed?}`), `summary` (required), `direction`? (`down`/`right`, default `down`), `groups`? (at most 10 of `{id, label, members}`), `relayout`? (boolean), `frames`? (walkthrough, see below) |
+| `Sequence` | `actors` (2 to 8 of `{id, label}`), `messages` (1 to 40 of `{from, to, label, kind?: sync\|async\|reply\|self, id?}`, in order), `summary` (required), `frames`? (walkthrough, see below) |
 | `OptionCompare` | `options` (2 to 4 of `{id, title, summary?, points, recommended?, action?}`; `points` is at most 8 of `{label, value: string\|number, tone?}`) |
 | `DecisionCard` | `question`, `choices` (2 to 5 of `{id, label, detail?, tone?, action}`), `context`?, `recommendation`? (a choice id) |
 | `CodeBlock` | `code` (at most 20000 characters), `language`?, `wrap`? |
@@ -965,6 +969,19 @@ renames nothing. What it adds:
 - **`relayout`** on `Diagram`: `true` lays that revision out from scratch
   (the owner asked to tidy it up); otherwise a client keeps the nodes it
   already drew in their places.
+- **`frames`** on `Diagram` and `Sequence`: a walkthrough of 1 to 12 steps,
+  each `{highlight, note}`: `highlight` is 1 to 40 ids (48 on a `Sequence`)
+  and `note` 1 to 160 characters. On a `Diagram` the ids are node ids; on a
+  `Sequence` they are actor ids or message ids. A client draws a stepper
+  (position, previous, next, the note), highlights the step's ids and dims
+  the rest, and also offers the notes as a numbered list. Stepping is
+  local view state: it sends no turn and never autoplays.
+- **`Sequence`**, a new component: actors are columns with lifelines,
+  messages are rows in the order given. `kind` is `sync` (default, solid
+  arrow), `async` (open arrowhead), `reply` (dashed) or `self` (a loop on
+  one lifeline); a `self` message has the same `from` and `to`, and a
+  message from an actor to itself is `self`. A message `id` is optional and
+  exists so a frame can highlight that message. No coordinates.
 
 A client renders version 1 and version 1.1 payloads with one renderer; a
 version 1 `Chart`, `Metric` or `Sparkline` has no provenance, and a client
@@ -975,10 +992,15 @@ viewer advertised, preferring 1.1 (`a2ui.choose_catalog`); with no capable
 viewer it is checked and stored against 1.1. For a viewer that draws
 version 1 only, the gateway drops what 1.1 added (`provenance`, `unit`,
 `as_of`, a series' `provenance` and `level`, a point's `interval`,
-`relayout`) before checking, so the stored payload is a version 1 payload
-and a write without the honesty fields is accepted. Streamed parts follow
-the same rule (section 3). Stored surfaces are
-never checked again, so a version 1 surface stays as it was.
+`relayout`, a `Diagram`'s `frames`) before checking, so the stored payload
+is a version 1 payload and a write without the honesty fields is accepted.
+A `Sequence`, which version 1 does not have, is refused for such a viewer
+(`unknown_component`, with a sentence that says to draw a `Diagram` or a
+`Table` instead) rather than sent: refusing tells the model while it can
+still redraw, where text in its place would hide the flow. Streamed parts
+follow the same rule (section 3): a part holding a `Sequence` is never sent
+to a version 1 viewer. Stored surfaces are never checked again, so a
+version 1 surface stays as it was.
 
 What a renderer needs to know beyond the table:
 
@@ -1000,11 +1022,11 @@ What a renderer needs to know beyond the table:
   data model they are plain numbers.
 - **Pie.** `kind: "pie"` takes exactly one series of at most 12 points,
   each `{x: <slice label>, y: <value>}` (an `if`/`then` in the schema).
-- **`summary`** on `Chart` and `Diagram` is required: it is the text
-  alternative a screen reader reads, and what to show if the drawing
-  fails.
-- **No geometry, colour or markup.** `Diagram` has no coordinates: layout
-  is the renderer's. Colour comes only from `tone`
+- **`summary`** on `Chart`, `Diagram` and `Sequence` is required: it is
+  the text alternative a screen reader reads, and what to show if the
+  drawing fails.
+- **No geometry, colour or markup.** `Diagram` and `Sequence` have no
+  coordinates: layout is the renderer's. Colour comes only from `tone`
   (`neutral`/`ok`/`warn`/`bad`/`info`). `CodeBlock.code` and every string
   are shown as text.
 - **Actions** are ordinary A2UI `Action` values (section 5), on each
@@ -1026,7 +1048,12 @@ What a renderer needs to know beyond the table:
 Beyond the schema the gateway refuses (`invalid_payload`,
 `ui_surfaces/catalog_checks.py`): repeated ids in a `Diagram` (nodes and
 groups share one namespace), an edge or group member that names no node, a
-node in two groups, repeated `OptionCompare` option ids or more than one
+node in two groups, a `Diagram` frame that highlights an id that is no node,
+repeated ids in a `Sequence` (actors and message ids share one namespace),
+a `Sequence` message from or to an actor that is not listed, a `self`
+message whose `from` and `to` differ or a message to its own sender that is
+not `self`, a `Sequence` frame that highlights an id that is no actor or
+message, repeated `OptionCompare` option ids or more than one
 `recommended`, repeated `DecisionCard` choice ids or a `recommendation`
 that is no choice, and repeated `Table` column keys. Before the schema, so
 the model reads one plain sentence instead of the schema's message, it
@@ -1065,7 +1092,8 @@ To extend the catalog, add the component or function entry and its
 fixtures. New properties go after the existing ones, and the version 1
 copy is never edited (`tests/ui_surfaces/test_catalog_versions.py` checks
 both). A property that version 1 viewers must not receive goes into
-`_V1_1_ONLY` in `ui_surfaces/a2ui.py`.
+`_V1_1_ONLY` in `ui_surfaces/a2ui.py`; a new component goes into
+`_V1_1_COMPONENTS` beside it, with what to draw instead for such a viewer.
 
 ## 11. Fixtures
 
@@ -1076,7 +1104,7 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | Directory | Content |
 |---|---|
 | `ask/` | `ui_ask`: a form answered (`answered.json`: the waiting envelope, the list while it waits, the answering action, the events, the read afterwards and the tool result), the two ends without an answer (`timeout.json`, `interrupted.json`, each with the refused late action) and the calls that never wait (`not_shown.json`) |
-| `render/` | `ui_render` calls: valid (metric card, calculator, follow-up card, JSON input, and one per Hermes component: `valid_badge`, `valid_table`, `valid_table_bound`, `valid_bar_list`, `valid_sparkline`, `valid_chart_line`, `valid_chart_pie`, `valid_chart_follows_slider`, `valid_diagram`, `valid_option_compare`, `valid_decision_card`, `valid_code_block`, `valid_file_ref`, `valid_toggle`) with the envelope each produces; refused (unknown component, oversized, missing fallback, malformed Express / JSON / A2UI, a list over its limit, a value outside an enum, a dangling reference) with the tool result, and a `client_case` envelope a client must show as fallback. These are catalog version 1 payloads, kept to prove version 1 still validates and draws. Catalog 1.1: `valid_metric_card_v1_1`, `valid_sparkline_v1_1`, `valid_chart_forecast_v1_1` (measured history and an estimated forecast with intervals at level 0.9), `valid_chart_pie_v1_1` (illustrative), `valid_diagram_relayout_v1_1`; refused `invalid_missing_provenance` (`missing_provenance`), `invalid_interval_on_illustrative` and `invalid_chart_mixed_x`. A refused fixture's `catalog_id` names the catalog it was checked against; a valid one's is in its envelope |
+| `render/` | `ui_render` calls: valid (metric card, calculator, follow-up card, JSON input, and one per Hermes component: `valid_badge`, `valid_table`, `valid_table_bound`, `valid_bar_list`, `valid_sparkline`, `valid_chart_line`, `valid_chart_pie`, `valid_chart_follows_slider`, `valid_diagram`, `valid_option_compare`, `valid_decision_card`, `valid_code_block`, `valid_file_ref`, `valid_toggle`) with the envelope each produces; refused (unknown component, oversized, missing fallback, malformed Express / JSON / A2UI, a list over its limit, a value outside an enum, a dangling reference) with the tool result, and a `client_case` envelope a client must show as fallback. These are catalog version 1 payloads, kept to prove version 1 still validates and draws. Catalog 1.1: `valid_metric_card_v1_1`, `valid_sparkline_v1_1`, `valid_chart_forecast_v1_1` (measured history and an estimated forecast with intervals at level 0.9), `valid_chart_pie_v1_1` (illustrative), `valid_diagram_relayout_v1_1`, `valid_diagram_frames_v1_1` (five walkthrough frames), `valid_sequence_v1_1` (3 actors, 6 messages of every kind, frames on actor and message ids); refused `invalid_missing_provenance` (`missing_provenance`), `invalid_interval_on_illustrative`, `invalid_chart_mixed_x`, `invalid_frame_unknown_id`, `invalid_sequence_unknown_actor`, and `invalid_sequence_for_v1_viewer` (`unknown_component`, checked against catalog 1). A refused fixture's `catalog_id` names the catalog it was checked against; a valid one's is in its envelope |
 | `events/` | sequences in order, with a duplicate, with a gap, out of order, and a removal, each with the state a client must end in |
 | `actions/` | an accepted follow-up with its hidden turn text, and one refusal per `reason` |
 | `reads/`, `history/`, `capabilities/` | `ui.surface.get` / `list` results, the REST row, the capability exchange |
@@ -1292,7 +1320,13 @@ from `design.md` in the app repo.
     against 1.1; `unit` and `as_of` are plain literals, not bindings;
     `level` is a per-series number; `relayout` on `Diagram` (from the
     app's tidy-up layout) is part of the bump; and the pie-slice and
-    mixed-x checks apply under version 1 too.
+    mixed-x checks apply under version 1 too. For frames and `Sequence`
+    (C3-D6, C3-D7): a `Sequence` message has an optional `id`, so a frame
+    can highlight a message; a `Diagram` frame highlights node ids only
+    (not group ids); a frame's `highlight` holds at least one id; `kind`
+    defaults to `sync`, and `self` is required exactly when `from` and `to`
+    are the same actor; and a `Sequence` is refused for a version 1 viewer
+    rather than dropped or replaced by text.
 
 # Canvas
 

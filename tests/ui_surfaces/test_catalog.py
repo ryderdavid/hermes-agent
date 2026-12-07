@@ -10,7 +10,7 @@ from tests.ui_surfaces.conftest import load
 from ui_surfaces import a2ui, arithmetic
 
 HERMES_COMPONENTS = {"Metric", "StatusRow", "Progress", "Badge", "Table", "BarList", "Sparkline", "Chart", "Diagram",
-                     "OptionCompare", "DecisionCard", "CodeBlock", "FileRef", "Toggle"}
+                     "Sequence", "OptionCompare", "DecisionCard", "CodeBlock", "FileRef", "Toggle"}
 HERMES_FUNCTIONS = {"add", "subtract", "multiply", "divide", "round", "min", "max", "percent"}
 
 

@@ -1,0 +1,21 @@
+{
+  "_comment": "Catalog 1.1: a Sequence message from or to an actor that is not listed is refused, naming the id.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "handshake",
+    "title": "Handshake",
+    "fallback_text": "The client says hello; the server answers.",
+    "a2ui": "root = Sequence([{id: \"client\", label: \"Client\"}, {id: \"server\", label: \"Server\"}], [{from: \"client\", to: \"server\", label: \"hello\"}, {from: \"server\", to: \"proxy\", label: \"hello back\", kind: \"reply\"}], \"The client says hello; the server answers.\")"
+  },
+  "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+  "expect": {
+    "ok": false,
+    "reason": "invalid_payload",
+    "tool_result": {
+      "error": "Sequence messages name actors that do not exist: proxy.",
+      "reason": "invalid_payload"
+    },
+    "stored": false,
+    "events": []
+  }
+}

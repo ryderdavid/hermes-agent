@@ -329,6 +329,9 @@ class SurfaceStream:
                 messages = to_message_dicts(messages)
                 if self.catalog_id == a2ui.HERMES_V1_CATALOG_ID:
                     a2ui._downgrade_to_v1(messages)  # Express names 1.1 additions; a version 1 viewer drops them
+                    if a2ui.unknown_components(messages, self.catalog_id):
+                        self._dead = True  # a component 1.1 added (Sequence): the compile refuses the call
+                        return
                 for message in messages:
                     self._add(message)
 

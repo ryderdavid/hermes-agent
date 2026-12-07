@@ -35,7 +35,10 @@ HERMES_V1_CATALOG_PATH = Path(__file__).parent / "catalogs" / "hermes_v1_0.json"
 # properties. A write for a version-1-only viewer drops them, so that viewer gets a version 1 payload.
 _V1_1_ONLY = {("Chart", ""): ("provenance", "unit", "as_of"), ("Chart", "series"): ("provenance", "level"),
               ("Chart", "series.points"): ("interval",), ("Metric", ""): ("provenance", "unit", "as_of"),
-              ("Sparkline", ""): ("provenance", "unit", "as_of"), ("Diagram", ""): ("relayout",)}
+              ("Sparkline", ""): ("provenance", "unit", "as_of"), ("Diagram", ""): ("relayout", "frames")}
+# Components version 1.1 added. A version-1-only viewer cannot draw them, so a write that uses one is refused
+# for that viewer (the model is told what to draw instead) and a streamed part that holds one is never sent.
+_V1_1_COMPONENTS = {"Sequence": "a Diagram or a Table of the steps in order"}
 
 _ALLOWED_MESSAGES = ("createSurface", "updateComponents", "updateDataModel")
 _OTHER_MESSAGES = ("deleteSurface", "callRendererFunction", "agentFunctionResponse")
@@ -246,11 +249,21 @@ def _downgrade_to_v1(messages: list[dict]) -> None:
                 strip(component, path.split(".") if path else [], names)
 
 
-def _check_component_types(messages: list[dict], catalog_id: str) -> None:
+def unknown_components(messages: list[dict], catalog_id: str) -> list[str]:
+    """The component types *messages* use that the catalog *catalog_id* does not have, sorted."""
     known = set(component_names(catalog_id))
-    unknown = sorted({str(c.get("component")) for c in _components(messages)
-                      if isinstance(c.get("component"), str) and c["component"] not in known})
+    return sorted({str(c.get("component")) for c in _components(messages)
+                   if isinstance(c.get("component"), str) and c["component"] not in known})
+
+
+def _check_component_types(messages: list[dict], catalog_id: str) -> None:
+    unknown = unknown_components(messages, catalog_id)
+    if newer := [name for name in unknown if catalog_id == HERMES_V1_CATALOG_ID and name in _V1_1_COMPONENTS]:
+        raise A2uiError("unknown_component", [
+            f"{name} is new in Hermes catalog 1.1, and the app showing this chat draws catalog 1 only. Draw "
+            f"{_V1_1_COMPONENTS[name]} instead." for name in newer])
     if unknown:
+        known = set(component_names(catalog_id))
         raise A2uiError("unknown_component", [
             f"Unknown component {name[:60]!r}: the app's catalog does not have it." for name in unknown[:3]
         ] + [f"Available components: {', '.join(sorted(known))}."])

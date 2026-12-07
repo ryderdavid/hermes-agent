@@ -1,9 +1,9 @@
 """Checks on Hermes catalog components that the catalog's JSON Schema cannot express.
 
-The schema bounds every literal (counts, lengths, enums). It cannot say that an edge must name a node
-that exists, that ids are unique, or how long a list is when a component reads it from the data model
-instead of carrying it. These run after schema validation, on components that already have the right
-shape, and return sentences for the model that wrote the surface.
+The schema bounds every literal (counts, lengths, enums). It cannot say that an edge, a Sequence message
+or a walkthrough frame must name an id that exists, that ids are unique, or how long a list is when a
+component reads it from the data model instead of carrying it. These run after schema validation, on
+components that already have the right shape, and return sentences for the model that wrote the surface.
 
 Two run before the schema, on components of any shape, because the schema's own message for them is hard
 to act on: catalog 1.1's provenance fields (``missing_provenance``) and charts whose data cannot be drawn
@@ -39,6 +39,33 @@ def _diagram(c: dict) -> Iterable[str]:
         yield f"Diagram edges and groups name nodes that do not exist: {', '.join(missing)}."
     if repeated := _repeated(members):
         yield f"A Diagram node belongs to at most one group; in several: {', '.join(repeated)}."
+    yield from _frames("Diagram", c, known, "node ids")
+
+
+def _frames(kind: str, c: dict, known: set, what: str) -> Iterable[str]:
+    """A walkthrough frame highlights ids the component has (openspec hermes-catalog-v1-1, C3-D6)."""
+    named = [ref for frame in c.get("frames") or () for ref in frame["highlight"]]
+    if missing := sorted({str(ref) for ref in named if ref not in known}):
+        yield f"{kind} frames highlight ids that do not exist: {', '.join(missing)}. A frame names {what}."
+
+
+def _sequence(c: dict) -> Iterable[str]:
+    actors = [actor["id"] for actor in c["actors"]]
+    messages = [message["id"] for message in c["messages"] if "id" in message]
+    if repeated := _repeated(actors + messages):
+        yield f"Sequence ids must be unique across actors and messages; repeated: {', '.join(repeated)}."
+    known = set(actors)
+    ends = [message[end] for message in c["messages"] for end in ("from", "to")]
+    if missing := sorted({str(ref) for ref in ends if ref not in known}):
+        yield f"Sequence messages name actors that do not exist: {', '.join(missing)}."
+    for index, message in enumerate(c["messages"], 1):
+        own = message["from"] == message["to"]
+        if own != (message.get("kind", "sync") == "self"):
+            yield (f"Sequence message {index} ({_label(message['label'])}) is from {message['from']!r} to "
+                   f"{message['to']!r} as kind {message.get('kind', 'sync')!r}: a message an actor sends to "
+                   "itself is kind 'self', and a 'self' message has the same 'from' and 'to'.")
+            break
+    yield from _frames("Sequence", c, known | set(messages), "actor ids and message ids")
 
 
 def _option_compare(c: dict) -> Iterable[str]:
@@ -130,7 +157,8 @@ def unfit_charts(components: Iterable[dict], data_model: Any) -> list[str]:
 
 
 _CHECKS: dict[str, Callable[[dict], Iterable[str]]] = {
-    "Diagram": _diagram, "OptionCompare": _option_compare, "DecisionCard": _decision_card, "Table": _table}
+    "Diagram": _diagram, "Sequence": _sequence, "OptionCompare": _option_compare, "DecisionCard": _decision_card,
+    "Table": _table}
 
 
 def _resolve(model: Any, value: Any) -> Any:
