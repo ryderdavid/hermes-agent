@@ -257,7 +257,23 @@ def _build_child_agent(
     # global. Only fallback policy follows the owner of a per-call route such
     # as auxiliary.review.
     delegation_cfg = _load_config()
-    visual_targets = visual_targets if child_depth == 1 else None
+    parent_api_key = getattr(parent_agent, "api_key", None)
+    if (not parent_api_key) and hasattr(parent_agent, "_client_kwargs"):
+        parent_api_key = parent_agent._client_kwargs.get("api_key")
+    with delegated_profile_scope(profile_home):  # the runtime and its locality read the child's profile
+        rt = _resolve_child_runtime(
+            parent_agent, delegation_cfg, parent_api_key, model=model, override_provider=override_provider,
+            override_base_url=override_base_url, override_api_key=override_api_key, override_api_mode=override_api_mode,
+            override_acp_command=override_acp_command,
+            override_acp_args=override_acp_args,
+            routing_cfg=routing_cfg, override_reasoning_effort=override_reasoning_effort,
+        )
+        # A worker on a local model is not offered the surface tools, whatever its parent granted
+        # (surface-guardrails-and-baseline GB-D3). A cloud worker's later fallback is refused at write.
+        visual_targets = visual_targets if child_depth == 1 else None
+        if visual_targets is not None:
+            from agent.inference_locality import runtime_is_local
+            visual_targets = None if runtime_is_local(rt) else visual_targets
     child_toolsets, child_disabled_toolsets = _resolve_child_toolsets(
         parent_agent, toolsets, effective_role, visual_targets=visual_targets)
     # Only a first-level child reports to a chat: it may send interim updates and questions (message_parent).
@@ -267,9 +283,6 @@ def _build_child_agent(
         goal, context, workspace_path=_resolve_workspace_hint(parent_agent), role=effective_role,
         max_spawn_depth=max_spawn, child_depth=child_depth,
     )
-    parent_api_key = getattr(parent_agent, "api_key", None)
-    if (not parent_api_key) and hasattr(parent_agent, "_client_kwargs"):
-        parent_api_key = parent_agent._client_kwargs.get("api_key")
 
     # Shared ref: session_id once the child exists, delegation_id once
     # delegate_task stamps it — both ride on every relayed event.
@@ -281,13 +294,6 @@ def _build_child_agent(
         toolsets=child_toolsets, session_ref=child_session_ref,
     )
     with delegated_profile_scope(profile_home):
-        rt = _resolve_child_runtime(
-            parent_agent, delegation_cfg, parent_api_key, model=model, override_provider=override_provider,
-            override_base_url=override_base_url, override_api_key=override_api_key, override_api_mode=override_api_mode,
-            override_acp_command=override_acp_command,
-            override_acp_args=override_acp_args,
-            routing_cfg=routing_cfg, override_reasoning_effort=override_reasoning_effort,
-        )
         if override_service_tier:
             rt["service_tier"] = override_service_tier
         if override_request_overrides is not None:
