@@ -21,6 +21,10 @@ in ``session/new``. This module offers ``ui_render``, ``ui_ask`` and ``canvas_ed
   agy's MCP call timeout.
 * **Guardrail** (MB7): an agent on a local model gets no bridge, and a call from one is refused
   (``local_model``), as native calls are.
+* **Every ACP agent** (MB8): each ACP transport asks :func:`bridge_for` for the session it starts (the
+  Antigravity runtime, ``agent/antigravity_runtime.py``, and the generic ACP client every external-process
+  provider uses, ``agent/acp_client.py``). The answer reads only the viewer's surface capability and the
+  model's locality, never the agent's name, so a newly added ACP agent gets the tools without a code change.
 """
 
 from __future__ import annotations
@@ -127,7 +131,7 @@ class SurfaceBridge:
         from agent.transports.antigravity_run_worker_mcp import McpBridge
         from ui_surfaces import payload_form as forms
         self.scope = scope
-        self.payload_form = payload_form or forms.for_provider(getattr(scope.agent, "provider", None) or "antigravity-acp")
+        self.payload_form = payload_form or forms.for_provider(getattr(scope.agent, "provider", None))
         self._secret = secrets.token_urlsafe(32)
         self._calls: dict[int, dict[Any, int]] = {}  # connection -> request id -> its call's thread ident
         self._calls_lock = threading.Lock()
@@ -277,18 +281,27 @@ class SurfaceBridge:
 
 # -- who gets a bridge -----------------------------------------------------------------------------
 
+def _subagent_id(agent: Any) -> str:
+    """The thread id *agent* runs as, whichever ACP transport drives it: an Antigravity worker's, else the
+    delegated child's own (``tools/delegate_tool.py``); empty for a chat's own agent."""
+    from agent.antigravity_worker import AntigravityWorker
+    worker = getattr(agent, "_antigravity_worker", None)
+    if isinstance(worker, AntigravityWorker):
+        return worker.subagent_id or ""
+    found = getattr(agent, "_subagent_id", None)
+    return found if isinstance(found, str) else ""
+
+
 def scope_for(agent: Any) -> Optional[Scope]:
     """The scope an ACP *agent* would get, or ``None``: a thread without a visual grant, an agent that is no
     live session's own, or a session none of whose viewers draws surfaces."""
-    from agent.antigravity_worker import AntigravityWorker
-    worker = getattr(agent, "_antigravity_worker", None)
-    if isinstance(worker, AntigravityWorker) and worker.subagent_id:
+    if subagent_id := _subagent_id(agent):
         from tools.worker_visuals import VisualTargets
         targets = getattr(agent, "_visual_targets", None)
         if not isinstance(targets, VisualTargets) or not (targets.card or targets.canvas):
             return None
         tools = (("ui_render",) if targets.card else ()) + (("canvas_edit",) if targets.canvas else ())
-        return Scope("worker", agent, tools, subagent_id=worker.subagent_id, targets=targets)
+        return Scope("worker", agent, tools, subagent_id=subagent_id, targets=targets)
     try:
         from tui_gateway import server
     except Exception:  # not running inside the gateway: no session can draw
@@ -304,7 +317,9 @@ def scope_for(agent: Any) -> Optional[Scope]:
 
 
 def bridge_for(agent: Any) -> Optional[SurfaceBridge]:
-    """A started bridge for *agent*'s ACP session, or ``None`` when it gets no surface tools."""
+    """A started bridge for the ACP session a transport is starting for *agent*, or ``None`` when it gets no
+    surface tools. MB8: every ACP agent is offered one under the same two conditions, a viewer that draws
+    surfaces (:func:`scope_for`) and a model that is not local (MB7); there is no per-agent list or switch."""
     from agent.inference_locality import agent_is_local
     from ui_surfaces import diagnostics
     scope = scope_for(agent)

@@ -249,6 +249,85 @@ def test_without_a_viewer_session_new_gets_no_mcp_server(gw, tmp_path):
     assert _logged(log, "mcp_servers") == [{"event": "mcp_servers", "servers": []}]
 
 
+# ── 1.9: every ACP agent, not only Antigravity (MB8) ──────────────────────────────────────────
+
+@pytest.fixture
+def acme(monkeypatch):
+    """A fixture ACP agent that is not Antigravity: ``acme-acp``, an out-of-tree external-process provider whose
+    profile returns the generic :class:`~agent.acp_client.ACPClient`. Nothing names it in the bridge code."""
+    import providers
+    from agent.acp_client import ACPClient
+    from providers.base import ProviderProfile
+
+    class _AcmeProfile(ProviderProfile):
+        def create_client(self, **kwargs):
+            return ACPClient(**kwargs)
+
+    profile = _AcmeProfile(name="acme-acp", display_name="Acme ACP", base_url="acp://acme",
+                           auth_type="external_process", process_command="acme", process_args=("acp",))
+    real = providers.get_provider_profile
+    monkeypatch.setattr(providers, "get_provider_profile",
+                        lambda name, *a, **k: profile if str(name or "").lower() == "acme-acp" else real(name, *a, **k))
+    return profile
+
+
+def _acme_agent(tmp_path):
+    from run_agent import AIAgent
+    shim, log = make_agy(tmp_path, "mcp", name="acme")  # a stand-in ACP server: speaks ACP, starts MCP servers
+    agent = AIAgent(model="acp", provider="acme-acp", base_url="acp://acme", api_key="acme-acp", acp_command=str(shim),
+                    acp_args=["acp"], quiet_mode=True, skip_context_files=True, skip_memory=True,
+                    enabled_toolsets=["ui_surfaces", "ui_canvas"])
+    return agent, log
+
+
+def _prompts(log) -> list[str]:
+    return [e["frame"]["params"]["prompt"][0]["text"] for e in read_log(log)
+            if e.get("event") == "recv" and e["frame"].get("method") == "session/prompt"]
+
+
+def test_another_acp_agent_on_a_cloud_model_lists_the_tools_and_draws(gw, tmp_path, acme):
+    gw.advertise()
+    agent, log = _acme_agent(tmp_path)
+    gw.sessions["ui-1"]["agent"] = agent
+    result = agent.run_conversation(f"MCPLIST:\nMCP: ui_render {json.dumps(CARD)}")
+    assert "MCPLIST -> ui_render,ui_ask,canvas_edit" in result["final_response"], result["final_response"]
+    assert "MCP ui_render -> ok" in result["final_response"]
+    (servers,) = _logged(log, "mcp_servers")
+    assert [s["name"] for s in servers["servers"]] == [bridge_mod.SERVER_NAME]
+    (prompt,) = _prompts(log)
+    assert '"name": "ui_render"' not in prompt  # carried by the bridge, not forwarded in the prompt as well
+    stored = gw.store.find_by_name("chat", CARD["name"])
+    assert stored is not None and gw.events("ui.surface.snapshot")[-1]["surface"]["surface_id"] == stored.surface_id
+
+
+def test_another_acp_agent_on_a_local_model_gets_no_tools(gw, tmp_path, acme, monkeypatch):
+    monkeypatch.setattr("hermes_cli.config.load_config_readonly",
+                        lambda: {"providers": {"acme-acp": {"local": True}}})  # its model runs on the owner's network
+    gw.advertise()
+    agent, log = _acme_agent(tmp_path)
+    gw.sessions["ui-1"]["agent"] = agent
+    assert bridge_for(agent) is None
+    result = agent.run_conversation("MCPLIST:")
+    assert result["final_response"].strip() == "MCPLIST ->"  # no MCP server, so no tools listed
+    assert _logged(log, "mcp_servers") == [{"event": "mcp_servers", "servers": []}]
+    assert not gw.store.list_for("chat")
+
+
+def test_another_acp_agent_without_a_viewer_gets_no_bridge(gw, tmp_path, acme):
+    agent, log = _acme_agent(tmp_path)
+    gw.sessions["ui-1"]["agent"] = agent
+    agent.run_conversation("MCPLIST:")
+    assert _logged(log, "mcp_servers") == [{"event": "mcp_servers", "servers": []}]
+
+
+def test_a_thread_of_another_acp_agent_gets_its_grant(gw):
+    """The worker scope reads the thread's own id and grant, not the Antigravity runtime."""
+    child = _agent(provider="acme-acp", base_url="acp://acme", _subagent_id="sa-0-acme",
+                   _visual_targets=VisualTargets(canvas="plan"))
+    scope = scope_for(child)
+    assert (scope.kind, scope.subagent_id, scope.tools) == ("worker", "sa-0-acme", ("canvas_edit",))
+
+
 # ── 1.4: a thread with a visual grant ─────────────────────────────────────────────────────────
 
 @pytest.fixture

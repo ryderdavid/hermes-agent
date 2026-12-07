@@ -2014,6 +2014,9 @@ def create_openai_client(agent, client_kwargs: dict, *, reason: str, shared: boo
     # provider possible). None (the default) falls through, so existing providers are unaffected.
     provider_client = _provider_supplied_client(agent, client_kwargs)
     if provider_client is not None:
+        from agent.acp_client import ACPClient
+        if isinstance(provider_client, ACPClient):  # its sessions may be offered the surfaces bridge (MB8)
+            provider_client.bind_surface_owner(agent)
         _ra().logger.info(
             "%s client created from provider profile (%s, shared=%s) %s",
             agent.provider, reason, shared, agent._client_log_context(),
