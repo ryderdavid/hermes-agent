@@ -1,0 +1,107 @@
+.pk-chrome {
+  backdrop-filter: blur(24px) saturate(1.4);
+}
+.pk-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--pk-space-2);
+}
+.hud-title {
+  flex: 1;
+  font: var(--pk-type-headline);
+}
+.hud {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--pk-space-3);
+  padding: var(--pk-space-4);
+}
+.hud-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pk-space-2);
+  padding: var(--pk-space-3);
+  border: 1px solid var(--pk-outline-variant);
+  border-radius: var(--pk-radius-md);
+  background-color: var(--pk-surface-container);
+}
+.frame-line,
+.exposure-time,
+.metric-value,
+.slot-pos {
+  font-variant-numeric: tabular-nums;
+}
+.frame-detail {
+  color: var(--pk-on-surface-variant);
+}
+.exposure-track {
+  display: block;
+  height: 6px;
+  border-radius: var(--pk-radius-full);
+  background-color: var(--pk-surface-container-highest);
+}
+.exposure-fill {
+  display: block;
+  width: 71%;
+  height: 6px;
+  border-radius: var(--pk-radius-full);
+  background-color: #e0892f;
+}
+.histogram-plot,
+.meridian-dial {
+  width: 100%;
+  height: auto;
+}
+.hist-bar {
+  fill: var(--pk-primary);
+}
+.hist-median {
+  stroke: #f0a54f;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2;
+}
+.hist-stats {
+  display: flex;
+  justify-content: space-between;
+  color: var(--pk-on-surface-variant);
+}
+.dial-arc {
+  fill: none;
+  stroke: var(--pk-outline);
+  stroke-width: 4;
+}
+.dial-meridian {
+  stroke: var(--pk-status-warning);
+  stroke-width: 2;
+}
+.dial-needle {
+  stroke: var(--pk-primary);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.metric-value {
+  font: var(--pk-type-title-large);
+}
+.metric-label {
+  color: var(--pk-on-surface-variant);
+}
+.slots {
+  display: flex;
+  flex-direction: column;
+}
+.slot {
+  display: grid;
+  grid-template-columns: 2em 1fr auto;
+  align-items: center;
+  gap: var(--pk-space-2);
+}
+.slot-active {
+  background-color: var(--pk-secondary-container);
+  color: var(--pk-on-secondary-container);
+}
+.slot-empty .slot-offset {
+  color: var(--pk-on-surface-variant);
+}
+.hud-error {
+  border-color: var(--pk-status-error);
+}

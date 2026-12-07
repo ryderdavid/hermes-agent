@@ -1,0 +1,35 @@
+.pool {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pk-space-3);
+  padding: var(--pk-space-4);
+}
+.pk-row {
+  display: grid;
+  grid-template-columns: 10em 1fr auto;
+  align-items: center;
+  gap: var(--pk-space-2);
+}
+.runner-name {
+  color: #2f6db5;
+  font-weight: 600;
+}
+.runner-job {
+  color: var(--pk-label-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.queue-depth {
+  background-image: linear-gradient(90deg, var(--pk-fill-tertiary), transparent);
+}
+.metric-value {
+  font: var(--pk-type-title-1);
+  font-variant-numeric: tabular-nums;
+}
+.state-panel {
+  padding: var(--pk-space-6) var(--pk-space-4);
+}
+.state-text {
+  color: var(--pk-label-secondary);
+}

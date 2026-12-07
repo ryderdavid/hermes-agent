@@ -1,0 +1,31 @@
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 32px;
+}
+.hero {
+  padding: 48px;
+  border-radius: 24px;
+  background: linear-gradient(135deg, #7c3aed, #a78bfa);
+  box-shadow: 0 20px 40px var(--pk-shadow);
+}
+.hero-title {
+  text-align: center;
+  color: #ede9fe;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+}
+.pk-metric {
+  padding: 24px;
+  border-radius: 16px;
+  box-shadow: 0 10px 30px var(--pk-shadow);
+}
+.metric-value {
+  font-size: 36px;
+  font-weight: 800;
+  color: #8b5cf6;
+}
