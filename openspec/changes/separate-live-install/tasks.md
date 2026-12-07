@@ -34,6 +34,7 @@ Done 2026-12-06 20:29 with Ryder's go-ahead ("Approved to work this to completio
     - The script's automatic rollback ran twice, and both times returned a healthy `c2afa138b1`.
     - Not done: a spaced manual rollback (deploy `0208f4a8ed`, then forward again). The run was refused by the permission check and is waiting for Ryder. The model picker is not checked either; it needs a dashboard sign-in.
     - Finding, a separate issue: a deploy that restarts a gateway only about 30 s old fails. The new gateway can't bind `0.0.0.0:8642` ("address already in use"), parks `api_server` and stays DEGRADED, so the health check fails. Seen at 20:34 and 20:43, both right after a restart. Deploys spaced minutes apart worked all day. What holds the port is unknown; a guess is a child of the old gateway.
+    - Fixed on 2026-12-06 in `gateway/platforms/api_server_bind.py` (Ryder: "Fix it now"). The startup bind waits up to 15 s. A conflict stays retryable for 10 minutes after the port was first found busy, so the reconnect watcher binds once it frees. After that it is non-retryable as before, so #52132 can't return. The error names the process holding the port, via `lsof`. The old gateway's log shows it released 8642 at 20:42:44 and exited at 20:42:46, yet the bind still failed at 20:43:10. So the holder was another process, and the next occurrence's log will name it.
 
 ## 5. Docs and tooling
 

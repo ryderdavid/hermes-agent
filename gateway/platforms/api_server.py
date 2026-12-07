@@ -153,7 +153,6 @@ def _hermes_version() -> str:
 # Default settings
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8642
-_BIND_ATTEMPTS = 5  # EADDRINUSE retries while a restart's predecessor releases the port (#91547)
 
 
 def listen_address(extra: dict[str, Any]) -> tuple[str, int]:
@@ -4056,39 +4055,41 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             # real bind and reported a TIME_WAIT socket as "in use" (#10297), failing gateway restarts for
             # up to ~60s. Platform-dependent SO_REUSEADDR and the macOS TIME_WAIT rebind live in
             # start_tcp_site; the loop below covers a predecessor still holding the port for a moment.
+            from gateway.platforms import api_server_bind as _bind
             try:
                 # aiohttp registers a site with its runner before binding, so a failed start leaves the
                 # site registered: rebuild the runner per attempt rather than reach into its internals.
-                for attempt in range(_BIND_ATTEMPTS):
+                # Time-bounded (api_server_bind.BIND_WAIT_SECONDS) for a restart's predecessor (#91547).
+                deadline, attempt = time.monotonic() + _bind.BIND_WAIT_SECONDS, 0
+                while True:
                     try:
                         self._site = await start_tcp_site(self._runner, self._host, self._port, log_tag=self.name)
                         break
                     except OSError as exc:
-                        if exc.errno != errno.EADDRINUSE or attempt == _BIND_ATTEMPTS - 1:
+                        if exc.errno != errno.EADDRINUSE or time.monotonic() >= deadline:
                             raise
                         await self._runner.cleanup()
                         self._runner = web.AppRunner(self._app)
                         await self._runner.setup()
-                        await asyncio.sleep(0.2 * (attempt + 1))
+                        await asyncio.sleep(_bind.bind_delay(attempt))
+                        attempt += 1
+                _bind.clear_conflict(self._port)
             except OSError as exc:
                 await self._runner.cleanup()
                 self._runner = None
                 self._site = None
                 if getattr(exc, "errno", None) == errno.EADDRINUSE:
-                    # Config error: non-retryable, or the reconnect watcher leaks fds forever.
+                    # Retryable for api_server_bind.CONFLICT_RETRY_WINDOW_SECONDS after the port was first
+                    # found busy (a restart's predecessor, or whatever holds it, may still release it);
+                    # after that a config error: non-retryable, or the watcher leaks fds forever (#52132).
+                    holders = await asyncio.to_thread(_bind.port_holders, self._port)
+                    retryable = _bind.conflict_is_retryable(self._port)
                     self._set_fatal_error(
-                        # A port conflict is a configuration error, not a transient blip — another process
-                        # holds the port for its lifetime. A bare ``return False`` makes the reconnect
-                        # watcher in gateway.run treat it as retryable and loop forever at the backoff cap
-                        # (observed: 1568+ retries over 5 days across multi-profile setups all defaulting
-                        # to the same port, #52132), filling errors.log and leaking the adapter's ResponseStore
-                        # fds each retry. Non-retryable drops it from the reconnect queue; the operator
-                        # recovers with ``/platform resume api_server`` after changing the port.
-                        "api_server_port_in_use",
-                        f"Port {self._port} already in use. Set "
-                        f"platforms.api_server.port in config.yaml to a "
-                        f"different value, then `/platform resume api_server`.",
-                        retryable=False)
+                        "api_server_port_in_use", _bind.conflict_message(self._port, holders, retryable),
+                        retryable=retryable)
+                    logger.error("[%s] Could not bind %s:%d: %s%s", self.name, self._host, self._port, exc,
+                                 f" (held by {holders})" if holders else "")
+                    return False
                 logger.error(
                     "[%s] Could not bind %s:%d: %s. Set a different port in "
                     "config.yaml: platforms.api_server.port",
