@@ -24,7 +24,7 @@ from agent.transports.antigravity_acp_options import Requested
 from agent.transports.surface_mcp_bridge import bridge_for, scope_for
 from tests.agent._antigravity_fixtures import make_agy, read_log, settings_for
 from tests.tui_gateway import test_ui_canvas as fixtures
-from tests.ui_surfaces.conftest import load
+from tests.ui_surfaces.conftest import honest, load
 from tools.delegate_tool_child_run import _register_child
 from tools.delegate_tool_registry import _unregister_subagent
 from tools.worker_visuals import VisualTargets
@@ -32,7 +32,7 @@ from tui_gateway import server
 from ui_surfaces import guidance, payload_form
 
 gw = fixtures.gw
-CARD = load("render/valid_follow_up_card.json")["tool_args"]
+CARD = honest(load("render/valid_follow_up_card.json")["tool_args"])  # catalog 1.1: honest Metrics
 INVALID = load("render/invalid_unknown_component.json")["tool_args"]
 WORKER = "sa-0-agybridge"
 
