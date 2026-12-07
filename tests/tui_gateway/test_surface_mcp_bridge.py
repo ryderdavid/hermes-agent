@@ -295,6 +295,21 @@ def test_a_thread_bridge_keeps_to_its_grant_and_needs_base_revision(gw, thread):
         bridge.close()
 
 
+def test_a_thread_on_a_local_model_gets_no_bridge_and_a_switch_onto_one_is_refused(gw, thread):
+    """MB7 for a worker scope (hermes-agent-dc5.24): the thread's own provider decides, not the chat's."""
+    card = {"name": "preview", "title": "Gemini preview", "fallback_text": "Ready", "a2ui": 'root = Text("Ready")'}
+    agent = thread.agent
+    bridge = bridge_for(agent)
+    try:
+        agent.provider, agent.base_url = "lmstudio", "http://127.0.0.1:1234/v1"  # a fallback onto a local model
+        refused = _text(bridge.call("ui_render", card))
+    finally:
+        bridge.close()
+    assert refused["reason"] == "local_model"
+    assert bridge_for(agent) is None
+    assert gw.store.find_by_name("chat", "preview") is None
+
+
 def test_a_thread_without_a_grant_gets_no_bridge(gw, tmp_path):
     gw.advertise()
     child, _log = _antigravity_agent(tmp_path, "x", subagent_id="sa-0-nogrant")

@@ -187,15 +187,23 @@ def _surface_set_status(sid: str, surface_id: str, status: str, reason: str = ""
 
 # ── local models answer in text ───────────────────────────────────────────────────────────────
 
-def _surface_refuse_local_turn(sid: str, session: dict, tool: str, tool_call_id: str | None) -> None:
+def _surface_refuse_local_turn(sid: str, session: dict, tool: str, tool_call_id: str | None, *,
+                               worker_target=None) -> None:
     """Refuse a surface tool call from a turn a local model serves: the provider the session's agent is on
     now, so a fallback or a model switch after the build counts. The call's tool-result row is marked
-    text-only once it is stored (``_surface_tool_completed``)."""
+    text-only once it is stored (``_surface_tool_completed``). A delegated worker's call (*worker_target*)
+    is judged by the worker's own agent, which the subagent registry holds: the session's agent is the chat's."""
     from agent.inference_locality import agent_is_local
     from ui_surfaces import canvas_service, service
-    if not agent_is_local(session.get("agent")):
+    if worker_target is None:
+        agent = session.get("agent")
+    else:
+        from tools.delegate_tool_registry import _active_subagents, _active_subagents_lock
+        with _active_subagents_lock:
+            agent = (_active_subagents.get(worker_target[2]) or {}).get("agent")
+    if not agent_is_local(agent):
         return
-    if tool_call_id:
+    if tool_call_id and worker_target is None:  # a worker's rows are in its own transcript, not the chat's
         session.setdefault(_TEXT_ONLY_PENDING, set()).add((tool, tool_call_id))
     if tool == "canvas_edit":
         canvas_service.refuse_local_turn(True, session_id=sid)
@@ -237,6 +245,7 @@ def _surface_tool_render(args: dict, tool_call_id: str | None, *, worker_target=
     if session is None:
         raise service.RenderRefused("no_session", ["This chat cannot show surfaces. Answer in text."])
     if worker_target is not None:
+        _surface_refuse_local_turn(sid, session, "ui_render", tool_call_id, worker_target=worker_target)
         return _surface_render_stored(sid, session, args, tool_call_id, None, worker_target=worker_target,
                                       worker_media=worker_media, worker_file=worker_file)
     with _surface_stream_call(sid, session, "ui_render", tool_call_id, args) as stream:
