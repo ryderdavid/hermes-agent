@@ -153,6 +153,16 @@ def _valid(comment: str, surface_id: str, args: dict, **extra) -> dict:
             "envelope": surface.envelope(), **extra}
 
 
+def _rehint(envelope: dict) -> dict:
+    """*envelope* with the ``size_hint`` of the payload it now carries (or none), after a fixture swapped it."""
+    from ui_surfaces.size_hint import size_hint
+    envelope = {key: value for key, value in envelope.items() if key != "size_hint"}
+    if (hint := size_hint(envelope["payload"])) is not None:
+        envelope = {key: value for key, value in envelope.items() if key not in ("created_at", "updated_at")} | {
+            "size_hint": hint, "created_at": envelope["created_at"], "updated_at": envelope["updated_at"]}
+    return envelope
+
+
 def _refused(comment: str, args: dict, reason: str, *, max_payload_bytes: int | None = None,
              envelope: dict | None = None, client_expect: str | None = None) -> dict:
     from ui_surfaces.capabilities import ViewerSupport
@@ -176,7 +186,7 @@ def _refused(comment: str, args: dict, reason: str, *, max_payload_bytes: int | 
     if max_payload_bytes is not None:
         out["viewer_max_payload_bytes"] = max_payload_bytes
     if envelope is not None:
-        out["client_case"] = {"_comment": client_expect, "envelope": envelope, "expect": "fallback"}
+        out["client_case"] = {"_comment": client_expect, "envelope": _rehint(envelope), "expect": "fallback"}
     return out
 
 
@@ -472,6 +482,7 @@ def build() -> dict[str, object]:
             "surfaces": [metric["envelope"] | {"payload": None}, persisted.envelope(with_payload=False)],
             "open_asks": []}}}
     del files["reads/list.json"]["response"]["result"]["surfaces"][0]["payload"]
+    del files["reads/list.json"]["response"]["result"]["surfaces"][0]["size_hint"]
     files["reads/get_unknown.json"] = {
         "_comment": "ui.surface.get for an id this session does not have, including another session's "
                     "surface: the same refusal as an action on it.",

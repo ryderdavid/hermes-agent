@@ -46732,6 +46732,92 @@
         "title": "SideAgentParams",
         "type": "object"
       },
+      "SizeHint": {
+        "additionalProperties": false,
+        "description": "What a client reserves height from before it draws (docs/ui-surfaces.md \u00a72): structure, never pixels.",
+        "properties": {
+          "v": {
+            "title": "V",
+            "type": "integer"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/SizeHintBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "v",
+          "blocks"
+        ],
+        "title": "SizeHint",
+        "type": "object"
+      },
+      "SizeHintBlock": {
+        "additionalProperties": false,
+        "description": "One block of a surface, top to bottom. ``lines`` comes with ``text``; ``count`` with ``rows``,\n``table`` (data rows) and ``control``; ``aspect`` (width / height) with ``chart`` and ``diagram``.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/SizeHintKind"
+          },
+          "lines": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Lines"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Count"
+          },
+          "aspect": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Aspect"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "SizeHintBlock",
+        "type": "object"
+      },
+      "SizeHintKind": {
+        "enum": [
+          "text",
+          "rows",
+          "chart",
+          "diagram",
+          "table",
+          "control",
+          "media"
+        ],
+        "title": "SizeHintKind",
+        "type": "string"
+      },
       "SkillBrowseItem": {
         "additionalProperties": true,
         "description": "``hermes_cli.skills_hub.browse_skills`` row.",
@@ -50615,6 +50701,17 @@
           },
           "payload": {
             "title": "Payload"
+          },
+          "size_hint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SizeHint"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [

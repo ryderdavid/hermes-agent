@@ -2034,8 +2034,22 @@ export interface SurfaceEnvelope {
   created_at: string
   updated_at: string
   payload: unknown
+  size_hint?: SizeHint | null
 }
 export type SurfaceStatus = 'streaming' | 'ready' | 'waiting' | 'answered' | 'error' | 'removed'
+/** What a client reserves height from before it draws (docs/ui-surfaces.md §2): structure, never pixels. */
+export interface SizeHint {
+  v: number
+  blocks: SizeHintBlock[]
+}
+/** One block of a surface, top to bottom. ``lines`` comes with ``text``; ``count`` with ``rows``, ``table`` (data rows) and ``control``; ``aspect`` (width / height) with ``chart`` and ``diagram``. */
+export interface SizeHintBlock {
+  kind: SizeHintKind
+  lines?: number | null
+  count?: number | null
+  aspect?: number | null
+}
+export type SizeHintKind = 'text' | 'rows' | 'chart' | 'diagram' | 'table' | 'control' | 'media'
 export interface SurfaceListResult {
   surfaces: SurfaceSummary[]
   open_asks: string[]

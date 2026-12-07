@@ -66,11 +66,39 @@ class SurfaceSummary(Result):
     updated_at: str
 
 
+class SizeHintKind(WireEnum):
+    text = "text"
+    rows = "rows"
+    chart = "chart"
+    diagram = "diagram"
+    table = "table"
+    control = "control"
+    media = "media"
+
+
+class SizeHintBlock(Result):
+    """One block of a surface, top to bottom. ``lines`` comes with ``text``; ``count`` with ``rows``,
+    ``table`` (data rows) and ``control``; ``aspect`` (width / height) with ``chart`` and ``diagram``."""
+
+    kind: SizeHintKind
+    lines: int | None = None
+    count: int | None = None
+    aspect: float | None = None
+
+
+class SizeHint(Result):
+    """What a client reserves height from before it draws (docs/ui-surfaces.md §2): structure, never pixels."""
+
+    v: int
+    blocks: list[SizeHintBlock]
+
+
 class SurfaceEnvelope(SurfaceSummary):
     """One surface at one revision. ``payload`` is the renderer's own format: for ``a2ui``,
     ``{"messages": [...]}``, the A2UI v1.0 messages that rebuild the surface from nothing."""
 
     payload: JsonValue
+    size_hint: SizeHint | None = None  # renderer ``a2ui`` only; absent when the surface has no measurable block
 
 
 class SurfaceGetParams(SessionParams):

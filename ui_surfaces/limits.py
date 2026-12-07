@@ -11,6 +11,8 @@ MAX_TITLE_CHARS = 200
 MAX_FALLBACK_CHARS = 4000
 # Remembered ``ui.surface.action`` request ids per conversation (idempotent retries).
 MAX_ACTION_RECORDS_PER_CONVERSATION = 200
+# Blocks in a surface's ``size_hint``; a surface that needs more is sent without one.
+MAX_SIZE_HINT_BLOCKS = 64
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,47}")
 SURFACE_ID_RE = re.compile(r"s_[0-9a-f]{12}")

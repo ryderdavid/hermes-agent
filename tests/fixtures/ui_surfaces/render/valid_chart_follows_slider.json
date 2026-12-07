@@ -99,6 +99,19 @@
         }
       ]
     },
+    "size_hint": {
+      "v": 1,
+      "blocks": [
+        {
+          "kind": "control",
+          "count": 1
+        },
+        {
+          "kind": "chart",
+          "aspect": 1.6
+        }
+      ]
+    },
     "created_at": "2026-11-28T08:00:00Z",
     "updated_at": "2026-11-28T08:00:00Z"
   }
