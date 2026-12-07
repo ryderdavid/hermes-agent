@@ -5,6 +5,10 @@ mean repair turns are lower or its median time to first control is at least 20% 
 Direct JSON. Runs that failed for a route reason (``error`` set) are left out of every measure and counted
 separately. A run that never became valid counts ``max_repairs`` repair turns in the mean (it used them all)
 and has no time to first control.
+
+Streaming runs (openspec surface-streaming SS9) add the time to first streamed part and the time to the first
+control that stays (see ``harness``); :func:`streaming_table` applies GB-D5 to the latter, with the proposed
+20% line adopted and without it (the threshold is still the owner's decision).
 """
 
 from __future__ import annotations
@@ -32,6 +36,9 @@ class Summary:
     median_first_output_tokens: float | None
     median_first_chars: float | None
     form_followed: int
+    median_ttfsp_s: float | None = None
+    median_ttfc_stream_s: float | None = None
+    streamed: int = 0  # runs whose accepted turn streamed at least one part
 
     @property
     def pass_rate(self) -> float | None:
@@ -66,11 +73,17 @@ def summarise(records: list[dict], max_repairs: int = MAX_REPAIRS) -> Summary:
         median_first_output_tokens=_median([a.get("output_tokens") for a in firsts]),
         median_first_chars=_median([a.get("a2ui_chars") for a in firsts]),
         form_followed=sum(1 for r in measured if r.get("form_followed")),
+        median_ttfsp_s=_median([r.get("ttfsp_s") for r in measured]),
+        median_ttfc_stream_s=_median([r.get("ttfc_stream_s") for r in measured if r["valid"]]),
+        streamed=sum(1 for r in measured if r["valid"] and (r["attempts"][-1].get("stream_parts") or 0) > 0),
     )
 
 
-def clear_win(json_s: Summary, express_s: Summary) -> tuple[bool, str]:
-    """GB-D5 for one provider: (flip to Express?, the reason in words)."""
+def clear_win(json_s: Summary, express_s: Summary, *, ttfc: str = "median_ttfc_s",
+              ttfc_line: bool = True) -> tuple[bool, str]:
+    """GB-D5 for one provider: (flip to Express?, the reason in words). *ttfc* names the summary field read as
+    the time to first control; ``ttfc_line=False`` reads the rule without the proposed 20% line, so only fewer
+    repair turns can make a clear win."""
     if not json_s.n or not express_s.n:
         return False, "not measured in both forms"
     if json_s.n != express_s.n:
@@ -78,12 +91,14 @@ def clear_win(json_s: Summary, express_s: Summary) -> tuple[bool, str]:
     if express_s.pass_rate < json_s.pass_rate:
         return False, "Express Pass@1 is lower"
     fewer_repairs = express_s.mean_repairs < json_s.mean_repairs
-    faster = (express_s.median_ttfc_s is not None and json_s.median_ttfc_s is not None
-              and express_s.median_ttfc_s <= TTFC_WIN * json_s.median_ttfc_s)
+    express_t, json_t = getattr(express_s, ttfc), getattr(json_s, ttfc)
+    faster = ttfc_line and express_t is not None and json_t is not None and express_t <= TTFC_WIN * json_t
     if fewer_repairs or faster:
         why = " and ".join(w for w, hit in (("fewer repair turns", fewer_repairs),
                                             ("median TTFC at least 20% faster", faster)) if hit)
         return True, f"Pass@1 no lower, {why}"
+    if not ttfc_line:
+        return False, "Pass@1 no lower, but no fewer repair turns (TTFC not counted without the 20% line)"
     return False, "Pass@1 no lower, but neither fewer repair turns nor a 20% faster median TTFC"
 
 
@@ -141,5 +156,49 @@ def per_card_table(records: list[dict]) -> str:
         repairs = "" if r.get("error") else (r["repair_turns"] if r["valid"] else f">{MAX_REPAIRS}")
         ttfc = "" if r["ttfc_s"] is None else f"{r['ttfc_s']:.1f} s"
         lines.append(f"| {r['card']} ({r['kind']}) | {r['model']} | {r['form']} | {status} | {repairs} | {ttfc} | "
+                     f"`{r['run_id']}` |")
+    return "\n".join(lines)
+
+
+def _secs(value: float | None) -> str:
+    return "" if value is None else f"{value:.1f} s"
+
+
+def streaming_table(records: list[dict], label_of) -> str:
+    """The design.md rows plus the streaming columns, one pair per label. Time to first control is the first
+    control that stays (streaming on); GB-D5 is read with and without the proposed 20% line."""
+    lines = ["| Provider / model | Form | Pass@1 validation | Repair turns (mean) | Time to first control (median, "
+             "streaming on) | Time to first streamed part (median) | Accepted surface (median) | Accepted turn "
+             "streamed | Decision, 20% line adopted | Decision, 20% line not adopted |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
+    for label, rows in group(records, label_of).items():
+        forms = group(rows, lambda r: r["form"])
+        json_s, express_s = summarise(forms.get("json", [])), summarise(forms.get("express", []))
+        with_line = clear_win(json_s, express_s, ttfc="median_ttfc_stream_s")
+        without = clear_win(json_s, express_s, ttfc="median_ttfc_stream_s", ttfc_line=False)
+        for form, s in (("Direct JSON", json_s), ("Express", express_s)):
+            pass_cell, repair_cell, _ = _cell(s)
+            if form == "Direct JSON":
+                decisions = ["" if flip else "default (stays)" for flip, _ in (with_line, without)]
+            else:
+                decisions = [f"{'switch to Express' if flip else 'no clear win'}: {why}" for flip, why in (with_line, without)]
+            lines.append(f"| {label} | {form} | {pass_cell} | {repair_cell} | {_secs(s.median_ttfc_stream_s)} | "
+                         f"{_secs(s.median_ttfsp_s)} | {_secs(s.median_ttfc_s)} | {s.streamed}/{s.n} | "
+                         f"{decisions[0]} | {decisions[1]} |")
+    return "\n".join(lines)
+
+
+def streaming_runs_table(records: list[dict]) -> str:
+    """Each streaming run: first try, repairs, the three times, parts of the first and the accepted turn."""
+    lines = ["| Card (kind) | Model | Form | First try | Repairs | First streamed part | First control that stays | "
+             "Accepted surface | Parts (first turn / accepted turn) | Run id |", "|---|---|---|---|---|---|---|---|---|---|"]
+    for r in sorted(records, key=lambda r: (r["provider"], r["model"], r["card"], r["form"])):
+        first = r["attempts"][0] if r["attempts"] else {}
+        status = "route error" if r.get("error") else ("valid" if first.get("ok") else first.get("code", ""))
+        repairs = "" if r.get("error") else (r["repair_turns"] if r["valid"] else f">{MAX_REPAIRS}")
+        last = r["attempts"][-1] if r["attempts"] and r["valid"] else {}
+        parts = f"{first.get('stream_parts', '')} / {last.get('stream_parts', '') if last else '-'}"
+        lines.append(f"| {r['card']} ({r['kind']}) | {r['model']} | {r['form']} | {status} | {repairs} | "
+                     f"{_secs(r.get('ttfsp_s'))} | {_secs(r.get('ttfc_stream_s'))} | {_secs(r['ttfc_s'])} | {parts} | "
                      f"`{r['run_id']}` |")
     return "\n".join(lines)
