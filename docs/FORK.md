@@ -86,6 +86,27 @@ SKIPPED" and exits 1 every night; that is expected.)
 
 Restart **between sessions**: a restart ends any turn that is running.
 
+### Repository layout on the Mac Studio (since 2026-12-06)
+
+Development and production are separate git repositories (OpenSpec change
+`separate-live-install`):
+
+- `~/Code/hermes-agent` (branch `local/epic-runner`) owns the repository and
+  every hermes-agent worktree. Work happens here, in `.worktrees/<name>`.
+- `~/.hermes/hermes-agent` is a standalone clone that only receives deploys.
+  Its remotes are `devclone` (= `~/Code/hermes-agent`) and `origin`. Never
+  develop or run `git worktree` there.
+
+Deploys go through `~/Code/handoffs/epic-runner-live-deploy.sh <sha>`. It
+fetches `<sha>` from `devclone`, checks it out on a `local/deploy-*` branch
+(parked for `hermes update`), restarts both `ai.hermes.gateway` and
+`ai.hermes.dashboard`, health-checks, and rolls back on failure. To roll back
+by hand, deploy the previous SHA the same way.
+
+The split was made by `~/Code/handoffs/hermes-split-live-install.sh`. Its
+backup and `--rollback` are described in
+`openspec/changes/separate-live-install/design.md`.
+
 ### Deploy a release
 
 ```bash
