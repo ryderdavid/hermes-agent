@@ -59,3 +59,20 @@ def bind_asker(asker: Optional[Callable[[dict, Optional[str]], dict]]) -> None:
 
 def gateway_asker() -> Optional[Callable[[dict, Optional[str]], dict]]:
     return _asker
+
+
+# The gateway halves of ``mock_render`` and ``mock_edit``: (args, tool_call_id) -> the tool result dict;
+# raises mock_service.MockRefused.
+_mock_tools: dict[str, Callable[[dict, Optional[str]], dict]] = {}
+
+
+def bind_mock(render: Optional[Callable[[dict, Optional[str]], dict]],
+              edit: Optional[Callable[[dict, Optional[str]], dict]]) -> None:
+    """Install (or clear) the gateway halves of the mock tools."""
+    _mock_tools.clear()
+    if render is not None and edit is not None:
+        _mock_tools.update(mock_render=render, mock_edit=edit)
+
+
+def mock_tool(name: str) -> Optional[Callable[[dict, Optional[str]], dict]]:
+    return _mock_tools.get(name)

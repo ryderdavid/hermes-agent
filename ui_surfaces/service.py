@@ -19,7 +19,7 @@ from .store import SurfaceLimitError, SurfaceRevisionConflict, SurfaceStore, con
 ANSWER_RESERVE_BYTES = MAX_ACTION_CONTEXT_BYTES + 512
 # The tools whose result row a surface is anchored to. A row of any other tool is never annotated, whatever
 # its call id: annotation makes the API server expose the row's display metadata.
-SURFACE_TOOLS = ("ui_render", "ui_ask", "canvas_edit")
+SURFACE_TOOLS = ("ui_render", "ui_ask", "canvas_edit", "mock_render", "mock_edit")
 # A turn a local model serves draws nothing (docs/ui-surfaces.md §1): the refusal the model reads, and the
 # key its tool-result row is marked with (§6).
 LOCAL_MODEL_REFUSAL = ("This turn is answered by a local model, which replies in text only: nothing was drawn. "
