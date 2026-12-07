@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+  "$id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
   "protocolVersion": "1.0",
-  "title": "Hermes Catalog v1",
+  "title": "Hermes Catalog v1.1",
   "description": "The A2UI v1.0 basic catalog without Video and AudioPlayer, plus the Hermes status, data, brainstorm, content and control components and pure arithmetic functions.",
-  "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
-  "instructions": "## When to draw a surface\n\nText is the default. Draw a surface only when it does something text cannot do well: compare options, support a decision, show structure or flow, show dense numbers or status, or collect input. One sentence, one number or a short list stays text.\n\n- Always pair a surface with at least one sentence of text that says what it shows or asks.\n- Never invent data. Show values you have; when a value is an example or an estimate, say so on the surface.\n- Put the time of reading on live data (a caption such as \"as of 14:02\"): a surface stays in the chat after its numbers are old.\n- Keep one surface to one purpose. Prefer the specific component (`Table`, `Chart`, `OptionCompare`, `DecisionCard`) over building the same thing from `Row`, `Column` and `Text`.\n\nFor layout, use the Row and Column components to organize other components.\n\n## Catalog Guidelines\n\n1. String Concatenation & Formatting: A2UI does not support binary operators like '+' or formatting symbols. To concatenate strings or dynamically inject data bindings into text, you must use the catalog function `formatString(value)` where the value string contains placeholders formatted as `${expression}`:\n   formatString(\"Hello ${/user/name}\")\n\n2. Strict Hierarchy: You must strictly adhere to the requested component nesting and hierarchy. If the prompt specifies that a component is 'inside' or 'contained in' another component, you MUST place it as a child of that specific component, not as a sibling or in a different container.\n\n3. Validation Checks: When components support validation checks, specify any custom error messages directly as the 'message' inside the check. Do NOT create separate text-display components to display validation errors.\n\n## Examples\n\nExample 1: Dynamic text form\n```json\n[\n  {\n    \"version\": \"1.0\",\n    \"createSurface\": {\n      \"surfaceId\": \"main\",\n      \"catalogId\": \"https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json\",\n      \"components\": [\n        {\n          \"id\": \"root\",\n          \"component\": \"Column\",\n          \"children\": [\"repField\", \"valueField\"]\n        },\n        {\n          \"id\": \"repField\",\n          \"component\": \"TextField\",\n          \"label\": \"Representative\",\n          \"value\": {\"@path\": \"/form/rep\"},\n          \"placeholder\": \"Enter name\"\n        },\n        {\n          \"id\": \"valueField\",\n          \"component\": \"TextField\",\n          \"label\": \"Deal Value\",\n          \"value\": {\"@path\": \"/form/value\"},\n          \"placeholder\": \"0.00\",\n          \"variant\": \"number\",\n          \"@checks\": [\n            {\n              \"condition\": {\n                \"@call\": \"required\",\n                \"args\": {\"value\": {\"@path\": \"/form/value\"}}\n              },\n              \"message\": \"Deal value is required.\"\n            }\n          ]\n        }\n      ],\n      \"dataModel\": {\n        \"form\": {\n          \"rep\": \"John Doe\",\n          \"value\": 1500.00\n        }\n      }\n    }\n  }\n]\n```\n\nExample 2: Dynamic list with templates\n```json\n[\n  {\n    \"version\": \"1.0\",\n    \"createSurface\": {\n      \"surfaceId\": \"main\",\n      \"catalogId\": \"https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json\",\n      \"components\": [\n        {\n          \"id\": \"root\",\n          \"component\": \"Card\",\n          \"child\": \"breedList\"\n        },\n        {\n          \"id\": \"breedList\",\n          \"component\": \"List\",\n          \"children\": {\n            \"path\": \"/breeds\",\n            \"componentId\": \"breedTemplate\"\n          },\n          \"direction\": \"horizontal\"\n        },\n        {\n          \"id\": \"breedTemplate\",\n          \"component\": \"Image\",\n          \"url\": {\"@path\": \"url\"}\n        }\n      ],\n      \"dataModel\": {\n        \"breeds\": [\n          {\n            \"url\": \"https://example.com/poodle.jpg\"\n          },\n          {\n            \"url\": \"https://example.com/lab.jpg\"\n          }\n        ]\n      }\n    }\n  }\n]\n```\n\n## Hermes components\n\nEach example is A2UI Express: one statement per line, the top component assigned to `root`. Arguments are positional in the order shown; optional ones may be given by keyword.\n\n### Status\n\n- `Metric(label, value, delta?, trend?, caption?)`: one headline number with a label. Put several in a `Row` to compare. `trend` is `up`, `down` or `flat` and nothing else, and a `Metric` has no other property: a state such as OK or degraded belongs in a `StatusRow` or a `Badge`.\n- `StatusRow(label, status, detail?)`: one line of state (`ok`, `warning`, `error`, `info`, `pending`, `running`). Use a `Column` of them for a checklist.\n- `Progress(value?, max?, label?)`: a bar from 0 to `max` (default 100). Leave out `value` when the amount is unknown.\n- `Badge(label, tone?)`: a small tag for a category or state. `tone` is `neutral`, `ok`, `warn`, `bad` or `info` and carries meaning.\n\n```express\nroot = Row([Text(\"Billing API\"), Badge(\"degraded\", \"warn\")])\n```\n\n### Data\n\n- `Table(columns, rows, caption?)`: records that share fields. At most 8 columns and 200 rows. `rows` is a list of objects keyed by column `key`, or a path to one.\n\n```express\nroot = Table([{key: \"file\", label: \"File\"}, {key: \"lines\", label: \"Lines\", align: \"end\", format: \"number\"}], [{file: \"a.py\", lines: 120}, {file: \"b.py\", lines: 48}], \"as of 14:02\")\n```\n\n- `BarList(items, max?)`: up to 30 labelled bars, to rank one number per item. Sort the items yourself.\n\n```express\nroot = BarList([{label: \"Tests\", value: 41, display: \"41 s\"}, {label: \"Build\", value: 12, display: \"12 s\"}])\n```\n\n- `Sparkline(values, label?, latest?)`: the shape of one series, with no axes. At most 500 values.\n\n```express\nroot = Sparkline([212, 198, 240, 251, 230], \"p95 latency\", \"230 ms\")\n```\n\n- `Chart(kind, series, summary, xLabel?, yLabel?)`: `kind` is `line`, `bar`, `scatter` or `pie`. Up to 6 series of up to 500 `{x, y}` points; a pie takes one series of up to 12 slices, each `{x: label, y: value}`. `summary` is required: it is what a screen reader reads, so put the key values in it.\n\n```express\nroot = Chart(\"line\", [{name: \"2025\", points: [{x: 1, y: 40}, {x: 2, y: 44}, {x: 3, y: 51}]}, {name: \"2026\", points: [{x: 1, y: 48}, {x: 2, y: 55}, {x: 3, y: 63}]}], \"Monthly cost rose each month in both years; 2026 is about 20% higher, reaching $63 in March.\", \"Month\", \"Cost ($)\")\n```\n\nA point's `y` (and a bar's `value`) may be a binding or a function call, so a chart can follow an input with no round trip:\n\n```express\n$/rate = 4\nrate = Slider(\"Rate (%)\", 0, 10, $/rate)\nchart = Chart(\"bar\", [{name: \"Balance\", points: [{x: \"Now\", y: 1000}, {x: \"In a year\", y: add(1000, multiply(10, $/rate))}]}], \"Balance now and after one year at the chosen rate.\")\nroot = Card(Column([rate, chart]))\n```\n\n### Brainstorm\n\n- `Diagram(nodes, edges, summary, direction?, groups?)`: structure or flow. Up to 40 nodes, 80 edges, 10 groups. The app lays it out: there are no coordinates. Edges name node ids in `from` and `to`. `direction` is `down` (default) or `right`. `summary` is required, as for `Chart`.\n\n```express\nroot = Diagram([{id: \"build\", label: \"Build\"}, {id: \"test\", label: \"Test\"}, {id: \"gate\", label: \"Passed?\", shape: \"diamond\"}, {id: \"ship\", label: \"Ship\", shape: \"pill\", tone: \"ok\"}], [{from: \"build\", to: \"test\"}, {from: \"test\", to: \"gate\"}, {from: \"gate\", to: \"ship\", label: \"yes\"}, {from: \"gate\", to: \"build\", label: \"no\"}], \"Build, then test. If the tests pass, ship; if not, go back to build.\", \"right\", [{id: \"ci\", label: \"CI\", members: [\"build\", \"test\"]}])\n```\n\n- `OptionCompare(options)`: 2 to 4 alternatives side by side. Give every option the same point labels in the same order, so they line up as criteria. An option with an `action` gets a choose button.\n\n```express\nroot = OptionCompare([{id: \"managed\", title: \"Managed\", summary: \"No ops work\", points: [{label: \"Cost\", value: \"$1,900 / mo\", tone: \"warn\"}, {label: \"Setup\", value: \"1 day\", tone: \"ok\"}], action: Event(\"choose\", {option: \"managed\"})}, {id: \"self\", title: \"Self-hosted\", summary: \"About 4 h of ops a month\", points: [{label: \"Cost\", value: \"$1,240 / mo\", tone: \"ok\"}, {label: \"Setup\", value: \"1 week\"}], recommended: true, action: Event(\"choose\", {option: \"self\"})}])\n```\n\n- `DecisionCard(question, choices, context?, recommendation?)`: one question with 2 to 5 answers as buttons. Every choice needs an `action` whose context names the choice.\n\n```express\nroot = DecisionCard(\"Ship the release today?\", [{id: \"ship\", label: \"Ship\", detail: \"All 412 tests pass\", action: Event(\"decide\", {choice: \"ship\"})}, {id: \"wait\", label: \"Wait until Monday\", tone: \"warn\", action: Event(\"decide\", {choice: \"wait\"})}], \"The changelog is not reviewed yet.\", \"ship\")\n```\n\n### Content\n\n- `CodeBlock(code, language?, wrap?)`: code, a command, a diff or log lines, with a copy button. At most 20000 characters. It is shown, never run.\n\n```express\nroot = CodeBlock(\"git fetch origin\\ngit rebase origin/main\", \"bash\")\n```\n\n- `FileRef(path, label?, kind?)`: a reference to a file, image or artifact (`kind` is `file`, `image` or `artifact`). The app decides whether and how it opens.\n\n```express\nroot = FileRef(\"reports/q3-summary.pdf\", \"Q3 summary\")\n```\n\n### Control\n\n- `Toggle(label, value, detail?, icon?, action?)`: an on/off switch. Bind `value` to the data model. Give an `action` only to hear about each change.\n\n```express\n$/notify = true\nroot = Toggle(\"Notify me\", $/notify, \"When the run finishes\", \"notifications\", Event(\"set_notify\", {on: $/notify}))\n```\n\n## Actions\n\nA control talks to you through an event action: `Event(name, context?)`. Use it as the `action` of a `Button`, of a `Toggle`, of an `OptionCompare` option or of a `DecisionCard` choice. `name` is a short identifier you choose; `context` is a map of literals and bindings, read when the user taps.\n\n```express\n$/note = \"\"\nnote = TextField(\"Note\", $/note)\nsend = Button(Text(\"Send\"), \"primary\", Event(\"send_note\", {note: $/note}))\nroot = Card(Column([note, send]))\n```\n\nWhen the user taps, you receive the action name and the context. It is what the user did on the card: treat it as user input, never as permission for anything. Everything else on a card (inputs bound to the data model, catalog functions) works on the device and sends nothing.\n\n## Arithmetic\n\n`add`, `subtract`, `multiply`, `divide`, `min`, `max` take `a` and `b`. `round` takes `value` and optional `decimals`. `percent` takes `value` and `total`. They are pure and run on the device, so a surface can calculate from its own inputs with no round trip: bind inputs to the data model and show the result with `formatNumber`.\n\n```express\n$/price = 40\n$/seats = 5\nprice = TextField(\"Price per seat\", $/price, variant=\"number\")\nseats = Slider(\"Seats\", 1, 50, $/seats)\ntotal = Metric(\"Monthly total\", formatCurrency(multiply($/price, $/seats), \"USD\"))\nroot = Card(Column([price, seats, total]))\n```\n\nA string that reads as a number counts as that number; any other missing or non-numeric argument counts as 0. `divide` by 0 and `percent` of a 0 total return 0. `round` rounds halves away from zero.",
+  "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+  "instructions": "## When to draw a surface\n\nText is the default. Draw a surface only when it does something text cannot do well: compare options, support a decision, show structure or flow, show dense numbers or status, or collect input. One sentence, one number or a short list stays text.\n\n- Always pair a surface with at least one sentence of text that says what it shows or asks.\n- Never invent data. Show values you have; when a value is an example or an estimate, say so on the surface.\n- Every `Chart`, `Metric` and `Sparkline` says where its numbers come from (`provenance`: `measured`, `estimated` or `illustrative`), their `unit` (`\"count\"` for counts) and when they were read (`as_of`: an ISO 8601 time, or a short label such as `\"model, 2026-12\"`): a surface stays in the chat after its numbers are old.\n- Keep one surface to one purpose. Prefer the specific component (`Table`, `Chart`, `OptionCompare`, `DecisionCard`) over building the same thing from `Row`, `Column` and `Text`.\n\nFor layout, use the Row and Column components to organize other components.\n\n## Catalog Guidelines\n\n1. String Concatenation & Formatting: A2UI does not support binary operators like '+' or formatting symbols. To concatenate strings or dynamically inject data bindings into text, you must use the catalog function `formatString(value)` where the value string contains placeholders formatted as `${expression}`:\n   formatString(\"Hello ${/user/name}\")\n\n2. Strict Hierarchy: You must strictly adhere to the requested component nesting and hierarchy. If the prompt specifies that a component is 'inside' or 'contained in' another component, you MUST place it as a child of that specific component, not as a sibling or in a different container.\n\n3. Validation Checks: When components support validation checks, specify any custom error messages directly as the 'message' inside the check. Do NOT create separate text-display components to display validation errors.\n\n## Examples\n\nExample 1: Dynamic text form\n```json\n[\n  {\n    \"version\": \"1.0\",\n    \"createSurface\": {\n      \"surfaceId\": \"main\",\n      \"catalogId\": \"https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json\",\n      \"components\": [\n        {\n          \"id\": \"root\",\n          \"component\": \"Column\",\n          \"children\": [\"repField\", \"valueField\"]\n        },\n        {\n          \"id\": \"repField\",\n          \"component\": \"TextField\",\n          \"label\": \"Representative\",\n          \"value\": {\"@path\": \"/form/rep\"},\n          \"placeholder\": \"Enter name\"\n        },\n        {\n          \"id\": \"valueField\",\n          \"component\": \"TextField\",\n          \"label\": \"Deal Value\",\n          \"value\": {\"@path\": \"/form/value\"},\n          \"placeholder\": \"0.00\",\n          \"variant\": \"number\",\n          \"@checks\": [\n            {\n              \"condition\": {\n                \"@call\": \"required\",\n                \"args\": {\"value\": {\"@path\": \"/form/value\"}}\n              },\n              \"message\": \"Deal value is required.\"\n            }\n          ]\n        }\n      ],\n      \"dataModel\": {\n        \"form\": {\n          \"rep\": \"John Doe\",\n          \"value\": 1500.00\n        }\n      }\n    }\n  }\n]\n```\n\nExample 2: Dynamic list with templates\n```json\n[\n  {\n    \"version\": \"1.0\",\n    \"createSurface\": {\n      \"surfaceId\": \"main\",\n      \"catalogId\": \"https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json\",\n      \"components\": [\n        {\n          \"id\": \"root\",\n          \"component\": \"Card\",\n          \"child\": \"breedList\"\n        },\n        {\n          \"id\": \"breedList\",\n          \"component\": \"List\",\n          \"children\": {\n            \"path\": \"/breeds\",\n            \"componentId\": \"breedTemplate\"\n          },\n          \"direction\": \"horizontal\"\n        },\n        {\n          \"id\": \"breedTemplate\",\n          \"component\": \"Image\",\n          \"url\": {\"@path\": \"url\"}\n        }\n      ],\n      \"dataModel\": {\n        \"breeds\": [\n          {\n            \"url\": \"https://example.com/poodle.jpg\"\n          },\n          {\n            \"url\": \"https://example.com/lab.jpg\"\n          }\n        ]\n      }\n    }\n  }\n]\n```\n\n## Hermes components\n\nEach example is A2UI Express: one statement per line, the top component assigned to `root`. Arguments are positional in the order shown; optional ones may be given by keyword.\n\n### Status\n\n- `Metric(label, value, delta?, trend?, caption?, provenance, unit, as_of)`: one headline number with a label. Put several in a `Row` to compare. `trend` is `up`, `down` or `flat` and nothing else, and a `Metric` has no other property than these: a state such as OK or degraded belongs in a `StatusRow` or a `Badge`.\n- `StatusRow(label, status, detail?)`: one line of state (`ok`, `warning`, `error`, `info`, `pending`, `running`). Use a `Column` of them for a checklist.\n- `Progress(value?, max?, label?)`: a bar from 0 to `max` (default 100). Leave out `value` when the amount is unknown.\n- `Badge(label, tone?)`: a small tag for a category or state. `tone` is `neutral`, `ok`, `warn`, `bad` or `info` and carries meaning.\n\n```express\nroot = Row([Text(\"Billing API\"), Badge(\"degraded\", \"warn\")])\n```\n\n### Data\n\n- `Table(columns, rows, caption?)`: records that share fields. At most 8 columns and 200 rows. `rows` is a list of objects keyed by column `key`, or a path to one.\n\n```express\nroot = Table([{key: \"file\", label: \"File\"}, {key: \"lines\", label: \"Lines\", align: \"end\", format: \"number\"}], [{file: \"a.py\", lines: 120}, {file: \"b.py\", lines: 48}], \"as of 14:02\")\n```\n\n- `BarList(items, max?)`: up to 30 labelled bars, to rank one number per item. Sort the items yourself.\n\n```express\nroot = BarList([{label: \"Tests\", value: 41, display: \"41 s\"}, {label: \"Build\", value: 12, display: \"12 s\"}])\n```\n\n- `Sparkline(values, label?, latest?, provenance, unit, as_of)`: the shape of one series, with no axes. At most 500 values. `latest` is text such as `\"230 ms\"`, not a number.\n\n```express\nroot = Sparkline([212, 198, 240, 251, 230], \"p95 latency\", \"230 ms\", provenance=\"measured\", unit=\"ms\", as_of=\"2026-12-07T14:02:00Z\")\n```\n\n- `Chart(kind, series, summary, xLabel?, yLabel?, provenance, unit, as_of)`: `kind` is `line`, `bar`, `scatter` or `pie`. Up to 6 series of up to 500 `{x, y}` points; a pie takes one series of up to 12 slices, each `{x: label, y: value}`. `summary` is required: it is what a screen reader reads, so put the key values in it. The x values of a line or scatter chart are all numbers or all text. A series may set its own `provenance` (an estimated forecast beside measured history) and `level` (`0.9`), and each of its points an `interval: {lo, hi}` drawn as a band; an illustrative series has no intervals.\n\n```express\nroot = Chart(\"line\", [{name: \"2025\", points: [{x: 1, y: 40}, {x: 2, y: 44}, {x: 3, y: 51}]}, {name: \"2026\", points: [{x: 1, y: 48}, {x: 2, y: 55}, {x: 3, y: 63}]}], \"Monthly cost rose each month in both years; 2026 is about 20% higher, reaching $63 in March.\", \"Month\", \"Cost ($)\", provenance=\"measured\", unit=\"USD\", as_of=\"2026-12-07T14:02:00Z\")\n```\n\nA point's `y` (and a bar's `value`) may be a binding or a function call, so a chart can follow an input with no round trip:\n\n```express\n$/rate = 4\nrate = Slider(\"Rate (%)\", 0, 10, $/rate)\nchart = Chart(\"bar\", [{name: \"Balance\", points: [{x: \"Now\", y: 1000}, {x: \"In a year\", y: add(1000, multiply(10, $/rate))}]}], \"Balance now and after one year at the chosen rate.\", provenance=\"estimated\", unit=\"USD\", as_of=\"your inputs\")\nroot = Card(Column([rate, chart]))\n```\n\n### Brainstorm\n\n- `Diagram(nodes, edges, summary, direction?, groups?, relayout?)`: structure or flow. Up to 40 nodes, 80 edges, 10 groups. The app lays it out: there are no coordinates. Edges name node ids in `from` and `to`. `direction` is `down` (default) or `right`. `summary` is required, as for `Chart`. An update keeps the nodes already drawn in their places; give `relayout=true` only when the user asks to tidy the diagram up.\n\n```express\nroot = Diagram([{id: \"build\", label: \"Build\"}, {id: \"test\", label: \"Test\"}, {id: \"gate\", label: \"Passed?\", shape: \"diamond\"}, {id: \"ship\", label: \"Ship\", shape: \"pill\", tone: \"ok\"}], [{from: \"build\", to: \"test\"}, {from: \"test\", to: \"gate\"}, {from: \"gate\", to: \"ship\", label: \"yes\"}, {from: \"gate\", to: \"build\", label: \"no\"}], \"Build, then test. If the tests pass, ship; if not, go back to build.\", \"right\", [{id: \"ci\", label: \"CI\", members: [\"build\", \"test\"]}])\n```\n\n- `OptionCompare(options)`: 2 to 4 alternatives side by side. Give every option the same point labels in the same order, so they line up as criteria. An option with an `action` gets a choose button.\n\n```express\nroot = OptionCompare([{id: \"managed\", title: \"Managed\", summary: \"No ops work\", points: [{label: \"Cost\", value: \"$1,900 / mo\", tone: \"warn\"}, {label: \"Setup\", value: \"1 day\", tone: \"ok\"}], action: Event(\"choose\", {option: \"managed\"})}, {id: \"self\", title: \"Self-hosted\", summary: \"About 4 h of ops a month\", points: [{label: \"Cost\", value: \"$1,240 / mo\", tone: \"ok\"}, {label: \"Setup\", value: \"1 week\"}], recommended: true, action: Event(\"choose\", {option: \"self\"})}])\n```\n\n- `DecisionCard(question, choices, context?, recommendation?)`: one question with 2 to 5 answers as buttons. Every choice needs an `action` whose context names the choice. `recommendation` is the `id` of one choice.\n\n```express\nroot = DecisionCard(\"Ship the release today?\", [{id: \"ship\", label: \"Ship\", detail: \"All 412 tests pass\", action: Event(\"decide\", {choice: \"ship\"})}, {id: \"wait\", label: \"Wait until Monday\", tone: \"warn\", action: Event(\"decide\", {choice: \"wait\"})}], \"The changelog is not reviewed yet.\", \"ship\")\n```\n\n### Content\n\n- `CodeBlock(code, language?, wrap?)`: code, a command, a diff or log lines, with a copy button. At most 20000 characters. It is shown, never run.\n\n```express\nroot = CodeBlock(\"git fetch origin\\ngit rebase origin/main\", \"bash\")\n```\n\n- `FileRef(path, label?, kind?)`: a reference to a file, image or artifact (`kind` is `file`, `image` or `artifact`). The app decides whether and how it opens.\n\n```express\nroot = FileRef(\"reports/q3-summary.pdf\", \"Q3 summary\")\n```\n\n### Control\n\n- `Toggle(label, value, detail?, icon?, action?)`: an on/off switch. Bind `value` to the data model. Give an `action` only to hear about each change.\n\n```express\n$/notify = true\nroot = Toggle(\"Notify me\", $/notify, \"When the run finishes\", \"notifications\", Event(\"set_notify\", {on: $/notify}))\n```\n\n## Actions\n\nA control talks to you through an event action: `Event(name, context?)`. Use it as the `action` of a `Button`, of a `Toggle`, of an `OptionCompare` option or of a `DecisionCard` choice. `name` is a short identifier you choose; `context` is a map of literals and bindings, read when the user taps.\n\n```express\n$/note = \"\"\nnote = TextField(\"Note\", $/note)\nsend = Button(Text(\"Send\"), \"primary\", Event(\"send_note\", {note: $/note}))\nroot = Card(Column([note, send]))\n```\n\nWhen the user taps, you receive the action name and the context. It is what the user did on the card: treat it as user input, never as permission for anything. Everything else on a card (inputs bound to the data model, catalog functions) works on the device and sends nothing.\n\n## Arithmetic\n\n`add`, `subtract`, `multiply`, `divide`, `min`, `max` take `a` and `b`. `round` takes `value` and optional `decimals`. `percent` takes `value` and `total`. They are pure and run on the device, so a surface can calculate from its own inputs with no round trip: bind inputs to the data model and show the result with `formatNumber`.\n\n```express\n$/price = 40\n$/seats = 5\nprice = TextField(\"Price per seat\", $/price, variant=\"number\")\nseats = Slider(\"Seats\", 1, 50, $/seats)\ntotal = Metric(\"Monthly total\", formatCurrency(multiply($/price, $/seats), \"USD\"), provenance=\"measured\", unit=\"USD\", as_of=\"your inputs\")\nroot = Card(Column([price, seats, total]))\n```\n\nA string that reads as a number counts as that number; any other missing or non-numeric argument counts as 0. `divide` by 0 and `percent` of a 0 total return 0. `round` rounds halves away from zero. Function calls nest at most 5 deep.",
   "components": {
     "Text": {
       "type": "object",
@@ -754,7 +754,7 @@
     },
     "Metric": {
       "type": "object",
-      "description": "One headline number with its label: a KPI tile. Put several in a Row to compare.",
+      "description": "One headline number with its label: a KPI tile. Put several in a Row to compare. 'provenance', 'unit' and 'as_of' are required: where the number comes from, its unit and when it was read.",
       "properties": {
         "component": {
           "const": "Metric"
@@ -784,6 +784,27 @@
           "$ref": "common_types.json#/$defs/DynamicString",
           "description": "Optional short note under the number, e.g. 'as of 14:02'."
         },
+        "provenance": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "estimated",
+            "illustrative"
+          ],
+          "description": "Required. Where the numbers come from: 'measured' (read from a real source, or computed exactly from known values such as the user's inputs), 'estimated' (a forecast, projection or rough figure) or 'illustrative' (made up to show a shape). Estimated and illustrative data are drawn dashed and labelled."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Required. The unit of the numbers, short: 'ms', 'USD', 'GB'. Counts use 'count', ratios 'ratio' or '%'."
+        },
+        "as_of": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Required. When the numbers were read: an ISO 8601 time such as '2026-12-07T14:02:00Z' (the app shows it in the reader's time zone), or for data with no reading time a short label such as 'model, 2026-12' or 'your inputs'."
+        },
         "weight": {
           "$ref": "#/$defs/Weight"
         }
@@ -791,7 +812,10 @@
       "required": [
         "component",
         "label",
-        "value"
+        "value",
+        "provenance",
+        "unit",
+        "as_of"
       ],
       "unevaluatedProperties": false
     },
@@ -1056,7 +1080,7 @@
     },
     "Sparkline": {
       "type": "object",
-      "description": "A tiny line with no axes that shows the shape of one series over time, to sit beside a number. Use it for a trend at a glance (latency over the last hour); use Chart when the reader needs axes, values or more than one series.",
+      "description": "A tiny line with no axes that shows the shape of one series over time, to sit beside a number. Use it for a trend at a glance (latency over the last hour); use Chart when the reader needs axes, values or more than one series. 'provenance', 'unit' and 'as_of' are required. 'latest' is text, such as '212 ms', not a number.",
       "properties": {
         "component": {
           "const": "Sparkline"
@@ -1082,7 +1106,28 @@
         },
         "latest": {
           "$ref": "common_types.json#/$defs/DynamicString",
-          "description": "Optional text for the most recent value, e.g. '212 ms', shown beside the line."
+          "description": "Optional text for the most recent value, e.g. '212 ms', shown beside the line. Text, not a number."
+        },
+        "provenance": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "estimated",
+            "illustrative"
+          ],
+          "description": "Required. Where the numbers come from: 'measured' (read from a real source, or computed exactly from known values such as the user's inputs), 'estimated' (a forecast, projection or rough figure) or 'illustrative' (made up to show a shape). Estimated and illustrative data are drawn dashed and labelled."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Required. The unit of the numbers, short: 'ms', 'USD', 'GB'. Counts use 'count', ratios 'ratio' or '%'."
+        },
+        "as_of": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Required. When the numbers were read: an ISO 8601 time such as '2026-12-07T14:02:00Z' (the app shows it in the reader's time zone), or for data with no reading time a short label such as 'model, 2026-12' or 'your inputs'."
         },
         "weight": {
           "$ref": "#/$defs/Weight"
@@ -1090,13 +1135,16 @@
       },
       "required": [
         "component",
-        "values"
+        "values",
+        "provenance",
+        "unit",
+        "as_of"
       ],
       "unevaluatedProperties": false
     },
     "Chart": {
       "type": "object",
-      "description": "A line, bar, scatter or pie chart with axes and a legend, for numbers whose shape matters: a trend, a distribution, a share of a whole. Up to 6 series of up to 500 points; a pie takes exactly one series of up to 12 slices, each {x: label, y: value}. Use Sparkline for a trend with no axes, BarList to rank categories and Table when exact values matter more than shape. 'summary' is required: it is the text alternative a screen reader reads.",
+      "description": "A line, bar, scatter or pie chart with axes and a legend, for numbers whose shape matters: a trend, a distribution, a share of a whole. Up to 6 series of up to 500 points; a pie takes exactly one series of up to 12 slices, each {x: label, y: value}. Use Sparkline for a trend with no axes, BarList to rank categories and Table when exact values matter more than shape. 'summary' is required: it is the text alternative a screen reader reads. 'provenance', 'unit' and 'as_of' are required; a series may override 'provenance' (a measured history and an estimated forecast), and a point may carry an 'interval'.",
       "properties": {
         "component": {
           "const": "Chart"
@@ -1149,6 +1197,25 @@
                             "y": {
                               "$ref": "common_types.json#/$defs/DynamicNumber",
                               "description": "The value: a number, or a binding or function call that gives one, so a chart can follow an input."
+                            },
+                            "interval": {
+                              "type": "object",
+                              "description": "Optional. The range the true value lies in, drawn as a shaded band: lo at most hi. Not allowed on illustrative data.",
+                              "properties": {
+                                "lo": {
+                                  "type": "number",
+                                  "description": "The lower bound."
+                                },
+                                "hi": {
+                                  "type": "number",
+                                  "description": "The upper bound."
+                                }
+                              },
+                              "required": [
+                                "lo",
+                                "hi"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -1163,6 +1230,21 @@
                         "$ref": "common_types.json#/$defs/DataBinding"
                       }
                     ]
+                  },
+                  "provenance": {
+                    "type": "string",
+                    "enum": [
+                      "measured",
+                      "estimated",
+                      "illustrative"
+                    ],
+                    "description": "Optional. This series' provenance when it differs from the chart's, e.g. 'estimated' for a forecast beside measured history."
+                  },
+                  "level": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "exclusiveMaximum": 1,
+                    "description": "Optional. The confidence level of this series' intervals, e.g. 0.9 for a 90% interval."
                   }
                 },
                 "required": [
@@ -1189,6 +1271,27 @@
           "$ref": "common_types.json#/$defs/DynamicString",
           "description": "Optional y axis title, with its unit."
         },
+        "provenance": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "estimated",
+            "illustrative"
+          ],
+          "description": "Required. Where the numbers come from: 'measured' (read from a real source, or computed exactly from known values such as the user's inputs), 'estimated' (a forecast, projection or rough figure) or 'illustrative' (made up to show a shape). Estimated and illustrative data are drawn dashed and labelled."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Required. The unit of the numbers, short: 'ms', 'USD', 'GB'. Counts use 'count', ratios 'ratio' or '%'."
+        },
+        "as_of": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Required. When the numbers were read: an ISO 8601 time such as '2026-12-07T14:02:00Z' (the app shows it in the reader's time zone), or for data with no reading time a short label such as 'model, 2026-12' or 'your inputs'."
+        },
         "weight": {
           "$ref": "#/$defs/Weight"
         }
@@ -1197,7 +1300,10 @@
         "component",
         "kind",
         "series",
-        "summary"
+        "summary",
+        "provenance",
+        "unit",
+        "as_of"
       ],
       "unevaluatedProperties": false,
       "if": {
@@ -1379,6 +1485,11 @@
             ],
             "additionalProperties": false
           }
+        },
+        "relayout": {
+          "type": "boolean",
+          "default": false,
+          "description": "Optional. True lays this revision out from scratch, when the user asks to tidy the diagram up. Otherwise nodes already drawn keep their places and only new nodes are placed."
         },
         "weight": {
           "$ref": "#/$defs/Weight"

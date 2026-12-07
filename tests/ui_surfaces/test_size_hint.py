@@ -59,7 +59,8 @@ def test_known_fixtures_give_the_expected_blocks(path, blocks):
 def test_a_header_five_rows_and_a_chart_give_one_block_each_whatever_the_row_values():
     rows = ", ".join(f'StatusRow("Region {i}", "ok", $/d{i})' for i in range(5))
     source = (f'root = Card(Column([Text("Rollout"), {rows}, '
-              'Chart("line", [{name: "Errors", points: [{x: 1, y: 2}, {x: 2, y: 3}]}], "Errors fell.")]))')
+              'Chart("line", [{name: "Errors", points: [{x: 1, y: 2}, {x: 2, y: 3}]}], "Errors fell.", '
+              'provenance="measured", unit="count", as_of="2026-12-07T14:02:00Z")]))')
     empty = _payload(source)
     filled = _payload(source, data={f"d{i}": "x" * 120 for i in range(5)})
 

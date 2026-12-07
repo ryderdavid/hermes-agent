@@ -1,0 +1,88 @@
+{
+  "_comment": "Catalog 1.1: the status card of valid_metric_card.json, its Metric naming where the number comes from (provenance), its unit and when it was read (as_of). A client shows them in a footer chip.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "deploy_status",
+    "title": "Deploy status",
+    "fallback_text": "Monthly cost $1,240 (down 8%), measured at 08:00 UTC. Build ok: 412 tests passed.",
+    "a2ui": "cost = Metric(\"Monthly cost\", \"$1,240\", delta=\"-8%\", trend=\"down\", provenance=\"measured\", unit=\"USD\", as_of=\"2026-11-28T08:00:00Z\")\nbuild = StatusRow(\"Build\", \"ok\", \"412 tests passed\")\nroot = Card(Column([cost, build]))"
+  },
+  "surface_id": "s_9f2c41a07b3f",
+  "expect": {
+    "ok": true,
+    "revision": 1,
+    "actions": []
+  },
+  "envelope": {
+    "schema": 1,
+    "surface_id": "s_9f2c41a07b3f",
+    "name": "deploy_status",
+    "renderer": "a2ui",
+    "renderer_version": "1.0",
+    "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+    "revision": 1,
+    "title": "Deploy status",
+    "fallback_text": "Monthly cost $1,240 (down 8%), measured at 08:00 UTC. Build ok: 412 tests passed.",
+    "status": "ready",
+    "actions": [],
+    "payload": {
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_9f2c41a07b3f",
+            "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+            "components": [
+              {
+                "id": "cost",
+                "component": "Metric",
+                "label": "Monthly cost",
+                "value": "$1,240",
+                "delta": "-8%",
+                "trend": "down",
+                "provenance": "measured",
+                "unit": "USD",
+                "as_of": "2026-11-28T08:00:00Z"
+              },
+              {
+                "id": "build",
+                "component": "StatusRow",
+                "label": "Build",
+                "status": "ok",
+                "detail": "412 tests passed"
+              },
+              {
+                "id": "root",
+                "component": "Card",
+                "child": "root_child"
+              },
+              {
+                "id": "root_child",
+                "component": "Column",
+                "children": [
+                  "cost",
+                  "build"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "size_hint": {
+      "v": 1,
+      "blocks": [
+        {
+          "kind": "text",
+          "lines": 2
+        },
+        {
+          "kind": "rows",
+          "count": 1
+        }
+      ]
+    },
+    "created_at": "2026-11-28T08:00:00Z",
+    "updated_at": "2026-11-28T08:00:00Z"
+  }
+}
