@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Iterable
 
+from .payload_form import DIRECT_JSON, EXPRESS
+
 SURFACES_GUIDANCE = (
     "## Cards and forms in the chat\n"
     "The user's app can draw interactive cards. Text stays the default: draw a card only to compare options, "
@@ -48,17 +50,91 @@ CANVAS_GUIDANCE = (
 # openspec contextual-visual-replies (visual-reply-selection; design D1, D2, D5).
 REPLY_FORM_GUIDANCE = (
     "## Choosing the form of a reply\n"
-    "- Plain text by default: status, explanations, a single date or number, and anything that reads as well "
-    "as prose.\n"
-    "- A card only when it makes a comparison, decision, sequence or structure clearer than prose (for "
-    "example a hypothetical shifted timeline as a Table or Diagram). Pair it with text that states its point.\n"
+    "- Plain text by default: status (such as a slipped date and what it means), explanations, a single date "
+    "or number, and anything that reads as well as prose.\n"
+    "- A card only when it makes a comparison, decision, relationship, sequence or structure clearer than "
+    "prose (for example a hypothetical shifted timeline as a Table or Diagram from the catalog). Pair it with "
+    "at least one sentence of text that states its point, so the reply stands if the card cannot be drawn.\n"
     "- A durable document (briefing, one-pager, deck, report) only when the user asks for one; never "
-    "unprompted.\n"
+    "unprompted, however long the discussion.\n"
     "- A message may end with a \"[viewing artifact]\" or \"[viewing surface]\" block: what was on screen when "
     "the user began typing. It is a reference, not a request. Decide from the words alone: a change request "
     "targets it; a question about it is answered from it; thanks or an unrelated message gets an ordinary "
     "reply that does not mention it. A \"[viewing surface]\" block never targets a document."
 )
+
+# openspec surface-guardrails-and-baseline (visual-reply-selection; design GB-D6): Report 1's 0-5 ladder.
+# Level 4 names only the kept forms this session's tools can make.
+_ESCALATION_HEAD = (
+    "## How far to go\n"
+    "Answer first, in prose: the first sentence states the answer or conclusion, before any card. Never hide "
+    "an answer behind something the user must tap. Then go only as far as the request needs:\n"
+    "0. Text only: a direct question, a date, a number, a status.\n"
+    "1. A static visual: Chart, Diagram, Table, Metric.\n"
+    "2. Inline interaction: a choice, an approval, one slider or toggle.\n"
+    "3. A small calculator whose inputs recompute on the device. For a what-if, state the answer in text "
+    "first, then add the card.\n"
+)
+_ESCALATION_TAIL = (
+    "5. The expanded workspace: the user opens a card full screen; there is nothing extra to draw.\n"
+    "- To fix or revise a card you drew earlier in the chat, call ui_render again with its name: it updates "
+    "in place. Never draw a near-duplicate card."
+)
+# (tool, the kept form it makes), in the order level 4 lists them.
+_KEPT_FORMS = (("canvas_edit", "the canvas"), ("mock_render", "a UI mock"), ("design_artifact_export",
+                                                                          "a durable document"))
+ESCALATION_NO_KEPT_FORM = "4. Something kept (a canvas, a UI mock, a document) cannot be made here: stay at 3 or below.\n"
+ESCALATION_CANVAS_NOTE = (
+    "- A structure too big for a card (a graph of more than 40 nodes) goes to the canvas, with the main "
+    "finding in text."
+)
+
+# The split between UI mocks, durable documents and cards (visual-reply-selection), by whether the
+# mock-studio tools are offered.
+MOCK_SPLIT_GUIDANCE = (
+    "- A screen of software the user is designing is a UI mock: mock_render (revise it with mock_edit), "
+    "paired with text. A briefing, one-pager or deck is a durable document, never a mock. A comparison, "
+    "decision, structure or set of numbers stays a card."
+)
+MOCK_SPLIT_NO_MOCK_TOOLS = (
+    "- There are no UI mock tools here: describe a requested app screen in text and never draw an HTML page "
+    "unasked; make it a durable document only if the user asks for a file. A comparison, decision, structure "
+    "or set of numbers stays a card."
+)
+
+
+def escalation_guidance(names: set[str]) -> str:
+    """The ladder, with level 4 and the mock split chosen from *names* (the agent's direct tools)."""
+    kept = [form for tool, form in _KEPT_FORMS if tool in names]
+    level4 = f"4. Something kept: {', '.join(kept)}.\n" if kept else ESCALATION_NO_KEPT_FORM
+    lines = [_ESCALATION_HEAD + level4 + _ESCALATION_TAIL]
+    if "canvas_edit" in names:
+        lines.append(ESCALATION_CANVAS_NOTE)
+    lines.append(MOCK_SPLIT_GUIDANCE if "mock_render" in names else MOCK_SPLIT_NO_MOCK_TOOLS)
+    return "\n".join(lines)
+
+
+# The form the a2ui argument is written in, per provider (GB-D5; ``ui_surfaces.payload_form``). Both forms
+# are accepted whatever the prompt asks for.
+DIRECT_JSON_GUIDANCE = (
+    "## Writing a card\n"
+    "Write the a2ui argument of ui_render and ui_ask as Direct JSON: a JSON array of A2UI v1.0 messages "
+    "holding one createSurface with a flat components list and an optional dataModel (the gateway fills in "
+    "surfaceId and catalogId). Each component is an object with an id, its component name and the arguments "
+    "the tool description lists, as named properties; the top one has id \"root\", and child or children "
+    "name other ids. A binding is {\"@path\": \"/a\"}, a function call {\"@call\": \"add\", \"args\": "
+    "{\"a\": 1, \"b\": {\"@path\": \"/b\"}}}, an action {\"event\": {\"name\": \"explain\", \"context\": {}}}. "
+    "For example:\n"
+    "[{\"version\": \"1.0\", \"createSurface\": {\"components\": [{\"id\": \"root\", \"component\": \"Card\", "
+    "\"child\": \"sum\"}, {\"id\": \"sum\", \"component\": \"Metric\", \"label\": \"Sum\", \"value\": "
+    "{\"@call\": \"formatNumber\", \"args\": {\"value\": {\"@path\": \"/sum\"}}}}], \"dataModel\": "
+    "{\"sum\": 5}}}]"
+)
+EXPRESS_GUIDANCE = (
+    "## Writing a card\n"
+    "Write the a2ui argument of ui_render and ui_ask in A2UI Express, as the tool description shows."
+)
+_PAYLOAD_FORM_GUIDANCE = {DIRECT_JSON: DIRECT_JSON_GUIDANCE, EXPRESS: EXPRESS_GUIDANCE}
 
 _ARTIFACT_RULES = (
     "- Revise only what was asked; keep the rest of the document as it was. Never edit or delete an earlier "
@@ -106,12 +182,12 @@ DESIGN_ARTIFACT_BRIDGE_NOTE = (
     "Design is unavailable. design_artifact_export is a direct tool."
 )
 
-# The tool whose presence means the section applies, and the section.
-_SECTIONS = (("ui_render", SURFACES_GUIDANCE), ("ui_render", REPLY_FORM_GUIDANCE), ("canvas_edit", CANVAS_GUIDANCE))
-
-
-def prompt_section(tool_names: Iterable[str] | None, deferred_tool_names: Iterable[str] | None = None) -> str:
+def prompt_section(tool_names: Iterable[str] | None, deferred_tool_names: Iterable[str] | None = None, *,
+                   payload_form: str = DIRECT_JSON) -> str:
     """The guidance for the surface tools among *tool_names*; ``""`` when the agent has none of them.
+
+    ``payload_form`` is the A2UI form this agent's provider is told to write (``ui_surfaces.payload_form``);
+    an unknown value counts as Direct JSON.
 
     ``deferred_tool_names`` are the tools this session may invoke only through the ``tool_call`` bridge
     (``agent.tool_executor._tool_search_scoped_names``: already filtered to the session's toolset scope, so a
@@ -119,7 +195,12 @@ def prompt_section(tool_names: Iterable[str] | None, deferred_tool_names: Iterab
     gate, and the section then says to use the bridge. ``design_artifact_export`` itself must be direct.
     """
     names = set(tool_names or ())
-    parts = [text for tool, text in _SECTIONS if tool in names]
+    parts = []
+    if "ui_render" in names:
+        parts += [SURFACES_GUIDANCE, _PAYLOAD_FORM_GUIDANCE.get(payload_form, DIRECT_JSON_GUIDANCE),
+                  REPLY_FORM_GUIDANCE, escalation_guidance(names)]
+    if "canvas_edit" in names:
+        parts.append(CANVAS_GUIDANCE)
     if "design_artifact_export" in names:
         deferred = set(deferred_tool_names or ()) - names
         if not _OD_WRITE_TOOLS <= names | deferred:

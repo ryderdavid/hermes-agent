@@ -15,7 +15,10 @@ from agent.system_prompt import build_system_prompt
 from hermes_state import SessionDB
 from tui_gateway import server
 from ui_surfaces import a2ui
-from ui_surfaces.guidance import CANVAS_GUIDANCE, REPLY_FORM_GUIDANCE, SURFACES_GUIDANCE, prompt_section
+from ui_surfaces.guidance import (
+    CANVAS_GUIDANCE, DIRECT_JSON_GUIDANCE, EXPRESS_GUIDANCE, REPLY_FORM_GUIDANCE, SURFACES_GUIDANCE,
+    escalation_guidance, prompt_section,
+)
 
 A2UI = {"schema": 1, "renderers": {"a2ui": {"versions": ["1.0"], "catalogs": [a2ui.HERMES_CATALOG_ID]}}}
 BOTH = {"schema": 1, "renderers": {**A2UI["renderers"], "canvas": {"versions": ["1"]}}}
@@ -28,7 +31,8 @@ class _Transport:
 
 @pytest.fixture
 def build(tmp_path, monkeypatch):
-    """``build(surfaces)``: the agent of a session whose one client advertised *surfaces* (``None``: none)."""
+    """``build(surfaces, provider=None)``: the agent of a session whose one client advertised *surfaces*
+    (``None``: none), running on *provider*."""
     from run_agent import AIAgent
 
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
@@ -40,7 +44,7 @@ def build(tmp_path, monkeypatch):
     db.create_session("chat", source="desktop")
     monkeypatch.setattr(server, "_get_db", lambda: db)
 
-    def build(surfaces):
+    def build(surfaces, provider=None):
         client = _Transport()
         record = {"session_key": "chat", "history": [], "history_lock": threading.RLock(), "transport": client,
                   "agent": None, "running": False}
@@ -52,6 +56,7 @@ def build(tmp_path, monkeypatch):
         with patch("agent.process_bootstrap.OpenAI"):
             agent = AIAgent(
                 api_key="test-key-1234567890", base_url="https://openrouter.ai/api/v1", model="test/model",
+                provider=provider,
                 quiet_mode=True, session_db=db, session_id="chat", skip_context_files=True, skip_memory=True,
                 platform="desktop", enabled_toolsets=enabled, disabled_toolsets=disabled)
         agent.client, agent.tool_delay, agent.save_trajectories = MagicMock(), 0, False
@@ -100,10 +105,11 @@ def test_a_client_that_also_draws_the_canvas_gets_both_sections_once_and_the_mod
 
 def test_the_sections_say_what_they_must_and_stay_short():
     assert prompt_section(None) == prompt_section(["terminal", "read_file"]) == ""
-    assert prompt_section(["ui_render"]) == f"{SURFACES_GUIDANCE}\n\n{REPLY_FORM_GUIDANCE}"
+    cards = f"{SURFACES_GUIDANCE}\n\n{DIRECT_JSON_GUIDANCE}\n\n{REPLY_FORM_GUIDANCE}"
+    assert prompt_section(["ui_render"]) == f"{cards}\n\n{escalation_guidance({'ui_render'})}"
     assert prompt_section(["canvas_edit"]) == CANVAS_GUIDANCE
     assert prompt_section(["canvas_edit", "ui_ask", "ui_render"]) == (
-        f"{SURFACES_GUIDANCE}\n\n{REPLY_FORM_GUIDANCE}\n\n{CANVAS_GUIDANCE}")
+        f"{cards}\n\n{escalation_guidance({'ui_render', 'canvas_edit'})}\n\n{CANVAS_GUIDANCE}")
     assert len(SURFACES_GUIDANCE.encode("utf-8")) < 1536 and len(CANVAS_GUIDANCE.encode("utf-8")) < 1024
 
     for phrase in ("Text stays the default", "at least one sentence of text", "ui_render draws a card and returns",
@@ -121,3 +127,21 @@ def test_the_sections_say_what_they_must_and_stay_short():
     from ui_surfaces.envelope import Surface
     surface = Surface("s_aaaaaaaaaaaa", "chat", "card", "a2ui", "1.0", None, 1, "T", "F", "ready", ("go",), {}, "", "")
     assert follow_up_text(surface, "go", {}).startswith("[surface action]")  # the label the section names
+
+
+def test_the_card_section_asks_the_agents_provider_for_its_payload_form(build, tmp_path, monkeypatch):
+    """openspec surface-guardrails-and-baseline 3.3: an unmeasured provider is asked for Direct JSON; one the
+    config table sets to Express is asked for Express."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    agent = build(A2UI, provider="openrouter")
+    assert agent.provider == "openrouter"
+    prompt = build_system_prompt(agent)
+    assert prompt.count(DIRECT_JSON_GUIDANCE) == 1 and EXPRESS_GUIDANCE not in prompt
+
+    import yaml
+    (home / "config.yaml").write_text(yaml.safe_dump(
+        {"ui_surfaces": {"payload_forms": {"openrouter": "express"}}}), encoding="utf-8")
+    prompt = build_system_prompt(build(A2UI, provider="openrouter"))
+    assert prompt.count(EXPRESS_GUIDANCE) == 1 and DIRECT_JSON_GUIDANCE not in prompt

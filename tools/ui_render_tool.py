@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """``ui_render``: draw a UI surface in the chat (docs/ui-surfaces.md §7).
 
-The model writes A2UI Express (or A2UI v1.0 JSON); the gateway compiles, validates, stores and sends it
+The model writes A2UI Express or Direct JSON (A2UI v1.0 messages), as its provider is told
+(``ui_surfaces.payload_form``); the gateway compiles, validates, stores and sends it
 (``ui_surfaces/``). Toolset ``ui_surfaces`` is folded in per session, only where an attached client said
 it draws surfaces (``tui_gateway/methods_surfaces.py``), so no other surface pays for the schema.
 Arguments are flat strings: recursive schemas and a top-level ``oneOf`` do not survive every provider.
@@ -13,8 +14,9 @@ from tools.registry import registry, tool_error
 
 # How to write the ``a2ui`` argument: shared by every tool that takes one (``ui_render``, ``ui_ask``).
 A2UI_GUIDE = (
-    "Write the a2ui argument in A2UI Express: one statement per line, components as constructor calls, "
-    "the top one assigned to `root`.\n"
+    "The a2ui argument is A2UI Express or Direct JSON (a JSON array of A2UI v1.0 messages); the system "
+    "prompt says which to write. Express is one statement per line, components as constructor calls, the "
+    "top one assigned to `root`:\n"
     "  $/a = 2\n"
     "  $/b = 3\n"
     "  total = Metric(\"Sum\", formatNumber(add($/a, $/b)))\n"
@@ -52,7 +54,7 @@ A2UI_GUIDE = (
     "percent(value, total); formatNumber(value, decimals?) formatCurrency(value, currency) "
     "formatDate(value, format) formatString(\"Total: ${/total}\") pluralize; checks: required regex "
     "length numeric email; and or not; openUrl(url).\n"
-    "A JSON array of A2UI v1.0 messages is accepted in place of Express."
+    "Arguments above are in Express order; in Direct JSON give the same arguments as named properties."
 )
 
 UI_RENDER_SCHEMA = {
