@@ -129,6 +129,49 @@ MOCK_GUIDANCE = (
 )
 
 
+# openspec hermes-catalog-v1-1 (C3-D10): the honesty and diagram rules, with ui_render. The 40-node line is
+# chosen by whether the canvas is offered.
+HONEST_NUMBERS_GUIDANCE = (
+    "## Honest numbers\n"
+    "Every Chart, Metric and Sparkline says where its numbers come from; the app shows it under the card.\n"
+    "- provenance: measured only for values you read or computed exactly from data you have; estimated for a "
+    "forecast, an extrapolation or a rough figure; illustrative for numbers made up to show a shape. If unsure, "
+    "it is not measured.\n"
+    "- unit: short, such as \"ms\" or \"USD\"; \"count\" for counts, \"%\" or \"ratio\" for ratios.\n"
+    "- as_of: the ISO 8601 time the values were read, or a short label when there is none (\"model, 2026-12\", "
+    "\"your inputs\").\n"
+    "- One chart may mix provenance per series: measured history beside an estimated forecast. Give a spread "
+    "you actually have as a point interval {lo, hi} with the series level (0.9 for 90%); never on illustrative "
+    "data.\n"
+    "- Pick a kind the data fits: a line or scatter chart's x values are all numbers or all text, and a pie has "
+    "at most 12 slices. Values that fit no chart go in a Table; an unfit chart is refused."
+)
+_DIAGRAM_HEAD = (
+    "## Diagrams, sequences and walkthroughs\n"
+    "- Structure (what connects to what) is a Diagram. Order in time (who sends what to whom, then what: a "
+    "handshake, a request path, a retry) is a Sequence; never force it into a Diagram's layers.\n"
+    "- Sequence is new in catalog 1.1. If it is refused because the app draws catalog 1 only, draw a Diagram "
+    "or a Table of the steps in order instead.\n"
+    "- To walk through a Diagram or Sequence, give it frames (up to 12 steps, each highlighting ids with a "
+    "note) instead of drawing a card per step. The user steps through them on the device; nothing is sent.\n"
+    "- To change a diagram, update it under the same name: nodes already drawn keep their places. Pass "
+    "relayout=true only when the user asks to tidy it up.\n"
+)
+DIAGRAM_CANVAS_LINE = (
+    "- A Diagram holds at most 40 nodes: a bigger graph goes on the canvas with canvas_edit, with the main "
+    "finding in text."
+)
+DIAGRAM_NO_CANVAS_LINE = (
+    "- A Diagram holds at most 40 nodes and there is no canvas here: draw the part that matters and say in "
+    "text what was left out."
+)
+
+
+def diagram_guidance(names: set[str]) -> str:
+    """The diagram block, its 40-node line chosen by whether *names* has the canvas tool."""
+    return _DIAGRAM_HEAD + (DIAGRAM_CANVAS_LINE if "canvas_edit" in names else DIAGRAM_NO_CANVAS_LINE)
+
+
 def escalation_guidance(names: set[str]) -> str:
     """The ladder, with level 4 and the mock split chosen from *names* (the agent's direct tools)."""
     kept = [form for tool, form in _KEPT_FORMS if tool in names]
@@ -227,7 +270,8 @@ def prompt_section(tool_names: Iterable[str] | None, deferred_tool_names: Iterab
     parts = []
     if "ui_render" in names:
         parts += [SURFACES_GUIDANCE, _PAYLOAD_FORM_GUIDANCE.get(payload_form, DIRECT_JSON_GUIDANCE),
-                  REPLY_FORM_GUIDANCE, escalation_guidance(names)]
+                  REPLY_FORM_GUIDANCE, escalation_guidance(names), HONEST_NUMBERS_GUIDANCE,
+                  diagram_guidance(names)]
     if "canvas_edit" in names:
         parts.append(CANVAS_GUIDANCE)
     if "mock_render" in names:
