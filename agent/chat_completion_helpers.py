@@ -3020,7 +3020,8 @@ class _StreamingCall(StreamingWaitMonitor):
         reasoning_details: list = []  # OpenRouter replay data (signatures, encrypted blocks)
         pending_text_parts: list[str] = []
         from agent.chat_completion_helpers_tool_calls import _ToolCallAccumulator
-        tool_calls = _ToolCallAccumulator()
+        from agent.tool_arg_stream import listener_of
+        tool_calls = _ToolCallAccumulator(listener=listener_of(self.agent))
         tool_calls_acc = tool_calls.acc
         from agent.reasoning_carriers import StreamCarriers
         carriers = StreamCarriers()
@@ -3377,6 +3378,10 @@ class _StreamingCall(StreamingWaitMonitor):
         base_final_message = None
         text_watch, thinking_watch = RunawayStreamWatch(), RunawayStreamWatch()
         runaway = None
+        from agent.tool_arg_stream import listener_of, notify_begin, notify_fragment
+        args_listener = listener_of(self.agent)
+        notify_begin(args_listener)
+        tool_blocks: dict = {}  # content index -> (call id, tool name), for the argument listener
 
         from agent import relay_llm
         from agent.anthropic_adapter import normalize_stream_usage, sanitize_anthropic_kwargs
@@ -3419,6 +3424,7 @@ class _StreamingCall(StreamingWaitMonitor):
                     block = getattr(event, "content_block", None)
                     if block and getattr(block, "type", None) == "tool_use":
                         has_tool_use = True
+                        tool_blocks[getattr(event, "index", None)] = (getattr(block, "id", None), getattr(block, "name", None))
                         if getattr(block, "name", None):
                             self._emit_tool_started(block.name)
                             # Same as the chat_completions wire: a stream that dies inside the
@@ -3434,6 +3440,9 @@ class _StreamingCall(StreamingWaitMonitor):
                         if text_watch.feed(text):
                             runaway = "content"
                             break
+                    elif delta_type == "input_json_delta" and args_listener is not None:
+                        call_id, name = tool_blocks.get(getattr(event, "index", None), (None, None))
+                        notify_fragment(args_listener, call_id, name, getattr(delta, "partial_json", ""))
                     elif delta_type == "thinking_delta" and getattr(delta, "thinking", ""):
                         self._emit_reasoning(delta.thinking)
                         if thinking_watch.feed(delta.thinking):
