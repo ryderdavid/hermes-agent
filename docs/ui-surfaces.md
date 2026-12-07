@@ -1067,6 +1067,7 @@ envelope: it is a `MEDIA:<path>` line in the reply text that names an
 |---|---|---|---|---|
 | `a2ui` | envelope from `ui_render` and `ui_ask` (sections 7, 7a) | T0 | actions only: `ui.surface.action` (section 5); local bindings in the app | matches: live card inline |
 | `canvas` | envelope from `canvas_edit` and `ui.canvas.create` ([Canvas](#canvas)) | T1 | the bundled canvas page's typed channel in the app's trusted host, relayed by the app to `ui.canvas.apply` and the other canvas methods | matches: a static native preview inline, the bundled page in the workspace |
+| `mock` | envelope from `mock_render` and `mock_edit` ([Mock](#mock)): a sanitized node tree and rule list, never markup | T1 | the bundled Studio page's typed channel in the app's trusted host; the owner's comments ride `prompt.submit` `surface_context`, waivers and kept platforms `ui.mock.*` | matches: a static poster inline (text fallback while posters are unavailable), the bundled Studio in the workspace |
 | `MEDIA:` HTML | a `MEDIA:` line naming an `.html` file: an Open Design revision from `design_artifact_export`, or any HTML file the agent sends | T2 | none: no host channel, navigation blocked | deviation: the inline preview is a live, bridgeless WebView, not a poster. `transcript-placement-and-streaming` moves it to a poster |
 
 - What a renderer draws inside a surface has the surface's tier: canvas

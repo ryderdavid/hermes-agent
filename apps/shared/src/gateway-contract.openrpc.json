@@ -4705,6 +4705,60 @@
       }
     },
     {
+      "name": "ui.mock.targets",
+      "summary": "The owner keeps a target platform set for a mock from the Studio; stored on the next revision. A refusal is an error whose data.reason names the rule (unknown_surface, invalid_reason, ...).",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/MockTargetsParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/MockOwnerResult"
+        }
+      }
+    },
+    {
+      "name": "ui.mock.unwaive",
+      "summary": "The owner removes a waiver; stored as the next revision, so the next edit lints that rule. A refusal is an error whose data.reason names the rule (unknown_surface, invalid_reason, ...).",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/MockUnwaiveParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/MockOwnerResult"
+        }
+      }
+    },
+    {
+      "name": "ui.mock.waive",
+      "summary": "The owner waives one lint rule for one mock with a reason. The mock's latest refused attempt is linted again without it: stored as the next revision when it passes, else the remaining failures come back. The model's next turn is told. A refusal is an error whose data.reason names the rule (unknown_surface, invalid_reason, ...).",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/MockWaiveParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/MockOwnerResult"
+        }
+      }
+    },
+    {
       "name": "ui.surface.action",
       "summary": "Send a surface's action to the agent: the answer to a waiting ui_ask form (kind answer), else a hidden turn (kind follow_up). Idempotent per request_id; a refusal is an error whose data.reason is unknown_surface, stale_revision, unknown_action, too_large, not_actionable or busy.",
       "params": [
@@ -27600,6 +27654,229 @@
           "text"
         ],
         "title": "MoaReferencePayload",
+        "type": "object"
+      },
+      "MockOwnerResult": {
+        "additionalProperties": false,
+        "properties": {
+          "surface_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Surface Id"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Revision"
+          },
+          "stored": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stored"
+          },
+          "failures": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Failures"
+          }
+        },
+        "title": "MockOwnerResult",
+        "type": "object"
+      },
+      "MockRefusedPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "surface_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Surface Id"
+          },
+          "failures": {
+            "items": {},
+            "title": "Failures",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "failures"
+        ],
+        "title": "MockRefusedPayload",
+        "type": "object"
+      },
+      "MockTargetsParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "session_id",
+          "surface_id",
+          "targets"
+        ],
+        "title": "MockTargetsParams",
+        "type": "object"
+      },
+      "MockUnwaiveParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "surface_id",
+          "rule"
+        ],
+        "title": "MockUnwaiveParams",
+        "type": "object"
+      },
+      "MockWaiveParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "surface_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Surface Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Name"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "rule",
+          "reason"
+        ],
+        "title": "MockWaiveParams",
         "type": "object"
       },
       "ModelCapabilities": {
@@ -50980,6 +51257,34 @@
         "properties": {
           "surface": {
             "$ref": "#/components/schemas/SurfaceEnvelope"
+          },
+          "resolved": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Resolved"
+          },
+          "removed_mids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Removed Mids"
           }
         },
         "required": [
@@ -58260,6 +58565,18 @@
           "name": "payload",
           "schema": {
             "$ref": "#/components/schemas/CanvasHintPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ui.mock.refused",
+      "summary": "A mock_render or mock_edit was refused by the lint rules; nothing was stored. The Studio's findings sheet shows the failures and offers the owner a waiver.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/MockRefusedPayload"
           }
         }
       ]

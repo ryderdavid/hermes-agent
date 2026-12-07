@@ -155,6 +155,8 @@ method("ui.surface.action", params=SurfaceActionParams, result=SurfaceActionResu
 
 class SurfaceSnapshotPayload(Payload):
     surface: SurfaceEnvelope
+    resolved: list[JsonValue] | None = None  # renderer ``mock``: comments this revision closed, [{n, reply}]
+    removed_mids: list[str] | None = None  # renderer ``mock``: data-mids this revision removed
 
 
 event("ui.surface.snapshot", SurfaceSnapshotPayload,

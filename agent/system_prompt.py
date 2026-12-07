@@ -588,7 +588,7 @@ def _guidance_parts(agent: Any) -> list[str]:
             ) if getattr(agent, flag, True)
         ]
     parts.append(_tool_guidance_block(agent))  # None/empty entries are dropped by _join_tier
-    if {"ui_render", "canvas_edit"} & set(agent.valid_tool_names or ()):
+    if {"ui_render", "canvas_edit", "mock_render"} & set(agent.valid_tool_names or ()):
         # Tools only a session with a surface-drawing client has (toolsets.VIEWER_NEGOTIATED_TOOLSETS).
         from ui_surfaces.guidance import prompt_section
         from ui_surfaces.payload_form import for_provider

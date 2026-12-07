@@ -145,7 +145,7 @@ def test_the_toolset_is_folded_in_only_for_a_session_with_a_viewer_that_advertis
     # draws surfaces (this one advertised no canvas renderer), and stays None where none does.
     from toolsets import spelled_unrestricted
     assert server._surface_session_toolsets("ui-1", None, None) == ([*spelled_unrestricted(), "ui_surfaces"], None)
-    assert server._surface_session_toolsets("ui-2", None, ["x"]) == (None, ["x", "ui_surfaces", "ui_canvas"])
+    assert server._surface_session_toolsets("ui-2", None, ["x"]) == (None, ["x", "ui_surfaces", "ui_canvas", "ui_mock"])
     # A selection that names it without a capable viewer loses it.
     assert server._surface_session_toolsets("ui-2", ["file", "ui_surfaces"], None) == (["file"], None)
 
@@ -193,7 +193,7 @@ def test_a_tool_refresh_keeps_the_build_time_decision(gw):
     assert server._carry_surface_toolset(built_with, ["file", "web"], None) == (["file", "web", "ui_surfaces"], None)
     gw.advertise()  # a viewer that attaches later does not change a built agent's tools
     assert server._carry_surface_toolset(built_without, ["file", "web"], None) == (["file", "web"], None)
-    assert server._carry_surface_toolset(unrestricted_without, None, []) == (None, ["ui_surfaces", "ui_canvas"])
+    assert server._carry_surface_toolset(unrestricted_without, None, []) == (None, ["ui_surfaces", "ui_canvas", "ui_mock"])
 
 
 # ── ui_render ───────────────────────────────────────────────────────────────

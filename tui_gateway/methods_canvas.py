@@ -138,6 +138,9 @@ def _canvas_facts(sid: str, session: dict, db, surface, only: tuple = (), budget
 
 def _canvas_envelope(sid: str, session: dict, db, surface) -> dict:
     """A surface's wire envelope; a canvas's payload also carries ``facts``, read now and never stored."""
+    if surface.renderer == "mock":
+        from ui_surfaces.store import SurfaceStore
+        return _mock_envelope(session, SurfaceStore(db), surface.conversation_id, surface)  # methods_mock
     envelope = surface.envelope()
     if surface.renderer == "canvas":
         envelope["payload"] = {**surface.payload, "facts": _canvas_facts(sid, session, db, surface)}
