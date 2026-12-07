@@ -119,7 +119,10 @@ _KNOWN_PROVIDER_KEYS = {
     "api_mode", "transport", "model", "default_model", "models", "models_discovered",
     "context_length", "rate_limit_delay", "request_timeout_seconds", "stale_timeout_seconds",
     "discover_models", "extra_body", "extra_headers", "capabilities", "ssl_ca_cert", "ssl_verify",
-    "catalog_provider", "session_affinity_header"}
+    "catalog_provider", "session_affinity_header",
+    # Where the endpoint runs inference (agent/inference_locality.py): ``false`` keeps surfaces on a
+    # LAN proxy to a cloud model, ``true`` marks a host the address test cannot see as local.
+    "local"}
 
 
 def _pick_provider_base_url(entry: dict[str, Any], provider_key: str) -> str:
