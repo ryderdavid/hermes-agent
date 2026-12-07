@@ -1,0 +1,72 @@
+/* The Studio page's own styles: the frame the mock is drawn in, and the
+   Target overlay (outline and pins) in the app's primary colour, passed in
+   as --hermes-primary / --hermes-on-primary. The mock itself is styled only
+   by its pack and its own rules, inside a closed shadow root. */
+:root {
+  --hermes-primary: #6750a4;
+  --hermes-on-primary: #ffffff;
+  color-scheme: light dark;
+}
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+#studio {
+  display: flex;
+  justify-content: center;
+}
+.mock-frame {
+  display: block;
+  flex: none;
+}
+.mock-overlay {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.mock-outline {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--hermes-primary);
+  border-radius: 6px;
+  transition: left 220ms cubic-bezier(0.2, 0, 0, 1), top 220ms cubic-bezier(0.2, 0, 0, 1),
+    width 220ms cubic-bezier(0.2, 0, 0, 1), height 220ms cubic-bezier(0.2, 0, 0, 1);
+}
+.mock-outline[hidden] {
+  display: none;
+}
+.mock-pin {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font: 600 12px/1 system-ui, sans-serif;
+  background: var(--hermes-primary);
+  color: var(--hermes-on-primary);
+  border: 2px solid var(--hermes-primary);
+}
+.mock-pin[data-status="open"] {
+  background: var(--hermes-on-primary);
+  color: var(--hermes-primary);
+}
+.mock-pin[data-status="done"]::after {
+  content: "\2713";
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  font-size: 10px;
+}
+:root[data-reduced-motion] .mock-outline {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mock-outline {
+    transition: none;
+  }
+}
