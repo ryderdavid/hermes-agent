@@ -20,7 +20,8 @@
 
 ## 3. Milestone 3: agent shell commands
 
-- [ ] 3.1 After the Claude Code side updates `~/.local/bin/worktree-guard` to the in-repo rule, make sure it accepts the Hermes wire format: tool `terminal`, with the folder taken from `tool_input.workdir`, then `extra.terminal_cwd`, then `cwd`. Put the fix first in its message (Hermes keeps 400 characters).
-- [ ] 3.2 Register it as a `pre_tool_call` hook on `terminal` next to `bd-spec-check`. Ryder approves the hook at the hermes chat prompt.
-- [ ] 3.3 Add the rule to `~/.hermes/AGENTS.md`.
-- [ ] 3.4 In a hermes chat, show that `git worktree add ~/Code/foo` is blocked and `git worktree add .worktrees/foo` runs.
+- [x] 3.1 Ship the guard inside Hermes (Ryder, 2026-12-06: "Ship the guard inside Hermes then!"): `hermes_cli/worktree_guard.py`, using the rule in `worktree_paths`. It reads Claude Code (`Bash`, `cwd`) and Hermes `pre_tool_call` (`terminal`, folder from `tool_input.workdir`, then `extra.terminal_cwd`, then `cwd`) payloads, parses `git worktree add|move` with `-C`, a leading `cd`, and `-b`/`-B`/`--reason` values, and refuses `$` or backtick targets. Exit 2 with the fix first. Fast hook path: `<venv>/bin/python -I -m hermes_cli.worktree_guard` (about 0.04 s). CLI: `hermes worktree guard [--show | --path DIR [NAME]]` (about 0.8 s). `~/.local/bin/worktree-guard` remains the reference and a fallback for machines without Hermes. Verify `tests/hermes_cli/test_worktree_guard.py`.
+- [ ] 3.2 Deploy (Ryder's go-ahead), then point Claude Code's PreToolUse hook at the fast path (parent session).
+- [ ] 3.3 Register it as a Hermes `pre_tool_call` hook on `terminal` next to `bd-spec-check`. Ryder approves the hook at the hermes chat prompt.
+- [ ] 3.4 Add the rule to `~/.hermes/AGENTS.md`.
+- [ ] 3.5 In a hermes chat, show that `git worktree add ~/Code/foo` is blocked and `git worktree add .worktrees/foo` runs.

@@ -48,7 +48,24 @@ def build_worktree_parser(subparsers) -> None:
     worktree_restore.add_argument("--path", help="Restore here instead of the original path")
     worktree_restore.add_argument("--repo", help="Repo root (default: current repo)")
 
+    worktree_guard = worktree_subparsers.add_parser(
+        "guard", help="Pre-tool hook: refuse git worktree add/move outside <repo>/.worktrees/",
+        description="Reads Claude Code (Bash) or Hermes pre_tool_call (terminal) hook JSON on "
+            "stdin; exits 2 with the fix on stderr when a git worktree add/move targets anything "
+            "but <repo>/.worktrees/<name>. For hooks, the faster form is "
+            "`<venv>/bin/python -I -m hermes_cli.worktree_guard`.")
+    guard_mode = worktree_guard.add_mutually_exclusive_group()
+    guard_mode.add_argument("--show", action="store_true", help="Print the rule")
+    guard_mode.add_argument("--path", nargs="+", metavar=("DIR", "NAME"),
+                            help="Print where a worktree made from DIR (named NAME) must go")
+
     def _dispatch_worktree(_args):
+        if getattr(_args, "worktree_action", None) == "guard":
+            from hermes_cli.worktree_guard import main as guard_main
+            if _args.show:
+                return guard_main(["--show"])
+            return guard_main(["--path", *_args.path[:2]] if _args.path else [])
+
         from hermes_cli.worktree_cmd import cmd_worktree
 
         # argparse aliases set dest to the literal typed string ("ls"/"audit").

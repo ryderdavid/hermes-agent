@@ -40,9 +40,11 @@ exclusively within a dot folder that's in the repository in question." The trees
 - **Milestone 2.** Epic-run checkouts move from
   `<run_artifacts_root>/runs/<run>/checkouts/<folder>` to `<repo>/.worktrees/run-<run>-<folder>`.
   Snapshots and attempt folders stay in `run_artifacts_root`.
-- **Milestone 3.** Agent shell commands are held to the rule. Claude Code's `worktree-guard` is
-  registered as a Hermes `pre_tool_call` hook on `terminal`, and the rule is added to
-  `~/.hermes/AGENTS.md`.
+- **Milestone 3.** Agent shell commands are held to the rule. The guard ships inside Hermes
+  (`hermes_cli/worktree_guard.py`, fast path `python -I -m hermes_cli.worktree_guard`, CLI
+  `hermes worktree guard`) with the same rule as the helper. Claude Code's PreToolUse hook calls
+  it. It is registered as a Hermes `pre_tool_call` hook on `terminal` once Ryder approves, and the
+  rule is added to `~/.hermes/AGENTS.md`.
 
 ## Out of scope
 

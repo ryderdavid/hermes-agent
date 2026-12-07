@@ -52,8 +52,15 @@ Epic-run attempt checkouts SHALL be created at `<repo>/.worktrees/run-<run-id>-<
 - **WHEN** a run card's attempt starts
 - **THEN** its checkout is at `<repo>/.worktrees/run-<run-id>-<folder>`, and the run-worker container can read and write it
 
+### Requirement: Hermes ships the worktree guard
+Hermes SHALL ship a guard, `hermes_cli/worktree_guard.py`, that uses the rule in `hermes_cli/worktree_paths.py`. It SHALL run fast as `<venv>/bin/python -I -m hermes_cli.worktree_guard`, and also as `hermes worktree guard`. It SHALL accept Claude Code (`Bash`) and Hermes (`terminal`) hook payloads.
+
+#### Scenario: Both hook formats
+- **WHEN** the guard receives a Claude Code `Bash` payload with `cwd`, or a Hermes `terminal` payload with `tool_input.workdir` (else `extra.terminal_cwd`, else `cwd`)
+- **THEN** it judges the command from that folder, and a folder outside any git checkout passes
+
 ### Requirement: Agent shell commands follow the rule
-When Ryder has approved the hook, Hermes SHALL run `worktree-guard` as a `pre_tool_call` hook on `terminal`. The hook SHALL block a `git worktree add` or `git worktree move` whose target is outside `<repo>/.worktrees/`, and put the allowed path at the start of its message.
+The guard SHALL block a `git worktree add` or `git worktree move` whose target is outside `<repo>/.worktrees/`, with the allowed path at the start of its message. When Ryder has approved the hook, Hermes SHALL run it as a `pre_tool_call` hook on `terminal`.
 
 #### Scenario: Stray worktree from a chat
 - **WHEN** an agent in a Hermes chat runs `git worktree add ~/Code/foo` from `~/Code/proj`
