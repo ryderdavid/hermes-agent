@@ -227,7 +227,7 @@ class PosterWorker:
             if made:
                 try:
                     done(made)
-                except Exception as exc:  # a closed session must not stop the worker
+                except Exception as exc:  # health: allow BLE001 -- a closed session's callback must not stop the shared worker
                     diagnostics.log("mock_poster", reason=type(exc).__name__)
 
     def join(self, timeout: float = 10.0) -> None:

@@ -11,12 +11,14 @@ import sys
 import pytest
 
 from tests.tui_gateway import test_ui_canvas as canvas_tests
-from tests.tui_gateway.test_ui_mock import case, mk, render_args
+from tests.tui_gateway import test_ui_mock as mock_tests
+from tests.tui_gateway.test_ui_mock import case, render_args
 from tests.waiting import wait_until
 from tui_gateway import server
 from ui_surfaces import mock_posters
 
 gw = canvas_tests.gw
+mk = mock_tests.mk  # the fixture of the mock tests
 PNG = mock_posters.PNG_MAGIC + b"\x00" * 24
 
 

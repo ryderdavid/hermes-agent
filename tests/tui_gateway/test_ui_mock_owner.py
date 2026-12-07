@@ -5,13 +5,15 @@ platforms, comment closing with ``resolves``, and the standalone export on reque
 import pytest
 
 from tests.tui_gateway import test_ui_canvas as canvas_tests
-from tests.tui_gateway.test_ui_mock import case, mk, render_args
+from tests.tui_gateway import test_ui_mock as mock_tests
+from tests.tui_gateway.test_ui_mock import case, render_args
 from tools.design_artifact_store import check_standalone
 from tui_gateway import server
 from ui_surfaces import mock_comments
 from ui_surfaces.store import SurfaceStore
 
 gw = canvas_tests.gw
+mk = mock_tests.mk  # the fixture of the mock tests
 BRAND = "the emoji is the brand"
 
 

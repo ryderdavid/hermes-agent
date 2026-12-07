@@ -9,11 +9,13 @@ from types import SimpleNamespace
 import pytest
 
 from tests.tui_gateway import test_ui_canvas as canvas_tests
-from tests.tui_gateway.test_ui_mock import MOCK, case, mk, render_args
+from tests.tui_gateway import test_ui_mock as mock_tests
+from tests.tui_gateway.test_ui_mock import MOCK, case, render_args
 from tui_gateway import server
 from ui_surfaces import a2ui, service
 
 gw = canvas_tests.gw
+mk = mock_tests.mk  # the fixture of the mock tests
 NO_MOCK = {"schema": 1, "renderers": {"a2ui": {"versions": ["1.0"], "catalogs": [a2ui.HERMES_CATALOG_ID]},
                                       "canvas": {"versions": ["1"]}}}
 LM_STUDIO = {"provider": "lmstudio", "base_url": "http://127.0.0.1:1234/v1"}
@@ -85,3 +87,12 @@ def test_session_info_advertises_ui_mock_and_its_methods_are_served(gw):
     for name in ("ui.mock.waive", "ui.mock.unwaive", "ui.mock.targets"):
         assert name in METHODS and name in server._methods
     assert "ui.mock.refused" in EVENTS
+
+
+def test_a_delegated_child_never_gets_the_mock_tools():
+    from tools.delegate_tool_toolsets import _resolve_child_toolsets
+    from tools.worker_visuals import VisualTargets
+    parent = SimpleNamespace(enabled_toolsets=["file", "ui_surfaces", "ui_mock"], disabled_toolsets=None)
+    for grant in (None, VisualTargets(card="proof", canvas="plan")):
+        enabled, disabled = _resolve_child_toolsets(parent, None, "leaf", visual_targets=grant)
+        assert "ui_mock" not in enabled and not MOCK_TOOLS & _names(enabled, disabled)

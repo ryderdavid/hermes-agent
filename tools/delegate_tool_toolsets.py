@@ -22,7 +22,7 @@ DELEGATE_BLOCKED_TOOLS = frozenset(
     ]
 )
 DEFAULT_TOOLSETS = ["terminal", "file", "web"]
-VISUAL_TOOLS = frozenset({"ui_render", "canvas_edit", "design_artifact_export"})
+VISUAL_TOOLS = frozenset({"ui_render", "canvas_edit", "design_artifact_export", "mock_render", "mock_edit"})
 
 def _is_mcp_toolset_name(name: str) -> bool:
     """Return True for canonical MCP toolsets and their registered aliases."""

@@ -192,25 +192,40 @@ def test_the_patch_sequence_lands_on_every_expected_fragment(mk):
         "final_revision"]
 
 
+def _stale(result, expect):
+    assert result["reason"] == "stale_revision" and result["revision"] == expect["current_revision"]
+    assert f"revision {expect['current_revision']}" in result["error"]
+
+
+def _unknown_mid(result, expect):
+    assert result["reason"] == "unknown_mid" and result["mid"] == expect["unknown_mid"]
+    assert result["nearest"][0] in expect["nearest_first_in"]
+
+
+def _structural(result, expect):
+    assert (result["check"], result["vector"]) == (expect["check"], expect["vector"])
+
+
+def _lint_failed(result, expect):
+    assert [(f["rule"], f["mids"]) for f in result["failures"]] == [(f["rule"], f["mids"]) for f in expect["failures"]]
+
+
+def _unknown_field(result, expect):
+    assert result["reason"] == "unknown_field" and result["field"] == expect["field"]
+
+
+def _unknown_comment(result, expect):
+    assert result["reason"] == "unknown_comment"
+    assert (result["unknown"], result["open_comments"]) == (expect["unknown"], expect["open_comments"])
+
+
+_REFUSALS = {"refuse_stale": _stale, "refuse_unknown_mid": _unknown_mid, "refuse_structural": _structural,
+             "refuse_lint": _lint_failed, "refuse_unknown_field": _unknown_field,
+             "refuse_unknown_comment": _unknown_comment}
+
+
 def _check_refusal(result: dict, expect: dict) -> None:
-    kind = expect["result"]
-    if kind == "refuse_stale":
-        assert result["reason"] == "stale_revision" and result["revision"] == expect["current_revision"]
-        assert f"revision {expect['current_revision']}" in result["error"]
-    elif kind == "refuse_unknown_mid":
-        assert result["reason"] == "unknown_mid" and result["mid"] == expect["unknown_mid"]
-        assert result["nearest"][0] in expect["nearest_first_in"]
-    elif kind == "refuse_structural":
-        assert (result["check"], result["vector"]) == (expect["check"], expect["vector"])
-    elif kind == "refuse_lint":
-        assert [(f["rule"], f["mids"]) for f in result["failures"]] == [(f["rule"], f["mids"]) for f in expect["failures"]]
-    elif kind == "refuse_unknown_field":
-        assert result["reason"] == "unknown_field" and result["field"] == expect["field"]
-    elif kind == "refuse_unknown_comment":
-        assert result["reason"] == "unknown_comment"
-        assert (result["unknown"], result["open_comments"]) == (expect["unknown"], expect["open_comments"])
-    else:
-        raise AssertionError(kind)
+    _REFUSALS[expect["result"]](result, expect)
 
 
 def test_a_stale_edit_names_what_changed_and_keeps_the_newer_revision(mk):
