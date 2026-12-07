@@ -962,6 +962,7 @@ def _command_requires_pipe_stdin(command: str) -> bool:
 from tools.terminal_tool_guards import (
     _foreground_background_guidance, _safe_command_preview, _validate_workdir,
     gateway_lifecycle_block, locked_skill_block, self_repo_block, trailing_amp_background_command,
+    worktree_guard_block,
 )
 from tools.terminal_tool_background import _YIELDED_NOTE, spawn_background_process, yield_to_background_handler
 from tools.terminal_tool_result import finalize_foreground_result
@@ -1431,7 +1432,7 @@ def _pre_exec_block(
 
     Order matters: an epic-run worker's fixed hard denies first (``force`` cannot skip
     them), then gateway lifecycle (protects the running gateway), then the
-    dangerous-workdir check, then the self-repo guard (local only).
+    dangerous-workdir check, then the self-repo, locked-skill and worktree guards (local only).
     """
     from tools.run_worker_policy import command_fixed_deny
     run_worker_refusal = command_fixed_deny(command)
@@ -1450,7 +1451,8 @@ def _pre_exec_block(
             raise _Rejected(_error_json(workdir_error, status="blocked"))
     if env_type == "local":
         blocked = (self_repo_block(command=command, cwd=cwd, workdir=workdir, session_key=session_key)
-                   or locked_skill_block(command=command, cwd=cwd, workdir=workdir, session_key=session_key))
+                   or locked_skill_block(command=command, cwd=cwd, workdir=workdir, session_key=session_key)
+                   or worktree_guard_block(command=command, cwd=cwd, workdir=workdir, session_key=session_key))
         if blocked:
             raise _Rejected(blocked)
 

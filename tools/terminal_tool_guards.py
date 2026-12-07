@@ -11,6 +11,7 @@ keeps resolving.
 
 import json
 import logging
+import os
 import re
 import shlex
 import stat
@@ -365,6 +366,33 @@ def self_repo_block(
     if not hit:
         return None
     logger.warning("Blocked self-repo git mutation (command: %s)", _safe_command_preview(command))
+    return _blocked_json(msg, "blocked")
+
+
+def worktree_guard_block(*, command: str, cwd: str, workdir: Optional[str], session_key: str) -> Optional[str]:
+    """Refuse ``git worktree add|move`` outside ``<repo>/.worktrees/`` (OpenSpec in-repo-worktrees).
+
+    Built into the terminal tool, so every Hermes agent shell command is checked without a hook.
+    The rule and message are :func:`hermes_cli.worktree_guard.check`, the same code Claude Code's
+    hook runs. On unless ``worktrees.guard_shell_commands`` is false. Local backend only: the paths
+    are this host's. Returns the JSON error string when blocked, else None.
+    """
+    if "worktree" not in command:
+        return None
+    try:
+        from hermes_cli.config import load_config_readonly
+        if (load_config_readonly().get("worktrees") or {}).get("guard_shell_commands", True) is False:
+            return None
+    except Exception:  # health: allow BLE001 -- unreadable config: keep the default (on)
+        pass
+    from hermes_cli.worktree_guard import check
+    from tools.terminal_tool import _resolve_command_cwd
+
+    guard_cwd = _resolve_command_cwd(workdir=workdir, default_cwd=cwd, session_key=session_key)
+    msg = check(command, Path(os.path.expanduser(guard_cwd or os.getcwd())))
+    if not msg:
+        return None
+    logger.warning("Blocked worktree outside <repo>/.worktrees (command: %s)", _safe_command_preview(command))
     return _blocked_json(msg, "blocked")
 
 

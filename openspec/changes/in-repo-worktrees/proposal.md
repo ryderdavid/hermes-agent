@@ -42,9 +42,9 @@ exclusively within a dot folder that's in the repository in question." The trees
   Snapshots and attempt folders stay in `run_artifacts_root`.
 - **Milestone 3.** Agent shell commands are held to the rule. The guard ships inside Hermes
   (`hermes_cli/worktree_guard.py`, fast path `python -I -m hermes_cli.worktree_guard`, CLI
-  `hermes worktree guard`) with the same rule as the helper. Claude Code's PreToolUse hook calls
-  it. It is registered as a Hermes `pre_tool_call` hook on `terminal` once Ryder approves, and the
-  rule is added to `~/.hermes/AGENTS.md`.
+  `hermes worktree guard`) with the same rule as the helper. The terminal tool runs the same check
+  as built-in code (`worktrees.guard_shell_commands`, default true), so no hook is needed in Hermes.
+  Claude Code's PreToolUse hook calls the fast path. The rule is added to `~/.hermes/AGENTS.md`.
 
 ## Out of scope
 

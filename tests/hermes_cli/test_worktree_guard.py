@@ -104,3 +104,37 @@ def test_runs_as_a_module_with_the_hook_exit_code(repo):
                        input=_bash("git worktree add ../stray", repo), capture_output=True, text=True,
                        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)}, check=False)
     assert r.returncode == 2 and r.stderr.startswith("Use: git worktree add")
+
+
+# ── built into the terminal tool (Ryder: "make it part of its standard install") ─────────────
+
+
+def _pre_exec(command, repo):
+    import tools.terminal_tool as tt
+    try:
+        tt._pre_exec_block(command, env=None, env_type="local", cwd=str(repo), workdir=str(repo),
+                           session_key="worktree-guard-test")
+    except tt._Rejected as rejected:
+        return json.loads(rejected.args[0] if rejected.args else str(rejected))
+    return None
+
+
+def test_terminal_tool_refuses_a_stray_worktree_and_allows_an_in_repo_one(repo):
+    refused = _pre_exec("git worktree add ../x -b x", repo)
+    assert refused is not None and refused["status"] == "blocked" and refused["exit_code"] == 1
+    assert refused["error"].startswith(f"Use: git worktree add {repo}/.worktrees/<name>")
+    assert _pre_exec("git worktree add .worktrees/x -b x", repo) is None
+    assert _pre_exec("git status", repo) is None
+
+
+def test_the_config_switch_turns_the_terminal_check_off(repo):
+    from hermes_constants import get_hermes_home
+    (get_hermes_home() / "config.yaml").write_text("worktrees:\n  guard_shell_commands: false\n")
+    assert _pre_exec("git worktree add ../x -b x", repo) is None
+    (get_hermes_home() / "config.yaml").write_text("worktrees:\n  guard_shell_commands: true\n")
+    assert _pre_exec("git worktree add ../x -b x", repo) is not None
+
+
+def test_the_switch_is_on_by_default():
+    from hermes_cli.config_defaults import DEFAULT_CONFIG
+    assert DEFAULT_CONFIG["worktrees"]["guard_shell_commands"] is True

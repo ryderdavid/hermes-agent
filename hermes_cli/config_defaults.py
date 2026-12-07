@@ -478,6 +478,9 @@ DEFAULT_CONFIG = {
         # removed first. Live, young and Kanban trees are never counted or touched. 0 = off.
         "max_total_gb": 0,
         "install_state_retention_days": 14,  # installs/<key> of a missing checkout, unused this long, goes; 0 = never
+        # The terminal tool refuses `git worktree add|move` outside <repo>/.worktrees/ (OpenSpec
+        # in-repo-worktrees; hermes_cli/worktree_guard.py). false = let agents put worktrees anywhere.
+        "guard_shell_commands": True,
     },
     # Filesystem checkpoints: snapshot the working directory once per turn (on the first
     # write_file/patch call); restore with /rollback. Opt-in via `hermes chat --checkpoints` or
