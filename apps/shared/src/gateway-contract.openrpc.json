@@ -1898,7 +1898,7 @@
     },
     {
       "name": "keys.restore_previous",
-      "summary": "Within 10 minutes of a keys.set that replaced a value, put the previous value back. data.reason nothing_to_restore when there is none.",
+      "summary": "Within 10 minutes of a keys.set that replaced a value, put the previous value back (or map the slot back to the item it was remapped away from). data.reason nothing_to_restore when there is none.",
       "params": [
         {
           "name": "params",
@@ -1916,7 +1916,7 @@
     },
     {
       "name": "keys.set",
-      "summary": "Add or replace a key in 1Password, map it, apply it to its owner and test it. Errors carry data.reason: nonce_invalid, nonce_expired, write_failed (rolled back), not_hermes_item.",
+      "summary": "Add or replace a key in 1Password, map it, apply it to its owner and test it. A slot mapped to an item Hermes did not create is remapped to a new hermes item; the old item is untouched. Errors carry data.reason: nonce_invalid, nonce_expired, write_failed (rolled back), not_hermes_item.",
       "params": [
         {
           "name": "params",

@@ -176,7 +176,7 @@ def test_restore_previous_only_within_ten_minutes(env, monkeypatch):
     real = cw.time.time
     monkeypatch.setattr(cw, "time", types.SimpleNamespace(time=lambda: real() + 30))
     late = cw._replaced[(str(env.home), "GH_PAT")]
-    cw._replaced[(str(env.home), "GH_PAT")] = (late[0], late[1] - cw.RESTORE_WINDOW)
+    cw._replaced[(str(env.home), "GH_PAT")] = (late[0], late[1] - cw.RESTORE_WINDOW, late[2])
     assert _reason(_call("keys.restore_previous", {"id": "GH_PAT", "nonce": nonce})) == "nothing_to_restore"
     assert env.vault.value(env.gh_item) == SECRETS["NEW"]
 
@@ -252,11 +252,85 @@ def test_connect_down_is_write_failed(env):
     assert "LINEAR_API_KEY" not in _mapping(env.home)
 
 
-def test_set_on_someone_elses_item_is_refused(env):
+def _hermes_items(env, slot_id):
+    return {i: it for i, it in env.vault.items.items() if slot_id in (it.get("tags") or [])}
+
+
+def test_replace_on_someone_elses_item_remaps_to_a_new_hermes_item(env):
+    """The old item is left byte-identical; a new hermes item holds the key and the slot points to it."""
+    import copy
+    from agent.secret_scope import get_secret
+    before = copy.deepcopy(env.vault.items[env.custom_item])
     reply = _set("CUSTOM_TOKEN", SECRETS["NEW"])
-    assert _reason(reply) == "not_hermes_item"
-    assert env.vault.value(env.custom_item) == SECRETS["CUSTOM_TOKEN"]
-    assert "PUT" not in [m for m, _ in env.vault.calls]
+    assert "error" not in reply, reply
+    assert reply["result"]["outcome"] == "working"
+    assert reply["result"]["slot"]["last4"] == "ASDF"
+    assert env.vault.items[env.custom_item] == before
+    assert ("PUT", f"/v1/vaults/{VAULT_ID}/items/{env.custom_item}") not in env.vault.calls
+    new = _hermes_items(env, "CUSTOM_TOKEN")
+    assert len(new) == 1
+    (new_id, item), = new.items()
+    assert item["tags"] == ["hermes", "CUSTOM_TOKEN"] and env.vault.value(new_id) == SECRETS["NEW"]
+    assert _mapping(env.home)["CUSTOM_TOKEN"] == f"op://{VAULT_ID}/{new_id}/credential"
+    assert get_secret("CUSTOM_TOKEN") == SECRETS["NEW"]
+    assert env.reconnected == ["custom"]
+
+
+def test_restore_after_a_remap_maps_back_to_the_old_item(env):
+    import copy
+    from agent.secret_scope import get_secret
+    old_ref = _mapping(env.home)["CUSTOM_TOKEN"]
+    before = copy.deepcopy(env.vault.items[env.custom_item])
+    env.probe_ok = False
+    assert _set("CUSTOM_TOKEN", SECRETS["NEW"])["result"]["outcome"] == "failing"
+    (new_id,) = _hermes_items(env, "CUSTOM_TOKEN")
+    env.probe_ok = True
+    reply = _call("keys.restore_previous", {"id": "CUSTOM_TOKEN", "nonce": _nonce("CUSTOM_TOKEN")})
+    assert "error" not in reply, reply
+    assert reply["result"]["outcome"] == "working"
+    assert reply["result"]["slot"]["last4"] == "MNBV"
+    assert _mapping(env.home)["CUSTOM_TOKEN"] == old_ref
+    assert new_id not in env.vault.items
+    assert env.vault.items[env.custom_item] == before
+    assert get_secret("CUSTOM_TOKEN") == SECRETS["CUSTOM_TOKEN"]
+    assert env.reconnected == ["custom", "custom"]
+    again = _call("keys.restore_previous", {"id": "CUSTOM_TOKEN", "nonce": _nonce("CUSTOM_TOKEN")})
+    assert _reason(again) == "nothing_to_restore"
+
+
+def test_restore_after_a_remap_keeps_the_new_item_when_the_remap_back_fails(env, monkeypatch):
+    from tui_gateway import server
+    assert "error" not in _set("CUSTOM_TOKEN", SECRETS["NEW"])
+    (new_id,) = _hermes_items(env, "CUSTOM_TOKEN")
+    new_ref = _mapping(env.home)["CUSTOM_TOKEN"]
+
+    def broken(updates):
+        raise OSError("disk full")
+    monkeypatch.setattr(server, "_write_config_keys", broken)
+    reply = _call("keys.restore_previous", {"id": "CUSTOM_TOKEN", "nonce": _nonce("CUSTOM_TOKEN")})
+    assert _reason(reply) == "write_failed"
+    assert new_id in env.vault.items
+    assert _mapping(env.home)["CUSTOM_TOKEN"] == new_ref
+
+
+def test_remap_rolls_back_when_the_config_write_fails(env, monkeypatch):
+    import copy
+    from tui_gateway import server
+    old_ref = _mapping(env.home)["CUSTOM_TOKEN"]
+    before = copy.deepcopy(env.vault.items[env.custom_item])
+
+    def broken(updates):
+        raise OSError("disk full")
+    monkeypatch.setattr(server, "_write_config_keys", broken)
+    reply = _set("CUSTOM_TOKEN", SECRETS["NEW"])
+    assert _reason(reply) == "write_failed"
+    assert _hermes_items(env, "CUSTOM_TOKEN") == {}
+    assert [m for m, _ in env.vault.calls].count("DELETE") == 1
+    assert _mapping(env.home)["CUSTOM_TOKEN"] == old_ref
+    assert env.vault.items[env.custom_item] == before
+    assert env.reconnected == []
+    assert _reason(_call("keys.restore_previous", {"id": "CUSTOM_TOKEN",
+                                                   "nonce": _nonce("CUSTOM_TOKEN")})) == "nothing_to_restore"
 
 
 def test_sign_in_slot_has_no_key(env):

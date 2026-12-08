@@ -5,6 +5,10 @@ one name in the running gateway and reconnect only its owner, then test. A step 
 the earlier ones: a new item that could not be mapped is deleted, an updated item gets its previous
 value back.
 
+Only items Hermes created are updated in place. A slot mapped to any other item gets a new hermes
+item and is remapped to it; the old item is never touched, and ``keys.restore_previous`` maps back
+to it.
+
 Confirmation (D6): ``keys.set``, ``keys.restore_previous`` and ``keys.move_to_1password`` need a
 one-time nonce from :func:`challenge`, bound to the slot, valid for 60 seconds. The client asks for
 it only after a strong biometric, so the nonce is the proof.
@@ -55,7 +59,9 @@ class WriteContext:
 
 _lock = threading.Lock()
 _nonces: dict[str, tuple[str, str, float, bool]] = {}  # nonce -> (home, slot id, expires_at, spent)
-_replaced: dict[tuple[str, str], tuple[str, float]] = {}  # (home, slot id) -> (mapping ref, replaced_at)
+# (home, slot id) -> (mapping ref after the replace, replaced_at, mapping ref before it when the replace
+# remapped away from an item Hermes did not create, else None)
+_replaced: dict[tuple[str, str], tuple[str, float, Optional[str]]] = {}
 
 
 def challenge(home: Path, slot_id: str) -> dict[str, Any]:
@@ -238,13 +244,18 @@ def set_key(ctx: WriteContext, slot, value: str) -> dict[str, Any]:
     cfg = dict(ctx.load_cfg() or {})
     ref = current_ref(slot, cfg)
     path = mapping_path(slot)
+    remapped_from = None
     try:
+        from agent.onepassword_writer import is_hermes_item
         writer = _writer(cfg, ref)
         item_id = writer.item_id_for(ref) if ref else None
-        if item_id is not None:
+        if item_id is not None and is_hermes_item(writer.get(item_id)):
             writer.update(item_id, value)
             created = False
         else:
+            # No item, or one Hermes did not create: a new hermes item, remapped; the old one is
+            # never touched (its reference is kept for keys.restore_previous).
+            remapped_from = ref if item_id is not None else None
             item_id = writer.create(slot.id, slot.display_name, value)
             created = True
     except Exception as exc:  # health: allow BLE001 -- every Connect failure is a refusal; nothing was written
@@ -262,10 +273,10 @@ def set_key(ctx: WriteContext, slot, value: str) -> dict[str, Any]:
         raise KeyWriteRefused("write_failed", f"Could not apply the key ({_describe(exc)}); it was rolled back") from None
     key = (str(ctx.home), slot.id)
     with _lock:
-        if created:
+        if created and remapped_from is None:
             _replaced.pop(key, None)
         else:
-            _replaced[key] = (new_ref, time.time())
+            _replaced[key] = (new_ref, time.time(), remapped_from)
     outcome = _test(ctx, slot)
     return {"slot": _describe_slot(ctx, slot), "outcome": outcome}
 
@@ -294,6 +305,8 @@ def restore_previous(ctx: WriteContext, slot) -> dict[str, Any]:
         entry = _replaced.get(key)
     if entry is None or time.time() - entry[1] > RESTORE_WINDOW or ref != entry[0]:
         raise KeyWriteRefused("nothing_to_restore", "There is no previous key to restore")
+    if entry[2] is not None:
+        return _restore_mapping(ctx, slot, key, new_ref=ref, old_ref=entry[2])
     try:
         writer = _writer(cfg, ref)
         item_id = writer.item_id_for(ref)
@@ -305,6 +318,39 @@ def restore_previous(ctx: WriteContext, slot) -> dict[str, Any]:
         raise _connect_failed(exc) from None
     with _lock:
         _replaced.pop(key, None)
+    outcome = _test(ctx, slot)
+    return {"slot": _describe_slot(ctx, slot), "outcome": outcome}
+
+
+def _restore_mapping(ctx: WriteContext, slot, key, *, new_ref: str, old_ref: str) -> dict[str, Any]:
+    """Undo a replace that remapped away from an item Hermes did not create: map the slot back to
+    that item (no value handled here), re-resolve, and delete the new hermes item only once the
+    mapping is back."""
+    cfg = dict(ctx.load_cfg() or {})
+    try:
+        writer = _writer(cfg, new_ref)
+    except Exception as exc:  # health: allow BLE001 -- nothing changed yet
+        raise _connect_failed(exc) from None
+    try:
+        ctx.write_mapping(mapping_path(slot), old_ref)
+    except Exception as exc:  # health: allow BLE001 -- the new item stays mapped; nothing changed
+        raise KeyWriteRefused("write_failed", f"Could not restore the previous key ({type(exc).__name__})") from None
+    with _lock:
+        _replaced.pop(key, None)
+    failure = None
+    try:
+        _apply(ctx, slot, writer._client.read(old_ref))
+    except Exception as exc:  # health: allow BLE001 -- reported below, after the cleanup
+        failure = exc
+    try:
+        new_id = writer.item_id_for(new_ref)
+        if new_id is not None:
+            writer.delete(new_id)
+    except Exception as exc:  # health: allow BLE001 -- the mapping is back; a leftover item is harmless
+        logger.warning("keys: could not delete the replaced item for %s (%s)", slot.id, type(exc).__name__)
+    if failure is not None:
+        raise KeyWriteRefused("write_failed", f"The previous key is mapped again but could not be applied "
+                                              f"({_describe(failure)})")
     outcome = _test(ctx, slot)
     return {"slot": _describe_slot(ctx, slot), "outcome": outcome}
 

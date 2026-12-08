@@ -144,10 +144,12 @@ method("keys.test", params=KeysGetParams, result=KeysTestResult,
 method("keys.challenge", params=KeysGetParams, result=KeysChallengeResult,
        doc="A one-time nonce (60 s) proving a fresh confirmation for one slot's next write.")
 method("keys.set", params=KeysSetParams, result=KeysWriteResult,
-       doc="Add or replace a key in 1Password, map it, apply it to its owner and test it. Errors carry "
-           "data.reason: nonce_invalid, nonce_expired, write_failed (rolled back), not_hermes_item.")
+       doc="Add or replace a key in 1Password, map it, apply it to its owner and test it. A slot mapped to "
+           "an item Hermes did not create is remapped to a new hermes item; the old item is untouched. "
+           "Errors carry data.reason: nonce_invalid, nonce_expired, write_failed (rolled back), not_hermes_item.")
 method("keys.restore_previous", params=KeysNonceParams, result=KeysWriteResult,
-       doc="Within 10 minutes of a keys.set that replaced a value, put the previous value back. "
+       doc="Within 10 minutes of a keys.set that replaced a value, put the previous value back (or map "
+           "the slot back to the item it was remapped away from). "
            "data.reason nothing_to_restore when there is none.")
 method("keys.remove", params=KeysGetParams, result=KeysRemoveResult,
        doc="Unmap the slot and keep the vault item; its owner reconnects without it.")

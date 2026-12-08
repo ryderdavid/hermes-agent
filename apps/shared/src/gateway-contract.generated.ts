@@ -7647,9 +7647,9 @@ export interface RpcMethods {
   'keys.move_to_1password': { params: KeysNonceParams; result: KeysMoveResult }
   /** Unmap the slot and keep the vault item; its owner reconnects without it. */
   'keys.remove': { params: KeysGetParams; result: KeysRemoveResult }
-  /** Within 10 minutes of a keys.set that replaced a value, put the previous value back. data.reason nothing_to_restore when there is none. */
+  /** Within 10 minutes of a keys.set that replaced a value, put the previous value back (or map the slot back to the item it was remapped away from). data.reason nothing_to_restore when there is none. */
   'keys.restore_previous': { params: KeysNonceParams; result: KeysWriteResult }
-  /** Add or replace a key in 1Password, map it, apply it to its owner and test it. Errors carry data.reason: nonce_invalid, nonce_expired, write_failed (rolled back), not_hermes_item. */
+  /** Add or replace a key in 1Password, map it, apply it to its owner and test it. A slot mapped to an item Hermes did not create is remapped to a new hermes item; the old item is untouched. Errors carry data.reason: nonce_invalid, nonce_expired, write_failed (rolled back), not_hermes_item. */
   'keys.set': { params: KeysSetParams; result: KeysWriteResult }
   /** Make the cheapest real call for the slot's owner, record the status and return the slot; never a value. */
   'keys.test': { params: KeysGetParams; result: KeysTestResult }
