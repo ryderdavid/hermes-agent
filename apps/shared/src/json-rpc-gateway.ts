@@ -178,6 +178,11 @@ export class JsonRpcGatewayClient {
     return false
   }
 
+  /** The `surfaces` this client advertises at each `gateway.ready` (`JsonRpcRequestChannelOptions.surfaces`); none by default. */
+  protected surfacesAdvertisement(): Record<string, unknown> | null {
+    return null
+  }
+
   constructor(options: GatewayClientOptions = {}) {
     this.options = {
       closedErrorMessage: options.closedErrorMessage ?? 'WebSocket closed',
@@ -199,6 +204,7 @@ export class JsonRpcGatewayClient {
     this.channel = new JsonRpcRequestChannel({
       createRequestId: this.options.createRequestId,
       desktopLocal: () => this.isDesktopLocal(),
+      surfaces: () => this.surfacesAdvertisement(),
       heartbeatDeadlineMs: this.options.heartbeatDeadlineMs,
       heartbeatIntervalMs: this.options.heartbeatIntervalMs,
       // Desktop/web and the TUI alike count any inbound frame as liveness

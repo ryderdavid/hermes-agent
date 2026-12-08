@@ -24,6 +24,7 @@
     "./i18n": "./src/i18n.ts",
     "./interpolation": "./src/interpolation.ts",
     "./json-rpc-channel": "./src/json-rpc-channel.ts",
+    "./mcp-app-transport": "./src/mcp-app-transport.ts",
     "./model-search-text": "./src/model-search-text.ts",
     "./plan-usage": "./src/plan-usage.ts",
     "./prompt-history": "./src/node/prompt-history.ts",

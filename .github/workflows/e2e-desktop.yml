@@ -65,6 +65,13 @@ jobs:
       - name: Prepare locked Electron runtime
         run: node scripts/build/electron-runtime.mjs --source .
 
+      # openspec mcp-apps-host (design M7): the genUI D15 hostile page against a real MCP App view with real
+      # TCP and UDP listeners. Any open channel fails the build; mcp-app-gate.test.ts keeps MCP Apps off on
+      # an Electron this test has not passed on.
+      - name: MCP App hostile-page gate
+        working-directory: apps/desktop
+        run: xvfb-run -a --server-args="-screen 0 1280x1024x24" pnpm run test:mcp-app-hostile
+
       # ── Build desktop app ─────────────────────────────────────────────
       # The Playwright step below runs `pnpm run build` before testing so
       # dist/ is always fresh — no separate build step needed here.

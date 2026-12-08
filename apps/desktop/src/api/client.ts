@@ -8,6 +8,7 @@ import {
 } from '@hermes/shared'
 import { map, type MapStore } from 'nanostores'
 
+import { mcpAppSurfacesAdvertisement } from '@/app/mcp-apps/desktop-host'
 import type { HermesApiRequest } from '@/global'
 
 import { CanonicalDesktopProtocol, canonicalProfile, canonicalPromptParams, canonicalSessionKey, openGatewaySocket, recordCanonicalOwner, splitRewindSubmit } from './canonical-protocol'
@@ -327,6 +328,11 @@ export class HermesGateway extends JsonRpcGatewayClient {
 
   protected override isDesktopLocal(): boolean {
     return this.nativeDial
+  }
+
+  /** A desktop MCP App host advertises `mcp_app` and `ui.mcp.desktop_host` (app/mcp-apps/desktop-host.ts). */
+  protected override surfacesAdvertisement(): Record<string, unknown> | null {
+    return mcpAppSurfacesAdvertisement(this)
   }
 
   /** The session wire this connection negotiated; null until its readiness settles. */

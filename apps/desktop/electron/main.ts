@@ -380,6 +380,9 @@ import {
   waitForManagedSshBootstrapFence,
   waitForManagedUpdateOperations
 } from './managed-ssh-update'
+import { mcpAppsEnabled } from './mcp-app-gate'
+import { openMcpAppView } from './mcp-app-host'
+import { registerMcpAppIpc } from './mcp-app-host-ipc'
 import { registerMcpOauthCallbackIpc } from './mcp-oauth-callback-ipc'
 import { isMediaCapturePermission } from './media-capture-permission'
 import { createMediaProtocolHandler, MEDIA_PROTOCOL, mediaProtocolDownloadName } from './media-protocol'
@@ -800,6 +803,7 @@ let f12Blocked = false
 // Dev (`pnpm run dev`) and prod both load the esbuild output from dist/.
 const PRELOAD_PATH = path.join(APP_ROOT, 'dist', 'electron-preload.js')
 const PREVIEW_GUEST_PRELOAD_PATH = path.join(APP_ROOT, 'dist', 'preview-guest-preload.js')
+const MCP_APP_HOST_PRELOAD_PATH = path.join(APP_ROOT, 'dist', 'mcp-app-host-preload.js')
 
 // Remote displays (SSH X11 forwarding, VNC, RDP) make Chromium's GPU
 // compositor flicker — accelerated layers can't be presented cleanly over the
@@ -14008,6 +14012,14 @@ ipcMain.handle('hermes:window:openInstance', async (event, options) => {
   return { ok: true }
 })
 registerWindowControlIpc(ipcMain, sender => BrowserWindow.fromWebContents(sender))
+// MCP App views (openspec mcp-apps-host): on only where this Electron passed the hostile-page gate.
+registerMcpAppIpc({
+  ipcMain,
+  enabled: () => mcpAppsEnabled(),
+  openView: openMcpAppView,
+  preloadPath: MCP_APP_HOST_PRELOAD_PATH,
+  devTools: !IS_PACKAGED
+})
 ipcMain.handle('hermes:window:openBrowser', async (_event, tabId) => {
   if (typeof tabId !== 'string' || !tabId.trim()) {
     return { ok: false, error: 'invalid-tab-id' }
