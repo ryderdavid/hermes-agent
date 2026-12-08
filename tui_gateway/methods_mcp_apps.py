@@ -185,9 +185,13 @@ def _mcp_view_ports(sid: str, session: dict):
         else:
             description = (f"An app view from MCP server '{server}' asked to run '{tool}'. Approve to run it, or "
                            "deny to block it.")
+        remember_key = None if destructive else _trust_approval_key(server, tool)
+        ask_owner = session.get("ask_owner")
         try:
+            if ask_owner is not None:  # a Desktop chat on the session authority: that chat's approval card
+                return ask_owner(head + ".", description, remember_key=remember_key)
             answer = request_elicitation_consent(head + ".", description, surface=f"mcp-app/{server}", title=head,
-                                                 remember_key=None if destructive else _trust_approval_key(server, tool))
+                                                 remember_key=remember_key)
         except Exception:
             return False
         return answer == "accept"
@@ -212,6 +216,8 @@ def _mcp_view_ports(sid: str, session: dict):
 
     def post_message(view, block: str) -> bool:
         import uuid
+        if (post := session.get("post_message")) is not None:
+            return post(block)  # a Desktop chat on the session authority: a hidden turn of that chat
 
         from tui_gateway.gateway_text import gateway_text
         submitted = _methods["prompt.submit"](None, {
@@ -244,7 +250,7 @@ def _mcp_mediate(rid, params: dict, message) -> dict:
     if (surface := _mcp_app_surface(session, surface_id)) is None:
         return _err(rid, 4004, "no app view with that id in this session", {"reason": "unknown_surface"})
     view = View(sid, surface.surface_id, surface.status, surface.payload)
-    approval = set_current_session_key(session["session_key"])
+    approval = set_current_session_key(session.get("approval_key") or session["session_key"])
     tokens = _set_session_context(session["session_key"], ui_session_id=sid)
     try:
         with _session_profile_runtime_scope(session):

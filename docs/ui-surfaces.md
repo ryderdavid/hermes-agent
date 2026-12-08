@@ -1638,7 +1638,19 @@ its snapshot goes onto the chat's event stream, and `ui.mcp.*` naming
 that chat is served only to a connection attached to it. `Hermes.app`
 opens a view once when an `mcp_app` snapshot arrives for a chat it
 views. A tool call with no session at all logs `ui_surface mcp_app
-reason=no_session`.
+reason=no_session`. The mediator is the same; only two of its ports
+change for such a chat. An accepted `ui/message` is admitted to that
+chat's queue as a hidden turn (`display_kind: hidden`), submitted as the
+attached viewer that forwarded it; its `@` characters are written as the
+JSON escape `@`, because the authority expands `@file:` and `@url:`
+references in admitted text (tui_gateway keeps a surface's text literal
+with `GatewayText` instead). If the chat does not take it, the reason is
+`not_delivered`. A tool call that the trust policy asks about, and every
+destructive call, is asked on the chat's own approval card (the
+`approval` server request to its attached viewers): no answer, a timeout
+or no viewer counts as a deny. "Allow for this session" is kept under
+the chat's route, the key its own turns use, so it covers the chat's
+turns and its views alike. Destructive calls are offered once/deny only.
 
 **`ui.mcp.resource {session_id, surface_id, uri?}`.** The view document,
 read through the declaring server's own connection and only for the

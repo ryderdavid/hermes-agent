@@ -20,7 +20,7 @@ import pytest
 from gateway import local_desktop_ui
 from gateway.session_context import clear_session_vars, set_session_vars
 from tests.tui_gateway.test_ui_mcp_apps import DESKTOP, RESULT
-from tests.tui_gateway.test_ui_surfaces import _transport, gw  # noqa: F401 -- fixture
+from tests.tui_gateway.test_ui_surfaces import _transport, gw
 from tests.ui_surfaces.mcp_app_fixture import HTML, SERVER, connected
 from tui_gateway import server
 from tui_gateway.transport import FanoutTransport, bind_transport, reset_transport
@@ -43,7 +43,7 @@ class _Stream:
 
 
 @pytest.fixture
-def desk(gw, monkeypatch):  # noqa: F811 -- the imported fixture
+def desk(gw, monkeypatch):
     """*gw* plus a session authority holding the Desktop chat ``local-abc123`` (stored as ``desk``), its viewer
     connected as a desktop MCP App host, and the fixture server connected."""
     gw.db.create_session(PHYSICAL, source="local")
@@ -171,3 +171,178 @@ def test_wire_records_the_turns_owner_until_release():
     finally:
         clear_session_vars(tokens)
         local_desktop_ui._process_routes.pop(ROUTE, None)
+
+
+# ── what a view asks of a Desktop chat on the session authority ───────────────────────────────
+
+class _Owner:
+    """The Desktop chat's owner at its approval card: answers each ``approval`` server request with *choice*
+    (``None``: never answers)."""
+
+    def __init__(self, choice="once"):
+        self.choice, self.asked = choice, []
+
+    def write(self, frame) -> bool:
+        if frame.get("method") == "approval":
+            self.asked.append(frame["params"])
+            if self.choice is not None:
+                from gateway import session_server_requests
+                session_server_requests.resolve({"jsonrpc": "2.0", "id": frame["id"], "result": {"choice": self.choice}})
+        return True
+
+
+@pytest.fixture
+def chat(desk, monkeypatch):
+    """*desk* with the session authority's slice a view's ``ui/message`` and approval need: the chat's route and
+    attached viewer (its actor), the gateway loop running, and an admission that records what it is given. The
+    sidecar's own paths (``prompt.submit``, ``request_elicitation_consent``) record any use: none is expected."""
+    import asyncio
+    import threading
+
+    from tools.approval import clear_session
+    live = desk.authority.sessions[LOGICAL]
+    live.route, desk.actor = ROUTE, SimpleNamespace(subject="owner", transport_id="desk-viewer")
+    live.subscribers = {"sub-1": desk.actor}
+    desk.authority.events = {"desk-viewer": desk.viewer}
+    desk.submitted, desk.refusal, desk.sidecar = [], None, []
+
+    async def submit(actor, request):
+        if desk.refusal is not None:
+            raise desk.refusal
+        desk.submitted.append((actor, request))
+        return SimpleNamespace(status="queued")
+
+    desk.authority.submit = submit
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    desk.authority.runner = SimpleNamespace(_gateway_loop=loop)
+    desk.owner = _Owner()
+    monkeypatch.setattr(desk.viewer, "write", lambda frame: desk.viewer.frames.append(frame) or desk.owner.write(frame),
+                        raising=False)
+    monkeypatch.setitem(server._methods, "prompt.submit", lambda rid, params: desk.sidecar.append(params) or {})
+    monkeypatch.setattr("tools.approval_prompt.request_elicitation_consent",
+                        lambda *a, **k: desk.sidecar.append(a) or "accept")
+    try:
+        yield desk
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(timeout=5)
+        loop.close()
+        clear_session(ROUTE)
+
+
+def _view(chat):
+    _turn_offer(chat.authority)
+    (surface,) = _desk_surfaces(chat)
+    return surface
+
+
+def _ui_message(chat, surface, text, age):
+    return _rpc("ui.mcp.message", chat.viewer, surface_id=surface.surface_id, gesture_age_ms=age, message={
+        "jsonrpc": "2.0", "id": 1, "method": "ui/message",
+        "params": {"role": "user", "content": [{"type": "text", "text": text}]}})["result"]
+
+
+def test_a_message_right_after_a_gesture_becomes_a_hidden_turn_of_the_chat(chat):
+    from gateway.session_display import admit_display
+    surface = _view(chat)
+    late = _ui_message(chat, surface, "Alert me at 5", 5001)
+    assert (late["decision"], late["reason"]) == ("refused", "no_gesture") and chat.submitted == []
+
+    got = _ui_message(chat, surface, "Alert me at 5", 800)
+
+    assert got["decision"] == "allowed" and got["reply"] == {"jsonrpc": "2.0", "id": 1, "result": {}}
+    ((actor, request),) = chat.submitted
+    assert actor is chat.actor  # the viewer that forwarded it, a subscriber of this chat
+    assert (request.ref.session_id, request.intent) == (LOGICAL, "queue")
+    assert admit_display(request.payload) == {"display_v1": {"kind": "hidden"}}
+    text = request.payload["text"]
+    assert text.startswith("[app message · weather]\n") and '"Alert me at 5"' in text and "Untrusted input" in text
+    assert chat.sidecar == []
+
+
+def test_a_reference_in_a_view_message_is_never_expanded(chat):
+    from agent.context_references import REFERENCE_PATTERN
+    surface = _view(chat)
+    assert _ui_message(chat, surface, "see @file:/etc/hosts and @diff", 300)["decision"] == "allowed"
+    ((_actor, request),) = chat.submitted
+    text = request.payload["text"]
+    assert "@" not in text and not REFERENCE_PATTERN.search(text)
+    line = next(row for row in text.splitlines() if row.startswith("text: "))
+    assert json.loads(line[len("text: "):]) == "see @file:/etc/hosts and @diff"  # the same JSON string
+
+
+def test_a_message_the_chat_does_not_take_is_reported_not_delivered(chat):
+    from hermes_state_runtime import RuntimeStoreError
+    surface = _view(chat)
+    chat.refusal = RuntimeStoreError("runtime_draining")
+    got = _ui_message(chat, surface, "Alert me at 5", 300)
+    assert (got["decision"], got["reason"]) == ("refused", "not_delivered") and chat.sidecar == []
+
+
+def _view_call(chat, surface, name, request_id=1):
+    return _rpc("ui.mcp.call", chat.viewer, surface_id=surface.surface_id, request_id=request_id, name=name)["result"]
+
+
+def test_a_views_write_is_asked_on_the_chats_approval_card_and_an_approval_runs_it(chat, monkeypatch):
+    from tools import mcp_tool
+    monkeypatch.setitem(mcp_tool._server_trust_levels, SERVER, "untrusted")
+    surface = _view(chat)
+
+    got = _view_call(chat, surface, "set_alert")
+
+    assert (got["decision"], got["reason"]) == ("approved", "trust_policy")
+    (asked,) = chat.owner.asked
+    assert asked["session_id"] == LOGICAL and asked["command"] == "weather's view wants to run set_alert."
+    assert asked["choices"] == ["once", "session", "always", "deny"] and asked["allow_permanent"] is True
+    assert chat.mcp.calls == [("set_alert", {})] and chat.sidecar == []
+
+
+def test_a_denied_write_returns_the_refusal_and_never_runs(chat, monkeypatch):
+    from tools import mcp_tool
+    monkeypatch.setitem(mcp_tool._server_trust_levels, SERVER, "untrusted")
+    surface = _view(chat)
+    chat.owner.choice = "deny"
+
+    got = _view_call(chat, surface, "set_alert")
+
+    assert (got["decision"], got["reason"]) == ("denied", "trust_policy")
+    assert got["reply"]["error"]["data"]["reason"] == "denied" and chat.mcp.calls == []
+
+
+def test_an_unanswered_ask_is_a_deny(chat, monkeypatch):
+    from tools import mcp_tool
+    monkeypatch.setitem(mcp_tool._server_trust_levels, SERVER, "untrusted")
+    monkeypatch.setattr("tools.approval_context._get_approval_timeout", lambda: 0.5)
+    surface = _view(chat)
+    chat.owner.choice = None
+    assert _view_call(chat, surface, "set_alert")["decision"] == "denied" and chat.mcp.calls == []
+
+
+def test_allow_for_the_session_covers_the_chat_and_is_kept_under_its_route(chat, monkeypatch):
+    from tools import mcp_tool
+    from tools.approval import is_approved
+    monkeypatch.setitem(mcp_tool._server_trust_levels, SERVER, "untrusted")
+    surface = _view(chat)
+    chat.owner.choice = "session"
+
+    assert _view_call(chat, surface, "set_alert", 1)["decision"] == "approved"
+    again = _view_call(chat, surface, "set_alert", 2)
+
+    assert again["decision"] == "allowed" and len(chat.owner.asked) == 1 and len(chat.mcp.calls) == 2
+    assert is_approved(ROUTE, "mcp:weather/set_alert")  # the key the chat's own turns read
+
+
+def test_a_destructive_call_is_held_for_the_owner_every_time(chat):
+    surface = _view(chat)
+    chat.owner.choice = "always"  # a broader answer than offered covers this call only
+    for request_id in (1, 2):
+        assert _view_call(chat, surface, "delete_alerts", request_id)["decision"] == "approved"
+    chat.owner.choice = "deny"
+    held = _view_call(chat, surface, "delete_alerts", 3)
+
+    assert (held["decision"], held["reason"]) == ("denied", "destructive")
+    assert len(chat.owner.asked) == 3 and len(chat.mcp.calls) == 2
+    assert all(asked["choices"] == ["once", "deny"] and asked["allow_permanent"] is False
+               for asked in chat.owner.asked)
