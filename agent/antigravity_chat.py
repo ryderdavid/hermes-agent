@@ -141,6 +141,43 @@ def chat_prompt_text(agent: Any, user_message: Any) -> str:
     return text
 
 
+# -- what agy reports about the chat (GR5) ----------------------------------------------------------
+
+def adopt_title(agent: Any, session: Any) -> Optional[str]:
+    """agy's generated title (``session_info_update``) names a chat Hermes has not named: no auxiliary model is
+    needed. It replaces only an empty or placeholder title, never the owner's (``adopt_runtime_title``)."""
+    title = getattr(session, "title", None)
+    if not title or title == getattr(session, "adopted_title", None):
+        return None
+    session.adopted_title = title  # offered once; the store's precedence decides
+    from agent.title_generator import adopt_runtime_title
+    return adopt_runtime_title(getattr(agent, "_session_db", None), getattr(agent, "session_id", None), title,
+                               getattr(agent, "_on_session_title", None))
+
+
+def record_usage(agent: Any, session: Any, usage: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """agy's token ``usage`` on the prompt result (ACP Usage) goes into the chat's usage accounting as the Codex
+    app server's does, and its ``usage_update`` sets the context ring (context in use and window). Returns the
+    turn result's usage fields; empty when agy reported neither."""
+    fields: dict[str, Any] = {}
+    if isinstance(usage, Mapping) and usage:
+        from types import SimpleNamespace
+
+        from agent.codex_runtime import _record_codex_app_server_usage
+        # ACP ``inputTokens`` is taken to include ``cachedReadTokens``, as Hermes' own ACP server reports it.
+        fields = _record_codex_app_server_usage(agent, SimpleNamespace(token_usage_last={
+            "inputTokens": usage.get("inputTokens"), "cachedInputTokens": usage.get("cachedReadTokens"),
+            "outputTokens": usage.get("outputTokens"), "reasoningOutputTokens": usage.get("thoughtTokens"),
+            "totalTokens": usage.get("totalTokens")}, model_context_window=None))
+    context = getattr(session, "context_usage", None)
+    compressor = getattr(agent, "context_compressor", None)
+    if context and compressor is not None:
+        compressor.context_length = context["size"]
+        compressor.last_prompt_tokens = compressor.last_real_prompt_tokens = context["used"]
+        fields["last_prompt_tokens"] = context["used"]
+    return fields
+
+
 # -- resume or re-seed (GR4) ------------------------------------------------------------------------
 
 def stored_acp_session_id(agent: Any) -> Optional[str]:

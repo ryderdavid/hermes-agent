@@ -1,5 +1,7 @@
-"""What agy 1.5.25 reports about a chat, used on route A (hermes-agent-m82.11, gemini-chat-routes GR5): its tool rows
-carry agy's own tool name, a Hermes bridge tool by its Hermes name. Only the fake ``agy`` (tests/fixtures/fake_agy_acp.py) runs; no model call and no
+"""What agy 1.5.25 reports about a chat, used on route A (hermes-agent-m82.11, gemini-chat-routes GR5): its generated
+title (``session_info_update``) names a chat Hermes has not named, never over the owner's; its token ``usage`` and
+``usage_update`` feed the chat's usage and context ring; and its tool rows carry agy's own tool name, a Hermes
+bridge tool by its Hermes name. Only the fake ``agy`` (tests/fixtures/fake_agy_acp.py) runs; no model call and no
 outgoing network connection."""
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from tests.agent._antigravity_fixtures import make_agy
 from tests.agent.test_antigravity_chat_session import _write_config
 
 CHAT = "chat-reports-1"
+FAKE_TITLE = "Listing the workspace files"  # tests/fixtures/fake_agy_acp.py
 NO_MODEL_TITLE = {"auxiliary": {"title_generation": {"model_upgrade_enabled": False}}}
 
 
@@ -36,6 +39,14 @@ def _clean():
     yield
     aw.close_all_workers("test_teardown")
     route.clear_cache()
+
+
+@pytest.fixture
+def db(tmp_path):
+    from hermes_state import SessionDB
+    store = SessionDB(db_path=tmp_path / "state.db")
+    yield store
+    store.close()
 
 
 @pytest.fixture
@@ -60,7 +71,69 @@ def chat(tmp_path, monkeypatch):
     return build
 
 
-# -- tool names ----------------------------------------------------------------------------------------
+# -- 1. agy's title ---------------------------------------------------------------------------------------
+
+def test_agys_title_names_a_chat_hermes_has_not_named(chat, db):
+    agent = chat(db)
+    result = agent.run_conversation("what files are in this folder")
+    assert result["completed"] is True
+    assert db.get_session_title(CHAT) == FAKE_TITLE  # over Hermes' instant placeholder, with no title model
+    assert db.get_session_title_source(CHAT) == "llm"
+    assert [source for _, source in agent._titles] == ["derived", "llm"] and agent._titles[-1][0] == FAKE_TITLE
+
+
+def test_agys_title_never_replaces_the_owners(chat, db):
+    db.create_session(CHAT, source="tui")
+    db.set_session_title(CHAT, "My laptop research")
+    agent = chat(db)
+    assert agent.run_conversation("what files are in this folder")["completed"] is True
+    assert agent._antigravity_worker.session.title == FAKE_TITLE  # agy offered one
+    assert db.get_session_title(CHAT) == "My laptop research" and db.get_session_title_source(CHAT) == "user"
+    assert all(title != FAKE_TITLE for title, _ in agent._titles)
+
+
+def test_agys_title_never_replaces_a_title_models(chat, db):
+    db.create_session(CHAT, source="tui")
+    db.set_auto_title(CHAT, "Folder contents question", source="llm")
+    agent = chat(db)
+    assert agent.run_conversation("what files are in this folder")["completed"] is True
+    assert agent._antigravity_worker.session.title == FAKE_TITLE  # agy offered one
+    assert db.get_session_title(CHAT) == "Folder contents question"
+
+
+def test_the_session_keeps_agys_latest_title_and_context(tmp_path):
+    from agent.transports.antigravity_acp_session import AntigravitySession
+    session = AntigravitySession(object(), "agy", "1.5.25", cwd=str(tmp_path))
+    session._on_session_report({"sessionUpdate": "session_info_update", "title": "  First title "})
+    session._on_session_report({"sessionUpdate": "session_info_update", "title": None})  # null keeps the last
+    session._on_session_report({"sessionUpdate": "usage_update", "used": 2048, "size": 1048576})
+    session._on_session_report({"sessionUpdate": "usage_update", "used": "lots", "size": 0})  # not a reading
+    assert session.title == "First title"
+    assert session.context_usage == {"used": 2048, "size": 1048576}
+
+
+# -- 2. usage and context ring ----------------------------------------------------------------------------
+
+def test_agys_usage_feeds_the_chats_usage_and_context_ring(chat, db):
+    from tui_gateway.server import _get_usage
+    agent = chat(db)
+    first = agent.run_conversation("one")
+    # The prompt result's usage (fake: 1200 in, 800 of them cached, 40 out, 20 thought, 1260 total).
+    assert (first["prompt_tokens"], first["completion_tokens"], first["total_tokens"]) == (1200, 40, 1260)
+    assert agent.session_input_tokens == 400  # uncached input
+    assert (agent.session_cache_read_tokens, agent.session_reasoning_tokens) == (800, 20)
+    # The ring is agy's usage_update: the context in use and its window, not the turn's input tokens.
+    usage = _get_usage(agent)
+    assert (usage["context_used"], usage["context_max"]) == (1500, 1048576)
+    assert usage["context_source"] == "provider_usage" and usage["context_estimated"] is False
+    assert first["last_prompt_tokens"] == 1500
+    second = agent.run_conversation("two", conversation_history=first["messages"])
+    assert second["completed"] is True
+    assert _get_usage(agent)["context_used"] == 3000
+    assert agent.session_prompt_tokens == 2400 and agent.session_api_calls == 2
+
+
+# -- 3. tool names ----------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name,kind,shown", [
     ("mcp_hermes_skills_list", "other", "skills_list"),  # the chat bridge (server "hermes")

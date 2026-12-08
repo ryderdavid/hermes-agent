@@ -11,6 +11,10 @@ Usage (the tests wrap it in an executable ``agy`` shim)::
 Every mode reports ``_meta.antigravity.tier`` in agy 1.5.25's shape (an object with name, id and upgradeUri, seen
 in the live smoke of 2026-12-07; values made up) and ``--fake-version`` as its ``agentInfo.version``.
 
+Every turn that ends with a stopReason reports what agy 1.5.25 reports (live smoke of 2026-12-07; values made up):
+a ``usage_update`` (``used`` grows 1500 a turn, ``size`` 1048576), on the first turn a ``session_info_update`` with
+the generated title ``FAKE_TITLE``, and token ``usage`` on the prompt result (``FAKE_USAGE``).
+
 Every mode answers ``session/resume``: it first replays one ``agent_message_chunk`` ("replayed"), as a load would,
 then returns the session's options.
 
@@ -87,6 +91,10 @@ from pathlib import Path
 FIXTURE = Path(__file__).resolve().parent / "antigravity_acp" / "handshake_1_5_21.json"
 TURN_FIXTURE = Path(__file__).resolve().parent / "antigravity_acp" / "chat_turn_updates.json"
 SESSION_ID = "00000000-0000-4000-8000-000000000001"
+FAKE_TITLE = "Listing the workspace files"
+FAKE_CONTEXT_SIZE = 1048576
+FAKE_USAGE = {"inputTokens": 1200, "outputTokens": 40, "totalTokens": 1260, "thoughtTokens": 20,
+              "cachedReadTokens": 800}
 _lock = threading.Lock()
 
 
@@ -143,6 +151,7 @@ class Fake:
         self.reply_events: dict = {}
         self.mcp: list = []
         self.next_perm = 0
+        self.turns = 0
 
     # -- io ---------------------------------------------------------------------------------------
     def log(self, **event) -> None:
@@ -240,7 +249,12 @@ class Fake:
         if isinstance(stop, dict):  # the prompt answered with a JSON-RPC error
             self.reply(rid, error=stop)
         elif stop:
-            self.reply(rid, {"stopReason": stop})
+            self.turns += 1
+            self.update({"sessionUpdate": "usage_update", "used": 1500 * self.turns, "size": FAKE_CONTEXT_SIZE})
+            if self.turns == 1:
+                self.update({"sessionUpdate": "session_info_update", "title": FAKE_TITLE,
+                             "updatedAt": "2026-12-07T12:00:00Z"})
+            self.reply(rid, {"stopReason": stop, "usage": dict(FAKE_USAGE)})
 
     def _turn_ok(self, text: str):
         if "quota-error" in text:

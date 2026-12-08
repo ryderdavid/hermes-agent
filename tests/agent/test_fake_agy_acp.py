@@ -117,8 +117,9 @@ def test_ok_prompt_streams_updates_and_ends(live):
     fake.send(PROMPT)
     frames = fake.until(lambda m: m.get("id") == 3)
     assert _updates(frames) == ["agent_thought_chunk", "tool_call", "tool_call_update", "plan",
-                                "agent_message_chunk", "agent_message_chunk"]
-    assert frames[-1]["result"] == {"stopReason": "end_turn"}
+                                "agent_message_chunk", "agent_message_chunk", "usage_update", "session_info_update"]
+    assert frames[-1]["result"] == {"stopReason": "end_turn", "usage": {
+        "inputTokens": 1200, "outputTokens": 40, "totalTokens": 1260, "thoughtTokens": 20, "cachedReadTokens": 800}}
 
 
 def test_permission_mode_offers_all_kinds_and_reports_choice(live):
@@ -130,7 +131,8 @@ def test_permission_mode_offers_all_kinds_and_reports_choice(live):
     fake.send({"jsonrpc": "2.0", "id": request["id"],
                "result": {"outcome": {"outcome": "selected", "optionId": kinds["allow_once"]}}})
     frames = fake.until(lambda m: m.get("id") == 3)
-    text = [m["params"]["update"]["content"]["text"] for m in frames if m.get("method") == "session/update"]
+    text = [m["params"]["update"]["content"]["text"] for m in frames
+            if m.get("method") == "session/update" and "content" in m["params"]["update"]]
     assert text[-1] == "permission:selected:opt-allow-once"
 
 

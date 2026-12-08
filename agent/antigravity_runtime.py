@@ -10,9 +10,10 @@ A chat on provider ``antigravity`` (openspec gemini-chat-routes) runs here too: 
 :func:`agent.antigravity_chat.ensure_chat_worker`, its ACP session stays open between turns and after an
 interrupt agy honoured in time, and a fresh session is resumed (verified agy only) or re-seeded from the
 chat's transcript. A chat never falls back to another model and refuses an API-key sign-in. Its turn maps per
-GR5 (output-limit and model-switch warnings, refusal as an error, text only), agy runs in its ``default`` mode
-and asks through the chat's own approval card (GR6), and every failure is one named line with Retry and Change
-model (GR11, :mod:`agent.antigravity_failures`).
+GR5 (output-limit and model-switch warnings, refusal as an error, text only; agy's generated title names a chat
+Hermes has not named, and its token usage and context in use feed the chat's usage and context ring), agy runs in
+its ``default`` mode and asks through the chat's own approval card (GR6), and every failure is one named line with
+Retry and Change model (GR11, :mod:`agent.antigravity_failures`).
 """
 
 from __future__ import annotations
@@ -198,8 +199,10 @@ def run_antigravity_acp_turn(agent: Any, *, user_message: Any, original_user_mes
         with suppress(Exception):
             agent._flush_messages_to_session_db(messages)
     failure = None
+    usage: dict[str, Any] = {}
     if worker.is_chat:
         _chat_turn_warnings(agent, worker)
+        usage = _chat_reports(agent, worker, outcome)
         if outcome.status in ("error", "timeout"):
             from agent.antigravity_failures import turn_failure
             failure = turn_failure(outcome, worker.session.turn_log_lines)
@@ -215,11 +218,11 @@ def run_antigravity_acp_turn(agent: Any, *, user_message: Any, original_user_mes
         agent._antigravity_forced_note = outcome.error
     if failure is not None:
         agent._antigravity_last_error = {"stage": outcome.stage or "turn", "message": str(outcome.error or "")}
-        return _chat_failure(agent, worker, messages, failure, partial=final_text,
-                             tool_iterations=projector.tool_iterations)
-    return _result(agent, worker, messages, completed=outcome.status == "completed", error=error,
-                   final_response=final_text if outcome.status == "completed" else (final_text or error),
-                   status=outcome.status, tool_iterations=projector.tool_iterations)
+        return {**_chat_failure(agent, worker, messages, failure, partial=final_text,
+                                tool_iterations=projector.tool_iterations), **usage}
+    return {**_result(agent, worker, messages, completed=outcome.status == "completed", error=error,
+                      final_response=final_text if outcome.status == "completed" else (final_text or error),
+                      status=outcome.status, tool_iterations=projector.tool_iterations), **usage}
 
 
 def _result(agent: Any, worker: AntigravityWorker, messages: list, *, completed: bool, error: Any,
@@ -254,6 +257,19 @@ def _chat_failure(agent: Any, worker: AntigravityWorker, messages: list, failure
     result["failure_retryable"] = True
     result["route_error"] = failure.route_error()
     return result
+
+
+def _chat_reports(agent: Any, worker: AntigravityWorker, outcome: Any) -> dict[str, Any]:
+    """What agy reported about the chat this turn: its generated title, and its token usage and context in use
+    (the turn result's usage fields). A report never breaks the turn."""
+    from agent.antigravity_chat import adopt_title, record_usage
+    with suppress(Exception):
+        adopt_title(agent, worker.session)
+    try:
+        return record_usage(agent, worker.session, getattr(outcome, "usage", None))
+    except Exception:
+        logger.debug("Antigravity usage report failed", exc_info=True)
+        return {}
 
 
 def _chat_turn_warnings(agent: Any, worker: AntigravityWorker) -> None:

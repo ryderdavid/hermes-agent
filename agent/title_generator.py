@@ -706,6 +706,25 @@ def apply_instant_title(
         return None
 
 
+def adopt_runtime_title(
+    session_db, session_id: str, title: Any, title_callback: Optional[TitleCallback] = None,
+) -> Optional[str]:
+    """A title the chat's external runtime generated itself (agy's ``session_info_update``), stored at ``llm``
+    authority with no model call: it replaces only an empty or placeholder (``derived``) title, never the owner's
+    or one the title model already wrote (the store's precedence). Off with auto-titling. Never raises."""
+    if not session_db or not session_id or not isinstance(title, str) or not _auto_title_enabled():
+        return None
+    try:
+        cleaned = _clean_title(title)
+        persisted = _persist_session_title(session_db, session_id, cleaned, source="llm") if cleaned else None
+        if persisted:
+            _notify_title(title_callback, persisted, "llm", "Runtime title")
+        return persisted
+    except Exception:
+        logger.debug("Runtime title failed for %s", session_id, exc_info=True)
+        return None
+
+
 def auto_title_session(
     session_db,
     session_id: str,
