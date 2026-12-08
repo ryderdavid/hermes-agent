@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import logging
 import threading
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
@@ -43,6 +45,17 @@ MSG_REFUSED = "The Gemini API key from 1Password was refused"
 MSG_UNREACHABLE = "Cannot reach 1Password Connect"
 MSG_NOT_LISTED = "The Gemini API does not list this model"
 BUDGET_NOTE = "From your stated Google developer credit; not checked"
+
+# GR13a: where route B may run. ``chat``: a chat set to a Gemini API model; ``delegation``: a delegated
+# thread or worker; ``background``: auxiliary side calls (titles, summaries, compression, vision, …).
+USES = ("chat", "delegation", "background")
+ALLOW_DEFAULTS = {"chat": True, "delegation": False, "background": False}
+_USE_NAMES = {"chat": "chats", "delegation": "delegated tasks", "background": "background tasks"}
+
+
+def not_allowed_message(use: str) -> str:
+    """The refusal for a use the owner has not allowed; it names where the switch is."""
+    return f"The Gemini API is not allowed for {_USE_NAMES[use]} (Settings → Model → Gemini)"
 
 
 class GeminiRouteUnavailable(ValueError):
@@ -93,6 +106,7 @@ def settings(cfg: Optional[dict] = None) -> dict[str, Any]:
     fallback = budget.get("fallback_model") if isinstance(budget.get("fallback_model"), dict) else {}
     at_limit = str(budget.get("at_limit") or "stop").strip().lower()
     key_ref = block.get("key_ref", DEFAULT_KEY_REF)
+    allow = block.get("allow") if isinstance(block.get("allow"), dict) else {}
     return {
         "enabled": _as_bool(block.get("enabled"), False),
         "key_ref": str(key_ref or "").strip(),
@@ -102,6 +116,7 @@ def settings(cfg: Optional[dict] = None) -> dict[str, Any]:
         # Design default (open question answered by the orchestrator): Antigravity's Neon.
         "fallback_provider": str(fallback.get("provider") or "antigravity").strip(),
         "fallback_model": str(fallback.get("model") or "gemini-4-neon").strip(),
+        "allow": {use: _as_bool(allow.get(use), ALLOW_DEFAULTS[use]) for use in USES},
     }
 
 
@@ -147,8 +162,29 @@ def set_key_state(value: str) -> None:
 
 # ── the gate ──────────────────────────────────────────────────────────────────────────────────
 
-def unavailable_reason(cfg: Optional[dict] = None) -> Optional[str]:
-    """Why route B cannot be used now, or None when it can."""
+_USE: ContextVar[str] = ContextVar("gemini_route_use", default="chat")
+
+
+@contextmanager
+def route_use(use: str):
+    """Resolve runtimes inside this block as ``use`` (delegation launch, auxiliary resolution)."""
+    token = _USE.set(use)
+    try:
+        yield
+    finally:
+        _USE.reset(token)
+
+
+def current_use() -> str:
+    return _USE.get()
+
+
+def use_allowed(use: str, cfg: Optional[dict] = None) -> bool:
+    return bool(settings(cfg)["allow"].get(use, False))
+
+
+def unavailable_reason(cfg: Optional[dict] = None, use: Optional[str] = None) -> Optional[str]:
+    """Why route B cannot be used now (for ``use``, when given), or None when it can."""
     s = settings(cfg)
     if not s["enabled"]:
         return MSG_OFF
@@ -156,11 +192,13 @@ def unavailable_reason(cfg: Optional[dict] = None) -> Optional[str]:
         return MSG_NO_REF
     if key_state() == "refused":
         return MSG_REFUSED
+    if use is not None and not s["allow"].get(use, False):
+        return not_allowed_message(use)
     return None
 
 
-def require_available(cfg: Optional[dict] = None) -> dict[str, Any]:
-    reason = unavailable_reason(cfg)
+def require_available(cfg: Optional[dict] = None, use: Optional[str] = None) -> dict[str, Any]:
+    reason = unavailable_reason(cfg, use)
     if reason:
         raise GeminiRouteUnavailable(reason)
     return settings(cfg)
@@ -264,9 +302,10 @@ class GeminiBudgetReached(RuntimeError):
     """The month's estimated spend reached the budget; no call was sent."""
 
 
-def before_call(cfg: Optional[dict] = None) -> None:
-    """Refuse a call before anything is sent: the route must be on and the budget not reached."""
-    require_available(cfg)
+def before_call(cfg: Optional[dict] = None, use: Optional[str] = None) -> None:
+    """Refuse a call before anything is sent: the route must be on, allowed for ``use``, and the
+    budget not reached."""
+    require_available(cfg, use)
     state = budget_state(cfg)
     if state["stopped"]:
         raise GeminiBudgetReached(stop_message(state))
@@ -276,6 +315,16 @@ def before_call(cfg: Optional[dict] = None) -> None:
 
 def _agent_on_route(agent: Any) -> bool:
     return is_gemini_provider(getattr(agent, "provider", ""))
+
+
+def agent_use(agent: Any) -> str:
+    """What an agent's own calls count as: a background fork says so (``_gemini_route_use``); a
+    delegated child is ``delegation``; anything else is a chat."""
+    marked = getattr(agent, "_gemini_route_use", None)
+    if isinstance(marked, str) and marked in USES:
+        return marked
+    depth = getattr(agent, "_delegate_depth", 0)
+    return "delegation" if isinstance(depth, int) and depth > 0 else "chat"
 
 
 def _maybe_warn(agent: Any, state: dict[str, Any]) -> None:
@@ -316,7 +365,7 @@ def turn_gate(agent: Any) -> Optional[str]:
     (the Stop choice, or a failed fallback); None to go ahead (possibly on the fallback model)."""
     if not _agent_on_route(agent):
         return None
-    reason = unavailable_reason()
+    reason = unavailable_reason(use=agent_use(agent))
     if reason:
         return reason
     state = budget_state()
@@ -331,6 +380,42 @@ def turn_gate(agent: Any) -> Optional[str]:
     return stop_message(state)
 
 
+# ── delegation (GR13a) ────────────────────────────────────────────────────────────────────────
+
+def delegation_default(cfg: Optional[dict] = None) -> Optional[tuple[str, str]]:
+    """``(provider, model)`` a thread of a Gemini API chat runs on when delegation may not use route B
+    and the task names no model: the profile's configured main model, unless that is gemini too."""
+    cfg = _load_config() if cfg is None else cfg
+    model_cfg = cfg.get("model") if isinstance(cfg, dict) else None
+    if not isinstance(model_cfg, dict):
+        return None
+    provider = str(model_cfg.get("provider") or "").strip()
+    model = str(model_cfg.get("default") or model_cfg.get("name") or "").strip()
+    if not provider or not model or provider == "auto" or is_gemini_provider(provider):
+        return None
+    return provider, model
+
+
+def delegation_refusal(provider: Optional[str], model: Optional[str], parent_provider: Optional[str],
+                       cfg: Optional[dict] = None, *, base_url: Optional[str] = None,
+                       ) -> tuple[Optional[str], Optional[tuple[str, str]]]:
+    """For a delegated task's route: ``(refusal, None)`` when it asks for route B and delegation may
+    not use it; ``(None, (provider, model))`` when it would inherit its parent's Gemini API model and
+    must run on the delegation default instead; ``(None, None)`` when nothing changes."""
+    # A route with its own base_url is a direct endpoint (its own key, provider "custom"), not route B.
+    named = is_gemini_provider(provider) and not base_url
+    inherits = not provider and not base_url and is_gemini_provider(parent_provider)
+    if not (named or inherits) or use_allowed("delegation", cfg):
+        return None, None
+    if named or model:  # asked for a Gemini API model (by provider, or by model on the parent's route)
+        return not_allowed_message("delegation"), None
+    default = delegation_default(cfg)
+    if default is None:
+        return (f"{not_allowed_message('delegation')}; set a delegation model (delegation.provider and "
+                "delegation.model) for the threads of a Gemini API chat"), None
+    return None, default
+
+
 # ── runtime resolution and picker row ─────────────────────────────────────────────────────────
 
 def credentials() -> dict[str, str]:
@@ -340,8 +425,9 @@ def credentials() -> dict[str, str]:
 
 
 def gate_runtime(runtime: dict[str, Any]) -> dict[str, Any]:
-    """A resolved ``gemini`` runtime with the placeholder as its key, or :class:`GeminiRouteUnavailable`."""
-    require_available()
+    """A resolved ``gemini`` runtime with the placeholder as its key, or :class:`GeminiRouteUnavailable`
+    (route off, or not allowed for the use being resolved, :func:`current_use`)."""
+    require_available(use=current_use())
     return {**runtime, "api_key": ROUTE_KEY_PLACEHOLDER, "source": "1password-connect"}
 
 
@@ -360,7 +446,7 @@ def picker_row(current_provider: str = "", cfg: Optional[dict] = None) -> dict[s
     off, per-model reasons for ids the API does not list, and this month's budget line. ``cfg``: a
     config snapshot the caller already holds (one read per picker build)."""
     cfg = _load_config() if cfg is None else cfg
-    reason = unavailable_reason(cfg)
+    reason = unavailable_reason(cfg, use="chat")  # the picker chooses a chat's model
     row: dict[str, Any] = {
         "slug": PROVIDER, "name": "Gemini API", "is_current": is_gemini_provider(current_provider),
         "is_user_defined": False, "models": list(MODELS), "total_models": len(MODELS), "source": "gemini-route",

@@ -25,7 +25,7 @@ _KEY_SHAPES = (re.compile(r"^AIza[0-9A-Za-z_-]{20,}$"), re.compile(r"^AQ\.[0-9A-
 KEY_REFUSED = "The Gemini API key itself is never accepted; enter its 1Password reference (op://vault/item/field)."
 _ANTIGRAVITY_IDLE_DEFAULT = 1800
 
-_GEMINI_FIELDS = {"enabled", "key_ref", "default_model", "monthly_usd", "at_limit", "fallback_model"}
+_GEMINI_FIELDS = {"enabled", "key_ref", "default_model", "monthly_usd", "at_limit", "fallback_model", "allow"}
 _ANTIGRAVITY_FIELDS = {"default_model", "idle_timeout_seconds"}
 
 
@@ -104,6 +104,14 @@ def validate_changes(params: dict[str, Any]) -> dict[str, Any]:
             raise RouteSettingsError("The fallback must be another route than the Gemini API")
         updates["providers.gemini.budget.fallback_model"] = {
             "provider": provider, "model": _model_id(fb.get("model"), "gemini_api.fallback_model.model")}
+    if "allow" in api:  # GR13a: where route B may run
+        allow = api["allow"]
+        if not isinstance(allow, dict) or set(allow) - set(gemini_route.USES):
+            raise RouteSettingsError(f"gemini_api.allow accepts {', '.join(gemini_route.USES)}")
+        for use, value in allow.items():
+            if not isinstance(value, bool):
+                raise RouteSettingsError(f"gemini_api.allow.{use} must be true or false")
+            updates[f"providers.gemini.allow.{use}"] = value
     agy = body.get("antigravity") or {}
     if not isinstance(agy, dict) or set(agy) - _ANTIGRAVITY_FIELDS:
         raise RouteSettingsError(f"antigravity accepts {', '.join(sorted(_ANTIGRAVITY_FIELDS))}")
@@ -200,7 +208,7 @@ def _gemini_section(cfg: dict) -> dict[str, Any]:
         "labels": ["metered"], "enabled": s["enabled"], "available": reason is None, "unavailable_reason": reason,
         "key_ref_set": bool(s["key_ref"]), "key_ref": s["key_ref"], "key_state": gemini_route.key_state(),
         "models": list(gemini_route.MODELS), "listed_models": gemini_route.listed_models(),
-        "default_model": s["default_model"], "paid_per_call": True,
+        "default_model": s["default_model"], "paid_per_call": True, "allow": dict(s["allow"]),
     }
     try:
         section["budget"] = gemini_route.budget_state(cfg)

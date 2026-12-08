@@ -508,6 +508,19 @@ def _resolve_delegation_credentials(cfg: dict, parent_agent) -> dict:
     values = {k: str(cfg.get(k) or "").strip() or None for k in ("model", "provider", "base_url", "api_key")}
     values["api_mode"] = str(cfg.get("api_mode") or "").strip().lower() or None
     explicit_request_overrides = cfg.get("request_overrides") if isinstance(cfg.get("request_overrides"), dict) else None
+    # Route B (GR13a): a delegated task may use the metered Gemini API only where the owner allowed it.
+    from agent import gemini_route
+    refusal, default = gemini_route.delegation_refusal(
+        values["provider"], values["model"], getattr(parent_agent, "provider", None), base_url=values["base_url"])
+    if refusal:
+        raise ValueError(refusal)
+    if default is not None:  # would inherit the parent's Gemini API model: the delegation default instead
+        values["provider"], values["model"] = default
+    with gemini_route.route_use("delegation"):
+        return _delegation_credentials_for(values, explicit_request_overrides, parent_agent)
+
+
+def _delegation_credentials_for(values: dict, explicit_request_overrides, parent_agent) -> dict:
     is_native_sdk_provider = (values["provider"] or "").strip().lower() in _NATIVE_SDK_PROVIDERS
 
     if values["base_url"] and not is_native_sdk_provider:

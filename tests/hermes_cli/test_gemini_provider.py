@@ -52,9 +52,11 @@ class TestGeminiAliases:
 # ── Auto-detection ──
 
 class TestGeminiAutoDetection:
-    def test_auto_detects_google_api_key(self, monkeypatch):
+    def test_auto_skips_an_env_key_while_route_b_is_off(self, monkeypatch):
+        """GR13: a disabled route is never auto-selected, whatever key the environment holds."""
         monkeypatch.setenv("GOOGLE_API_KEY", "test-google-key")
-        assert resolve_provider("auto") == "gemini"
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "test-deepseek-key")
+        assert resolve_provider("auto") == "deepseek"
 
 
     def test_env_keys_never_supply_the_route_b_key(self, monkeypatch, gemini_route_on):
@@ -130,7 +132,9 @@ class TestGeminiAgentInit:
 
 
     def test_gemini_resolve_provider_client_uses_native_client(self, monkeypatch, gemini_route_on):
-        """resolve_provider_client('gemini') should build route B's metered native client."""
+        """resolve_provider_client('gemini') should build route B's metered native client (background allowed)."""
+        monkeypatch.setattr(gemini_route_on, "_load_config", lambda: {"providers": {"gemini": {
+            "enabled": True, "allow": {"background": True}}}})
         with patch("agent.gemini_metered_client.MeteredGeminiClient") as mock_client, \
              patch("agent.auxiliary_client.OpenAI") as mock_openai:
             mock_client.return_value = MagicMock()

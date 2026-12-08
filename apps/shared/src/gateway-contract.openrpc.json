@@ -21495,6 +21495,74 @@
         "title": "GatewaySurfaces",
         "type": "object"
       },
+      "GeminiAllow": {
+        "additionalProperties": false,
+        "description": "GR13a: where Gemini API models may run. Defaults: chats on, delegated tasks off, background off.",
+        "properties": {
+          "chat": {
+            "title": "Chat",
+            "type": "boolean"
+          },
+          "delegation": {
+            "title": "Delegation",
+            "type": "boolean"
+          },
+          "background": {
+            "title": "Background",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "chat",
+          "delegation",
+          "background"
+        ],
+        "title": "GeminiAllow",
+        "type": "object"
+      },
+      "GeminiAllowChanges": {
+        "additionalProperties": false,
+        "properties": {
+          "chat": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Chat"
+          },
+          "delegation": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Delegation"
+          },
+          "background": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Background"
+          }
+        },
+        "title": "GeminiAllowChanges",
+        "type": "object"
+      },
       "GeminiApiChanges": {
         "additionalProperties": false,
         "properties": {
@@ -21561,6 +21629,17 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/GeminiFallbackModel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "allow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GeminiAllowChanges"
               },
               {
                 "type": "null"
@@ -21644,6 +21723,9 @@
             "title": "Paid Per Call",
             "type": "boolean"
           },
+          "allow": {
+            "$ref": "#/components/schemas/GeminiAllow"
+          },
           "budget": {
             "anyOf": [
               {
@@ -21665,7 +21747,8 @@
           "key_state",
           "models",
           "default_model",
-          "paid_per_call"
+          "paid_per_call",
+          "allow"
         ],
         "title": "GeminiApiRouteState",
         "type": "object"

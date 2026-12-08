@@ -443,8 +443,9 @@ RuntimeResolver = Callable[[str, str], Mapping[str, Any]]
 
 def _resolve_runtime(provider: str, model: str) -> Mapping[str, Any]:
     """Resolve the route the way a worker would; only endpoint, source and api_mode are kept."""
+    from agent.gemini_route import route_use
     from hermes_cli.runtime_provider import deferred_token_mint, resolve_runtime_provider
-    with deferred_token_mint():
+    with deferred_token_mint(), route_use("delegation"):  # a worker is a delegated task (GR13a)
         runtime = resolve_runtime_provider(requested=provider, target_model=model)
     return {"base_url": runtime.get("base_url"), "source": runtime.get("source"),
             "api_mode": runtime.get("api_mode"), "provider": runtime.get("provider")}
@@ -458,8 +459,10 @@ def _resolve_credentials(provider: str, model: str) -> Mapping[str, Any]:
     provider's credential pool selects now (an exhausted entry is skipped, then priority decides)
     and the pool itself, so a rejected key can rotate to the next entry; or the resolved key when
     the provider has no pool (hermes-agent-dkt.77)."""
+    from agent.gemini_route import route_use
     from hermes_cli.runtime_provider import resolve_runtime_provider
-    runtime = resolve_runtime_provider(requested=provider, target_model=model)
+    with route_use("delegation"):
+        runtime = resolve_runtime_provider(requested=provider, target_model=model)
     return {"api_key": runtime.get("api_key"), "credential_pool": runtime.get("credential_pool")}
 
 
