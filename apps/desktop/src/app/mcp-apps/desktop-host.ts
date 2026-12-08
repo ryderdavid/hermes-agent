@@ -91,6 +91,10 @@ export function installMcpAppDesktopHost(gateway: McpAppGateway, overrides: Part
   }
 
   const transports = new Map<string, McpAppTransport>()
+  // What a view posts while it is still opening (its ui/initialize comes the moment it loads, before open()
+  // resolves and its transport exists), held per surface and forwarded in order once the transport is made.
+  // Main names a view by its surface id. (hermes-agent-dc5.18 live check: the handshake was lost.)
+  const early = new Map<string, Array<{ gestureAgeMs: null | number; message: unknown }>>()
   hosting.add(gateway)
 
   async function openView(sessionId: string, surfaceId: string): Promise<void> {
@@ -104,7 +108,18 @@ export function installMcpAppDesktopHost(gateway: McpAppGateway, overrides: Part
       return
     }
 
-    const opened = await bridge!.open({ surfaceId, html: resource.html, csp: resource.csp ?? null })
+    early.set(surfaceId, [])
+    let opened: Awaited<ReturnType<DesktopMcpApps['open']>>
+
+    try {
+      opened = await bridge!.open({ surfaceId, html: resource.html, csp: resource.csp ?? null })
+    } catch (error) {
+      early.delete(surfaceId)
+      throw error
+    }
+
+    const held = early.get(surfaceId) ?? []
+    early.delete(surfaceId)
 
     if (!opened.opened || !opened.viewId || opened.existing) {
       return
@@ -127,10 +142,20 @@ export function installMcpAppDesktopHost(gateway: McpAppGateway, overrides: Part
         }
       }
     }))
+
+    for (const { message, gestureAgeMs } of held) {
+      void transports.get(viewId)?.forward(message, gestureAgeMs)
+    }
   }
 
   const offMessage = bridge.onViewMessage(({ viewId, message, gestureAgeMs }) => {
-    void transports.get(viewId)?.forward(message, gestureAgeMs)
+    const transport = transports.get(viewId)
+
+    if (transport) {
+      void transport.forward(message, gestureAgeMs)
+    } else {
+      early.get(viewId)?.push({ message, gestureAgeMs })
+    }
   })
 
   const offClosed = bridge.onClosed(({ viewId }) => {
