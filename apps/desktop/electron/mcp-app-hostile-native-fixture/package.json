@@ -1,0 +1,6 @@
+{
+  "name": "mcp-app-hostile-native-fixture",
+  "private": true,
+  "type": "module",
+  "main": "../mcp-app-hostile-native.test.mjs"
+}
