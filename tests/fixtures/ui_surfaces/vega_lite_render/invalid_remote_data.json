@@ -1,0 +1,39 @@
+{
+  "_comment": "The view loads its rows from an address (data.url). The page has no network, so the write is refused before anything is stored or sent; the model reads the reason and the rule.",
+  "viewer_surfaces": {
+    "schema": 1,
+    "renderers": {
+      "a2ui": {
+        "versions": [
+          "1.0"
+        ],
+        "catalogs": [
+          "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json"
+        ]
+      },
+      "vega_lite": {
+        "versions": [
+          "5"
+        ]
+      }
+    },
+    "max_payload_bytes": 262144
+  },
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "bench_heatmap",
+    "title": "Median time by suite and runtime",
+    "fallback_text": "pypy is fastest on every suite: parse 38 ms, render 104 ms, sync 69 ms; graalpy is slowest (measured 2026-12-07 14:02 UTC).",
+    "vega_lite": "{\"provenance\": \"measured\", \"unit\": \"ms\", \"as_of\": \"2026-12-07T14:02:00Z\", \"spec\": {\"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\", \"width\": 300, \"height\": 200, \"data\": {\"url\": \"https://example.com/bench.json\"}, \"mark\": \"rect\", \"encoding\": {\"x\": {\"field\": \"runtime\", \"type\": \"nominal\", \"title\": null}, \"y\": {\"field\": \"suite\", \"type\": \"nominal\", \"title\": null}, \"color\": {\"field\": \"ms\", \"type\": \"quantitative\", \"title\": \"Median (ms)\"}}}}"
+  },
+  "expect": {
+    "ok": false,
+    "reason": "remote_data",
+    "tool_result": {
+      "error": "spec.data.url: a Vega-Lite view here loads nothing from an address. Put the rows in data.values (or in datasets).",
+      "reason": "remote_data"
+    },
+    "stored": false,
+    "events": []
+  }
+}

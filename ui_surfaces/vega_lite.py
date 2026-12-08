@@ -15,8 +15,8 @@ drawn by the app's bundled ``vega``, ``vega-lite`` and ``vega-interpreter`` in t
 
 The design names the Vega-Lite JSON Schema as the check. The schema is not vendored here, so this is a closed
 allowlist instead, stricter than the schema: a spec it accepts uses only properties the schema has, and the page's
-own Vega-Lite compile is the last check of everything else. Nothing here serves a surface: it is the check a
-Vega-Lite renderer runs on every write (docs/ui-surfaces.md section 10, "Vega-Lite").
+own Vega-Lite compile is the last check of everything else. ``ui_render`` runs it on every ``vega_lite`` write
+(C3-D9a, task 7.6): the surface's renderer is ``vega_lite``, trust tier T1 (docs/ui-surfaces.md sections 10 and 13).
 """
 
 from __future__ import annotations
@@ -27,6 +27,9 @@ from typing import Any, Iterable
 from .envelope import payload_bytes
 from .limits import MAX_PAYLOAD_BYTES
 
+# The envelope renderer, and its version: the Vega-Lite major the app's trusted page bundles.
+RENDERER = "vega_lite"
+VERSION = "5"
 PROVENANCE = ("measured", "estimated", "illustrative")
 MAX_UNIT_CHARS, MAX_AS_OF_CHARS = 24, 40
 # Inline rows across every data source, nesting depth, and views (the top one, layers, facets, concats).
@@ -304,3 +307,17 @@ def check(payload: Any, *, max_bytes: int = MAX_PAYLOAD_BYTES) -> dict:
     if found := problems(payload, max_bytes=max_bytes):
         raise VegaLiteError(found)
     return payload
+
+
+def size_hint(payload: Any) -> dict | None:
+    """The ``size_hint`` of a stored Vega-Lite surface: one chart block whose aspect is the top view's own
+    ``width`` / ``height``, when it gives both as numbers and draws one view (a mark or layers). ``None``
+    otherwise: a facet, a repeat or a concat sizes itself in the page, and a guess would be wrong."""
+    spec = payload.get("spec") if isinstance(payload, dict) else None
+    if not isinstance(spec, dict) or not any(key in spec for key in ("mark", "layer")) or any(
+            key in spec for key in ("facet", "repeat", "concat", "hconcat", "vconcat")):
+        return None
+    width, height = spec.get("width"), spec.get("height")
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in (width, height)):
+        return None
+    return {"v": 1, "blocks": [{"kind": "chart", "aspect": round(min(max(width / height, 0.25), 8.0), 2)}]}

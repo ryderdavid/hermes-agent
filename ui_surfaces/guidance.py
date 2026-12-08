@@ -188,6 +188,23 @@ DIAGRAM_NO_CANVAS_LINE = (
 )
 
 
+# openspec hermes-catalog-v1-1 (C3-D9a, C3-D10): only with ui_render and a viewer that advertised renderer vega_lite
+# when the agent was built (``agent._surface_vega_lite``, tui_gateway/methods_surfaces.py).
+VEGA_LITE_GUIDANCE = (
+    "## Vega-Lite views\n"
+    "The user's app also draws Vega-Lite 5 views. Use one only for a statistical view a Chart cannot express: "
+    "layered marks, facets or small multiples, a map (geoshape), a heatmap, or brushing and cross-filtering. A "
+    "simple line, bar, scatter or pie series stays a catalog Chart.\n"
+    "- Give ui_render a vega_lite argument instead of a2ui: a JSON object {provenance, unit, as_of, spec}, the "
+    "honesty fields as on a Chart and spec the Vega-Lite specification.\n"
+    "- Put every row inline (data.values, or a top-level datasets entry named by data.name; at most 5000 rows): "
+    "nothing is loaded from an address. No href, image mark, usermeta, Vega signals or events outside the view; a "
+    "refusal names the rule.\n"
+    "- The chat shows a still preview and the user opens it to brush and filter, so fallback_text states the "
+    "finding: some clients show only that."
+)
+
+
 def diagram_guidance(names: set[str]) -> str:
     """The diagram block, its line for a graph too big for a Diagram chosen by whether *names* has the canvas
     tool."""
@@ -277,11 +294,12 @@ DESIGN_ARTIFACT_BRIDGE_NOTE = (
 )
 
 def prompt_section(tool_names: Iterable[str] | None, deferred_tool_names: Iterable[str] | None = None, *,
-                   payload_form: str = DIRECT_JSON) -> str:
+                   payload_form: str = DIRECT_JSON, vega_lite: bool = False) -> str:
     """The guidance for the surface tools among *tool_names*; ``""`` when the agent has none of them.
 
     ``payload_form`` is the A2UI form this agent's provider is told to write (``ui_surfaces.payload_form``);
-    an unknown value counts as Direct JSON.
+    an unknown value counts as Direct JSON. ``vega_lite``: a viewer advertised renderer ``vega_lite`` when the
+    agent was built, so ``ui_render`` may draw a Vega-Lite view (C3-D9a).
 
     ``deferred_tool_names`` are the tools this session may invoke only through the ``tool_call`` bridge
     (``agent.tool_executor._tool_search_scoped_names``: already filtered to the session's toolset scope, so a
@@ -294,6 +312,8 @@ def prompt_section(tool_names: Iterable[str] | None, deferred_tool_names: Iterab
         parts += [SURFACES_GUIDANCE, _PAYLOAD_FORM_GUIDANCE.get(payload_form, DIRECT_JSON_GUIDANCE),
                   REPLY_FORM_GUIDANCE, escalation_guidance(names), HONEST_NUMBERS_GUIDANCE,
                   diagram_guidance(names)]
+        if vega_lite:
+            parts.append(VEGA_LITE_GUIDANCE)
     if "ui_render" in names:
         from .mcp_results import interface_servers
         if servers := interface_servers(names | set(deferred_tool_names or ())):

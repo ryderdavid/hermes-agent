@@ -5,7 +5,7 @@ in the doc: every ``RENDERER = "..."`` constant under ``ui_surfaces/``."""
 import re
 from pathlib import Path
 
-from ui_surfaces import a2ui, canvas
+from ui_surfaces import a2ui, canvas, vega_lite
 
 ROOT = Path(__file__).resolve().parents[2]
 DOC = (ROOT / "docs" / "ui-surfaces.md").read_text(encoding="utf-8-sig")
@@ -55,6 +55,7 @@ def test_the_current_renderers_have_their_design_tiers():
     rows = {re.match(r"`([^`]+)`", row[0]).group(1): _tiers(row[2])[0] for row in _table("| Renderer |")}
     assert rows[a2ui.RENDERER] == "T0"
     assert rows[canvas.RENDERER] == "T1"
+    assert rows[vega_lite.RENDERER] == "T1"  # a Vega-Lite view in the trusted page (hermes-catalog-v1-1 C3-D9)
     assert rows["MEDIA:"] == "T2"  # HTML sent as a MEDIA: line, including Open Design revisions
     assert set(rows) == _code_renderers() | {"MEDIA:"}  # no row for a renderer the gateway does not serve
 

@@ -113,6 +113,9 @@ UI_RENDER_SCHEMA = {
             "data": {"type": "string", "description": (
                 "Optional. A JSON object as a string; its keys become the card's data model (the values "
                 "`$/path` bindings read).")},
+            "vega_lite": {"type": "string", "description": (
+                "Only where the system prompt offers Vega-Lite views, instead of a2ui: a JSON object as a string, "
+                "{provenance, unit, as_of, spec}, spec a Vega-Lite specification with its data inline.")},
             "base_revision": {"type": "integer", "description": "Required for a worker updating an existing card."},
             "visual_file": {"type": "string", "description": "Worker only: deliver one local visual file instead of A2UI. "
                             "Use an interactive preview first; send stills only if it fails."},

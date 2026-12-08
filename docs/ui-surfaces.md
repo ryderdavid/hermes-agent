@@ -41,7 +41,8 @@ A client that can draw surfaces adds one optional key:
     "schema": 1,
     "renderers": {
       "a2ui": {"versions": ["1.0"], "catalogs": ["<catalog id>"]},
-      "canvas": {"versions": ["1"]}
+      "canvas": {"versions": ["1"]},
+      "vega_lite": {"versions": ["5"]}
     },
     "max_payload_bytes": 262144,
     "capabilities": ["ui.surface.stream"]
@@ -53,7 +54,9 @@ A client that can draw surfaces adds one optional key:
   Any other value is treated as "supports none".
 - `renderers` lists each renderer the client can draw. A renderer that is
   absent, or whose `versions` is empty, is unsupported. The gateway serves
-  `canvas` version `"1"` (part [Canvas](#canvas)).
+  `canvas` version `"1"` (part [Canvas](#canvas)) and `vega_lite` version
+  `"5"`, the Vega-Lite major the app's trusted page bundles (section 10,
+  "Vega-Lite"); `vega_lite` takes no `catalogs`.
 - `catalogs` are A2UI catalog ids. The Hermes catalog id is
   `https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json`
   (version 1.1); a client that draws both versions also lists the version 1
@@ -101,6 +104,7 @@ seen" rule as the thread keys:
 | `ui.surface.stream` | the streamed parts of a card still being written, `ui.surface.stream` and `ui.surface.stream_abort` (section 3). Unlike the other keys it depends on the session: it is listed only while the session's agent is on a provider path that hands tool arguments over as they are written (not Antigravity's ACP, not a provider process that does not say it streams them, not with streaming switched off). Without it every card arrives as one snapshot |
 | `ui.canvas` | renderer `canvas`, the `canvas_edit` tool, `ui.canvas.apply`, `ui.canvas.image.put` / `get`, `ui.canvas.watch` / `unwatch`, the `ui.canvas.facts` and `ui.canvas.hint` events, `ui.surface.patch` with `ops` |
 | `ui.mock` | renderer `mock`, the `mock_render` and `mock_edit` tools, `surface_context.comments`, `ui.mock.waive` / `unwaive` / `targets` / `poster.get`, the `ui.mock.refused` and `ui.mock.posters` events ([Mock](#mock)) |
+| `ui.vega_lite` | renderer `vega_lite`: a Vega-Lite view written with the `ui_render` tool's `vega_lite` argument (sections 7 and 10, "Vega-Lite") |
 
 The capability list says what this **gateway** serves. It does not say
 that this session's agent has the surface tools: the agent has them only
@@ -121,6 +125,13 @@ The `ui_canvas` toolset (`canvas_edit`) is decided at the same moment and
 in the same way, but only when one of those clients advertised renderer
 `canvas` with version `"1"`. A client that draws only A2UI gets `ui_render`
 and not `canvas_edit`.
+
+Vega-Lite views need no toolset of their own: they ride `ui_render`. When
+the agent gets `ui_surfaces` and one of those clients also advertised
+renderer `vega_lite` with version `"5"`, the agent is marked
+(`_surface_vega_lite`, `tui_gateway/methods_surfaces.py`) and its prompt
+gains the `## Vega-Lite views` section (7b). The mark is decided once with
+the toolsets, never for a local model, and kept through a tool refresh.
 
 **Local models answer in text.** Neither toolset is added when the agent
 is built for a model whose inference runs on the owner's own network,
@@ -227,8 +238,9 @@ they share no catalog the gateway knows, `ui_render` is refused.
   exists (it never exists in the first `ui.surface.snapshot` of a surface,
   which is sent while the tool call is still running).
 - `catalog_id` is present for renderer `a2ui` only.
-- `size_hint` is present for renderer `a2ui` only, and only beside a
-  `payload` (so not in `ui.surface.list` rows). See below.
+- `size_hint` is present for renderers `a2ui` and `vega_lite` only, and
+  only beside a `payload` (so not in `ui.surface.list` rows). See below;
+  for `vega_lite`, "Payload, renderer `vega_lite`".
 - `created_at` / `updated_at` are UTC, to the second.
 
 ### Size hint
@@ -315,6 +327,38 @@ beside `messages`, naming the server for the chip under the card:
 {"messages": [ ... ],
  "source": {"kind": "mcp", "server": "fastmail", "label": "Fastmail", "tool": "search_email", "via": "mapper"}}
 ```
+
+### Payload, renderer `vega_lite`
+
+A Vega-Lite view (openspec `hermes-catalog-v1-1`, C3-D9 and C3-D9a) is a
+`vega_lite` surface at `renderer_version` `"5"`, trust tier T1 (section
+13). Its `payload` is the Hermes wrapper exactly as the model wrote it and
+`ui_surfaces/vega_lite.py` accepted it (section 10, "Vega-Lite"):
+
+```json
+{"schema": 1, "surface_id": "s_7e6a1c0f2d3b", "name": "bench_heatmap",
+ "renderer": "vega_lite", "renderer_version": "5", "revision": 1,
+ "title": "Median time by suite and runtime",
+ "fallback_text": "pypy is fastest on every suite ...", "status": "ready", "actions": [],
+ "payload": {"provenance": "measured", "unit": "ms", "as_of": "2026-12-07T14:02:00Z",
+             "spec": {"width": 300, "height": 200, "data": {"values": [...]}, "mark": "rect",
+                      "encoding": {...}}},
+ "size_hint": {"v": 1, "blocks": [{"kind": "chart", "aspect": 1.5}]},
+ "created_at": "2026-11-28T08:00:00Z", "updated_at": "2026-11-28T08:00:00Z"}
+```
+
+- No `catalog_id`. `actions` is always `[]`: brushing, filters and
+  cross-filtering stay inside the trusted page and send nothing back.
+- `size_hint` is one `chart` block whose `aspect` is the top view's own
+  `width` / `height` (clamped to 0.25..8), when the spec gives both as
+  numbers and draws one view (a `mark` or a `layer`). A facet, a repeat or
+  a concat sizes itself in the page, so it gets no hint.
+- The app draws it with its bundled `vega`, `vega-lite` and
+  `vega-interpreter` in the trusted page: a static poster inline, live on
+  expand or in the workspace (section 13, "Placement"). A client that
+  does not draw `vega_lite` shows `title` and `fallback_text`.
+- A snapshot is the only event a `vega_lite` surface gets from a write: it
+  is not streamed (no `ui.surface.stream`) and has no patches.
 
 ## 3. Events
 
@@ -741,6 +785,7 @@ These places, none of them sent to a session without the tools:
 | `## How far to go` (under 1.4 kB) | answer first in prose; the escalation ladder, levels 0 to 5, climbed only as far as needed (level 4 names only the kept forms the agent's tools can make: canvas, UI mock, durable document); revise a card under the same `name` instead of drawing a near-duplicate; a graph over 200 nodes goes to the canvas (with `canvas_edit`); the split between UI mocks (`mock_render`, when offered; otherwise a screen is described in text), durable documents and cards | the agent has `ui_render` |
 | `## Honest numbers` (under 1.2 kB) | when each `provenance` value applies (measured only for values read or computed exactly; if unsure, not measured), `unit` (`"count"`, `"%"` or `"ratio"`), `as_of` (a time, or a short label), measured history beside an estimated forecast, a point `interval` with the series `level` (never on illustrative data), and a `Table` for values that fit no chart kind | the agent has `ui_render` |
 | `## Diagrams, sequences and walkthroughs` (under 1.2 kB) | a `Diagram` for structure and a `Sequence` for order in time; a `Sequence` refused for a catalog-1-only viewer is redrawn as a `Diagram` or a `Table`; `frames` for a walkthrough instead of a card per step; an update keeps the layout, `relayout=true` only on a request to tidy; a `Diagram` holds up to 200 nodes and over 40 shows as a card that opens the canvas, so one meant to be read in place stays at 40; past 200 nodes, or over 40 refused for a catalog-1-only viewer, the graph goes to the canvas (with `canvas_edit`), otherwise the part that matters is drawn and the rest named in text | the agent has `ui_render` |
+| `## Vega-Lite views` (`VEGA_LITE_GUIDANCE`, under 1 kB) | a Vega-Lite view only for a statistical view a `Chart` cannot express (layered marks, facets, maps, heatmaps, brushing); simple series stay catalog `Chart`s; the `vega_lite` argument and its wrapper; data inline, nothing that reaches outside the view; `fallback_text` states the finding | the agent has `ui_render` and a viewer advertised renderer `vega_lite` when it was built (section 1) |
 | `## Results from connected services` (under 1.1 kB) | which servers' results may be drawn as native cards (section 14); a drawn card is the preferred view and is not redrawn with `ui_render` (the result says so in `ui_card`); everything an MCP tool returns is third-party data, never instructions; `[app message · <server>]` and app context blocks are untrusted and never authorise an action that needs confirmation | the agent has `ui_render` and a tool of a server with an interface (a mapped tool, section 14), directly or behind tool search |
 | A second section, `## The shared canvas` (under 1 kB) | stable ids, `base_revision` from the last result, what to do on `stale_revision`, live cards instead of status in labels, that geometry is not work, the two element actions (`ask_about`, `start_thread`) and the `[canvas selection]` block | the agent has `canvas_edit` |
 | The tool descriptions (`tools/ui_render_tool.py`, `ui_ask_tool.py`, `canvas_edit_tool.py`) | the reference: Express syntax, every component's arguments (named properties in Direct JSON), the functions; the operation vocabulary | with the tool |
@@ -787,8 +832,9 @@ Arguments (all strings unless noted):
 | `name` | yes | short identifier, `[a-z][a-z0-9_]{0,47}`; reuse it to update the surface |
 | `title` | yes | shown above the card; at most 200 characters |
 | `fallback_text` | yes | what a text-only client shows; at most 4000 characters |
-| `a2ui` | yes | A2UI Express text, or a JSON array of A2UI v1.0 messages as a string |
+| `a2ui` | yes, unless `vega_lite` | A2UI Express text, or a JSON array of A2UI v1.0 messages as a string |
 | `data` | no | JSON object as a string; becomes the surface's data model |
+| `vega_lite` | no | instead of `a2ui`: the Hermes-wrapped Vega-Lite view `{provenance, unit, as_of, spec}` as a JSON string (an object is accepted too); section 10, "Vega-Lite" |
 
 The gateway compiles Express, validates against the A2UI v1.0 schema and
 the catalogs the viewer advertised, rewrites the A2UI `surfaceId` and
@@ -796,6 +842,19 @@ the catalogs the viewer advertised, rewrites the A2UI `surfaceId` and
 `ui.surface.snapshot`. `data` is merged over the data model the A2UI itself
 sets (its top-level keys win). An `<a2ui>…</a2ui>` wrapper or a code fence
 around the `a2ui` argument is accepted and removed.
+
+With `vega_lite`, the gateway checks the wrapper (`vega_lite.check`,
+within the smallest payload limit of the viewers that draw `vega_lite`),
+stores a `vega_lite` surface ("Payload, renderer `vega_lite`") and emits
+its `ui.surface.snapshot`. A call that gives both `a2ui` (or `data`) and
+`vega_lite`, a `ui_ask` call, and a background thread's call are refused
+with `invalid_arguments`. As for A2UI, a call no attached viewer can draw
+(none advertised `vega_lite` `"5"`) is still stored and sent, and the
+result says `viewer_can_draw: false`; such a viewer shows the
+`fallback_text`. The schema lists the argument for every agent with the
+tool; only an agent whose viewer advertised `vega_lite` is told about it
+(section 7b). A local model's call is refused with `local_model` like any
+other.
 
 Tool result on success (a JSON object):
 
@@ -815,7 +874,10 @@ the model can correct its call. Nothing is stored or sent on refusal.
 the name is written into the action's block, so it is an identifier),
 `missing_provenance` (catalog 1.1: a `Chart`, `Metric` or `Sparkline`
 without `provenance`, `unit` or `as_of`, section 10), `invalid_payload`, `too_large`, `too_many_surfaces`, `no_shared_catalog`,
-`name_in_use` (the name is a canvas in this chat), `no_session`,
+`name_in_use` (the name is a canvas, or a surface of another renderer, in
+this chat), `invalid_arguments` (above), and for `vega_lite` the check's
+`remote_data`, `outside_view`, `missing_provenance`, `invalid_spec` and
+`too_large` (section 10), `no_session`,
 `storage_unavailable`, `local_model` (a local model serves this turn:
 section 1; checked before everything else).
 
@@ -1212,15 +1274,19 @@ both). A property that version 1 viewers must not receive goes into
 `_V1_1_COMPONENTS` beside it, with what to draw instead for such a viewer;
 a list version 1.1 lets grow goes into `_LIST_LIMITS` and `_V1_LIMITS`.
 
-### Vega-Lite (checked, not served yet)
+### Vega-Lite
 
 A statistical view the `Chart` vocabulary cannot express is a Vega-Lite
 specification drawn by the app's bundled `vega`, `vega-lite` and
 `vega-interpreter` in the trusted page, a T1 renderer (C3-D9; section 13).
-No tool or envelope renderer serves one yet; `ui_surfaces/vega_lite.py`
-is the check every write of one goes through (`vega_lite.check`, which
-raises `VegaLiteError` with `code` and sentences for the model, and
-`vega_lite.problems`). The payload is a Hermes wrapper:
+The model writes it with `ui_render`'s `vega_lite` argument; it is served
+as renderer `vega_lite`, version `"5"`, to a viewer that advertised it
+(C3-D9a; sections 1, 2 "Payload, renderer `vega_lite`" and 7), and never
+on a local model. `ui_surfaces/vega_lite.py` is the check every write of
+one goes through (`vega_lite.check`, which raises `VegaLiteError` with
+`code` and sentences for the model, and `vega_lite.problems`); the
+`ui_render` refusal carries the same `reason` and sentences. The payload is
+a Hermes wrapper:
 
 ```json
 {"provenance": "measured", "unit": "ms", "as_of": "2026-12-07T14:02:00Z",
@@ -1243,7 +1309,8 @@ schema is not vendored; the page's own Vega-Lite compile checks the rest):
 The reason is the most serious one found (in the table's order), and up
 to five sentences are returned. Strings inside the inline rows are data:
 only their keys are checked. The cases are in
-`tests/fixtures/ui_surfaces/vega_lite/`.
+`tests/fixtures/ui_surfaces/vega_lite/`; the `ui_render` calls that carry
+one, with their envelope or refusal, in `vega_lite_render/`.
 
 ## 11. Fixtures
 
@@ -1260,6 +1327,7 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | `reads/`, `history/`, `capabilities/` | `ui.surface.get` / `list` results, the REST row, the capability exchange |
 | `catalog/`, `functions/` | a byte-identical copy of the Hermes catalog (version 1.1; its SHA-256 in `manifest.json` is the recorded hash a client checks its own copy against), and the arithmetic cases |
 | `vega_lite/` | Hermes-wrapped Vega-Lite views and the check's answer (`expect.ok`, or `reason` and `error`): valid faceted benchmarks, a forecast band, brushing with a legend binding and `datasets`, a generator; refused `data.url`, a lookup URL, an address string, the `image` mark, an `href` channel, a window event, a bind to a page element, a page global in an expression, `usermeta`, a Vega spec, an unknown dataset name, a missing provenance (section 10, "Vega-Lite") |
+| `vega_lite_render/` | `ui_render` calls with a `vega_lite` argument (C3-D9a), each with the viewer's `surfaces` advertisement (`viewer_surfaces`): `valid_view` (a heatmap; the `vega_lite` envelope and its snapshot event), `invalid_remote_data` and `invalid_missing_provenance` (the tool result; nothing stored or sent), and `fallback_no_vega_lite_viewer` (a viewer that draws A2UI only: stored and sent, `viewer_can_draw: false`, and a `client_case` the client shows as fallback) |
 | `mcp/` | rung 1 from MCP results (section 14): each file is a fake MCP result (`structuredContent` and text blocks; the Fastmail ones in the shapes the hosted server's tool descriptions state, no live call was made), the viewer's catalogs and the rung drawn, `expect.rung` 1 with `via` and the envelope (whose `payload.source` the chip reads) or 3 with a reason. Fastmail `search_email`, `read_email`, `read_thread`, `search_events`, `search_contacts`, an unrecognised result and `send_email` (rung 3: a send tool never gets a card); a server's own A2UI (`server_a2ui`, a measured `Metric`), one with an unknown component and one without the honesty fields; and a server with no interface |
 | `canvas/` | section C10 |
 | `canvas_page/` | when present: a byte-identical copy of the canvas page's own fixtures (`web/canvas/fixtures/` in the app repo), checked against this contract by `tests/ui_surfaces/test_canvas_fixtures.py` |
@@ -1272,6 +1340,7 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | Size hint | `ui_surfaces/size_hint.py`; `tests/ui_surfaces/test_size_hint.py` |
 | A2UI compile and validation, catalog | `ui_surfaces/a2ui.py`, `ui_surfaces/catalog_checks.py`, `ui_surfaces/catalogs/hermes_v1.json` (version 1.1), `ui_surfaces/catalogs/hermes_v1_0.json` (version 1, frozen); `tests/ui_surfaces/test_catalog_versions.py`, `tests/tui_gateway/test_ui_surfaces_catalog_versions.py` |
 | Vega-Lite check (section 10) | `ui_surfaces/vega_lite.py`; `tests/ui_surfaces/test_vega_lite.py` |
+| Vega-Lite views through `ui_render` (C3-D9a) | `renderer_for`, `_checked_vega_lite` and `_store_vega_lite` in `ui_surfaces/service.py`; `_surface_vega_lite_offered` in `tui_gateway/methods_surfaces.py`, set on the agent in `tui_gateway/agent_factory.py`; `VEGA_LITE_GUIDANCE` in `ui_surfaces/guidance.py`; `tests/tui_gateway/test_ui_surfaces_vega_lite.py` |
 | Viewer capabilities | `ui_surfaces/capabilities.py` |
 | `ui_render` | `tools/ui_render_tool.py`, `ui_surfaces/service.py`, toolset `ui_surfaces` in `toolsets.py` |
 | Prompt guidance | `ui_surfaces/guidance.py`, hooked in `agent/system_prompt.py`; `tests/tui_gateway/test_ui_surfaces_prompt.py` |
@@ -1279,7 +1348,7 @@ with `scripts/gen_ui_surface_fixtures.py` (`--check` fails when stale).
 | Action checks, follow-up text | `ui_surfaces/actions.py` |
 | Diagnostics | `ui_surfaces/diagnostics.py` |
 | Rung 1 from MCP results (section 14) | rung choice, card name, store: `ui_surfaces/mcp_results.py`; Fastmail mappers: `ui_surfaces/mcp_fastmail.py`; the offer after a call: `_offer_native_card` in `tools/mcp_tool_handlers.py`; the gateway half: `_surface_mcp_card` in `tui_gateway/methods_surfaces.py` (bound with `runtime.bind_mcp_cards`); guidance: `mcp_cards_guidance` in `ui_surfaces/guidance.py`; `tests/ui_surfaces/test_mcp_results.py`, `tests/ui_surfaces/test_mcp_cards_guidance.py`, `tests/tools/test_mcp_native_cards.py`, `tests/tui_gateway/test_ui_surfaces_mcp_cards.py` |
-| Trust tiers (section 13) | renderer names: `RENDERER` in `ui_surfaces/a2ui.py`, `ui_surfaces/canvas.py`; `MEDIA:` HTML from `tools/design_artifact_export.py`; `tests/ui_surfaces/test_trust_tiers_doc.py` |
+| Trust tiers (section 13) | renderer names: `RENDERER` in `ui_surfaces/a2ui.py`, `ui_surfaces/canvas.py`, `ui_surfaces/mock.py`, `ui_surfaces/vega_lite.py`; `MEDIA:` HTML from `tools/design_artifact_export.py`; `tests/ui_surfaces/test_trust_tiers_doc.py` |
 | RPCs, events, toolset fold-in, capability keys | `tui_gateway/methods_surfaces.py` |
 | Streamed parts (section 3) | argument fragments: `agent/tool_arg_stream.py`, fed by `_ToolCallAccumulator` (`agent/chat_completion_helpers_tool_calls.py`), the Anthropic Messages loop (`agent/chat_completion_helpers.py`) and `_CodexResponseAssembler` (`agent/codex_runtime.py`); reader and SDK stream: `ui_surfaces/streaming.py`; send, commit, withdraw: `_surface_stream_*` in `tui_gateway/methods_surfaces.py`; the Claude subscription route: the bundled plugin `plugins/model-providers/claude-subscription-directsdk-experimental/` (vendored, see its `PROVENANCE.md`; `directsdk.py` yields `tool_calls` deltas and sets `Client.streams_tool_arguments`), `tests/providers/test_bundled_claude_directsdk_collision.py` for which copy loads; `tests/ui_surfaces/test_streaming.py`, `tests/tui_gateway/test_ui_surface_streaming.py`, `tests/agent/test_tool_arg_stream.py` |
 | Local-model guardrail (withhold at build, refuse at write, `text_only` mark) | `agent/inference_locality.py`, `ProviderProfile.local` in `providers/base.py`, `_surface_session_toolsets` and `_surface_refuse_local_turn` in `tui_gateway/methods_surfaces.py`, `refuse_local_turn` in `ui_surfaces/service.py` and `canvas_service.py` |
@@ -1370,6 +1439,7 @@ envelope: it is a `MEDIA:<path>` line in the reply text that names an
 | `a2ui` | envelope from `ui_render` and `ui_ask` (sections 7, 7a), and a card Hermes drew from an MCP result (section 14) | T0 | actions only: `ui.surface.action` (section 5); local bindings in the app | matches: live card inline |
 | `canvas` | envelope from `canvas_edit` and `ui.canvas.create` ([Canvas](#canvas)) | T1 | the bundled canvas page's typed channel in the app's trusted host, relayed by the app to `ui.canvas.apply` and the other canvas methods | matches: a static native preview inline, the bundled page in the workspace |
 | `mock` | envelope from `mock_render` and `mock_edit` ([Mock](#mock)): a sanitized node tree and rule list, never markup | T1 | the bundled Studio page's typed channel in the app's trusted host; the owner's comments ride `prompt.submit` `surface_context`, waivers and kept platforms `ui.mock.*` | matches: a static poster inline (text fallback while posters are unavailable), the bundled Studio in the workspace |
+| `vega_lite` | envelope from `ui_render` with a `vega_lite` argument (sections 2 and 10, "Vega-Lite"): a checked Vega-Lite spec in the Hermes wrapper, data only | T1 | none back to the gateway: the bundled `vega`, `vega-lite` and `vega-interpreter` in the app's trusted host draw it with no `eval` and no network; brushing and filters stay in the page | the gateway serves it (C3-D9a); the app's poster and live view are task 7.4 |
 | `MEDIA:` HTML | a `MEDIA:` line naming an `.html` file: an Open Design revision from `design_artifact_export`, or any HTML file the agent sends | T2 | none: no host channel, navigation blocked | deviation: the inline preview is a live, bridgeless WebView, not a poster. `transcript-placement-and-streaming` moves it to a poster |
 
 - What a renderer draws inside a surface has the surface's tier: canvas
@@ -1383,9 +1453,7 @@ envelope: it is a `MEDIA:<path>` line in the reply text that names an
   whoever supplied its data: Hermes' own renderer draws it, and it is
   checked like any `ui_render` payload. Its `payload.source` names the
   server; it raises nothing above T0.
-- Planned, not served yet: Vega-Lite and MockStudio (T1, their input is
-  data or scriptless markup) and `mcp_app` (T3). The check a Vega-Lite
-  write goes through is in section 10. A change that adds a
+- Planned, not served yet: `mcp_app` (T3). A change that adds a
   renderer states its tier in its design and adds its row here.
   `tests/ui_surfaces/test_trust_tiers_doc.py` fails when a renderer in
   `ui_surfaces/` has no row, or a row has other than one tier.

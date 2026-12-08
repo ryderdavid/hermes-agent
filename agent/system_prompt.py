@@ -594,7 +594,8 @@ def _guidance_parts(agent: Any) -> list[str]:
         from ui_surfaces.guidance import prompt_section
         from ui_surfaces.payload_form import for_agent
         parts.append(prompt_section(agent.valid_tool_names, _design_deferred_names(agent),
-                                    payload_form=for_agent(agent)))
+                                    payload_form=for_agent(agent),
+                                    vega_lite=getattr(agent, "_surface_vega_lite", False) is True))
     if not agent.valid_tool_names:
         return parts
     # Steering only lands inside tool results, so only reachable with tools; a one-shot has nobody to steer it.

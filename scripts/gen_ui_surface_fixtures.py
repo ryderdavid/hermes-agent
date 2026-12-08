@@ -367,7 +367,7 @@ def build() -> dict[str, object]:
                  '"Build, then ship.")'},
         "invalid_payload", envelope=broken(dangling),
         client_expect="An envelope whose Diagram has an edge to a node that is not there.")
-    files.update(_v1_1_files() | _vega_lite_files())
+    files.update(_v1_1_files() | _vega_lite_files() | _vega_lite_render_files())
 
     # ── event sequences ─────────────────────────────────────────────────────────────────────
     card = follow_up["envelope"]
@@ -1030,6 +1030,77 @@ def _vega_lite_files() -> dict[str, object]:
     files["vega_lite/invalid_missing_provenance.json"] = _vega(
         "A Vega-Lite view says where its numbers come from, their unit and when they were read, as a Chart does.",
         {"unit": "ms", "spec": {"data": {"values": _BENCH}, **bars}}, "missing_provenance")
+    return files
+
+
+def _vega_lite_render_files() -> dict[str, object]:
+    """``ui_render`` calls that carry a Vega-Lite view (openspec hermes-catalog-v1-1, C3-D9a, task 7.6): the
+    envelope a capable viewer is sent, the refusals the model reads, and what a viewer without ``vega_lite``
+    shows. The app's 7.4 tests replay them."""
+    from ui_surfaces.capabilities import ViewerSupport
+    from ui_surfaces.service import RenderRefused, _checked_arguments, _checked_vega_lite
+    capable = {"schema": 1, "renderers": {"a2ui": {"versions": ["1.0"], "catalogs": [a2ui.HERMES_CATALOG_ID]},
+                                          vega_lite.RENDERER: {"versions": [vega_lite.VERSION]}},
+               "max_payload_bytes": limits.MAX_PAYLOAD_BYTES}
+    a2ui_only = {**capable, "renderers": {"a2ui": capable["renderers"]["a2ui"]}}
+    heatmap = {**_MEASURED, "spec": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json", "width": 300, "height": 200,
+        "data": {"values": _BENCH}, "mark": "rect",
+        "encoding": {"x": {"field": "runtime", "type": "nominal", "title": None},
+                     "y": {"field": "suite", "type": "nominal", "title": None},
+                     "color": {"field": "ms", "type": "quantitative", "title": "Median (ms)"}}}}
+    args = {"name": "bench_heatmap", "title": "Median time by suite and runtime",
+            "fallback_text": "pypy is fastest on every suite: parse 38 ms, render 104 ms, sync 69 ms; graalpy is "
+                             "slowest (measured 2026-12-07 14:02 UTC).",
+            "vega_lite": json.dumps(heatmap, ensure_ascii=False)}
+    surface = Surface(
+        surface_id="s_7e6a1c0f2d3b", conversation_id="20261128_080000_a1b2c3", name=args["name"],
+        renderer=vega_lite.RENDERER, renderer_version=vega_lite.VERSION, catalog_id=None, revision=1,
+        title=args["title"], fallback_text=args["fallback_text"], status="ready", actions=(), payload=heatmap,
+        created_at=CREATED, updated_at=CREATED)
+    snapshot = _event("snapshot", {"surface": surface.envelope()})
+    files: dict[str, object] = {}
+    files["vega_lite_render/valid_view.json"] = {
+        "_comment": "A heatmap a Chart cannot draw, written as ui_render's vega_lite argument (the Hermes wrapper as "
+                    "a JSON string). The viewer advertised renderer vega_lite, version \"5\" (the Vega-Lite major), so "
+                    "the surface is stored and sent as a vega_lite envelope: payload is the wrapper, catalog_id is "
+                    "absent, actions is [] (brushing stays in the page), and size_hint is one chart block from the "
+                    "top view's width / height. Trust tier T1: a static poster inline, live in the workspace.",
+        "viewer_surfaces": capable, "tool": "ui_render", "tool_args": args, "surface_id": surface.surface_id,
+        "expect": {"ok": True, "revision": 1, "actions": [], "viewer_can_draw": True},
+        "envelope": surface.envelope(), "session_id": SESSION, "events": [snapshot]}
+
+    def refused(stem: str, comment: str, wrapper: dict, reason: str) -> None:
+        call = {**args, "vega_lite": json.dumps(wrapper, ensure_ascii=False)}
+        try:
+            _checked_arguments(call)
+            _checked_vega_lite(call, max_bytes=ViewerSupport(True).max_payload_bytes, status="ready", worker=False)
+        except RenderRefused as exc:
+            code, messages = exc.code, exc.messages
+        else:
+            raise SystemExit(f"Vega-Lite render fixture {stem!r} was expected to be refused ({reason})")
+        if code != reason:
+            raise SystemExit(f"Vega-Lite render fixture {stem!r}: refused as {code}, expected {reason}")
+        files[f"vega_lite_render/invalid_{stem}.json"] = {
+            "_comment": comment, "viewer_surfaces": capable, "tool": "ui_render", "tool_args": call,
+            "expect": {"ok": False, "reason": code, "tool_result": {"error": " ".join(messages), "reason": code},
+                       "stored": False, "events": []}}
+
+    refused("remote_data", "The view loads its rows from an address (data.url). The page has no network, so the "
+            "write is refused before anything is stored or sent; the model reads the reason and the rule.",
+            {**heatmap, "spec": {**heatmap["spec"], "data": {"url": "https://example.com/bench.json"}}}, "remote_data")
+    refused("missing_provenance", "The wrapper leaves out provenance and as_of. A Vega-Lite view says where its "
+            "numbers come from, as a Chart does; nothing is stored or sent.",
+            {"unit": "ms", "spec": heatmap["spec"]}, "missing_provenance")
+    files["vega_lite_render/fallback_no_vega_lite_viewer.json"] = {
+        "_comment": "The same call when the only viewer draws A2UI but did not advertise vega_lite. The surface is "
+                    "still stored and its snapshot sent (as an a2ui card with no capable viewer is); the tool result "
+                    "says no attached app can draw it. A client that does not draw renderer vega_lite shows the "
+                    "title and fallback_text, never an empty card.",
+        "viewer_surfaces": a2ui_only, "tool": "ui_render", "tool_args": args, "surface_id": surface.surface_id,
+        "expect": {"ok": True, "revision": 1, "actions": [], "viewer_can_draw": False},
+        "session_id": SESSION, "events": [snapshot],
+        "client_case": {"envelope": surface.envelope(), "expect": "fallback"}}
     return files
 
 

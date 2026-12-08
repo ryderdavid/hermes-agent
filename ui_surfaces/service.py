@@ -8,7 +8,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from . import a2ui, diagnostics
+from . import a2ui, diagnostics, vega_lite
 from .capabilities import ViewerSupport
 from .envelope import DISPLAY_KIND, Surface
 from .limits import MAX_ACTION_CONTEXT_BYTES, MAX_FALLBACK_CHARS, MAX_PAYLOAD_BYTES, MAX_SURFACES_PER_CONVERSATION, MAX_TITLE_CHARS, NAME_RE
@@ -84,16 +84,54 @@ def _checked_arguments(args: dict) -> tuple[str, str, str, dict | None]:
     return name, title, fallback, data
 
 
+def renderer_for(args: dict) -> tuple[str, str]:
+    """``(renderer, version)`` a ``ui_render`` call writes: ``vega_lite`` when it carries a ``vega_lite``
+    payload (C3-D9a), else ``a2ui``. The gateway asks the viewers about that renderer."""
+    if args.get("vega_lite") not in (None, ""):
+        return vega_lite.RENDERER, vega_lite.VERSION
+    return a2ui.RENDERER, a2ui.VERSION
+
+
+def _checked_vega_lite(args: dict, *, max_bytes: int, status: str, worker: bool) -> dict:
+    """The ``vega_lite`` argument as the Hermes wrapper ``vega_lite.check`` accepted; :class:`RenderRefused`
+    with the check's code and sentences otherwise."""
+    if status != "ready":
+        raise RenderRefused("invalid_arguments", ["A form is written in a2ui: ui_ask takes no vega_lite."])
+    if worker:
+        raise RenderRefused("invalid_arguments", [
+            "A background thread publishes its card as a2ui or visual_file, not vega_lite."])
+    if _text(args, "a2ui") or args.get("data") not in (None, ""):
+        raise RenderRefused("invalid_arguments", [
+            "Give the card as a2ui or as vega_lite, not both; data belongs to a2ui."])
+    raw = args["vega_lite"]
+    try:
+        wrapper = json.loads(raw) if isinstance(raw, str) else raw
+    except json.JSONDecodeError as exc:
+        raise RenderRefused("invalid_spec", [f"vega_lite is not valid JSON: {exc.msg} at line {exc.lineno}, "
+                                             f"column {exc.colno}."]) from None
+    try:
+        return vega_lite.check(wrapper, max_bytes=max_bytes)
+    except vega_lite.VegaLiteError as exc:
+        raise RenderRefused(exc.code, exc.messages) from None
+
+
 def render(db, session_key: str, args: dict, support: ViewerSupport, *, tool_call_id: str | None = None,
            session_id: str | None = None, status: str = "ready", worker: bool = False,
            worker_file: str | None = None, reserved_id: str | None = None) -> Rendered:
     """Create or update the surface ``args["name"]`` of *session_key*'s conversation. Nothing is stored
     when the call is refused. With *status* ``waiting`` (``ui_ask``) the surface must define an action:
     a form nobody can submit would hold its turn until the timeout. *reserved_id* is the id a new surface
-    takes: the one its streamed parts already carried (``streaming``)."""
+    takes: the one its streamed parts already carried (``streaming``). A call with ``vega_lite`` stores a
+    ``vega_lite`` surface instead (C3-D9a); *support* is then the viewers' answer for that renderer."""
     name = _text(args, "name")
+    renderer = renderer_for(args)[0]
     try:
         name, title, fallback, data = _checked_arguments(args)
+        if renderer == vega_lite.RENDERER:
+            wrapper = _checked_vega_lite(args, max_bytes=min(support.max_payload_bytes, MAX_PAYLOAD_BYTES),
+                                         status=status, worker=worker)
+            return _store_vega_lite(db, session_key, name, title, fallback, wrapper, support,
+                                    tool_call_id=tool_call_id, session_id=session_id, reserved_id=reserved_id)
         catalog = a2ui.choose_catalog(support.catalogs if support.can_draw else None)
         if catalog is None:
             raise RenderRefused("no_shared_catalog", [
@@ -140,15 +178,45 @@ def render(db, session_key: str, args: dict, support: ViewerSupport, *, tool_cal
                     f"This conversation already has {MAX_SURFACES_PER_CONVERSATION} surfaces. Update one by "
                     "reusing its name."]) from None
     except RenderRefused as refused:
-        diagnostics.log("render_refused", session_id=session_id, renderer=a2ui.RENDERER, reason=refused.code,
+        diagnostics.log("render_refused", session_id=session_id, renderer=renderer, reason=refused.code,
                         name=name if NAME_RE.fullmatch(name) else None)
         raise
-    if existing is not None:
+    return _rendered(db, session_key, surface, support, existing is None, session_id=session_id)
+
+
+def _rendered(db, session_key: str, surface: Surface, support: ViewerSupport, created: bool, *,
+              session_id: str | None) -> Rendered:
+    if not created:
         annotate_row(db, session_key, surface)
     diagnostics.log("rendered", session_id=session_id, surface_id=surface.surface_id, name=surface.name,
                     renderer=surface.renderer, revision=surface.revision,
                     reason="drawn" if support.can_draw else "no_capable_viewer")
-    return Rendered(surface, support.can_draw, existing is None)
+    return Rendered(surface, support.can_draw, created)
+
+
+def _store_vega_lite(db, session_key: str, name: str, title: str, fallback: str, wrapper: dict,
+                     support: ViewerSupport, *, tool_call_id: str | None, session_id: str | None,
+                     reserved_id: str | None) -> Rendered:
+    """Store a checked Vega-Lite view as the ``vega_lite`` surface *name*. Stored even when no viewer draws
+    it, as an ``a2ui`` card is: a viewer without ``vega_lite`` shows its ``fallback_text``. It takes no
+    actions: brushing and filters stay inside the trusted page."""
+    store, conversation = SurfaceStore(db), conversation_id(db, session_key)
+    with conversation_lock("render", conversation):
+        existing = store.find_by_name(conversation, name)
+        if existing is not None and existing.renderer != vega_lite.RENDERER:
+            raise RenderRefused("name_in_use", [
+                f"{name} is a {existing.renderer} surface in this chat. Use another name."])
+        surface_id = existing.surface_id if existing else reserved_id or store.reserve_id(conversation, name)
+        try:
+            surface = store.save(
+                conversation, surface_id, name=name, renderer=vega_lite.RENDERER, renderer_version=vega_lite.VERSION,
+                catalog_id=None, title=title, fallback_text=fallback, actions=(), payload=wrapper,
+                tool_call_id=tool_call_id)
+        except SurfaceLimitError:
+            raise RenderRefused("too_many_surfaces", [
+                f"This conversation already has {MAX_SURFACES_PER_CONVERSATION} surfaces. Update one by "
+                "reusing its name."]) from None
+    return _rendered(db, session_key, surface, support, existing is None, session_id=session_id)
 
 
 def _check_worker_file_refs(payload: dict, published_path: str | None) -> None:

@@ -99,7 +99,7 @@ class SurfaceEnvelope(SurfaceSummary):
     ``{"messages": [...]}``, the A2UI v1.0 messages that rebuild the surface from nothing."""
 
     payload: JsonValue
-    size_hint: SizeHint | None = None  # renderer ``a2ui`` only; absent when the surface has no measurable block
+    size_hint: SizeHint | None = None  # renderers ``a2ui`` and ``vega_lite``; absent when none can be given
 
 
 class SurfaceGetParams(SessionParams):
