@@ -875,6 +875,10 @@ def _prompt_secret(
     existing = get_env_value(key) if reconfigure else ""
     if existing:
         _print_info(f"  {key}: configured ({existing[:8]}...)")
+    from hermes_cli.config import plaintext_env_key_refusal
+    if refusal := plaintext_env_key_refusal(key):  # GR14: no plain-text Gemini key in .env
+        _print_warning(f"    {refusal}")
+        return reconfigure
     if url:
         _print_info(f"  {url_label}: {url}")
     if reconfigure:

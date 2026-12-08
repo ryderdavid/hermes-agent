@@ -153,6 +153,10 @@ def _tts_api_key_step(selected: str) -> str:
     env_vars, save_var, prompt_label, saved_msg, hint = _TTS_API_KEY_PROVIDERS[selected]
     if any(_setup.get_env_value(v) for v in env_vars):
         return selected
+    from hermes_cli.config import plaintext_env_key_refusal
+    if refusal := plaintext_env_key_refusal(save_var):  # GR14: no plain-text Gemini key in .env
+        _setup.print_warning(f"{refusal} Falling back to Edge TTS.")
+        return "edge"
     print()
     if hint:
         _setup.print_info(hint)
