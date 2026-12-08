@@ -1,5 +1,8 @@
 """CLI handlers for ``hermes secrets onepassword ...``.
 
+Connect mode (``secrets.onepassword.connect_token_file`` set) resolves the same map through a
+1Password Connect server with a token read from an owner-only file; ``op`` is not needed then.
+
 Unlike Bitwarden, the ``op`` binary is NOT auto-installed: 1Password publishes the CLI through OS
 package managers and signed installers, so Hermes expects an already-installed, already-
 authenticated ``op`` and never downloads one.
@@ -49,6 +52,16 @@ def _op_cfg_for_write(cfg: dict) -> dict:
     return cfg.setdefault("secrets", {}).setdefault("onepassword", {})
 
 
+def _connect_status(op_cfg: dict) -> str:
+    """Token-file check for status output: ``ok`` or the reason it is refused (never its contents)."""
+    from agent.onepassword_connect import ConnectError, read_token_file
+    try:
+        read_token_file(op_src.connect_token_file(op_cfg))
+    except ConnectError as exc:
+        return f"[red]{exc}[/red]"
+    return "[green]owner-only, readable[/green]"
+
+
 def _references(op_cfg: dict) -> dict:
     env = op_cfg.get("env")
     return env if isinstance(env, dict) else {}
@@ -63,6 +76,8 @@ def register_cli(parent_parser: argparse.ArgumentParser) -> None:
             arg("--token-env", f"Env var holding a service-account token (default {_DEFAULT_TOKEN_ENV})"),
             arg("--token", "Service-account token to store in .env non-interactively"),
             arg("--binary-path", "Absolute path to the op binary (skips PATH lookup)"),
+            arg("--connect-token-file", "Owner-only file holding a 1Password Connect token (Connect mode; no op CLI)"),
+            arg("--connect-host", "1Password Connect server URL (default http://127.0.0.1:8083)"),
         )),
         ("status", "Show config + op binary + references", cmd_status, ()),
         ("token", "Rotate the service-account token: validate and store it in .env", cmd_token, (
@@ -97,6 +112,10 @@ def cmd_setup(args: argparse.Namespace) -> int:
 
     cfg = load_config()
     op_cfg = _op_cfg_for_write(cfg)
+
+    token_file = (getattr(args, "connect_token_file", None) or "").strip()
+    if token_file:
+        return _setup_connect(console, cfg, op_cfg, token_file, (getattr(args, "connect_host", None) or "").strip())
 
     console.print()
     console.print("[bold]Step 1[/bold]  Locate the op CLI")
@@ -159,6 +178,30 @@ def cmd_setup(args: argparse.Namespace) -> int:
     return 0
 
 
+def _setup_connect(console: Console, cfg: dict, op_cfg: dict, token_file: str, host: str) -> int:
+    """Enable Connect mode after checking the token file is owner-only. The token stays in its file."""
+    from agent.onepassword_connect import ConnectError, read_token_file
+    console.print()
+    console.print("[bold]Connect mode[/bold]  Check the token file")
+    try:
+        read_token_file(token_file)
+    except ConnectError as exc:
+        console.print(f"  [red]✗ {exc}[/red]")
+        return 1
+    console.print(f"  [green]✓[/green] {token_file} is owner-only")
+    op_cfg["connect_token_file"] = token_file
+    if host:
+        op_cfg["connect_host"] = host
+    op_cfg["enabled"] = True
+    op_cfg.setdefault("env", {})
+    op_cfg.setdefault("override_existing", True)
+    save_config(cfg)
+    console.print(f"\n[green]✓ 1Password secret source is enabled (Connect at {op_src.connect_host(op_cfg)}).[/green]")
+    console.print("  Map credentials:  [cyan]hermes secrets onepassword set ENV_VAR \"op://vault/item/field\"[/cyan]\n"
+                  "  Preview:          [cyan]hermes secrets onepassword sync[/cyan]")
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     console = Console()
     op_cfg = _op_cfg()
@@ -169,6 +212,27 @@ def cmd_status(args: argparse.Namespace) -> int:
     binary_path = cfg_str(op_cfg, "binary_path")
     references = _references(op_cfg)
     token_set = bool(os.environ.get(token_env))
+
+    token_file = op_src.connect_token_file(op_cfg)
+    if token_file:
+        print_status_panel(console, "1Password secret source", (
+            ("Enabled", yn(enabled)),
+            ("Mode", "1Password Connect (no op CLI, no cache)"),
+            ("Connect host", op_src.connect_host(op_cfg)),
+            ("Token file", token_file),
+            ("Token file check", _connect_status(op_cfg)),
+            ("Override existing", yn(bool(op_cfg.get("override_existing", True)))),
+            ("References", str(len(references))),
+        ))
+        if references:
+            print_table(console, (("Env var", {"style": "cyan"}), "Reference"),
+                        ((name, str(references[name])) for name in sorted(references)))
+        if not enabled:
+            console.print("\n  Run [cyan]hermes secrets onepassword setup --connect-token-file PATH[/cyan] to enable.")
+        elif not references:
+            console.print("\n  [yellow]No references mapped yet.[/yellow]  Add one: "
+                          "[cyan]hermes secrets onepassword set ENV_VAR \"op://…\"[/cyan]")
+        return 0
 
     binary = op_src.find_op(binary_path)
 
@@ -304,6 +368,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
     account = cfg_str(op_cfg, "account")
     token_env = op_cfg.get("service_account_token_env", _DEFAULT_TOKEN_ENV)
     binary_path = cfg_str(op_cfg, "binary_path")
+    token_file = op_src.connect_token_file(op_cfg)
 
     # --apply uses the startup code path so the skip/override/token-guard policy lives in one place.
     if args.apply:
@@ -315,6 +380,8 @@ def cmd_sync(args: argparse.Namespace) -> int:
             binary_path=binary_path,
             override_existing=bool(op_cfg.get("override_existing", True)),
             cache_ttl_seconds=0,  # an explicit sync always resolves fresh
+            connect_token_file=token_file,
+            connect_host=op_src.connect_host(op_cfg),
         )
         if result.error:
             console.print(f"[red]{result.error}[/red]")
@@ -329,14 +396,22 @@ def cmd_sync(args: argparse.Namespace) -> int:
         return 0
 
     # Dry-run: resolve fresh (no cache) and preview, mutating nothing.
+    from agent.onepassword_connect import ConnectError
     try:
-        secrets, warnings = op_src.fetch_onepassword_secrets(
-            references=references,
-            account=account,
-            token_env=token_env,
-            binary_path=binary_path,
-            use_cache=False,
-        )
+        if token_file:
+            secrets, warnings = op_src.fetch_connect_secrets(
+                references=references, host=op_src.connect_host(op_cfg), token_file=token_file)
+        else:
+            secrets, warnings = op_src.fetch_onepassword_secrets(
+                references=references,
+                account=account,
+                token_env=token_env,
+                binary_path=binary_path,
+                use_cache=False,
+            )
+    except ConnectError as exc:
+        console.print(f"[red]1Password Connect: {exc}[/red]")
+        return 1
     except RuntimeError as exc:
         console.print(f"[red]{exc}[/red]")
         return 1

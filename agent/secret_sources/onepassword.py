@@ -1,4 +1,4 @@
-"""1Password (`op` CLI) secret source.
+"""1Password secret source (`op` CLI, or 1Password Connect with a token file).
 
 Users map env-var names to ``op://vault/item/field`` references in
 ``secrets.onepassword.env``; each is resolved with one ``op read -- <ref>``
@@ -7,6 +7,11 @@ headless, ``OP_SESSION_*`` interactive) — Hermes never authenticates on the
 user's behalf, and failures never block startup. Complete pulls are cached
 in-process and under ``<hermes_home>/op_cache.json`` (values only; auth
 material is fingerprinted, never stored).
+
+Connect mode: when ``secrets.onepassword.connect_token_file`` is set, the same map is resolved
+through the 1Password Connect REST API at ``connect_host`` (default ``http://127.0.0.1:8083``)
+with the bearer token read from that owner-only file (:mod:`agent.onepassword_connect`). The
+``op`` CLI is never run and resolved values are never cached, in memory or on disk.
 """
 
 from __future__ import annotations
@@ -207,6 +212,65 @@ def fetch_onepassword_secrets(
     return secrets, warnings
 
 
+# --- Connect mode -------------------------------------------------------------
+
+# ConnectError kinds that mean no reference can resolve: stop at the first instead of
+# repeating the same failure (and its timeout) for every mapped name.
+_CONNECT_FATAL_KINDS = frozenset({"not_configured", "insecure_token_file", "unauthorized", "unreachable"})
+_CONNECT_ERROR_KINDS = {"not_configured": ErrorKind.NOT_CONFIGURED, "insecure_token_file": ErrorKind.NOT_CONFIGURED,
+                        "unauthorized": ErrorKind.AUTH_FAILED, "unreachable": ErrorKind.NETWORK,
+                        "bad_reference": ErrorKind.REF_INVALID, "not_found": ErrorKind.EMPTY_VALUE}
+
+
+def connect_token_file(cfg: Optional[dict]) -> str:
+    """The configured Connect token file path; non-empty selects Connect mode."""
+    return str((cfg or {}).get("connect_token_file") or "").strip() if isinstance(cfg, dict) else ""
+
+
+def connect_host(cfg: Optional[dict]) -> str:
+    from agent.onepassword_connect import DEFAULT_CONNECT_HOST
+
+    host = str((cfg or {}).get("connect_host") or "").strip() if isinstance(cfg, dict) else ""
+    return host or DEFAULT_CONNECT_HOST
+
+
+def fetch_connect_secrets(*, references: dict[str, str], host: str, token_file: str,
+                          http=None) -> tuple[dict[str, str], list[str]]:
+    """Resolve ``references`` through 1Password Connect to ``(secrets, warnings)``. Nothing is cached.
+
+    Raises :class:`agent.onepassword_connect.ConnectError` when no reference can resolve (token file
+    missing or not owner-only, token refused, server unreachable); a missing item or field becomes a
+    warning and leaves that name out, so its existing value is kept. Messages never carry a value."""
+    from agent.onepassword_connect import ConnectClient, ConnectError, read_token_file
+
+    valid, warnings = _validate_references(references)
+    if not valid:
+        return {}, warnings
+    client = ConnectClient(host, read_token_file(token_file), http=http)
+    secrets: dict[str, str] = {}
+    for name in sorted(valid):
+        try:
+            secrets[name] = client.read(valid[name])
+        except ConnectError as exc:
+            if exc.kind in _CONNECT_FATAL_KINDS:
+                raise
+            warnings.append(f"{name}: {exc}")
+    return secrets, warnings
+
+
+def _connect_fetch_result(result: FetchResult, references: dict[str, str], cfg: dict) -> FetchResult:
+    from agent.onepassword_connect import ConnectError
+
+    try:
+        secrets, warnings = fetch_connect_secrets(references=references, host=connect_host(cfg),
+                                                  token_file=connect_token_file(cfg))
+    except ConnectError as exc:
+        return result.fail(f"1Password Connect: {exc}", _CONNECT_ERROR_KINDS.get(exc.kind, ErrorKind.INTERNAL))
+    result.secrets = secrets
+    result.warnings.extend(warnings)
+    return result
+
+
 def _missing_binary_error(binary_path: str) -> str:
     if binary_path:
         return f"secrets.onepassword.binary_path ({binary_path!r}) is not an executable op binary."
@@ -218,6 +282,7 @@ def apply_onepassword_secrets(
     *, enabled: bool, env: Optional[dict[str, str]] = None, account: str = "",
     service_account_token_env: str = _DEFAULT_TOKEN_ENV, binary_path: str = "",
     override_existing: bool = True, cache_ttl_seconds: float = 300, home_path: Optional[Path] = None,
+    connect_token_file: str = "", connect_host: str = "",
 ) -> FetchResult:
     """Resolve configured ``op://`` references and set them on ``os.environ``
     (``hermes secrets onepassword sync --apply``). Never raises. Refs already
@@ -237,6 +302,16 @@ def apply_onepassword_secrets(
     result.skipped.extend(n for n in valid if _guarded(n))
     refs_to_fetch = {n: ref for n, ref in valid.items() if not _guarded(n)}
     if not refs_to_fetch:
+        return result
+
+    if connect_token_file:
+        _connect_fetch_result(result, refs_to_fetch, {"connect_token_file": connect_token_file,
+                                                      "connect_host": connect_host})
+        if not result.ok:
+            return result
+        for name, value in result.secrets.items():
+            os.environ[name] = value
+            result.applied.append(name)
         return result
 
     binary = find_op(binary_path)
@@ -294,7 +369,25 @@ class OnePasswordSource(SecretSource):
             "binary_path": {"description": "Pin the op binary (empty = resolve via PATH)", "default": ""},
             "cache_ttl_seconds": {"description": "Disk+memory cache TTL; 0 disables", "default": 300},
             "override_existing": {"description": "Resolved values overwrite .env/shell values", "default": True},
+            "connect_token_file": {"description": "Owner-only file holding a 1Password Connect token; when set, "
+                                                  "refs resolve through Connect (no op CLI, no cache)",
+                                   "default": ""},
+            "connect_host": {"description": "1Password Connect server URL (Connect mode only)",
+                             "default": "http://127.0.0.1:8083"},
         }
+
+    _CONNECT_HINTS = {
+        ErrorKind.NOT_CONFIGURED: "Check secrets.onepassword.connect_token_file: the file must exist, "
+                                  "hold the Connect token and be owner-only (chmod 600).",
+        ErrorKind.AUTH_FAILED: "1Password Connect refused the token in secrets.onepassword.connect_token_file; "
+                               "replace it with a valid Connect access token.",
+        ErrorKind.NETWORK: "Is the 1Password Connect server running at secrets.onepassword.connect_host?",
+    }
+
+    def remediation(self, kind: Optional[ErrorKind], cfg: dict) -> str:
+        if connect_token_file(cfg):
+            return self._CONNECT_HINTS.get(kind, "") if kind is not None else ""
+        return super().remediation(kind, cfg)
 
     def fetch(self, cfg: dict, home_path: Path) -> FetchResult:
         cfg = cfg if isinstance(cfg, dict) else {}
@@ -308,6 +401,9 @@ class OnePasswordSource(SecretSource):
                 result.fail("secrets.onepassword.enabled is true but the env: map is "
                             "empty.  Add ENV_VAR: op://vault/item/field entries.", ErrorKind.NOT_CONFIGURED)
             return result
+
+        if connect_token_file(cfg):
+            return _connect_fetch_result(result, valid, cfg)
 
         binary_path = str(cfg.get("binary_path") or "")
         binary = find_op(binary_path)

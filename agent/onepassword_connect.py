@@ -11,18 +11,23 @@ Vault and item may be names or Connect ids; a field matches by id or label (case
 
 from __future__ import annotations
 
+import os
 import re
+import stat
+from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
 
 import httpx
 
 _CONNECT_ID = re.compile(r"^[a-z0-9]{26}$")
+DEFAULT_CONNECT_HOST = "http://127.0.0.1:8083"
 _TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 
 
 class ConnectError(Exception):
-    """``kind``: ``not_configured``, ``bad_reference``, ``unreachable``, ``unauthorized`` or ``not_found``."""
+    """``kind``: ``not_configured``, ``insecure_token_file``, ``bad_reference``, ``unreachable``,
+    ``unauthorized`` or ``not_found``."""
 
     def __init__(self, kind: str, message: str):
         super().__init__(message)
@@ -38,6 +43,41 @@ def parse_reference(ref: str) -> tuple[str, str, str]:
     if len(parts) not in (3, 4) or not all(p.strip() for p in parts):
         raise ConnectError("bad_reference", "A 1Password reference looks like op://<vault>/<item>/<field>")
     return parts[0], parts[1], parts[-1]
+
+
+def read_token_file(path: Any) -> str:
+    """The Connect bearer token stored in ``path``. Refused unless the file is a regular file owned by
+    this user with no group or world permission bits (like ``chmod 600``). Errors name the path and
+    the problem, never the file's contents."""
+    text = str(path or "").strip()
+    if not text:
+        raise ConnectError("not_configured", "No 1Password Connect token file is configured")
+    token_path = Path(text).expanduser()
+    try:
+        info = token_path.stat()
+    except FileNotFoundError:
+        raise ConnectError("not_configured", f"1Password Connect token file {str(token_path)!r} does not exist") from None
+    except OSError as exc:
+        raise ConnectError("not_configured",
+                           f"Cannot inspect 1Password Connect token file {str(token_path)!r} ({type(exc).__name__})") from None
+    if not stat.S_ISREG(info.st_mode):
+        raise ConnectError("not_configured", f"1Password Connect token file {str(token_path)!r} is not a regular file")
+    if os.name != "nt":
+        if info.st_mode & 0o077:
+            raise ConnectError("insecure_token_file",
+                               f"1Password Connect token file {str(token_path)!r} must be owner-only "
+                               f"(mode {stat.S_IMODE(info.st_mode):03o}; run chmod 600)")
+        if hasattr(os, "getuid") and info.st_uid != os.getuid():
+            raise ConnectError("insecure_token_file",
+                               f"1Password Connect token file {str(token_path)!r} is not owned by this user")
+    try:
+        token = token_path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConnectError("not_configured",
+                           f"Cannot read 1Password Connect token file {str(token_path)!r} ({type(exc).__name__})") from None
+    if not token:
+        raise ConnectError("not_configured", f"1Password Connect token file {str(token_path)!r} is empty")
+    return token
 
 
 def is_reference(value: Any) -> bool:
@@ -64,7 +104,8 @@ class ConnectClient:
             if self._http is not None:
                 response = self._http.get(self._base + path, params=params, headers=headers, timeout=_TIMEOUT)
             else:
-                with httpx.Client(timeout=_TIMEOUT) as http:
+                # trust_env=False: the bearer token must never go through an HTTP(S)_PROXY.
+                with httpx.Client(timeout=_TIMEOUT, trust_env=False) as http:
                     response = http.get(self._base + path, params=params, headers=headers)
         except httpx.HTTPError as exc:
             raise ConnectError("unreachable", f"Cannot reach 1Password Connect ({type(exc).__name__})") from None
