@@ -48,6 +48,11 @@ class SubagentWorktreeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="hermes-sw-test-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        # The live-process scan reads every host process's cwd (psutil off Linux), which trips the
+        # home-I/O guard on a machine running Hermes; these tests never start a process in a tree.
+        patcher = mock.patch("hermes_cli.worktree_sweep.live_process_pids", return_value={})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     # ── resolve_repo_root ──────────────────────────────────────────────
 
