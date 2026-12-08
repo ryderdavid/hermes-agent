@@ -818,6 +818,10 @@ ui_surfaces:
 
 An entry wins over the default whatever its value: `express` means
 Express, anything else Direct JSON; an empty entry counts as none.
+Antigravity's names are aliases: a chat runs as `antigravity` and a
+background thread as `antigravity-acp`, so an entry under `antigravity`,
+`antigravity-acp` or `agy` counts for both. If more than one is set, the
+name the agent runs under wins, then `antigravity`.
 Changing the table needs no code; it takes effect when a system prompt is
 next built (a new session, or a rebuild). The form only steers the prompt:
 `ui_render` and `ui_ask` accept Express and Direct JSON from every
@@ -986,7 +990,9 @@ inside the call, as natively.
 **Guidance.** The MCP `initialize` result's `instructions` carry the
 section 7b guidance for the offered card tools, in the agent's payload form
 (section 7b: Express unless `ui_surfaces.payload_forms` names the agent's
-provider), after one line on where the tools draw
+provider, under any of its aliases), with the Vega-Lite section when the
+chat's agent was built with a viewer that draws `vega_lite` (as in the
+system prompt), after one line on where the tools draw
 (and, for a worker, which names it may use). A chat scope with Hermes tools
 starts with the tool split (GR8): "Use these Hermes tools for memory,
 skills, past sessions, threads and cards; use your own tools for files,

@@ -13,7 +13,7 @@ in ``session/new``. This module offers ``ui_render``, ``ui_ask`` and ``canvas_ed
   or a tool schema); a connection without it is refused. A chat bridge reads and writes only its session's
   surfaces (genUI D17 lookups in the native path); a worker bridge only its visual grant's targets.
 * **Guidance** (MB4) is the native prompt section for the offered tools, sent as the MCP instructions,
-  with the payload form from the provider table.
+  with the payload form from the provider table and the Vega-Lite mark the agent was built with.
 * **Snapshot at once** (MB5): the native path stores the surface and sends ``ui.surface.snapshot`` before
   the call returns. Nothing streams: ACP has no argument deltas.
 * **Actions** (MB6): a chat bridge's cards are the session's own, so a tap is the usual hidden turn to the
@@ -148,7 +148,8 @@ class Scope:
 
 def instructions(scope: Scope, payload_form: str) -> str:
     """The MCP instructions: where the tools draw, the scope's limits, then the native guidance for the
-    offered tools in the provider's payload form."""
+    offered tools in the provider's payload form, with the Vega-Lite section when the agent was built with a
+    viewer that draws it (``_surface_vega_lite``, as agent/system_prompt.py reads it)."""
     from ui_surfaces.guidance import prompt_section
     head = [TOOL_SPLIT] if scope.hermes_tools else []
     if scope.card_tools:
@@ -168,7 +169,8 @@ def instructions(scope: Scope, payload_form: str) -> str:
     if hermes := _hermes_guidance(scope):
         text += "\n\n" + hermes
     if scope.card_tools:
-        text += "\n\n" + prompt_section(scope.card_tools, payload_form=payload_form)
+        text += "\n\n" + prompt_section(scope.card_tools, payload_form=payload_form,
+                                         vega_lite=getattr(scope.agent, "_surface_vega_lite", False) is True)
     return text
 
 
