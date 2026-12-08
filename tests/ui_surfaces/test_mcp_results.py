@@ -165,3 +165,41 @@ def test_interface_servers_are_the_mapped_servers_among_the_tools():
     assert mcp_results.interface_servers({"mcp__fastmail__search_email", "web_search"}) == ["fastmail"]
     assert mcp_results.interface_servers({"mcp__fastmail__draft_email", "mcp__acme__list"}) == []
     assert mcp_results.interface_servers(None) == []
+
+
+def _rows(mapped) -> list[dict]:
+    return next(c for c in mapped.messages[0]["createSurface"]["components"] if c["component"] == "Table")["rows"]
+
+
+@pytest.mark.parametrize(("event", "when"), [
+    ({"start": "2026-12-08T09:30:00", "timeZone": "Europe/London", "duration": "PT45M"},
+     "Tue 8 Dec 2026, 09:30–10:15 GMT"),
+    ({"start": "2026-07-08T09:30:00", "timeZone": "Europe/London"}, "Wed 8 Jul 2026, 09:30 BST"),
+    ({"start": "2026-12-08T22:00:00", "duration": "PT3H"}, "Tue 8 Dec 2026, 22:00 – Wed 9 Dec, 01:00"),  # floating
+    ({"start": "2026-12-31T23:00:00", "timeZone": "Etc/UTC", "duration": "PT2H"},
+     "Thu 31 Dec 2026, 23:00 – Fri 1 Jan 2027, 01:00 UTC"),
+    ({"start": "2026-12-08T09:30:00Z"}, "Tue 8 Dec 2026, 09:30 UTC"),
+    ({"start": "2026-12-24T00:00:00", "showWithoutTime": True}, "Thu 24 Dec 2026, all day"),
+    ({"start": "2026-12-24T00:00:00", "showWithoutTime": True, "duration": "P1D"}, "Thu 24 Dec 2026, all day"),
+    ({"start": "2026-12-24T00:00:00", "showWithoutTime": True, "duration": "P2D"},
+     "Thu 24 Dec 2026 – Fri 25 Dec, all day"),
+    ({"start": "2026-12-08T09:30:00", "timeZone": "Not/A_Zone", "duration": "PT1H"},
+     "Tue 8 Dec 2026, 09:30–10:30 Not/A_Zone"),
+    ({"start": "2026-12-08T09:30:00", "timeZone": "Europe/London", "duration": "P99999999999D"},
+     "Tue 8 Dec 2026, 09:30 GMT"),
+    ({"start": "next Tuesday", "timeZone": "Europe/London", "duration": "PT1H"}, "next Tuesday"),
+])
+def test_event_times_read_as_a_short_date_and_clock(event, when):
+    """hermes-agent-dc5.35: the When column shows a readable start and end, never the raw JSCalendar value."""
+    mapped = mcp_fastmail.search_events({"results": [{"title": "x", **event}]})
+    assert _rows(mapped)[0]["when"] == when
+    assert mapped.fallback_text.splitlines()[1] == f"- {when} · x"
+
+
+def test_email_times_read_as_a_short_date_and_clock():
+    item = {"id": "x", "subject": "s", "receivedAt": "2026-12-06T09:14:00Z", "bodyText": "b"}
+    assert _rows(mcp_fastmail.search_email({"results": [item]}))[0]["received"] == "Sun 6 Dec 2026, 09:14 UTC"
+    assert {"field": "Received", "value": "Sun 6 Dec 2026, 09:14 UTC"} in _rows(mcp_fastmail.read_email(item))
+    thread = json.dumps(mcp_fastmail.read_thread({"emails": [item]}).messages)
+    assert "Sun 6 Dec 2026, 09:14 UTC" in thread and "2026-12-06T09:14:00Z" not in thread
+    assert _rows(mcp_fastmail.search_email({"results": [{**item, "receivedAt": "t"}]}))[0]["received"] == "t"
