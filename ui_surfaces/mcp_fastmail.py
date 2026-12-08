@@ -9,13 +9,16 @@ contacts (owner decision 2026-12-06, design M2). Tools that send, change or dele
 A result that does not match is not drawn (``None``): the user sees the tool's text. Every value comes from a
 third party, so it is only ever a plain string literal in a component, never a binding, a function call or an
 action, and the cards carry no actions. No card shows a Chart, Metric or Sparkline, so none needs the
-catalog 1.1 honesty fields; times are shown as the server gave them.
+catalog 1.1 honesty fields. Times read as a short date and clock in the zone the server gave (``_when``); a
+value that does not parse is shown as given.
 """
 
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from .mcp_results import Mapped, register
 
@@ -82,13 +85,80 @@ def _more(data: Any) -> bool:
     return isinstance(data, dict) and data.get("hasMore") is True
 
 
+_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_DURATION = re.compile(r"^-?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$")
+
+
+def _day(moment: datetime, year: bool = True) -> str:
+    """``Tue 8 Dec 2026``; English names whatever the locale, as the rest of the card's words are."""
+    text = f"{_DAYS[moment.weekday()]} {moment.day} {_MONTHS[moment.month - 1]}"
+    return f"{text} {moment.year}" if year else text
+
+
+def _span(value: Any) -> timedelta | None:
+    """A positive ISO 8601 duration (``PT45M``) as a timedelta; ``None`` for anything else."""
+    match = _DURATION.match(value) if isinstance(value, str) and not value.startswith("-") else None
+    if not match or not any(match.groups()):
+        return None
+    weeks, days, hours, minutes, seconds = (int(n or 0) for n in match.groups())
+    try:
+        span = timedelta(weeks=weeks, days=days, hours=hours, minutes=minutes, seconds=seconds)
+    except OverflowError:
+        return None
+    return span if span > timedelta(0) else None
+
+
+def _zone(moment: datetime, zone: Any) -> str:
+    """The zone label: the value's own offset (``UTC``), the JSCalendar ``timeZone``'s abbreviation (``GMT``),
+    nothing for a floating time, or the zone id as given when the zone is unknown."""
+    if moment.tzinfo is not None:
+        return moment.tzname() or ""
+    if not isinstance(zone, str) or not zone:
+        return ""
+    try:
+        return moment.replace(tzinfo=ZoneInfo(zone)).tzname() or zone
+    except (KeyError, ValueError, OSError):  # ZoneInfoNotFoundError is a KeyError
+        return _clip(zone, 40)
+
+
+def _when(value: Any, zone: Any = None, duration: Any = None, all_day: bool = False) -> str:
+    """A start (JSCalendar ``start`` + ``timeZone``, or a JMAP UTC time) as ``Tue 8 Dec 2026, 09:30–10:15 GMT``.
+
+    The end shows when *duration* gives one; an all-day event reads ``Thu 24 Dec 2026 – Fri 25 Dec, all day``.
+    The clock stays in the zone the server gave: the gateway does not know where the phone is. A value that
+    does not parse is returned as given."""
+    try:
+        moment = datetime.fromisoformat(value.strip()) if isinstance(value, str) else None
+    except ValueError:
+        moment = None
+    if moment is None:
+        return _clip(value, 60)
+    span = _span(duration)
+    try:
+        end = moment + span if span else None
+    except OverflowError:
+        end = None
+    if all_day:
+        last = end - timedelta(days=1) if end else moment  # the end is exclusive: P1D is one day
+        days = _day(moment) if last.date() <= moment.date() else \
+            f"{_day(moment)} – {_day(last, year=last.year != moment.year)}"
+        return f"{days}, all day"
+    text = f"{_day(moment)}, {moment.hour:02d}:{moment.minute:02d}"
+    if end and end.date() == moment.date():
+        text += f"–{end.hour:02d}:{end.minute:02d}"
+    elif end:
+        text += f" – {_day(end, year=end.year != moment.year)}, {end.hour:02d}:{end.minute:02d}"
+    return _clip(f"{text} {_zone(moment, zone)}".strip(), 60)
+
+
 def search_email(data: Any) -> Mapped | None:
     items = _results(data, "results")
     if items is None or not all(isinstance(item.get("id"), str) and _is_text(item.get("subject"))
                                 and isinstance(item.get("receivedAt"), str) for item in items):
         return None
     rows = [{"from": _clip(_address(item.get("from"))), "subject": _clip(item.get("subject") or "(no subject)"),
-             "received": _clip(item["receivedAt"], 40)} for item in items]
+             "received": _when(item["receivedAt"])} for item in items]
     count = f"{len(rows)} message{'s' if len(rows) != 1 else ''}"
     caption = count + ("; more match" if _more(data) else "")
     return Mapped(
@@ -107,7 +177,7 @@ def read_email(data: Any) -> Mapped | None:
         return None
     subject = _clip(data.get("subject") or "(no subject)")
     fields = [("From", _address(data.get("from"))), ("To", _address(data.get("to"))),
-              ("Cc", _address(data.get("cc"))), ("Received", data["receivedAt"])]
+              ("Cc", _address(data.get("cc"))), ("Received", _when(data["receivedAt"]))]
     header = [{"field": name, "value": _clip(value)} for name, value in fields if value]
     body = str(data.get("bodyText") or "").strip()
     if len(body) > _BODY_CHARS:
@@ -161,16 +231,13 @@ def read_thread(data: Any) -> Mapped | None:
         children += [f"rule{n}", f"head{n}", f"body{n}"]
         components += [{"id": f"rule{n}", "component": "Divider"},
                        {"id": f"head{n}", "component": "Text", "variant": "caption",
-                        "text": _clip(f"{_address(item.get('from')) or '(unknown sender)'} · {item['receivedAt']}")},
+                        "text": _clip(f"{_address(item.get('from')) or '(unknown sender)'} · {_when(item['receivedAt'])}")},
                        {"id": f"body{n}", "component": "Text", "text": body or "(no text)"}]
     count = f"{len(items)} message{'s' if len(items) != 1 else ''}"
     return Mapped(title="Email thread",
                   fallback_text=_fallback(f"{LABEL} thread: {subject} ({count}).",
-                                          [f"{item['receivedAt']} · {_clip(_address(item.get('from')))}" for item in items]),
+                                          [f"{_when(item['receivedAt'])} · {_clip(_address(item.get('from')))}" for item in items]),
                   messages=_messages([{"id": "column", "component": "Column", "children": children}, *components]))
-
-
-_DURATION = re.compile(r"^-?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$")
 
 
 def _duration(value: Any) -> str:
@@ -201,9 +268,8 @@ def search_events(data: Any) -> Mapped | None:
         return None
     rows = []
     for item in items:
-        zone = item.get("timeZone") if isinstance(item.get("timeZone"), str) else ""
-        when = item["start"][:10] if item.get("showWithoutTime") is True else item["start"]
-        rows.append({"when": _clip(f"{when} {zone}".strip(), 60), "title": _clip(item.get("title") or "(untitled)"),
+        rows.append({"when": _when(item["start"], item.get("timeZone"), item.get("duration"),
+                                   item.get("showWithoutTime") is True), "title": _clip(item.get("title") or "(untitled)"),
                      "length": "all day" if item.get("showWithoutTime") is True and not item.get("duration")
                      else _duration(item.get("duration")),
                      "where": _clip(_location(item.get("locations")))})
