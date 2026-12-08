@@ -87,24 +87,32 @@ def test_section_order_and_size():
 
 # --- 3.3 payload form per provider ---------------------------------------------------------------------
 
-def test_the_table_decides_and_anything_but_express_is_direct_json():
-    assert payload_form.resolve("anthropic", {}) == payload_form.DIRECT_JSON  # unmeasured
-    assert payload_form.resolve("anthropic", None) == payload_form.DIRECT_JSON
-    assert payload_form.resolve("anthropic", {"openai-codex": "express"}) == payload_form.DIRECT_JSON
-    assert payload_form.resolve("openai-codex", {"openai-codex": "express"}) == payload_form.EXPRESS
-    assert payload_form.resolve("OpenAI-Codex", {"openai-codex": " Express "}) == payload_form.EXPRESS
-    assert payload_form.resolve("openai-codex", {"openai-codex": "direct_json"}) == payload_form.DIRECT_JSON
-    assert payload_form.resolve("openai-codex", {"openai-codex": "fastest"}) == payload_form.DIRECT_JSON
+def test_claude_and_codex_default_to_express_and_others_to_direct_json():
+    assert payload_form.resolve("anthropic", None) == payload_form.EXPRESS
+    assert payload_form.resolve("claude-subscription-directsdk-experimental", {}) == payload_form.EXPRESS
+    assert payload_form.resolve("OpenAI-Codex", None) == payload_form.EXPRESS
+    assert payload_form.resolve("openrouter", None) == payload_form.DIRECT_JSON  # unmeasured
     assert payload_form.resolve(None, {"openai-codex": "express"}) == payload_form.DIRECT_JSON
+
+
+def test_a_config_entry_wins_over_the_default_and_anything_but_express_is_direct_json():
+    assert payload_form.resolve("openai-codex", {"openai-codex": "direct_json"}) == payload_form.DIRECT_JSON
+    assert payload_form.resolve("anthropic", {"Anthropic": " Direct_JSON "}) == payload_form.DIRECT_JSON
+    assert payload_form.resolve("openai-codex", {"openai-codex": "fastest"}) == payload_form.DIRECT_JSON
+    assert payload_form.resolve("openrouter", {"OpenRouter": " Express "}) == payload_form.EXPRESS
+    assert payload_form.resolve("anthropic", {"openai-codex": "direct_json"}) == payload_form.EXPRESS  # not its entry
+    assert payload_form.resolve("anthropic", {"anthropic": None}) == payload_form.EXPRESS  # an empty entry is none
 
 
 def test_the_table_is_read_from_config(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
-    assert payload_form.for_provider("openai-codex") == payload_form.DIRECT_JSON  # no table at all
+    assert payload_form.for_provider("openai-codex") == payload_form.EXPRESS  # no table at all: the default
+    assert payload_form.for_provider("openrouter") == payload_form.DIRECT_JSON
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(
-        {"ui_surfaces": {"payload_forms": {"openai-codex": "express"}}}), encoding="utf-8")
-    assert payload_form.for_provider("openai-codex") == payload_form.EXPRESS
-    assert payload_form.for_provider("anthropic") == payload_form.DIRECT_JSON
+        {"ui_surfaces": {"payload_forms": {"openai-codex": "direct_json", "openrouter": "express"}}}), encoding="utf-8")
+    assert payload_form.for_provider("openai-codex") == payload_form.DIRECT_JSON
+    assert payload_form.for_provider("openrouter") == payload_form.EXPRESS
+    assert payload_form.for_provider("anthropic") == payload_form.EXPRESS
 
 
 def test_the_guidance_asks_for_the_form_it_is_given():
@@ -124,7 +132,7 @@ def test_the_direct_json_example_in_the_guidance_is_a_valid_card():
 def test_either_form_is_accepted_whatever_the_provider_was_told(tmp_path, monkeypatch):
     """A provider told Direct JSON that writes Express still gets its card: compiling never asks the table."""
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
-    assert payload_form.for_provider("anthropic") == payload_form.DIRECT_JSON
+    assert payload_form.for_provider("openrouter") == payload_form.DIRECT_JSON
     express = 'root = Card(Metric("Sum", formatNumber(add($/a, 3)), provenance="measured", unit="count", as_of="now"))'
     from_express = a2ui.compile_surface(express, surface_id="s_aaaaaaaaaaaa", data={"a": 2})
     direct = json.dumps(from_express.messages)

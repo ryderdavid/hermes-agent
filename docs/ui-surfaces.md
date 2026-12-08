@@ -754,21 +754,33 @@ form with one example per component; they travel with the catalog file
 for clients and tooling and are not added to the prompt.
 
 **Payload form per provider.** The tool descriptions explain both A2UI
-forms; the `## Writing a card` section tells the agent which one to write.
-The choice is a table in `config.yaml`, keyed by the agent's provider id
-(`ui_surfaces/payload_form.py`):
+forms; the `## Writing a card` section tells the agent which one to write,
+by the agent's provider id (`ui_surfaces/payload_form.py`). The defaults
+are in code (`DEFAULT_FORMS`), from the Step 0 measurement (openspec
+`surface-guardrails-and-baseline`, GB-D5: a provider moves to Express only
+on a clear win):
+
+| Provider id | Default form |
+|---|---|
+| `anthropic`, `claude-subscription-directsdk-experimental` | Express |
+| `openai-codex` | Express |
+| any other | Direct JSON |
+
+A table in `config.yaml` overrides the default per provider:
 
 ```yaml
 ui_surfaces:
   payload_forms:
-    openai-codex: express   # only after a clear Step 0 win; anything else means direct_json
+    openai-codex: direct_json   # pins Codex back to Direct JSON
+    openrouter: express
 ```
 
-A provider with no entry, or with any value other than `express`, is
-asked for Direct JSON (openspec `surface-guardrails-and-baseline`,
-GB-D5). Changing the table needs no code; it takes effect when a system
-prompt is next built (a new session, or a rebuild). The form only steers the prompt: `ui_render` and
-`ui_ask` accept Express and Direct JSON from every provider.
+An entry wins over the default whatever its value: `express` means
+Express, anything else Direct JSON; an empty entry counts as none.
+Changing the table needs no code; it takes effect when a system prompt is
+next built (a new session, or a rebuild). The form only steers the prompt:
+`ui_render` and `ui_ask` accept Express and Direct JSON from every
+provider.
 
 ## 7. The `ui_render` tool
 

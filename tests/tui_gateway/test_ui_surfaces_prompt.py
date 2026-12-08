@@ -148,3 +148,20 @@ def test_the_card_section_asks_the_agents_provider_for_its_payload_form(build, t
         {"ui_surfaces": {"payload_forms": {"openrouter": "express"}}}), encoding="utf-8")
     prompt = build_system_prompt(build(A2UI, provider="openrouter"))
     assert prompt.count(EXPRESS_GUIDANCE) == 1 and DIRECT_JSON_GUIDANCE not in prompt
+
+
+def test_codex_is_asked_for_express_by_default_and_the_config_still_wins(build, tmp_path, monkeypatch):
+    """hermes-agent-dc5.37: Codex writes Express unless the config table pins it to Direct JSON."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    agent = build(A2UI, provider="openai-codex")
+    assert agent.provider == "openai-codex"
+    prompt = build_system_prompt(agent)
+    assert prompt.count(EXPRESS_GUIDANCE) == 1 and DIRECT_JSON_GUIDANCE not in prompt
+
+    import yaml
+    (home / "config.yaml").write_text(yaml.safe_dump(
+        {"ui_surfaces": {"payload_forms": {"openai-codex": "direct_json"}}}), encoding="utf-8")
+    prompt = build_system_prompt(build(A2UI, provider="openai-codex"))
+    assert prompt.count(DIRECT_JSON_GUIDANCE) == 1 and EXPRESS_GUIDANCE not in prompt
