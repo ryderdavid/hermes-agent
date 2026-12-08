@@ -104,9 +104,13 @@ While set, for that session only:
 Clearing it removes the block from later turns. It does not stop, interrupt or
 re-route threads that are already running; they still report back.
 
-Persistence: stored as `coordinator_mode: true` in the conversation's
-`sessions.model_config`, carried across context compression, and read back when
-the conversation is resumed (`session.resume` → `info.coordinator_mode`).
+Persistence: stored as `coordinator_mode: true` (or `false` once the owner
+turns it off) in the conversation's `sessions.model_config`, carried across
+context compression, and read back when the conversation is resumed
+(`session.resume` → `info.coordinator_mode`).
+
+Default: off, except that a new chat on the metered Gemini API (route B)
+starts in coordinator mode; see `docs/gemini-routes.md` (GR16).
 
 ## 3. Thread roster additions
 

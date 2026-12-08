@@ -162,6 +162,72 @@ def test_turning_the_mode_off_leaves_running_threads_alone(runtime):
     assert done["type"] == "async_delegation" and done["session_key"] == "parent", "it still reports back"
 
 
+# ── route B default (openspec gemini-chat-routes GR16) ───────────────────────
+def _chat(rt, key, *, provider=None, history=None, **extra):
+    """A live record for stored conversation ``key``; ``provider`` builds its agent, else it is a draft."""
+    rt.db.create_session(key, source="desktop")
+    agent = SimpleNamespace(provider=provider, ephemeral_system_prompt=None) if provider else None
+    record = {"session_key": key, "history": list(history or []), "history_lock": threading.RLock(),
+              "transport": rt.transport, "agent": agent, "running": False, **extra}
+    server._sessions[f"ui-{key}"] = record
+    return record
+
+
+def test_a_new_gemini_api_chat_starts_in_coordinator_mode_and_keeps_it(runtime):
+    rt = runtime
+    chat = _chat(rt, "gemini-chat", provider="gemini")
+    assert server._session_info(None, chat)["coordinator_mode"] is True
+
+    server._sync_coordinator_mode(chat)  # the first turn starts
+    assert chat["agent"].ephemeral_system_prompt == COORDINATOR_MODE_GUIDANCE
+    assert rt.db.get_session_model_config_value("gemini-chat", "coordinator_mode") is True
+
+    chat["history"].append({"role": "user", "content": "hi"})
+    chat["agent"].provider = "deepseek"  # a later model switch keeps the chat's mode
+    server._sync_coordinator_mode(chat)
+    assert COORDINATOR_MODE_GUIDANCE in chat["agent"].ephemeral_system_prompt
+    assert server._session_info(None, {"session_key": "gemini-chat"})["coordinator_mode"] is True  # resume
+
+
+@pytest.mark.parametrize("provider,history", [
+    ("deepseek", []),                                   # another route
+    ("custom", []),                                     # a direct Google endpoint is not route B
+    ("gemini", [{"role": "user", "content": "hi"}]),    # an existing chat switched to route B later
+])
+def test_other_chats_start_with_the_mode_off(runtime, provider, history):
+    chat = _chat(runtime, f"chat-{provider}-{len(history)}", provider=provider, history=history)
+    assert server._session_info(None, chat)["coordinator_mode"] is False
+    server._sync_coordinator_mode(chat)
+    assert chat["agent"].ephemeral_system_prompt is None
+    assert runtime.db.get_session_model_config_value(chat["session_key"], "coordinator_mode") is None
+
+
+def test_a_draft_picks_up_the_default_from_its_pick_or_the_profiles_model(runtime, monkeypatch):
+    rt = runtime
+    picked = _chat(rt, "draft-pick", model_override={"model": "gemini-4-neon", "provider": "gemini"})
+    assert server._session_info(None, picked)["coordinator_mode"] is True
+    plain = _chat(rt, "draft-plain")
+    monkeypatch.setattr(server, "_load_cfg", lambda: {"model": {"provider": "deepseek", "default": "deepseek-v4"}})
+    assert server._session_info(None, plain)["coordinator_mode"] is False
+    monkeypatch.setattr(server, "_load_cfg", lambda: {"model": {"provider": "gemini", "default": "gemini-4-neon"}})
+    assert server._session_info(None, plain)["coordinator_mode"] is True
+    plain["resume_hydrating"] = True  # a cold resume before its transcript loads is not a new chat
+    assert server._session_info(None, plain)["coordinator_mode"] is False
+
+
+def test_the_owner_turning_it_off_is_kept(runtime):
+    rt = runtime
+    draft = _chat(rt, "gemini-off", model_override={"model": "gemini-4-neon", "provider": "gemini"})
+    assert rt.call("session.mode.set", session_id="ui-gemini-off", coordinator=False)["result"]["coordinator"] is False
+    draft["agent"] = SimpleNamespace(provider="gemini", ephemeral_system_prompt=None)
+    server._sync_coordinator_mode(draft)  # the first turn starts
+    assert draft["agent"].ephemeral_system_prompt is None
+    assert server._session_info(None, draft)["coordinator_mode"] is False
+    assert rt.db.get_session_model_config_value("gemini-off", "coordinator_mode") is False
+    resumed = {"session_key": "gemini-off", "history": [], "agent": SimpleNamespace(provider="gemini")}
+    assert server._session_info(None, resumed)["coordinator_mode"] is False
+
+
 def test_the_main_agents_delegations_run_in_the_background():
     from unittest.mock import patch
 

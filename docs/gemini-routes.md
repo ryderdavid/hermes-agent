@@ -94,3 +94,13 @@ Code: `agent/gemini_route.py` (gate, key, budget), `agent/gemini_ledger.py`
   Antigravity `gemini-4-neon`). The budget is an estimate: Google's bill may
   differ, and the last call of a month can pass the line because the check
   runs before a call.
+- **Gemini orchestrates (GR16).** A new chat on route B starts in
+  coordinator mode (`tui_gateway/methods_threads.py::_route_b_default`): a
+  chat with no history whose model is a Gemini API model, by its agent, its
+  draft pick or the profile's main model. The default is stored at the first
+  turn, so a later model switch or a resume keeps it; the owner's
+  `session.mode.set` wins, and off is stored as `false`. A chat that moves
+  to route B after its first turn keeps its mode. Threads it starts run on
+  the delegation route (`delegation.provider`/`model`, a worker route, or
+  the profile's main model while `allow.delegation` is off) and add no
+  ledger row; a thread that does run on route B is charged as `thread`.
