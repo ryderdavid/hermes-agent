@@ -44,7 +44,14 @@ def _mcp_app_publish(offer, tool_call_id: str | None):
     from ui_surfaces.store import SurfaceLimitError
     sid, session = _surface_tool_session()
     if session is None:
-        return None
+        # A Desktop chat on the canonical wire: its turn runs on the session authority, not a session here.
+        from gateway.local_mcp_apps import turn_session
+        found = turn_session()
+        if found is None:
+            diagnostics.log("mcp_app", name=mcp_results.card_name(offer.server, offer.tool, tool_call_id),
+                            reason="no_session")
+            return None
+        sid, session = found
     if agent_is_local(session.get("agent")):
         diagnostics.log("mcp_app", session_id=sid, reason="local_model")
         return None
@@ -72,12 +79,32 @@ def _mcp_app_publish(offer, tool_call_id: str | None):
             except SurfaceLimitError:
                 diagnostics.log("mcp_app", session_id=sid, name=name, reason="too_many_surfaces")
                 return None
-    if tool_call_id:
+    if tool_call_id and not session.get("authority_session"):
         session[_MCP_CARD_PENDING] = True  # methods_surfaces: the MCP tool row is annotated on tool.completed
-    _publish_surface_snapshot(sid, surface)
+    _mcp_publish_snapshot(sid, session, surface)
     diagnostics.log("mcp_app", session_id=sid, surface_id=surface.surface_id, name=name, renderer=surface.renderer,
                     revision=surface.revision, viewers=len(hosts), reason="stored")
     return surface
+
+
+def _mcp_publish_snapshot(sid: str, session: dict, surface) -> None:
+    """Send a surface's snapshot to the session's viewers: through tui_gateway's emit, or onto the event stream
+    of a session the session authority owns (``gateway/local_mcp_apps.py``)."""
+    if (publish := session.get("surface_publish")) is not None:
+        publish("ui.surface.snapshot", {"surface": surface.envelope()})
+    else:
+        _publish_surface_snapshot(sid, surface)
+
+
+def _mcp_session(params: dict, rid):
+    """``(session, error)`` for a ``ui.mcp.*`` request: a session here, else a session the session authority
+    owns that the calling connection views (a Desktop chat on the canonical wire)."""
+    sid = params.get("session_id") if isinstance(params, dict) else None
+    if isinstance(sid, str) and sid and sid not in _sessions:
+        from gateway.local_mcp_apps import viewer_session
+        if (session := viewer_session(sid, current_transport())) is not None:
+            return session, None
+    return _sess_nowait(params, rid)
 
 
 def _mcp_app_surface(session: dict, surface_id: str):
@@ -113,7 +140,7 @@ def _mcp_app_update(sid: str, session: dict, surface_id: str, **changes):
                 except SurfaceRevisionConflict:
                     continue
     if surface is not None:
-        _publish_surface_snapshot(sid, surface)
+        _mcp_publish_snapshot(sid, session, surface)
     return surface
 
 
@@ -208,7 +235,7 @@ def _mcp_mediate(rid, params: dict, message) -> dict:
     view's tool call is asked on this session's channel, like a call of its turn)."""
     from tools.approval_context import reset_current_session_key, set_current_session_key
     from ui_surfaces.mcp_apps.mediator import Mediator, View
-    session, err = _sess_nowait(params, rid)
+    session, err = _mcp_session(params, rid)
     if err is not None:
         return err
     sid, surface_id = params.get("session_id", ""), _str_param(params, "surface_id")
@@ -255,7 +282,7 @@ def _(rid, params: dict) -> dict:
     (not an MCP App document, too large or malformed). Every status but ``ok`` comes with the stored text."""
     from ui_surfaces import diagnostics
     from ui_surfaces.mcp_apps import meta, record
-    session, err = _sess_nowait(params, rid)
+    session, err = _mcp_session(params, rid)
     if err is not None:
         return err
     sid, surface_id = params.get("session_id", ""), _str_param(params, "surface_id")
@@ -351,7 +378,7 @@ def _mcp_app_context_submit(inner):
 @method("ui.mcp.hosts")
 def _(rid, params: dict) -> dict:
     """Whether a desktop MCP App host is connected: the phone shows "Open on the Mac" only while one is."""
-    _session, err = _sess_nowait(params, rid)
+    _session, err = _mcp_session(params, rid)
     if err is not None:
         return err
     return _ok(rid, {"desktop_attached": bool(_mcp_desktop_hosts())})

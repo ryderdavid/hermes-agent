@@ -4,13 +4,18 @@
  * - Advertises `mcp_app` version 1 for every server and `ui.mcp.desktop_host`, only where this Electron passed
  *   the hostile-page gate (`hermesDesktop.mcpApps.enabled`).
  * - Opens a view: reads the document through `ui.mcp.resource`, then asks main for a locked-down view window.
+ *   A view opens once when an `mcp_app` surface is stored in a chat this connection views (`ui.surface.snapshot`),
+ *   or when "Open on the Mac" pushes it.
  * - Relays: what a view's own frame posts comes from main with its gesture age and goes to the gateway through
  *   the shared transport; the mediator's decision is applied unchanged. Nothing here decides anything.
  * - "Open on the Mac": `ui.mcp.desktop_open` opens that session in a window and the view beside it.
  */
 import {
-  MCP_DESKTOP_OPEN_EVENT, type McpAppDecision, mcpAppDesktopSurfaces, McpAppTransport
+  MCP_APP_RENDERER, MCP_DESKTOP_OPEN_EVENT, type McpAppDecision, mcpAppDesktopSurfaces, McpAppTransport
 } from '@hermes/shared/mcp-app-transport'
+
+/** The gateway's snapshot of one stored surface, sent to the viewers of its session. */
+const SURFACE_SNAPSHOT_EVENT = 'ui.surface.snapshot'
 
 type DesktopMcpApps = NonNullable<NonNullable<Window['hermesDesktop']>['mcpApps']>
 
@@ -133,7 +138,32 @@ export function installMcpAppDesktopHost(gateway: McpAppGateway, overrides: Part
     transports.delete(viewId)
   })
 
+  // App surfaces of this connection's own chats already opened once: a later snapshot of the same surface (its
+  // stored model context changed) never reopens a view the owner closed.
+  const shown = new Set<string>()
+
   const offEvent = gateway.onEvent(event => {
+    if (event.type === SURFACE_SNAPSHOT_EVENT) {
+      // A view stored in a chat this connection views (the gateway sends snapshots only to its viewers).
+      const surface = ((event.payload ?? {}) as { surface?: { surface_id?: unknown; renderer?: unknown; status?: unknown } }).surface
+
+      if (typeof event.session_id !== 'string' || !event.session_id || surface?.renderer !== MCP_APP_RENDERER ||
+        surface.status !== 'ready' || typeof surface.surface_id !== 'string') {
+        return
+      }
+
+      const key = `${event.session_id}\u0000${surface.surface_id}`
+
+      if (shown.has(key)) {
+        return
+      }
+
+      shown.add(key)
+      void openView(event.session_id, surface.surface_id).catch(error => console.warn('[mcp-app] could not open the view', error))
+
+      return
+    }
+
     if (event.type !== MCP_DESKTOP_OPEN_EVENT) {
       return
     }

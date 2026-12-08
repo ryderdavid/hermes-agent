@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { installMcpAppDesktopHost, type McpAppGateway, mcpAppSurfacesAdvertisement } from './desktop-host'
 
-type Handler = (event: { type: string; payload?: unknown }) => void
+type Handler = (event: { type: string; payload?: unknown; session_id?: string }) => void
 
 function setup(enabled = true, resource: Record<string, unknown> = { status: 'ok', html: '<p>app</p>', csp: { connectDomains: [] } }) {
   let onEvent: Handler = () => {}
@@ -45,9 +45,13 @@ function setup(enabled = true, resource: Record<string, unknown> = { status: 'ok
   const deps = { bridge, openSession: vi.fn(), openLink: vi.fn(), note: vi.fn(), hostContext: () => ({ theme: 'light', platform: 'desktop' }) }
   const off = installMcpAppDesktopHost(gateway as unknown as McpAppGateway, deps)
   const push = (payload: unknown) => onEvent({ type: 'ui.mcp.desktop_open', payload })
+
+  const snapshot = (sessionId: string, surface: Record<string, unknown>) =>
+    onEvent({ type: 'ui.surface.snapshot', session_id: sessionId, payload: { surface } })
+
   const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 
-  return { bridge, deps, flush, gateway, off, push, requests, viewMessage: (p: Parameters<typeof onViewMessage>[0]) => onViewMessage(p) }
+  return { bridge, deps, flush, gateway, off, push, requests, snapshot, viewMessage: (p: Parameters<typeof onViewMessage>[0]) => onViewMessage(p) }
 }
 
 describe('Hermes.app MCP App desktop host', () => {
@@ -67,6 +71,33 @@ describe('Hermes.app MCP App desktop host', () => {
 
     push({ session_id: 's1', session_key: 'k1', surface_id: 'mcp:w:1' })
     expect(mcpAppSurfacesAdvertisement(gateway)).toBeNull()
+    expect(gateway.request).not.toHaveBeenCalled()
+    expect(bridge.open).not.toHaveBeenCalled()
+  })
+
+  it('opens an app view stored in a chat it views once, from the surface snapshot', async () => {
+    const { bridge, deps, flush, requests, snapshot } = setup()
+    const surface = { surface_id: 'mcp:iui:abcd1234', renderer: 'mcp_app', status: 'ready', revision: 1 }
+
+    snapshot('local-1', surface)
+    await flush()
+    snapshot('local-1', { ...surface, revision: 2 })
+    await flush()
+
+    expect(requests.filter(([method]) => method === 'ui.mcp.resource')).toEqual([
+      ['ui.mcp.resource', { session_id: 'local-1', surface_id: 'mcp:iui:abcd1234' }]
+    ])
+    expect(bridge.open).toHaveBeenCalledTimes(1)
+    expect(deps.openSession).not.toHaveBeenCalled()
+  })
+
+  it('ignores snapshots of other renderers and of app surfaces that are not ready', async () => {
+    const { bridge, flush, gateway, snapshot } = setup()
+
+    snapshot('local-1', { surface_id: 'card-1', renderer: 'a2ui', status: 'ready' })
+    snapshot('local-1', { surface_id: 'mcp:iui:1', renderer: 'mcp_app', status: 'removed' })
+    await flush()
+
     expect(gateway.request).not.toHaveBeenCalled()
     expect(bridge.open).not.toHaveBeenCalled()
   })
