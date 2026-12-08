@@ -1571,7 +1571,9 @@ def _config_model_provider() -> tuple[Any, Optional[str]]:
 # isn't implied by LM_API_KEY (may be offline; no-auth setup uses a placeholder), and a profile with
 # ``ambient_credentials`` reads tokens commonly present for other purposes (repo/tool access) that
 # must not hijack inference. Both need an explicit choice.
-_NO_AUTO_DETECT_PROVIDERS = frozenset({"lmstudio"})
+# gemini: route B, the metered Gemini API, is never auto-selected, on or off (orchestrator decision
+# 2026-12-08, GR13): only a chat or task that names it, or the budget's own fallback, uses it.
+_NO_AUTO_DETECT_PROVIDERS = frozenset({"lmstudio", "gemini"})
 
 
 def _credential_profile(provider_id: str) -> Any:
@@ -1590,15 +1592,8 @@ def _env_key_auto_detected(
     for pid, pconfig in _canonical_registry_rows():
         if pconfig.auth_type != "api_key" or pid in _NO_AUTO_DETECT_PROVIDERS or pid in ambient:
             continue
-        if pid == "gemini":
-            # Route B (agent/gemini_route.py, GR13): its credential is the 1Password reference, never an
-            # env key. Off (or unlinked, or refused): skipped whatever the env holds, so auto falls
-            # through to the next candidate. On: it counts as configured, in registry order.
-            from agent.gemini_route import unavailable_reason
-            found = "providers.gemini.key_ref" if unavailable_reason() is None else None
-        else:
-            found = next((env_var for env_var in pconfig.api_key_env_vars
-                          if has_usable_secret(scoped_key_env(env_var))), None)
+        found = next((env_var for env_var in pconfig.api_key_env_vars
+                      if has_usable_secret(scoped_key_env(env_var))), None)
         if found:
             if oauth_active and oauth_active != pid:
                 logger.warning(

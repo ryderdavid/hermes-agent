@@ -205,19 +205,40 @@ def test_auto_never_selects_the_route_while_off_and_falls_through(monkeypatch, r
 
 
 def test_auto_counts_the_route_as_configured_when_on_with_a_reference(monkeypatch, route_config):
-    """Route B on with a 1Password reference: its credential is the reference, so auto finds it in
-    registry order with no env key at all, and the runtime carries only the placeholder."""
+    """A metered route is never auto-selected, even on with a 1Password reference (orchestrator
+    decision 2026-12-08): auto skips gemini, while naming it explicitly still works."""
     route_config(enabled=True, key_ref=gemini_route.DEFAULT_KEY_REF)
-    from hermes_cli.auth import resolve_provider
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaEnvironmentKeyThatMustNotBeUsed000000")
+    from hermes_cli.auth import AuthError, resolve_provider
     from hermes_cli.runtime_provider import resolve_runtime_provider
-    assert resolve_provider("auto") == "gemini"
-    runtime = resolve_runtime_provider(requested=None)
+    with pytest.raises(AuthError) as refused:
+        resolve_provider("auto")
+    assert refused.value.code == "no_provider_configured"
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-deepseek-key")
+    assert resolve_provider("auto") == "deepseek"
+    assert resolve_runtime_provider(requested=None)["provider"] == "deepseek"
+
+    assert resolve_provider("gemini") == "gemini"
+    runtime = resolve_runtime_provider(requested="gemini", target_model="gemini-4-neon")
     assert runtime["provider"] == "gemini"
     assert runtime["api_key"] == gemini_route.ROUTE_KEY_PLACEHOLDER
-    route_config(enabled=True, key_ref="")  # on but unlinked: unavailable, so skipped again
-    from hermes_cli.auth import AuthError
-    with pytest.raises(AuthError):
-        resolve_provider("auto")
+
+
+def test_auxiliary_auto_never_discovers_the_route_while_on(monkeypatch, route_config, connect):
+    """Auxiliary "auto" with a non-gemini main model: the api-key discovery skips route B even while it
+    is on (and the env holds a Gemini key); an explicit auxiliary provider "gemini" still resolves."""
+    route_config(enabled=True, key_ref=gemini_route.DEFAULT_KEY_REF)
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaEnvironmentKeyThatMustNotBeUsed000000")
+    from agent import auxiliary_client
+    from agent.gemini_metered_client import MeteredGeminiClient
+    client, _model = auxiliary_client._resolve_api_key_provider()
+    assert not isinstance(client, MeteredGeminiClient)
+    assert getattr(client, "_hermes_aux_backend_provider", None) != "gemini"
+    client, _model = auxiliary_client.resolve_provider_client(
+        "auto", main_runtime={"provider": "openrouter", "model": "x/y", "base_url": "", "api_key": ""})
+    assert not isinstance(client, MeteredGeminiClient)
+    explicit, _model = auxiliary_client.resolve_provider_client("gemini", model="gemini-4-neon")
+    assert isinstance(explicit, MeteredGeminiClient)
 
 
 def test_picker_row_is_unavailable_with_its_reason_while_off(monkeypatch, route_config):

@@ -2162,9 +2162,7 @@ def _resolve_api_key_provider() -> tuple[Optional[OpenAI], Optional[str]]:
             logger.debug("Auxiliary api-key chain: %s is unhealthy, skipping", provider_id)
             continue
         if provider_id == "gemini":
-            from agent.gemini_route import unavailable_reason
-            if unavailable_reason():  # route B off: never an auxiliary fallback, whatever the env or pool holds
-                continue
+            continue  # route B (metered) is never discovered for "auto", on or off; only named explicitly
         if provider_id == "anthropic":
             # Explicit-config gate: Claude Code credentials must not silently become aux fallback.
             with contextlib.suppress(ImportError):
