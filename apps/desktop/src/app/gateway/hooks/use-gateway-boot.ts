@@ -12,6 +12,7 @@ import { useEffect, useRef } from 'react'
 import { canonicalOwnerProfile } from '@/api/canonical-protocol'
 import { createGatewayEventDedupe } from '@/app/gateway/gateway-event-dedupe'
 import { reportStartupLatency } from '@/app/gateway/report-startup-latency'
+import { installMcpAppDesktopHost } from '@/app/mcp-apps/desktop-host'
 import { shouldApplyPostBootProgressError } from '@/components/boot-failure-reauth'
 import type { DesktopBootProgress, HermesConnection, HermesWindowState } from '@/global'
 import { HermesGateway } from '@/hermes'
@@ -107,7 +108,7 @@ import {
   resetTileRuntimeBindings
 } from '@/store/session-states'
 import { warnIfTerminalBackendUnavailable } from '@/store/terminal-backend-warning'
-import { isPeerInstanceWindow, windowProfileOverride } from '@/store/windows'
+import { isMainWindow, isPeerInstanceWindow, windowProfileOverride } from '@/store/windows'
 
 import { stashGatewaySurvivor, survivorIsStale, takeGatewaySurvivor } from './gateway-hmr-survivor'
 import { notifyPrimaryReauth } from './primary-reauth-notice'
@@ -1247,6 +1248,9 @@ export function useGatewayBoot({
     // Secondary sockets reach the same handler through the registry's onServerRequest.
     const offRequest = gateway.onRequest(request => dispatchPrimaryServerRequest(request, sourceProfileNow()))
 
+    // The main window's primary connection is this app's MCP App desktop host (openspec mcp-apps-host).
+    const offMcpAppHost = isMainWindow() ? installMcpAppDesktopHost(gateway) : () => {}
+
     // Wake signals: power resume (macOS/Windows), network coming back, and the
     // window regaining focus/visibility. Each nudges an immediate reconnect.
     //
@@ -1795,6 +1799,7 @@ export function useGatewayBoot({
       offState()
       offEvent()
       offRequest()
+      offMcpAppHost()
       offExit()
       offWindowState?.()
       offBootProgress()
