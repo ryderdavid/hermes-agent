@@ -200,6 +200,8 @@ VEGA_LITE_GUIDANCE = (
     "- Put every row inline (data.values, or a top-level datasets entry named by data.name; at most 5000 rows): "
     "nothing is loaded from an address. No href, image mark, usermeta, Vega signals or events outside the view; a "
     "refusal names the rule.\n"
+    "- Leave styling out (no config, colour schemes, fonts or backgrounds) unless the user asks for a specific look: "
+    "the app applies the same theme as its native charts.\n"
     "- The chat shows a still preview and the user opens it to brush and filter, so fallback_text states the "
     "finding: some clients show only that."
 )
