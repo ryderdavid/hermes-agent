@@ -1714,6 +1714,15 @@ def _run_conversation_turn(
     except Exception:
         logger.debug("per-turn env credential refresh failed", exc_info=True)
 
+    # Route B (metered Gemini API): Stop at the budget ends this turn with no model call below; Fall
+    # back moves the chat to the owner's fallback model before the turn is built.
+    from agent.gemini_route import turn_gate as _gemini_turn_gate
+    try:
+        _route_block_message = _gemini_turn_gate(agent) or ""
+    except Exception as _route_exc:
+        logger.warning("Gemini API route check failed; not calling the route this turn", exc_info=True)
+        _route_block_message = f"The Gemini API route could not be checked ({_route_exc})."
+
     # A loaded ``hold_stream`` transform in this profile: the user sees only its rewritten final, made
     # by the transforms live now (a plugin reload mid-turn cannot drop them before the final). Set
     # before any exit, so an early one never reads the previous turn's hold.
@@ -1770,7 +1779,7 @@ def _run_conversation_turn(
         max_compression_attempts=getattr(agent, "max_compression_attempts", 3),
         **{f.name: getattr(_ctx, f.name.lstrip("_")) for f in fields(_LoopState) if f.name in _CTX_FIELDS},
     )
-    if (early_result := _turn_without_loop(agent, s, _ctx.plugin_block_message)) is not None:
+    if (early_result := _turn_without_loop(agent, s, _route_block_message or _ctx.plugin_block_message)) is not None:
         return early_result
 
     _prelude_action, _prelude_result = play_prelude(agent, s, prelude)

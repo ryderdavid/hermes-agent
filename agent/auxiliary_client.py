@@ -2161,6 +2161,10 @@ def _resolve_api_key_provider() -> tuple[Optional[OpenAI], Optional[str]]:
         if _is_provider_unhealthy(provider_id):
             logger.debug("Auxiliary api-key chain: %s is unhealthy, skipping", provider_id)
             continue
+        if provider_id == "gemini":
+            from agent.gemini_route import unavailable_reason
+            if unavailable_reason():  # route B off: never an auxiliary fallback, whatever the env or pool holds
+                continue
         if provider_id == "anthropic":
             # Explicit-config gate: Claude Code credentials must not silently become aux fallback.
             with contextlib.suppress(ImportError):
@@ -2204,9 +2208,10 @@ def _resolve_api_key_provider() -> tuple[Optional[OpenAI], Optional[str]]:
         # Native Gemini, else OpenAI-wire + Anthropic rewrap.
         base_url = _to_openai_base_url(raw_base_url)
         if provider_id == "gemini":
-            from agent.gemini_native_adapter import GeminiNativeClient, is_native_gemini_base_url
+            from agent.gemini_metered_client import make_gemini_client
+            from agent.gemini_native_adapter import is_native_gemini_base_url
             if is_native_gemini_base_url(base_url):
-                return _tag_backend(GeminiNativeClient(api_key=api_key, base_url=base_url), provider_id), model
+                return _tag_backend(make_gemini_client(base_url=base_url), provider_id), model
         if base_url_host_matches(base_url, "api.kimi.com"):
             headers = {"User-Agent": "claude-code/0.1.0"}
         elif base_url_host_matches(base_url, "integrate.api.nvidia.com"):
@@ -5119,6 +5124,11 @@ def _resolve_api_key_branch(req: _ResolveRequest, pconfig: Any, resolve_creds: C
                                                explicit_base_url=req.explicit_base_url, requested_model=req.model)
         return _route_or_warn(req, client, default_model,
                               "resolve_provider_client: anthropic requested but no Anthropic credentials found")
+    if provider == "gemini":
+        from agent.gemini_route import unavailable_reason
+        if reason := unavailable_reason():  # route B off: an explicit key does not turn it on
+            logger.debug("resolve_provider_client: gemini unavailable (%s)", reason)
+            return None, None
     creds = resolve_creds(provider)
     api_key = str(creds.get("api_key", "")).strip()
     # Explicit api_key override (fallback_model / custom_providers entry) lets callers
@@ -5150,9 +5160,10 @@ def _resolve_api_key_branch(req: _ResolveRequest, pconfig: Any, resolve_creds: C
         logger.debug("resolve_provider_client: %s native client from provider profile (%s)", provider, final_model)
         return _route_client(req, profile_client, final_model)
     if provider == "gemini":
-        from agent.gemini_native_adapter import GeminiNativeClient, is_native_gemini_base_url
+        from agent.gemini_metered_client import make_gemini_client
+        from agent.gemini_native_adapter import is_native_gemini_base_url
         if is_native_gemini_base_url(base_url):
-            client = GeminiNativeClient(api_key=api_key, base_url=base_url)
+            client = make_gemini_client(base_url=base_url)
             logger.debug("resolve_provider_client: %s (%s)", provider, final_model)
             return _route_client(req, client, final_model)
     headers = _endpoint_default_headers(base_url, provider, is_vision=req.is_vision, xai=True)

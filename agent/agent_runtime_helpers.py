@@ -1953,7 +1953,13 @@ def _gemini_native_client(agent, client_kwargs: dict, httpx_verify, *, reason: s
         keepalive_http = agent._build_keepalive_http_client(base_url, verify=httpx_verify)
         if keepalive_http is not None:
             safe_kwargs["http_client"] = keepalive_http
-    client = GeminiNativeClient(**safe_kwargs)
+    from agent.gemini_route import is_gemini_provider
+    if is_gemini_provider(getattr(agent, "provider", "")):
+        # Route B: key from 1Password at send time, budget check and ledger row per call.
+        from agent.gemini_metered_client import agent_context, make_gemini_client
+        client = make_gemini_client(**safe_kwargs, context=agent_context(agent))
+    else:
+        client = GeminiNativeClient(**safe_kwargs)
     _ra().logger.info(
         "Gemini native client created (%s, shared=%s) %s", reason, shared, agent._client_log_context()
     )

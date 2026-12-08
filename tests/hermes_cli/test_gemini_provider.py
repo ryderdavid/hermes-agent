@@ -28,6 +28,15 @@ def _clean_provider_env(monkeypatch):
         monkeypatch.delenv(var, raising=False)
 
 
+@pytest.fixture
+def gemini_route_on(monkeypatch):
+    """Route B turned on (agent/gemini_route.py); its key is a 1Password reference, never an env var."""
+    from agent import gemini_route
+    monkeypatch.setattr(gemini_route, "_load_config", lambda: {"providers": {"gemini": {"enabled": True}}})
+    monkeypatch.setattr(gemini_route, "key_state", lambda: "unknown")
+    return gemini_route
+
+
 class TestGeminiAliases:
     def test_explicit_gemini(self):
         assert resolve_provider("gemini") == "gemini"
@@ -48,37 +57,33 @@ class TestGeminiAutoDetection:
         assert resolve_provider("auto") == "gemini"
 
 
-    def test_google_api_key_priority_over_gemini(self, monkeypatch):
+    def test_env_keys_never_supply_the_route_b_key(self, monkeypatch, gemini_route_on):
+        """Route B's key comes from 1Password Connect: env keys neither enable nor key it (GR13, GR14)."""
         monkeypatch.setenv("GOOGLE_API_KEY", "primary-key")
         monkeypatch.setenv("GEMINI_API_KEY", "alias-key")
         creds = resolve_api_key_provider_credentials("gemini")
-        assert creds["api_key"] == "primary-key"
-        assert creds["source"] == "GOOGLE_API_KEY"
+        assert creds["api_key"] == gemini_route_on.ROUTE_KEY_PLACEHOLDER
+        assert creds["source"] == "1password-connect"
 
 
 # ── Credential Resolution ──
 
 class TestGeminiCredentials:
-    def test_resolve_with_google_api_key(self, monkeypatch):
+    def test_route_off_resolves_no_key_even_with_env_keys(self, monkeypatch):
         monkeypatch.setenv("GOOGLE_API_KEY", "google-secret")
-        creds = resolve_api_key_provider_credentials("gemini")
-        assert creds["provider"] == "gemini"
-        assert creds["api_key"] == "google-secret"
-        assert creds["base_url"] == "https://generativelanguage.googleapis.com/v1beta"
-
-    def test_resolve_with_gemini_api_key(self, monkeypatch):
         monkeypatch.setenv("GEMINI_API_KEY", "gemini-secret")
         creds = resolve_api_key_provider_credentials("gemini")
-        assert creds["api_key"] == "gemini-secret"
+        assert creds["provider"] == "gemini"
+        assert creds["api_key"] == ""
+        assert creds["base_url"] == "https://generativelanguage.googleapis.com/v1beta"
 
-
-    def test_runtime_gemini(self, monkeypatch):
+    def test_runtime_gemini(self, monkeypatch, gemini_route_on):
         monkeypatch.setenv("GOOGLE_API_KEY", "google-key")
         from hermes_cli.runtime_provider import resolve_runtime_provider
         result = resolve_runtime_provider(requested="gemini")
         assert result["provider"] == "gemini"
         assert result["api_mode"] == "chat_completions"
-        assert result["api_key"] == "google-key"
+        assert result["api_key"] == gemini_route_on.ROUTE_KEY_PLACEHOLDER
         assert result["base_url"] == "https://generativelanguage.googleapis.com/v1beta"
 
 
@@ -108,16 +113,15 @@ class TestGeminiModelNormalization:
 
 class TestGeminiAgentInit:
 
-    def test_gemini_agent_uses_chat_completions(self, monkeypatch):
+    def test_gemini_agent_uses_chat_completions(self, monkeypatch, gemini_route_on):
         """Gemini still reports chat_completions even though the transport is native."""
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
-        with patch("agent.gemini_native_adapter.GeminiNativeClient") as mock_client:
+        with patch("agent.gemini_metered_client.MeteredGeminiClient") as mock_client:
             mock_client.return_value = MagicMock()
             from run_agent import AIAgent
             agent = AIAgent(
                 model="gemini-2.5-flash",
                 provider="gemini",
-                api_key="test-key",
+                api_key=gemini_route_on.ROUTE_KEY_PLACEHOLDER,
                 base_url="https://generativelanguage.googleapis.com/v1beta",
             )
             assert agent.api_mode == "chat_completions"
@@ -125,10 +129,9 @@ class TestGeminiAgentInit:
 
 
 
-    def test_gemini_resolve_provider_client_uses_native_client(self, monkeypatch):
-        """resolve_provider_client('gemini') should build GeminiNativeClient."""
-        monkeypatch.setenv("GEMINI_API_KEY", "AIzaSy_TEST_KEY")
-        with patch("agent.gemini_native_adapter.GeminiNativeClient") as mock_client, \
+    def test_gemini_resolve_provider_client_uses_native_client(self, monkeypatch, gemini_route_on):
+        """resolve_provider_client('gemini') should build route B's metered native client."""
+        with patch("agent.gemini_metered_client.MeteredGeminiClient") as mock_client, \
              patch("agent.auxiliary_client.OpenAI") as mock_openai:
             mock_client.return_value = MagicMock()
             from agent.auxiliary_client import resolve_provider_client

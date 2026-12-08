@@ -20,6 +20,9 @@ LEGACY_VERCEL_RUNTIME = "node24"  # the seeded pre-49 default, never a user choi
 
 DEFAULT_CONFIG = {
     "model": "",
+    # providers.gemini (route B, the metered Gemini API) has its defaults in agent/gemini_route.py, not
+    # here: enabled false, key_ref (a 1Password op:// reference, never the key), default_model
+    # gemini-4-neon, budget {monthly_usd: 40, at_limit: stop, fallback_model: antigravity/gemini-4-neon}.
     "providers": {},
     "fallback_providers": [],
     # min_switch_reset_seconds: opt-in (0 = off). When a rate-limited primary declares a reset

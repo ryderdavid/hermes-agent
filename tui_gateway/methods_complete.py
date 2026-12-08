@@ -346,6 +346,10 @@ def _(rid, params: dict) -> dict:
         return _err(rid, 4001, "slug and api_key are required")
     if is_managed():
         return _err(rid, 4006, "managed install — credentials are read-only")
+    from agent.gemini_route import is_gemini_provider, settings as gemini_route_settings
+    if is_gemini_provider(slug) and gemini_route_settings()["key_ref"]:
+        # Route B reads its key from 1Password Connect; a pasted key would land in .env in plain text.
+        return _err(rid, 4007, "The Gemini API key comes from 1Password; set its reference in Settings → Gemini")
     if not (pconfig := PROVIDER_REGISTRY.get(slug)):
         return _err(rid, 4002, f"unknown provider: {slug}")
     if pconfig.auth_type != "api_key":
