@@ -24,9 +24,9 @@ logger = logging.getLogger(__name__)
 
 _MODEL_IN_URL = re.compile(r"/models/([^/:?]+):")
 _AUTH_STATUSES = (401, 403)
-# No Google rate card is bundled for the Gemini 4 ids route B offers (checked 2026-12-07). Until one
-# is, they are charged at gemini-4-argon's rate from 2026-12-01 ($4 / $20 / $0.20 per 1M input /
-# output / cached), the highest Gemini 4 rate the card names — a guess that errs high.
+# A model with no bundled Google rate (e.g. gemini-2.5-flash-preview-tts, price not yet confirmed) is
+# charged at gemini-4-argon's rate from 2026-12-01 ($4 / $20 / $0.20 per 1M input / output / cached),
+# the highest Gemini 4 rate — a guess that errs high. The Gemini 4 ids themselves are on the card.
 _UNPRICED_RATES = (Decimal("4.00"), Decimal("20.00"), Decimal("0.20"))
 _UNPRICED_SOURCE = "fallback:gemini-4-argon-from-2026-12-01"
 

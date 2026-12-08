@@ -208,9 +208,18 @@ _SNAPSHOTS: tuple[tuple[str, Optional[str], str, dict], ...] = (
         ("deepseek-flash", "deepseek-v4-flash", "deepseek-chat", "deepseek-reasoner"): ("0.15", "0.60", "0.003"),
         "deepseek-v4-pro": ("0.66", "1.98", "0.022"),
     }),
-    # Introductory rates through 2026-11-30; from 2026-12-01 they double ($4 / $20 / $0.20).
-    ("google", "https://ai.google.dev/gemini-api/docs/pricing", "google-pricing-2026-10-13", {
-        "gemini-4-argon": ("2.00", "10.00", "0.10"),
+    # Gemini API paid tier, Standard, read 2026-12-07 from https://aistudio.google.com/docs/pricing
+    # (ai.google.dev/gemini-api/docs/pricing redirects there). Thinking tokens bill as output; no
+    # prompt-length tiers. Hydrogen's cached rate is implicit caching only. gemini-4-argon is
+    # deprecated: from 2026-12-15 its requests route to gemini-4-carbon at Carbon's (equal) rates.
+    # TTS rows are text input / audio output with no cached rate.
+    # TODO(2027-01-01): both Gemini 3.8 Flash TTS models double on 2027-01-01 (flash-tts $1.00 /
+    # $18.00, flash-lite-tts $1.00 / $12.00). This table has no dated rates; update the rows then.
+    ("google", "https://aistudio.google.com/docs/pricing", "google-pricing-2026-12-07", {
+        "gemini-4-hydrogen": ("1.50", "7.50", "0.075"), "gemini-4-neon": ("3.00", "15.00", "0.15"),
+        ("gemini-4-carbon", "gemini-4-argon"): ("4.00", "20.00", "0.20"),
+        "gemini-3.8-flash-tts": ("0.50", "9.00"), "gemini-3.8-flash-lite-tts": ("0.50", "6.00"),
+        "gemini-3.1-flash-tts-preview": ("1.00", "20.00"),
     }),
     ("google", "https://ai.google.dev/gemini-api/docs/pricing", "google-pricing-2026-09-02", {
         ("gemini-3.8-flash", "gemini-3.7-flash"): ("0.75", "3.75", "0.075"),
