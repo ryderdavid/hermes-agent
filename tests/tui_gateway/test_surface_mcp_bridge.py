@@ -233,7 +233,7 @@ def test_an_antigravity_chat_session_lists_the_tools_and_draws_through_agy(gw, t
     assert "MCPLIST -> ui_render,ui_ask,canvas_edit" in result["final_response"], result["final_response"]
     assert "MCP ui_render -> ok" in result["final_response"]
     (servers,) = _logged(log, "mcp_servers")
-    assert [s["name"] for s in servers["servers"]] == [bridge_mod.SERVER_NAME]
+    assert [s["name"] for s in servers["servers"]] == [bridge_mod.CHAT_SERVER_NAME]  # a chat scope (GR7)
     (init,) = _logged(log, "mcp_initialized")
     assert guidance.SURFACES_GUIDANCE in init["result"]["instructions"]
     stored = gw.store.find_by_name("chat", CARD["name"])
@@ -293,7 +293,7 @@ def test_another_acp_agent_on_a_cloud_model_lists_the_tools_and_draws(gw, tmp_pa
     assert "MCPLIST -> ui_render,ui_ask,canvas_edit" in result["final_response"], result["final_response"]
     assert "MCP ui_render -> ok" in result["final_response"]
     (servers,) = _logged(log, "mcp_servers")
-    assert [s["name"] for s in servers["servers"]] == [bridge_mod.SERVER_NAME]
+    assert [s["name"] for s in servers["servers"]] == [bridge_mod.CHAT_SERVER_NAME]  # a chat scope (GR7)
     (prompt,) = _prompts(log)
     assert '"name": "ui_render"' not in prompt  # carried by the bridge, not forwarded in the prompt as well
     stored = gw.store.find_by_name("chat", CARD["name"])
