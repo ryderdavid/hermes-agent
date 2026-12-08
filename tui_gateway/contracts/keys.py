@@ -86,9 +86,71 @@ class KeysTestResult(Result):
     slot: KeySlot
 
 
+class KeysChallengeResult(Result):
+    """A one-time confirmation nonce for one slot, valid until ``expires_at`` (Unix seconds, 60 s)."""
+
+    nonce: str
+    expires_at: float
+
+
+class KeysSetParams(KeysGetParams):
+    """``value`` is the key; it is never logged or returned."""
+
+    value: str = Field(min_length=1)
+    nonce: str = Field(min_length=1)
+
+
+class KeysNonceParams(KeysGetParams):
+    nonce: str = Field(min_length=1)
+
+
+class KeyWriteOutcome(WireEnum):
+    working = "working"
+    failing = "failing"
+    set_untested = "set_untested"
+
+
+class KeysWriteResult(Result):
+    """The slot after the write and what the test after it showed (``set_untested``: no conclusive test)."""
+
+    slot: KeySlot
+    outcome: KeyWriteOutcome
+
+
+class KeysRemoveResult(Result):
+    slot: KeySlot
+
+
+class KeyMoveOutcome(WireEnum):
+    moved = "moved"
+    undone = "undone"
+
+
+class KeysMoveResult(Result):
+    """``undone``: the owner failed its check with the 1Password value, so the mapping was removed and
+    the ``.env`` line kept. ``message`` is plain text without any value."""
+
+    slot: KeySlot
+    outcome: KeyMoveOutcome
+    message: str
+
+
 method("keys.list", params=ProfileParams, result=KeysListResult,
        doc="Every credential slot (keys and sign-ins) with status, source and last four characters; never a value.")
 method("keys.get", params=KeysGetParams, result=KeysGetResult,
        doc="One credential slot by id; never a value.")
 method("keys.test", params=KeysGetParams, result=KeysTestResult,
        doc="Make the cheapest real call for the slot's owner, record the status and return the slot; never a value.")
+method("keys.challenge", params=KeysGetParams, result=KeysChallengeResult,
+       doc="A one-time nonce (60 s) proving a fresh confirmation for one slot's next write.")
+method("keys.set", params=KeysSetParams, result=KeysWriteResult,
+       doc="Add or replace a key in 1Password, map it, apply it to its owner and test it. Errors carry "
+           "data.reason: nonce_invalid, nonce_expired, write_failed (rolled back), not_hermes_item.")
+method("keys.restore_previous", params=KeysNonceParams, result=KeysWriteResult,
+       doc="Within 10 minutes of a keys.set that replaced a value, put the previous value back. "
+           "data.reason nothing_to_restore when there is none.")
+method("keys.remove", params=KeysGetParams, result=KeysRemoveResult,
+       doc="Unmap the slot and keep the vault item; its owner reconnects without it.")
+method("keys.move_to_1password", params=KeysNonceParams, result=KeysMoveResult,
+       doc="Copy a .env key into 1Password, map it, check the owner, then remove the .env line; "
+           "a failed check undoes the move and keeps .env.")

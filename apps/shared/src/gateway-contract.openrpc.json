@@ -1807,6 +1807,24 @@
       }
     },
     {
+      "name": "keys.challenge",
+      "summary": "A one-time nonce (60 s) proving a fresh confirmation for one slot's next write.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/KeysGetParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/KeysChallengeResult"
+        }
+      }
+    },
+    {
       "name": "keys.get",
       "summary": "One credential slot by id; never a value.",
       "params": [
@@ -1839,6 +1857,78 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/KeysListResult"
+        }
+      }
+    },
+    {
+      "name": "keys.move_to_1password",
+      "summary": "Copy a .env key into 1Password, map it, check the owner, then remove the .env line; a failed check undoes the move and keeps .env.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/KeysNonceParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/KeysMoveResult"
+        }
+      }
+    },
+    {
+      "name": "keys.remove",
+      "summary": "Unmap the slot and keep the vault item; its owner reconnects without it.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/KeysGetParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/KeysRemoveResult"
+        }
+      }
+    },
+    {
+      "name": "keys.restore_previous",
+      "summary": "Within 10 minutes of a keys.set that replaced a value, put the previous value back. data.reason nothing_to_restore when there is none.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/KeysNonceParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/KeysWriteResult"
+        }
+      }
+    },
+    {
+      "name": "keys.set",
+      "summary": "Add or replace a key in 1Password, map it, apply it to its owner and test it. Errors carry data.reason: nonce_invalid, nonce_expired, write_failed (rolled back), not_hermes_item.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/KeysSetParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/KeysWriteResult"
         }
       }
     },
@@ -25843,6 +25933,14 @@
         "title": "KanbanTranscriptRow",
         "type": "object"
       },
+      "KeyMoveOutcome": {
+        "enum": [
+          "moved",
+          "undone"
+        ],
+        "title": "KeyMoveOutcome",
+        "type": "string"
+      },
       "KeySlot": {
         "additionalProperties": false,
         "description": "One credential slot. Times are Unix seconds. ``source`` is null for a sign-in slot (its OAuth\ntoken is not a key). ``last_error_class`` is ``http_401``, ``http_403``, ``provider_auth`` or\n``oauth``, never an error body.",
@@ -25988,6 +26086,35 @@
         "title": "KeyTestOutcome",
         "type": "string"
       },
+      "KeyWriteOutcome": {
+        "enum": [
+          "working",
+          "failing",
+          "set_untested"
+        ],
+        "title": "KeyWriteOutcome",
+        "type": "string"
+      },
+      "KeysChallengeResult": {
+        "additionalProperties": false,
+        "description": "A one-time confirmation nonce for one slot, valid until ``expires_at`` (Unix seconds, 60 s).",
+        "properties": {
+          "nonce": {
+            "title": "Nonce",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "number"
+          }
+        },
+        "required": [
+          "nonce",
+          "expires_at"
+        ],
+        "title": "KeysChallengeResult",
+        "type": "object"
+      },
       "KeysGetParams": {
         "additionalProperties": false,
         "properties": {
@@ -26045,6 +26172,115 @@
         "title": "KeysListResult",
         "type": "object"
       },
+      "KeysMoveResult": {
+        "additionalProperties": false,
+        "description": "``undone``: the owner failed its check with the 1Password value, so the mapping was removed and\nthe ``.env`` line kept. ``message`` is plain text without any value.",
+        "properties": {
+          "slot": {
+            "$ref": "#/components/schemas/KeySlot"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/KeyMoveOutcome"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot",
+          "outcome",
+          "message"
+        ],
+        "title": "KeysMoveResult",
+        "type": "object"
+      },
+      "KeysNonceParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "nonce": {
+            "minLength": 1,
+            "title": "Nonce",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nonce"
+        ],
+        "title": "KeysNonceParams",
+        "type": "object"
+      },
+      "KeysRemoveResult": {
+        "additionalProperties": false,
+        "properties": {
+          "slot": {
+            "$ref": "#/components/schemas/KeySlot"
+          }
+        },
+        "required": [
+          "slot"
+        ],
+        "title": "KeysRemoveResult",
+        "type": "object"
+      },
+      "KeysSetParams": {
+        "additionalProperties": false,
+        "description": "``value`` is the key; it is never logged or returned.",
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "value": {
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          },
+          "nonce": {
+            "minLength": 1,
+            "title": "Nonce",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "value",
+          "nonce"
+        ],
+        "title": "KeysSetParams",
+        "type": "object"
+      },
       "KeysTestResult": {
         "additionalProperties": false,
         "description": "``slot`` is the slot after the test; ``message`` is plain text without any value.",
@@ -26066,6 +26302,24 @@
           "slot"
         ],
         "title": "KeysTestResult",
+        "type": "object"
+      },
+      "KeysWriteResult": {
+        "additionalProperties": false,
+        "description": "The slot after the write and what the test after it showed (``set_untested``: no conclusive test).",
+        "properties": {
+          "slot": {
+            "$ref": "#/components/schemas/KeySlot"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/KeyWriteOutcome"
+          }
+        },
+        "required": [
+          "slot",
+          "outcome"
+        ],
+        "title": "KeysWriteResult",
         "type": "object"
       },
       "Landing": {

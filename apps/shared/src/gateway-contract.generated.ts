@@ -2170,6 +2170,39 @@ export interface KeysTestResult {
   slot: KeySlot
 }
 export type KeyTestOutcome = 'working' | 'failing' | 'unreachable' | 'needs_sign_in' | 'missing' | 'unsupported'
+/** A one-time confirmation nonce for one slot, valid until ``expires_at`` (Unix seconds, 60 s). */
+export interface KeysChallengeResult {
+  nonce: string
+  expires_at: number
+}
+/** ``value`` is the key; it is never logged or returned. */
+export interface KeysSetParams {
+  profile?: string | null
+  id: string
+  value: string
+  nonce: string
+}
+/** The slot after the write and what the test after it showed (``set_untested``: no conclusive test). */
+export interface KeysWriteResult {
+  slot: KeySlot
+  outcome: KeyWriteOutcome
+}
+export type KeyWriteOutcome = 'working' | 'failing' | 'set_untested'
+export interface KeysNonceParams {
+  profile?: string | null
+  id: string
+  nonce: string
+}
+export interface KeysRemoveResult {
+  slot: KeySlot
+}
+/** ``undone``: the owner failed its check with the 1Password value, so the mapping was removed and the ``.env`` line kept. ``message`` is plain text without any value. */
+export interface KeysMoveResult {
+  slot: KeySlot
+  outcome: KeyMoveOutcome
+  message: string
+}
+export type KeyMoveOutcome = 'moved' | 'undone'
 export interface SurfaceGetParams {
   session_id: string
   profile?: string | null
@@ -7604,10 +7637,20 @@ export interface RpcMethods {
   'input.detect_drop': { params: InputDetectDropParams; result: InputDetectDropResult }
   /** Session/message counts over the last ``days`` for the (optionally scoped) profile store. */
   'insights.get': { params: InsightsGetParams; result: InsightsGetResult }
+  /** A one-time nonce (60 s) proving a fresh confirmation for one slot's next write. */
+  'keys.challenge': { params: KeysGetParams; result: KeysChallengeResult }
   /** One credential slot by id; never a value. */
   'keys.get': { params: KeysGetParams; result: KeysGetResult }
   /** Every credential slot (keys and sign-ins) with status, source and last four characters; never a value. */
   'keys.list': { params: ProfileParams; result: KeysListResult }
+  /** Copy a .env key into 1Password, map it, check the owner, then remove the .env line; a failed check undoes the move and keeps .env. */
+  'keys.move_to_1password': { params: KeysNonceParams; result: KeysMoveResult }
+  /** Unmap the slot and keep the vault item; its owner reconnects without it. */
+  'keys.remove': { params: KeysGetParams; result: KeysRemoveResult }
+  /** Within 10 minutes of a keys.set that replaced a value, put the previous value back. data.reason nothing_to_restore when there is none. */
+  'keys.restore_previous': { params: KeysNonceParams; result: KeysWriteResult }
+  /** Add or replace a key in 1Password, map it, apply it to its owner and test it. Errors carry data.reason: nonce_invalid, nonce_expired, write_failed (rolled back), not_hermes_item. */
+  'keys.set': { params: KeysSetParams; result: KeysWriteResult }
   /** Make the cheapest real call for the slot's owner, record the status and return the slot; never a value. */
   'keys.test': { params: KeysGetParams; result: KeysTestResult }
   /** Archive a skill (restorable via curator) or remove a memory chunk. */
@@ -8105,8 +8148,13 @@ export const RPC_METHODS = [
   'image.render',
   'input.detect_drop',
   'insights.get',
+  'keys.challenge',
   'keys.get',
   'keys.list',
+  'keys.move_to_1password',
+  'keys.remove',
+  'keys.restore_previous',
+  'keys.set',
   'keys.test',
   'learning.delete',
   'learning.detail',

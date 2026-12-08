@@ -71,19 +71,33 @@ def _strings(value, path="$"):
             yield from _strings(v, f"{path}[{i}]")
 
 
-def assert_no_secret(reply):
+def assert_no_secret(reply, secrets=None):
     """Every string field of the response, keys included: no secret value or any 8+ character
-    piece of one; a key's last four characters only in a ``last4`` field."""
-    pieces = {v[i:i + 8] for v in SECRETS.values() for i in range(len(v) - 7)}
+    piece of one; a key's last four characters only in a ``last4`` field. ``secrets`` defaults to
+    this module's fake values (the write tests pass their own)."""
+    values = list((secrets or SECRETS).values())
+    pieces = {v[i:i + 8] for v in values for i in range(len(v) - 7)}
     for path, text in _strings(reply):
         for piece in pieces:
             assert piece not in text, f"secret material in {path}"
-        for value in SECRETS.values():
+        for value in values:
             if text == value[-4:] and not path.endswith(".last4"):
                 raise AssertionError(f"last four characters outside last4 at {path}")
     raw = json.dumps(reply)
-    for value in SECRETS.values():
+    for value in values:
         assert value not in raw
+
+
+def assert_no_secret_in_logs(records, secrets=None):
+    """Every captured log record (message, arguments and traceback text): no secret material."""
+    values = list((secrets or SECRETS).values())
+    pieces = {v[i:i + 8] for v in values for i in range(len(v) - 7)}
+    for record in records:
+        text = record.getMessage() + " " + (record.exc_text or "")
+        if record.exc_info and record.exc_info[1] is not None:
+            text += " " + repr(record.exc_info[1])
+        for piece in pieces:
+            assert piece not in text, f"secret material in a log record from {record.name}"
 
 
 def _slots(reply):
@@ -195,3 +209,11 @@ def test_fixture_matches_the_contract():
     parsed = KeysListResult.model_validate(data)
     assert {s.status.value for s in parsed.slots} == {"working", "failing", "missing", "needs_sign_in", "set_untested"}
     assert list(data["slots"][0]) == list(KeysListResult.model_fields["slots"].annotation.__args__[0].model_fields)
+
+
+def test_log_scanner_catches_a_leak():
+    """The log scan itself works: a record whose arguments carry a value fails it."""
+    import logging
+    record = logging.LogRecord("x", logging.INFO, __file__, 1, "saved %s", (SECRETS["GH_PAT"],), None)
+    with pytest.raises(AssertionError):
+        assert_no_secret_in_logs([record])
