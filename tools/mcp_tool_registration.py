@@ -304,11 +304,16 @@ class _Candidate:
 def _tool_candidates(name: str, tools: Iterable[Any], should_register: Callable[[str], bool],
                      tool_timeout) -> list[_Candidate]:
     """Native tools (live SDK objects or cache stand-ins) -> candidates. The injection scan runs on
-    BOTH paths: the cache file is user-writable JSON."""
+    BOTH paths: the cache file is user-writable JSON. An MCP App tool whose ``_meta.ui.visibility`` leaves out
+    ``model`` is not registered: the model never sees it, and only its server's views call it (``ui.mcp.call``)."""
+    from ui_surfaces.mcp_apps.meta import model_visible, tool_ui_of
     out: list[_Candidate] = []
     for t in tools:
         if not should_register(t.name):
             logger.debug("MCP server '%s': skipping tool '%s' (filtered by config)", name, t.name)
+            continue
+        if not model_visible(tool_ui_of(t)):
+            logger.debug("MCP server '%s': not offering tool '%s' to the model (app-only)", name, t.name)
             continue
         _schema._scan_mcp_description(name, t.name, t.description or "")
         schema = _schema._convert_mcp_schema(name, t)

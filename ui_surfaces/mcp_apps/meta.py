@@ -83,6 +83,12 @@ def app_callable(ui: dict | None) -> bool:
     return isinstance(ui, dict) and "app" in (ui.get("visibility") or ())
 
 
+def model_visible(ui: dict | None) -> bool:
+    """Whether the model is offered the tool: no ``_meta.ui``, or a visibility that includes ``model``. An app-only
+    tool (``["app"]``) is hidden from the model, as the MCP Apps spec asks of hosts; its view still calls it."""
+    return not isinstance(ui, dict) or "model" in (ui.get("visibility") or ())
+
+
 def is_destructive(read_only: bool, hint: bool | None) -> bool:
     """MCP's defaults: a tool that is not read-only is destructive unless it says ``destructiveHint: false``."""
     return not read_only and hint is not False

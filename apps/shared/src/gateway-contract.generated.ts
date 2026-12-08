@@ -7351,6 +7351,9 @@ export interface McpDesktopOpenPayload {
   session_key: string
   surface_id: string
 }
+export interface McpHostsChangedPayload {
+  desktop_attached: boolean
+}
 export interface MockRefusedPayload {
   name: string
   surface_id?: string | null
@@ -8639,6 +8642,8 @@ export interface BackendGatewayEventMap {
   'ui.canvas.hint': CanvasHintPayload
   /** Sent to desktop MCP App hosts only: open this session and show this surface (Open on the Mac). */
   'ui.mcp.desktop_open': McpDesktopOpenPayload
+  /** Sent to the viewers of every live session when a desktop MCP App host (Hermes.app) connects or the last one leaves: show or hide Open on the Mac without polling ui.mcp.hosts. */
+  'ui.mcp.hosts_changed': McpHostsChangedPayload
   /** A mock revision's posters were rendered in the background: fetch them with ui.mock.poster.get. */
   'ui.mock.posters': MockPostersPayload
   /** A mock_render or mock_edit was refused by the lint rules; nothing was stored. The Studio's findings sheet shows the failures and offers the owner a waiver. */
@@ -8748,6 +8753,7 @@ export const GATEWAY_EVENT_TYPES = [
   'ui.canvas.facts',
   'ui.canvas.hint',
   'ui.mcp.desktop_open',
+  'ui.mcp.hosts_changed',
   'ui.mock.posters',
   'ui.mock.refused',
   'ui.surface.patch',

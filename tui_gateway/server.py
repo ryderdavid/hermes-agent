@@ -623,11 +623,20 @@ def register_live_transport(transport: Transport | None) -> None:
             _live_transports.add(transport)
 
 
+# Called with each transport after it stopped being tracked (``methods_mcp_apps``: a desktop host left).
+_transport_gone_hooks: list = []
+
+
 def unregister_live_transport(transport: Transport | None) -> None:
     """Stop tracking a transport (call on disconnect). Idempotent."""
     with _live_transports_lock:
         _live_transports.discard(transport)
     _server_requests.forget(transport)
+    for hook in list(_transport_gone_hooks):
+        try:
+            hook(transport)
+        except Exception:  # a hook never breaks the disconnect teardown
+            logger.debug("transport-gone hook failed", exc_info=True)
 
 
 def _broadcast_global_event(event: str, payload: dict | None = None, *, skip=frozenset()) -> None:

@@ -30,6 +30,7 @@ RESULT = {"content": [{"type": "text", "text": "Oslo: rain, 7°C"}], "structured
 def app(gw, monkeypatch):
     """*gw* with the fixture server connected, no desktop host anywhere, and the owner answering *answer*."""
     monkeypatch.setattr(server, "_live_transports", set())
+    monkeypatch.setitem(server._mcp_hosts_state, "desktop_attached", False)
     gw.asked = []
     gw.answer = "accept"
 
@@ -413,6 +414,58 @@ def test_open_on_the_mac_refuses_a_surface_of_another_session(app):
     got = server.handle_request({"id": 1, "method": "ui.mcp.open_on_desktop",
                                  "params": {"session_id": "ui-2", "surface_id": surface.surface_id}})
     assert got["error"]["code"] == 4004 and desk.frames == []
+
+
+def _hosts_changed(gw):
+    return [(sid, payload) for event, sid, payload in gw.emitted if event == "ui.mcp.hosts_changed"]
+
+
+def test_viewers_are_told_when_a_desktop_host_attaches_and_leaves(app):
+    """hermes-agent-dc5.41: ``ui.mcp.hosts_changed`` replaces polling ``ui.mcp.hosts``."""
+    from tui_gateway.contracts import registry
+    app.emitted.clear()
+    desk, second = _transport(), _transport()
+    server._live_transports.update({desk, second})
+
+    app.advertise(desk, surfaces=DESKTOP)
+    assert _hosts_changed(app) == [("ui-1", {"desktop_attached": True}), ("ui-2", {"desktop_attached": True})]
+    registry.EVENTS["ui.mcp.hosts_changed"].payload.model_validate(_hosts_changed(app)[0][1])
+    assert _call(app, "ui.mcp.hosts")["result"] == {"desktop_attached": True}
+
+    app.emitted.clear()
+    app.advertise(second, surfaces=DESKTOP)  # a second host changes nothing a phone shows
+    app.advertise(second, surfaces=None)
+    assert _hosts_changed(app) == []
+
+    server.unregister_live_transport(desk)  # the last desktop host disconnects
+    assert _hosts_changed(app) == [("ui-1", {"desktop_attached": False}), ("ui-2", {"desktop_attached": False})]
+    assert _call(app, "ui.mcp.hosts")["result"] == {"desktop_attached": False}
+
+
+def test_a_desktop_host_withdrawing_the_capability_counts_as_leaving(app):
+    desk = _transport()
+    server._live_transports.add(desk)
+    app.advertise(desk, surfaces=DESKTOP)
+    app.emitted.clear()
+    app.advertise(desk, surfaces=HOST)
+    assert _hosts_changed(app) == [("ui-1", {"desktop_attached": False}), ("ui-2", {"desktop_attached": False})]
+
+
+def test_phones_and_other_disconnects_send_nothing(app):
+    phone_host, gone = _transport(), _transport()
+    server._live_transports.update({phone_host, gone})
+    app.advertise(phone_host, surfaces=HOST)
+    app.advertise(phone_host, server_requests=True, surfaces=...)  # a call that does not name surfaces
+    server.unregister_live_transport(gone)
+    assert _hosts_changed(app) == []
+
+
+def test_a_session_with_no_live_viewer_is_not_told(app, monkeypatch):
+    monkeypatch.setitem(app.sessions["ui-2"], "transport", None)
+    desk = _transport()
+    server._live_transports.add(desk)
+    app.advertise(desk, surfaces=DESKTOP)
+    assert _hosts_changed(app) == [("ui-1", {"desktop_attached": True})]
 
 
 # ── replay after a restart (task 2.4) ─────────────────────────────────────────────────────────

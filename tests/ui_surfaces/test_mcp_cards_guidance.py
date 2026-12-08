@@ -49,3 +49,17 @@ def test_the_system_prompt_counts_mcp_tools_deferred_behind_tool_search(monkeypa
     assert any(HEAD in part for part in system_prompt._guidance_parts(agent) if part)
     monkeypatch.setattr(executor, "_tool_search_scoped_names", lambda agent: frozenset())
     assert not any(HEAD in part for part in system_prompt._guidance_parts(agent) if part)
+
+
+def test_a_server_whose_only_interface_is_a_ui_view_gets_the_block():
+    """hermes-agent-dc5.41: a server with a ``ui://`` view tool and no mapper still has an interface (rung 2)."""
+    from tests.ui_surfaces.mcp_app_fixture import connected
+    from ui_surfaces.mcp_results import interface_servers
+    with connected():
+        assert interface_servers({"mcp__weather__forecast", "mcp__weather__admin_reset"}) == ["weather"]
+        assert HEAD in prompt_section({"ui_render", "mcp__weather__forecast"})
+        assert mcp_cards_guidance(["weather"]) in prompt_section({"ui_render", "tool_call"}, {"mcp__weather__forecast"})
+        # the server's tools without a view (app-only ones are never among the agent's tools)
+        assert HEAD not in prompt_section({"ui_render", "mcp__weather__admin_reset", "mcp__weather__model_only"})
+        assert interface_servers({"mcp__fastmail__search_email", "mcp__weather__forecast"}) == ["fastmail", "weather"]
+    assert HEAD not in prompt_section({"ui_render", "mcp__weather__forecast"})  # no longer discovered

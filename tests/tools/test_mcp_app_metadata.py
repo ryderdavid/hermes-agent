@@ -84,3 +84,29 @@ def test_the_view_document_is_read_through_the_declaring_server():
 def test_a_disconnected_server_reads_as_an_error():
     with connected(connected=False):
         assert "error" in handlers.read_ui_resource(SERVER, URI)
+
+
+# ── app-only tools are hidden from the model (hermes-agent-dc5.41) ─────────────────────────────
+
+def _offered(raw_tools) -> set[str]:
+    from tools.mcp_tool_registration import _tool_candidates
+    return {c.registry_name for c in _tool_candidates(SERVER, raw_tools, lambda name: True, 30)}
+
+
+def test_an_app_only_tool_is_not_offered_to_the_model():
+    assert _offered(tools()) == {f"mcp__{SERVER}__{name}" for name in ("forecast", "model_only", "admin_reset")}
+
+
+def test_a_lazy_server_registered_from_the_cache_hides_them_too():
+    rows = [{"name": "show", "_meta": {"ui": {"resourceUri": URI, "visibility": ["model", "app"]}}},
+            {"name": "refresh", "_meta": {"ui": {"resourceUri": None, "visibility": ["app"]}}},
+            {"name": "bad", "_meta": {"ui": {"visibility": "app"}}},  # malformed: reads as model, stays offered
+            {"name": "plain"}]
+    assert _offered(_cached_tools(rows)) == {f"mcp__{SERVER}__{name}" for name in ("show", "bad", "plain")}
+
+
+def test_a_hidden_tool_is_still_callable_from_its_view():
+    with connected() as session:
+        assert "mcp__weather__refresh" not in _offered(tools())
+        raw, _text = handlers.call_tool_for_view(SERVER, "refresh", {}, 30)
+    assert raw is not None and session.calls == [("refresh", {})]
