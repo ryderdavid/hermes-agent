@@ -739,6 +739,10 @@ async def handle_ws(ws: Any, *, auth_identity: dict | None = None, subprotocol: 
         if transport is not None:
             server.unregister_live_transport(transport)
             transport.close()
+        # A client gone before its first frame could dispatch (it dropped before or right at the
+        # ready frame) owns no session and no wake lease: skip the two pool hops, so a reconnect
+        # storm's dead sockets queue no thread work and close at once (hermes-agent-7z9).
+        if transport is not None and dispatcher is not None:
             try:
                 await asyncio.to_thread(server._release_wake_for_transport, transport)
             except Exception:

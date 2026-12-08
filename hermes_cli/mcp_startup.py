@@ -246,6 +246,11 @@ def defer_background_mcp_discovery(*, logger, thread_name: str, delay: float | N
             timer.start()
 
 
+def mcp_discovery_deferred_armed() -> bool:
+    """True while a deferred start is armed and not yet fired (a cheap read; no lock needed for a hint)."""
+    return _mcp_discovery_deferred is not None
+
+
 def start_deferred_mcp_discovery_now() -> None:
     """Run an armed deferred start immediately (idempotent, thread-safe)."""
     global _mcp_discovery_deferred
