@@ -115,6 +115,10 @@
     "vega_lite/valid_brush_datasets.json": "96edeb512ae0756289210fbc979bea6c468c8a54e752e3ea95b1afcba19bfa79",
     "vega_lite/valid_faceted_benchmarks.json": "6b4a5f9b60a594e24d6b66629fd486319f49d1466f23c6e1a3d0342c82dfd07d",
     "vega_lite/valid_forecast_band.json": "8012eeb24c161cb47bdf8f776840c6eceabaad3a060236a43f5897dbb3fbd33b",
-    "vega_lite/valid_generator.json": "79c2db43c9b9c75800c6270c9441ea4ea89c0a01eb3f4f88eec90b9b70297256"
+    "vega_lite/valid_generator.json": "79c2db43c9b9c75800c6270c9441ea4ea89c0a01eb3f4f88eec90b9b70297256",
+    "vega_lite_render/fallback_no_vega_lite_viewer.json": "31fd9b9122180cd30e5843f35c85cc4af836d723b56dea69c7b7498f5016bb39",
+    "vega_lite_render/invalid_missing_provenance.json": "daa35a9f4a1d2ebf14cb8f0c8add71d18ff247f446d428a5ce00a82cb1c1399e",
+    "vega_lite_render/invalid_remote_data.json": "c7e7862e4fdeb25f18fe2a479187ad532e3c8301407c84d3817d7d50e78c700c",
+    "vega_lite_render/valid_view.json": "7d928dfe4ef8d515776e35c6d8d8bc06b597e80a75122ceed7ea31d1eb98e444"
   }
 }

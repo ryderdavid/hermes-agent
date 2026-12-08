@@ -15,7 +15,7 @@ method = _registry.method
 
 # Feature keys of this gateway, reported in ``session.info.capabilities`` beside the thread keys.
 SURFACE_CAPABILITIES = ("ui.surfaces", "ui.a2ui", "ui.ask", "ui.canvas", "ui.canvas.create", "ui.canvas.actions",
-                        "ui.canvas.selection", "ui.canvas.patch_meta", "ui.mock")
+                        "ui.canvas.selection", "ui.canvas.patch_meta", "ui.mock", "ui.vega_lite")
 SURFACE_TOOLSET = "ui_surfaces"
 # Session-record key: ``(tool, tool_call_id)`` of surface calls refused for a local model whose tool-result
 # row is not marked text-only yet (it is stored after the call returns).
@@ -102,6 +102,16 @@ def _surface_session_toolsets(sid: str, enabled, disabled, runtime: dict | None 
     enabled, disabled = _fold_surface_toolset(canvas, enabled, disabled, CANVAS_TOOLSET)
     mocks = not local and _mock_toolset_offered(sid)  # methods_mock
     return _fold_surface_toolset(mocks, enabled, disabled, MOCK_TOOLSET)
+
+
+def _surface_vega_lite_offered(sid: str, runtime: dict | None = None) -> bool:
+    """Whether the agent being built for *sid* may draw Vega-Lite views with ``ui_render`` (C3-D9a): a viewer
+    draws renderer ``vega_lite`` at its version, and the model is not local. Decided with the toolsets, kept on
+    the agent as ``_surface_vega_lite``; it selects the prompt's Vega-Lite section."""
+    from agent.inference_locality import runtime_is_local
+    from ui_surfaces import capabilities, vega_lite
+    return not runtime_is_local(runtime) and capabilities.viewer_support(
+        _surface_viewers(sid), vega_lite.RENDERER, vega_lite.VERSION).can_draw
 
 
 def _carry_surface_toolset(agent, enabled, disabled) -> tuple:
@@ -260,9 +270,10 @@ def _surface_tool_render(args: dict, tool_call_id: str | None, *, worker_target=
 
 def _surface_render_stored(sid: str, session: dict, args: dict, tool_call_id: str | None, stream, *,
                            worker_target=None, worker_media: str | None = None, worker_file: str | None = None):
-    """Render, store and send the snapshot; *stream* (the call's streamed parts, or ``None``) is committed by it."""
-    from ui_surfaces import a2ui, asks, capabilities, service
-    support = capabilities.viewer_support(_session_live_transports(session), a2ui.RENDERER, a2ui.VERSION)
+    """Render, store and send the snapshot; *stream* (the call's streamed parts, or ``None``) is committed by it.
+    The viewers are asked about the renderer the call writes: ``a2ui``, or ``vega_lite`` (C3-D9a)."""
+    from ui_surfaces import asks, capabilities, service
+    support = capabilities.viewer_support(_session_live_transports(session), *service.renderer_for(args))
     with _surface_store(session) as (db, store, conversation, transcript):
         if worker_target is not None and (_sessions.get(sid) is not session or conversation != worker_target[3]):
             raise service.RenderRefused("worker_scope", ["The worker's originating conversation changed."])

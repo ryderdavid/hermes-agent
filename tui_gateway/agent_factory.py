@@ -663,6 +663,7 @@ def _make_agent(
     enabled_toolsets, disabled_toolsets = _surface_session_toolsets(sid, onboarding_toolsets(
         _load_enabled_toolsets(platform), session_db if session_db is not None else _get_db(), session_id or key),
         _load_disabled_toolsets(), runtime=runtime)
+    vega_lite = "ui_surfaces" in (enabled_toolsets or ()) and _surface_vega_lite_offered(sid, runtime)
     agent = AIAgent(
         model=model, max_iterations=_cfg_max_turns(cfg, 500), provider=runtime.get("provider"),
         requested_provider=runtime.get("requested_provider"),
@@ -692,6 +693,7 @@ def _make_agent(
     if context_cwd_is_launch_artifact is None:
         context_cwd_is_launch_artifact = _context_cwd_is_launch_artifact(session)
     agent._context_cwd_is_launch_artifact = bool(context_cwd_is_launch_artifact)
+    agent._surface_vega_lite = vega_lite  # ui_render may draw Vega-Lite views (methods_surfaces, C3-D9a)
     # A card streams while the model writes it (methods_surfaces, openspec surface-streaming).
     _surface_attach_stream_listener(sid, agent, enabled_toolsets)
     if on_antigravity:
