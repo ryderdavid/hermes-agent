@@ -440,14 +440,14 @@ def test_a_two_call_turn_writes_two_ledger_rows_with_tokens_and_cost(route_confi
     assert usage["totals"]["cached_tokens"] == 2 * 200
     assert usage["totals"]["output_tokens"] == 2 * 300     # visible output
     assert usage["totals"]["thinking_tokens"] == 2 * 100
-    # No bundled rate card for gemini-4-neon: the conservative fallback rate ($4 / $20 / $0.20 per 1M).
-    one_call = (800 * 4.00 + 400 * 20.00 + 200 * 0.20) / 1_000_000
+    # gemini-4-neon's published rate: $3 / $15 / $0.15 per 1M input / output (thinking included) / cached.
+    one_call = (800 * 3.00 + 400 * 15.00 + 200 * 0.15) / 1_000_000
     assert usage["totals"]["spent_usd"] == pytest.approx(2 * one_call)
     assert usage["by_session"][0]["session_id"] == "chat-session"
     from agent.gemini_ledger import _rows
     rows = _rows("SELECT session_id, kind, model, cost_source FROM gemini_api_calls ORDER BY id", ())
     assert rows == [{"session_id": "chat-session", "kind": "chat", "model": "gemini-4-neon",
-                     "cost_source": "fallback:gemini-4-argon-from-2026-12-01"}] * 2
+                     "cost_source": "google-pricing-2026-12-07"}] * 2
 
 
 def test_threads_and_auxiliary_calls_are_charged_too(route_config, connect, monkeypatch):
@@ -469,6 +469,45 @@ def test_a_rate_card_model_uses_the_bundled_google_rate():
     usd, source = estimate_cost("gemini-3.6-flash", prompt_tokens=1_000_000, cached_tokens=0, output_tokens=0,
                                 thinking_tokens=0)
     assert usd == pytest.approx(1.50) and source.startswith("google-pricing-")
+
+
+# Gemini API paid tier, Standard, read 2026-12-07 (aistudio.google.com/docs/pricing): per 1M tokens.
+@pytest.mark.parametrize("model, rin, rout, rcache", [
+    ("gemini-4-hydrogen", 1.50, 7.50, 0.075),
+    ("gemini-4-neon", 3.00, 15.00, 0.15),
+    ("gemini-4-carbon", 4.00, 20.00, 0.20),
+    ("gemini-4-argon", 4.00, 20.00, 0.20),  # was the stale $2 / $10 / $0.10 intro rate
+])
+def test_each_gemini_4_model_is_charged_its_published_rate(model, rin, rout, rcache):
+    from agent.gemini_metered_client import estimate_cost
+    usd, source = estimate_cost(model, prompt_tokens=1_200_000, cached_tokens=200_000, output_tokens=300_000,
+                                thinking_tokens=100_000)
+    assert usd == pytest.approx(1.0 * rin + 0.4 * rout + 0.2 * rcache)
+    assert source == "google-pricing-2026-12-07"
+
+
+@pytest.mark.parametrize("model, rin, rout", [
+    ("gemini-3.8-flash-tts", 0.50, 9.00),
+    ("gemini-3.8-flash-lite-tts", 0.50, 6.00),
+    ("gemini-3.1-flash-tts-preview", 1.00, 20.00),
+])
+def test_a_tts_ledger_row_is_charged_the_tts_model_rate(model, rin, rout):
+    from agent.gemini_ledger import _rows
+    from agent.gemini_metered_client import record_usage
+    usage = SimpleNamespace(prompt_tokens=2_000, completion_tokens=50_000, prompt_tokens_details=None,
+                            completion_tokens_details=None)
+    record_usage(model, usage, session_id="s", kind="tts")
+    rows = _rows("SELECT kind, estimated_cost_usd, cost_source FROM gemini_api_calls", ())
+    assert rows == [{"kind": "tts", "estimated_cost_usd": pytest.approx((2_000 * rin + 50_000 * rout) / 1_000_000),
+                     "cost_source": "google-pricing-2026-12-07"}]
+
+
+def test_a_tts_model_without_a_confirmed_price_keeps_the_fallback_rate():
+    # gemini-2.5-flash-preview-tts (the live TTS model) has no verified published price yet.
+    from agent.gemini_metered_client import estimate_cost
+    usd, source = estimate_cost("gemini-2.5-flash-preview-tts", prompt_tokens=1_000_000, cached_tokens=0,
+                                output_tokens=1_000_000, thinking_tokens=0)
+    assert usd == pytest.approx(4.00 + 20.00) and source == "fallback:gemini-4-argon-from-2026-12-01"
 
 
 # ── 5.4 budget ────────────────────────────────────────────────────────────────────────────────
