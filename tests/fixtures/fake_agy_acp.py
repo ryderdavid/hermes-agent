@@ -8,6 +8,9 @@ Usage (the tests wrap it in an executable ``agy`` shim)::
     fake_agy_acp.py [--fake-mode MODE] [--fake-log PATH] [--fake-version V] --version
     fake_agy_acp.py [--fake-mode MODE] [--fake-log PATH] acp [agy acp flags...]
 
+Every mode answers ``session/resume``: it first replays one ``agent_message_chunk`` ("replayed"), as a load would,
+then returns the session's options.
+
 Every frame received, the spawn argv, cwd and environment are appended to ``--fake-log`` as JSON
 lines (``{"event": ...}``) so tests can assert on what the client really sent.
 
@@ -24,7 +27,8 @@ Modes:
   echo_mismatch      session/set_config_option reports the old value as current
   permission         a prompt raises session/request_permission (all four option kinds) and reports
                      the selected optionId in its final message
-  slow_cancel        a prompt runs until session/cancel, then ends with stopReason cancelled
+  slow_cancel        a prompt runs until session/cancel, then ends with stopReason cancelled (a prompt
+                     containing ``after-cancel`` answers like ok: the next turn in the same process)
   ignore_cancel      a prompt never ends; session/cancel is ignored
   crash_mid_turn     a prompt emits one chunk then the process exits 3
   spawn_grandchild   session/new spawns a long-sleeping grandchild in its own session (pid logged)
@@ -43,6 +47,9 @@ Modes:
                      Results are agent_message_chunk lines (``RUN <cmd> -> exit 0``, ``READ <p> -> ok``).
   mcp                qualify's MCP lines (MCPLIST:, MCP: <tool> <json>) and its starting of the stdio MCP
                      servers session/new names, without the sign-in gate (the surfaces bridge tests)
+  api_key_signin     like ok, but session/new reports ``_meta.antigravity.tier: gemini-api-key`` (the guess at
+                     how agy would report an API-key sign-in; gemini-chat-routes GR12)
+  new_model          like ok, and the model option also advertises ``gemini-5-test`` (not in the recording)
   served             like ok, and each turn appends agy's records to ``--fake-store DIR/<sessionId>.db``: a user
                      step, then a reply step pointing (steps.metadata 20.3) at a new gen_metadata row naming the
                      current model and thinking level. A prompt containing ``fallback`` first switches the model
@@ -95,6 +102,11 @@ class Fake:
         self.store = store
         self.agy_log = agy_log
         self.init_result, self.new_result = _recorded()
+        if mode == "new_model":
+            next(o for o in self.new_result["configOptions"] if o["category"] == "model")["options"].append(
+                {"value": "gemini-5-test", "name": "Gemini 5 Test"})
+        if mode == "api_key_signin":
+            self.new_result["_meta"] = {"antigravity": {"tier": "gemini-api-key"}}
         if mode == "no_effort_option":
             self.new_result["configOptions"] = [
                 o for o in self.new_result["configOptions"] if o["category"] != "thought_level"]
@@ -163,6 +175,11 @@ class Fake:
         result["sessionId"] = SESSION_ID
         self.reply(rid, result)
 
+    def on_resume(self, rid, params) -> None:
+        self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "replayed"}})
+        result = {k: v for k, v in json.loads(json.dumps(self.new_result)).items() if k != "sessionId"}
+        self.reply(rid, result)
+
     def on_set_config_option(self, rid, params) -> None:
         if self.mode == "reject_set_option":
             self.reply(rid, error={"code": -32602, "message": f"Invalid value for {params.get('configId')}"})
@@ -185,6 +202,7 @@ class Fake:
                 self.reply(rid, error={"code": -32603, "message": "turn already running"})
             return
         self.active_prompt = rid
+        self.cancelled.clear()  # a cancel ends one turn; the next prompt in this process starts fresh
         threading.Thread(target=self._run_turn, args=(rid, params), daemon=True).start()
 
     def _run_turn(self, rid, params) -> None:
@@ -269,6 +287,8 @@ class Fake:
         return "end_turn"
 
     def _turn_slow_cancel(self, text: str) -> str:
+        if "after-cancel" in text:
+            return self._turn_ok(text)
         self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "1\n"}})
         self.cancelled.wait(60)
         time.sleep(0.2)  # health: allow HX013 -- a slow cancel IS the scripted behaviour (turn ends late after session/cancel)
@@ -367,7 +387,7 @@ class Fake:
     def serve(self) -> None:
         requests = {"initialize": self.on_initialize, "session/new": self.on_session_new,
                     "session/set_config_option": self.on_set_config_option, "session/prompt": self.on_prompt,
-                    "session/close": lambda rid, p: self.reply(rid, {})}
+                    "session/close": lambda rid, p: self.reply(rid, {}), "session/resume": self.on_resume}
         for line in sys.stdin:
             line = line.strip()
             if not line:

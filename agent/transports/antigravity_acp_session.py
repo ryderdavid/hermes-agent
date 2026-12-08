@@ -30,16 +30,38 @@ SUPPORTED_PROTOCOL_VERSIONS = frozenset({1})
 AUTH_REQUIRED_CODE = -32000
 AUTH_FIX = "Run `agy` or `agy acp --login` once in a terminal to sign in, then retry."
 
-#: Google/Gemini credentials agy would otherwise pick up instead of its own cached sign-in.
+#: Google/Gemini credentials agy would otherwise pick up instead of its own cached sign-in (a metered key or a
+#: Cloud project would bill per call instead of the subscription: gemini-chat-routes GR12).
 GOOGLE_KEY_STRIP = frozenset({
     "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT",
-    "GOOGLE_CLOUD_LOCATION",
+    "GOOGLE_CLOUD_LOCATION", "GOOGLE_GEMINI_API_KEY", "GOOGLE_GENAI_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI",
 })
-GOOGLE_KEY_STRIP_PREFIXES = ("GOOGLE_GENAI_",)
+GOOGLE_KEY_STRIP_PREFIXES = ("GOOGLE_GENAI_", "GOOGLE_CLOUD_", "GEMINI_", "VERTEX_")
+API_KEY_SIGN_IN = "Antigravity is signed in with an API key; this route runs only on the subscription"
 
 #: agy versions whose mid-turn ``session/prompt`` steering was verified by the live release smoke.
 #: Empty until that smoke passes (docs/releases); steering is refused for every other version.
 VERIFIED_STEER_VERSIONS: frozenset[str] = frozenset()
+
+#: agy versions whose ``session/resume`` was shown by the live smoke to restore the conversation (gemini-chat-routes
+#: GR4, task 2.5). Empty until then: a chat that lost its session is re-seeded from the Hermes transcript instead.
+VERIFIED_RESUME_VERSIONS: frozenset[str] = frozenset()
+
+
+def api_key_sign_in(*metas: Any) -> bool:
+    """Whether agy reports that it is signed in with an API key (GR12). agy 1.5.21 reports no sign-in method as
+    such: ``session/new`` carries ``_meta.antigravity.tier`` (its value redacted in the recording), and
+    ``agentCapabilities._meta.antigravity.tier`` is ``true``. Any of those, or an ``authMethod`` field, naming an
+    API key counts. A guess at the shape until a key sign-in is recorded; every other value passes."""
+    for meta in metas:
+        own = meta.get("antigravity") if isinstance(meta, dict) else None
+        if not isinstance(own, dict):
+            continue
+        for key in ("tier", "authMethod", "auth_method", "signIn", "sign_in"):
+            text = str(own.get(key) or "").strip().lower().replace("_", "-").replace(" ", "-")
+            if text and not isinstance(own.get(key), bool) and ("api-key" in text or "apikey" in text):
+                return True
+    return False
 
 PermissionHandler = Callable[[dict], Optional[str]]  # request params -> "once" | "deny" | None (no answer)
 
@@ -175,8 +197,14 @@ class AntigravitySession:
                  on_permission: Optional[PermissionHandler] = None,
                  on_permission_cancel: Optional[Callable[[dict], None]] = None,
                  on_state: Optional[Callable[[str], None]] = None,
-                 launch: Optional[Launch] = None, mcp_servers: tuple[dict, ...] = ()) -> None:
+                 launch: Optional[Launch] = None, mcp_servers: tuple[dict, ...] = (),
+                 require_subscription: bool = False, keep_on_cancel: bool = False) -> None:
         self.settings = settings
+        # Route A (gemini-chat-routes): refuse an API-key sign-in (GR12); keep the session when agy honours a
+        # cancel in time (GR5). Threads keep today's behaviour (both False).
+        self.require_subscription = require_subscription
+        self.keep_on_cancel = keep_on_cancel
+        self.resumed = False
         self.launch = launch
         self.mcp_servers = tuple(mcp_servers)  # delegation's: the surfaces bridge (a Launch names its own)
         self.executable = executable
@@ -240,8 +268,10 @@ class AntigravitySession:
         return prov
 
     # -- startup ------------------------------------------------------------------------------
-    def start(self) -> None:
-        """Spawn ``agy acp``, ``initialize`` and ``session/new`` within the startup timeout."""
+    def start(self, resume_session_id: Optional[str] = None) -> None:
+        """Spawn ``agy acp``, ``initialize`` and ``session/new`` within the startup timeout. With
+        ``resume_session_id`` (a verified agy only), ``session/resume`` is tried first; updates agy replays while
+        resuming are dropped, never projected again. A refused resume falls back to ``session/new``."""
         argv = inner = build_argv(self.executable, self.settings)
         env = worker_env(self.owner_home)
         mcp_servers: list[dict] = list(self.mcp_servers)
@@ -274,19 +304,42 @@ class AntigravitySession:
             self.agent_capabilities = init.get("agentCapabilities") or {}
             agent_info = init.get("agentInfo") or {}
             self.agent_version = str(agent_info.get("version") or self.agent_version or "") or None
-            new = self._startup_request("session/new", {"cwd": self.cwd, "mcpServers": mcp_servers}, deadline)
+            new = self._resume(resume_session_id, mcp_servers, deadline) if resume_session_id else None
+            if new is None:
+                new = self._startup_request("session/new", {"cwd": self.cwd, "mcpServers": mcp_servers}, deadline)
         except AntigravityACPError as exc:
             if exc.code == AUTH_REQUIRED_CODE and not isinstance(exc, AntigravityACPTransportError):
                 self._fail("auth", f"Antigravity is not signed in (ACP error -32000: {exc.message}). {AUTH_FIX} "
                            "Hermes never signs in for you or uses other credentials.")
             self._fail("handshake", f"Antigravity ACP handshake failed: {exc}.{self._stderr_hint()}")
-        self.session_id = str(new.get("sessionId") or "") or None
+        self.session_id = str(new.get("sessionId") or "") or self.session_id or None
+        if self.require_subscription and api_key_sign_in(new.get("_meta"), init.get("_meta"),
+                                                         self.agent_capabilities.get("_meta")):
+            self._fail("auth", f"{API_KEY_SIGN_IN}. Sign agy in with your Google account (run `agy` once on the "
+                       "Mac); Hermes never uses an API key for this route.")
         if not self.session_id:
             self._fail("handshake", "Antigravity ACP handshake failed: session/new returned no sessionId.")
         self.config_options = list(new.get("configOptions") or [])
         legacy = new.get("models")
         self.legacy_models = list(legacy.get("availableModels") or []) if isinstance(legacy, dict) else []
         self._set_state("idle")
+
+    def _resume(self, session_id: str, mcp_servers: list[dict], deadline: float) -> Optional[dict]:
+        """``session/resume`` of ``session_id`` (None when agy cannot resume or refuses: start a new session)."""
+        if "resume" not in (self.agent_capabilities.get("sessionCapabilities") or {}):
+            return None
+        try:
+            result = self._startup_request("session/resume", {"sessionId": session_id, "cwd": self.cwd,
+                                                              "mcpServers": mcp_servers}, deadline)
+        except AntigravityACPError as exc:
+            if exc.code == AUTH_REQUIRED_CODE and not isinstance(exc, AntigravityACPTransportError):
+                raise
+            return None
+        if self.client is not None:  # what agy replayed while resuming is already in the transcript
+            while self.client.take_notification() is not None:
+                pass
+        self.resumed = True
+        return {**result, "sessionId": result.get("sessionId") or session_id}
 
     def _startup_request(self, method: str, params: dict, deadline: float) -> dict:
         remaining = deadline - time.monotonic()
@@ -301,9 +354,10 @@ class AntigravitySession:
         return (f"Antigravity ACP handshake failed: no reply to {method} within the "
                 f"{self.settings.startup_timeout_seconds:g}s startup timeout.{self._stderr_hint()}")
 
-    def select(self, model: Requested, effort: Requested) -> None:
-        """Set and confirm the requested model and thinking level (before the first prompt only)."""
-        if self._prompted:
+    def select(self, model: Requested, effort: Requested, *, reselect: bool = False) -> None:
+        """Set and confirm the requested model and thinking level (before the first prompt only, unless
+        ``reselect``: a chat that switched between Antigravity models keeps its session, GR3)."""
+        if self._prompted and not reselect:
             raise AntigravityWorkerError("model_selection", (
                 "Model and thinking level are fixed for the life of an Antigravity worker session; they can "
                 "be chosen only before its first prompt. Start a new worker to use different values."))
@@ -513,6 +567,10 @@ class AntigravitySession:
             except AntigravityACPError:
                 break
             if result is not None:
+                if self.keep_on_cancel and client.is_alive():  # agy ended the turn in time: the session stays
+                    self._drain_updates(client)
+                    self._set_state("idle")
+                    return TurnOutcome("interrupted", result.get("stopReason"))
                 self.close("interrupted")
                 return TurnOutcome("interrupted", result.get("stopReason"))
         if pending is None or not client.is_alive():
