@@ -3481,6 +3481,12 @@ export interface SurfaceComment {
   n: number
   element_id: string
   label?: string | null
+  frame?: SurfaceCommentFrame | null
+}
+/** The artboard frame a mock comment was made on (``ui.mock.comment_frame``; ``ui_surfaces/selection.py`` checks the values). */
+export interface SurfaceCommentFrame {
+  state: string
+  pack: string
 }
 /** ``status`` is absent only on the typed-stop-phrase reply (``voice_stopped``). After a truncation the survivor row ids let the client rebind its cached ``rowId``s (``None`` map entries: drop the cached id). ``turn_isolation`` marks a compute-host dispatch. */
 export interface PromptSubmitResult {

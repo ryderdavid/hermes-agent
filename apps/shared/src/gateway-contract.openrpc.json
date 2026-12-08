@@ -51872,6 +51872,17 @@
             ],
             "default": null,
             "title": "Label"
+          },
+          "frame": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SurfaceCommentFrame"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -51879,6 +51890,26 @@
           "element_id"
         ],
         "title": "SurfaceComment",
+        "type": "object"
+      },
+      "SurfaceCommentFrame": {
+        "additionalProperties": false,
+        "description": "The artboard frame a mock comment was made on (``ui.mock.comment_frame``; ``ui_surfaces/selection.py``\nchecks the values).",
+        "properties": {
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "pack": {
+            "title": "Pack",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "pack"
+        ],
+        "title": "SurfaceCommentFrame",
         "type": "object"
       },
       "SurfaceContext": {

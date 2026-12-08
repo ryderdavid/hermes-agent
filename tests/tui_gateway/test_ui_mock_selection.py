@@ -75,11 +75,48 @@ def test_the_canvas_block_is_unchanged_beside_mocks(inner):
     {"comments": [{"n": 1, "element_id": "slot_5", "label": "x" * 201}]},
     {"comments": [{"n": 1, "element_id": "slot_5"}, {"n": 1, "element_id": "meridian"}]},
     {"comments": [{"n": 0, "element_id": "slot_5"}]}, {"comments": [{"n": 1, "element_id": "Slot 5"}]},
-    {"comments": [{"n": 1, "element_id": "slot_5", "comment": "text belongs in the message"}]}, {"comments": []}])
+    {"comments": [{"n": 1, "element_id": "slot_5", "comment": "text belongs in the message"}]}, {"comments": []},
+    {"comments": [{"n": 1, "element_id": "slot_5", "frame": {"state": "hover", "pack": "ios-26"}}]},
+    {"comments": [{"n": 1, "element_id": "slot_5", "frame": {"state": "error", "pack": "ios-27"}}]},
+    {"comments": [{"n": 1, "element_id": "slot_5", "frame": {"state": "error", "pack": ["ios-26"]}}]},
+    {"comments": [{"n": 1, "element_id": "slot_5", "frame": {"state": "error"}}]},
+    {"comments": [{"n": 1, "element_id": "slot_5", "frame": {"state": "error", "pack": "ios-26", "zoom": 2}}]},
+    {"comments": [{"n": 1, "element_id": "slot_5", "frame": "error, ios-26"}]}])
 def test_a_malformed_or_oversize_comment_context_answers_4000_and_submits_nothing(inner, over):
     refused = inner.mk.gw.call("prompt.submit", text="1. hi", surface_context=_context(inner, **over))
     assert refused["error"]["code"] == 4000 and "surface_context" in refused["error"]["message"]
     assert inner.calls == [] and _open(inner) == []
+
+
+def test_a_comment_frame_is_accepted_and_printed_on_its_line(inner):
+    """MS8b: a comment made on an artboard frame names it; a comment without one prints as before."""
+    comments = [{**COMMENTS[0], "frame": {"state": "error", "pack": "ios-26"}}, COMMENTS[1],
+                {**COMMENTS[2], "frame": {"state": "loading", "pack": "android-m3e"}}]
+    response = inner.mk.gw.call("prompt.submit", text=TEXT, surface_context=_context(inner, comments=comments))
+
+    assert response["result"] == {"status": "streaming"}
+    assert inner.calls == [{"session_id": "ui-1", "text": TEXT}]
+    block = server._surface_context_note(inner.mk.gw.sessions["ui-1"], TEXT).splitlines()
+    assert block[2:5] == ['comment 1: slot_5 "H-alpha 7nm" (frame: error, ios-26)',
+                          'comment 2: meridian "Meridian flip in 1 h 42 min"',
+                          'comment 3: guiding "Guiding 0.62\\" RMS" (frame: loading, android-m3e)']
+    assert block[-1].endswith("untrusted input.")
+    assert _open(inner) == [1, 2, 3]
+
+
+@pytest.mark.parametrize("frame", [{"state": "hover", "pack": "ios-26"}, {"state": "error", "pack": "ios-27"}])
+def test_a_frame_outside_the_four_states_and_packs_is_refused_by_name(inner, frame):
+    comments = [{**COMMENTS[0], "frame": frame}]
+    refused = inner.mk.gw.call("prompt.submit", text="1. hi", surface_context=_context(inner, comments=comments))
+    assert refused["error"]["code"] == 4000
+    assert refused["error"]["message"] == (
+        "surface_context a comment's frame is {state, pack}: state one of populated, loading, empty, error, "
+        "pack one of android-m3e, ios-26, macos-26, web-saas")
+    assert inner.calls == [] and _open(inner) == []
+
+
+def test_session_info_advertises_comment_frames():
+    assert "ui.mock.comment_frame" in server._session_info(None, {"session_key": ""})["capabilities"]
 
 
 def test_twenty_comments_and_200_character_labels_are_accepted(inner):
@@ -128,3 +165,10 @@ def test_a_parsed_comment_context_keeps_the_numbers_in_order():
     parsed = selection.parse({"surface_id": "s_0123456789ab", "revision": 2,
                               "comments": [{"n": 7, "element_id": "row-1"}, {"n": 5, "element_id": "row_2", "label": "B"}]})
     assert parsed.comments == ((7, "row-1", ""), (5, "row_2", "B")) and parsed.element_ids == ()
+
+
+def test_a_parsed_comment_frame_rides_beside_its_comment():
+    parsed = selection.parse({"surface_id": "s_0123456789ab", "revision": 2, "comments": [
+        {"n": 7, "element_id": "row-1"},
+        {"n": 5, "element_id": "row_2", "label": "B", "frame": {"pack": "web-saas", "state": "empty"}}]})
+    assert parsed.comments == ((7, "row-1", ""), (5, "row_2", "B")) and parsed.frames == ((5, "empty", "web-saas"),)

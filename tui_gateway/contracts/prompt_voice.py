@@ -23,12 +23,21 @@ class ClientSurface(WireEnum):
     voice_live = "voice-live"
 
 
+class SurfaceCommentFrame(Params):
+    """The artboard frame a mock comment was made on (``ui.mock.comment_frame``; ``ui_surfaces/selection.py``
+    checks the values)."""
+
+    state: str  # populated, loading, empty or error
+    pack: str  # android-m3e, ios-26, macos-26 or web-saas
+
+
 class SurfaceComment(Params):
     """One of the owner's numbered comments on a mock (docs/ui-surfaces.md, part "Mock")."""
 
     n: int  # the number the comment carries in the message text; per mock, never reused
     element_id: str  # the data-mid it is about
     label: str | None = None  # the part's visible text, at most 200 characters
+    frame: SurfaceCommentFrame | None = None  # the frame it was made on, when the gateway advertises it
 
 
 class SurfaceContext(Params):
