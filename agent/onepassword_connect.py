@@ -104,7 +104,8 @@ class ConnectClient:
             if self._http is not None:
                 response = self._http.get(self._base + path, params=params, headers=headers, timeout=_TIMEOUT)
             else:
-                with httpx.Client(timeout=_TIMEOUT) as http:
+                # trust_env=False: the bearer token must never go through an HTTP(S)_PROXY.
+                with httpx.Client(timeout=_TIMEOUT, trust_env=False) as http:
                     response = http.get(self._base + path, params=params, headers=headers)
         except httpx.HTTPError as exc:
             raise ConnectError("unreachable", f"Cannot reach 1Password Connect ({type(exc).__name__})") from None
