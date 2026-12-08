@@ -264,6 +264,9 @@ class MCPServerTransportMixin:
         await self._discover_tools()
         self._ready.set()
         self._ever_connected = True
+        # initialize + tools/list answered: the server accepted its credentials (keys-settings D3).
+        from agent import credential_status
+        credential_status.record_safely(credential_status.record_success, f"mcp_server:{self.name}")
         _core._reset_server_error(self.name)
         # Session is live again: clear any breaker state from a prior outage so the first call after
         # recovery isn't gated on a stale consecutive-failure count (#16788).
