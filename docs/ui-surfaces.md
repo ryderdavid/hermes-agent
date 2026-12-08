@@ -1595,7 +1595,10 @@ on the same server; `visibility`, `model` and/or `app`, both when
 unstated; the older flat `ui/resourceUri` too) and `destructiveHint` are
 captured at discovery beside `readOnlyHint` and kept in the schema cache,
 checked again on read. Anything malformed reads as not declared: a bad
-`visibility` becomes `["model"]`.
+`visibility` becomes `["model"]`. A tool whose `visibility` leaves out
+`model` (app-only, `["app"]`) is not registered for the model, live or
+from the schema cache, as the MCP Apps spec asks of hosts; its server's
+views still call it through `ui.mcp.call` / `tools/call`.
 
 **Negotiation.** A client that hosts views advertises renderer `mcp_app`
 version `1` in `client.capabilities.surfaces.renderers`, with `servers`
