@@ -2203,6 +2203,11 @@ export interface KeysMoveResult {
   message: string
 }
 export type KeyMoveOutcome = 'moved' | 'undone'
+/** ``url`` (http/https) is the authorization page to open in a browser; the existing MCP OAuth callback finishes the exchange and the owner's status follows, so re-read ``keys.get``. ``slot`` is the slot after sign-in, only when it completed without a browser step. */
+export interface KeysSignInResult {
+  slot?: KeySlot | null
+  url?: string | null
+}
 export interface SurfaceGetParams {
   session_id: string
   profile?: string | null
@@ -7651,6 +7656,8 @@ export interface RpcMethods {
   'keys.restore_previous': { params: KeysNonceParams; result: KeysWriteResult }
   /** Add or replace a key in 1Password, map it, apply it to its owner and test it. A slot mapped to an item Hermes did not create is remapped to a new hermes item; the old item is untouched. Errors carry data.reason: nonce_invalid, nonce_expired, write_failed (rolled back), not_hermes_item. */
   'keys.set': { params: KeysSetParams; result: KeysWriteResult }
+  /** Start the existing MCP OAuth flow for an oauth:<server> slot and return its authorization URL without waiting for the browser; a flow already waiting is reopened. On completion the owner's status is recorded and only that server reconnects. The redirect is the gateway host's loopback listener. data.reason not_a_sign_in for a key slot; unknown id 4004. */
+  'keys.sign_in': { params: KeysGetParams; result: KeysSignInResult }
   /** Make the cheapest real call for the slot's owner, record the status and return the slot; never a value. */
   'keys.test': { params: KeysGetParams; result: KeysTestResult }
   /** Archive a skill (restorable via curator) or remove a memory chunk. */
@@ -8155,6 +8162,7 @@ export const RPC_METHODS = [
   'keys.remove',
   'keys.restore_previous',
   'keys.set',
+  'keys.sign_in',
   'keys.test',
   'learning.delete',
   'learning.detail',

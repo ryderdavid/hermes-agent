@@ -135,6 +135,15 @@ class KeysMoveResult(Result):
     message: str
 
 
+class KeysSignInResult(Result):
+    """``url`` (http/https) is the authorization page to open in a browser; the existing MCP OAuth
+    callback finishes the exchange and the owner's status follows, so re-read ``keys.get``. ``slot``
+    is the slot after sign-in, only when it completed without a browser step."""
+
+    slot: KeySlot | None = None
+    url: str | None = None
+
+
 method("keys.list", params=ProfileParams, result=KeysListResult,
        doc="Every credential slot (keys and sign-ins) with status, source and last four characters; never a value.")
 method("keys.get", params=KeysGetParams, result=KeysGetResult,
@@ -156,3 +165,8 @@ method("keys.remove", params=KeysGetParams, result=KeysRemoveResult,
 method("keys.move_to_1password", params=KeysNonceParams, result=KeysMoveResult,
        doc="Copy a .env key into 1Password, map it, check the owner, then remove the .env line; "
            "a failed check undoes the move and keeps .env.")
+method("keys.sign_in", params=KeysGetParams, result=KeysSignInResult,
+       doc="Start the existing MCP OAuth flow for an oauth:<server> slot and return its authorization URL "
+           "without waiting for the browser; a flow already waiting is reopened. On completion the owner's "
+           "status is recorded and only that server reconnects. The redirect is the gateway host's loopback "
+           "listener. data.reason not_a_sign_in for a key slot; unknown id 4004.")

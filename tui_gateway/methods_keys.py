@@ -1,5 +1,5 @@
 """Credential-slot JSON-RPC handlers (spec keys-settings, tasks 1.1-1.3): ``keys.list``, ``keys.get``
-and ``keys.test``. Logic lives in ``agent/credential_slots.py`` (derivation, source, status) and
+and ``keys.test``; ``keys.sign_in`` (task 2.4, ``agent/credential_sign_in.py``). Logic lives in ``agent/credential_slots.py`` (derivation, source, status) and
 ``agent/credential_probe.py`` (the test call). Write-only on the wire (D5): no response carries a
 key value, only ``last4``. Writes (``keys.set`` and the rest) are a separate change.
 
@@ -168,8 +168,27 @@ def _(rid, params: dict) -> dict:
     return _keys_write(rid, params, move_to_1password, nonce=True)
 
 
+@method("keys.sign_in")
+@_profile_scoped
+def _(rid, params: dict) -> dict:
+    from agent.credential_sign_in import SignInRefused, start_sign_in
+    slot, _cfg = _keys_slot(params)
+    if slot is None:
+        return _err(rid, _KEYS_NOT_FOUND, "No such key")
+    try:
+        return _ok(rid, start_sign_in(slot, _keys_ctx().home))
+    except SignInRefused as e:
+        code = _KEYS_NOT_FOUND if e.reason == "not_found" else _KEYS_REFUSED
+        return _err(rid, code, e.message, data={"reason": e.reason})
+    except Exception as e:  # health: allow BLE001 -- RPC boundary: the error class only, never a provider message
+        return _err(rid, _KEYS_ERR, f"Could not start the sign-in ({type(e).__name__})",
+                    data={"reason": "sign_in_failed"})
+
+
 def register(server) -> None:
     bind_module(globals(), server, skip=("_",))
-    # keys.test and the writes make network calls (Connect, MCP reconnect, probe): keep them off the reader.
+    # keys.test, the writes and sign_in make network calls (Connect, MCP reconnect, probe, OAuth
+    # discovery): keep them off the reader.
     server._LONG_HANDLERS = server._LONG_HANDLERS | {
-        "keys.test", "keys.set", "keys.restore_previous", "keys.remove", "keys.move_to_1password"}
+        "keys.test", "keys.set", "keys.restore_previous", "keys.remove", "keys.move_to_1password",
+        "keys.sign_in"}
