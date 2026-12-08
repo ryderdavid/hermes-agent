@@ -11,8 +11,8 @@
  *   new windows and webviews locked, and no Node or Electron API in either frame.
  *
  * This module carries messages; it decides nothing about them. A message the view's own frame posts goes to
- * `onViewMessage` with the time since the last real user gesture in the view's window, and whatever the
- * gateway's mediator decided comes back through `post`.
+ * `onViewMessage` with the time since the last real user gesture in the view's window (measured here, from
+ * browser-side input events), and whatever the gateway's mediator decided comes back through `post`.
  */
 import { BrowserWindow, session as electronSession, type Session, type WebContents } from 'electron'
 
@@ -199,12 +199,23 @@ export async function openMcpAppView(spec: McpAppViewSpec, options: McpAppViewOp
   const contents = window.webContents
   lockDownContents(contents, fence)
 
+  // The app's frame is cross-origin and sandboxed, so Chromium runs it out of process with its own input
+  // widget, and the browser routes a real click or key press in it straight there. 'input-event' watches only
+  // the host page's widget and never sees those; 'before-mouse-event' and 'before-input-event' come from the
+  // WebContents delegate, which every widget in this window reports to. All three fire in the browser process
+  // for input the OS (or DevTools) delivered, never for events script makes, so the view cannot fake a
+  // gesture. The window holds nothing but this view, so any real press in it is a gesture in the view.
   let lastGestureAt: null | number = null
-  contents.on('input-event', (_event, input) => {
-    if (GESTURE_INPUTS.has(input.type)) {
+
+  const noteGesture = (type: string) => {
+    if (GESTURE_INPUTS.has(type)) {
       lastGestureAt = Date.now()
     }
-  })
+  }
+
+  contents.on('input-event', (_event, input) => noteGesture(input.type))
+  contents.on('before-mouse-event', (_event, mouse) => noteGesture(mouse.type))
+  contents.on('before-input-event', (_event, input) => noteGesture(input.type))
 
   let resolveClosed: () => void
 

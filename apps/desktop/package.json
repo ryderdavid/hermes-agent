@@ -70,6 +70,7 @@
     "test:find-in-page-native": "electron electron/find-in-page-native-fixture",
     "test:preview-activity-native": "electron electron/preview-activity-native-fixture",
     "test:mcp-app-hostile": "electron electron/mcp-app-hostile-native-fixture",
+    "test:mcp-app-gesture": "electron electron/mcp-app-gesture-native-fixture",
     "test": "vitest run",
     "preview": "node scripts/assert-root-install.mjs && vite preview --host 127.0.0.1 --port 4174",
     "check:test:ui": "pnpm run test:ui",

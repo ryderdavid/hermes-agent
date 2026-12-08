@@ -266,10 +266,16 @@ async function run() {
   await stopNetLog(sesN)
   await viewN.close()
 
-  // Gesture age: none before any input; small right after a real input event in the view's window.
+  // Gesture age: none before any input; small right after a real click in the view's frame. DevTools input is
+  // routed to the out-of-process view frame like a real click; sendInputEvent only reaches the host page's
+  // widget (test:mcp-app-gesture covers the full matrix).
   const firstGesture = sinkA.messages[0]?.gestureAgeMs
-  viewA.window.webContents.sendInputEvent({ type: 'mouseDown', x: 20, y: 20, button: 'left', clickCount: 1 })
-  viewA.window.webContents.sendInputEvent({ type: 'mouseUp', x: 20, y: 20, button: 'left', clickCount: 1 })
+  viewA.window.webContents.debugger.attach('1.3')
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await viewA.window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+      { type, x: 20, y: 20, button: 'left', clickCount: 1 })
+  }
+  viewA.window.webContents.debugger.detach()
   viewA.post({ jsonrpc: '2.0', method: 'test/echo' })
   await new Promise(resolve => setTimeout(resolve, 800))
   const echoed = sinkA.messages.find(entry => entry.message?.method === 'test/echoed')
