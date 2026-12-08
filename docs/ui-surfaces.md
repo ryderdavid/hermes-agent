@@ -1630,6 +1630,16 @@ document:
 `fallback_text` is the tool's text (cut to 4000 characters). The model
 gets the tool's text plus a `ui_card` sentence naming the view.
 
+**`Hermes.app`'s own chats.** On the canonical wire a Desktop chat's turn
+runs on the session authority (`gateway.run` platform `local`), not in a
+tui_gateway session. `gateway/local_mcp_apps.py` gives the same rules a
+record for it: the surface is stored under the turn's stored session,
+its snapshot goes onto the chat's event stream, and `ui.mcp.*` naming
+that chat is served only to a connection attached to it. `Hermes.app`
+opens a view once when an `mcp_app` snapshot arrives for a chat it
+views. A tool call with no session at all logs `ui_surface mcp_app
+reason=no_session`.
+
 **`ui.mcp.resource {session_id, surface_id, uri?}`.** The view document,
 read through the declaring server's own connection and only for the
 declared URI (`uri`, when sent, must equal it: else `4003`

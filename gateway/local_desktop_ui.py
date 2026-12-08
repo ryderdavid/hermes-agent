@@ -69,6 +69,8 @@ _TOUR_BRIDGE_UNAVAILABLE = json.dumps({
 _lock = threading.Lock()
 # turn key (the turn's bound HERMES_SESSION_ID) -> publish(event_type, payload) of the live turn
 _turns: dict[str, object] = {}
+# turn key -> (authority, canonical session id, agent) of the live turn (``turn_owner``: MCP App surfaces)
+_turn_owners: dict[str, tuple] = {}
 # canonical session id -> {"state": "answered"|"unanswered", "retry_at": monotonic}
 _preview_bridge: dict[str, dict] = {}
 # canonical session id -> "answered" | "unanswered" (main: the session record's ``tour_bridge``)
@@ -89,6 +91,15 @@ def _emit(sid, event, payload) -> None:
         # Raised outside a local-viewer turn (a messaging route, a background thread): no window.
         raise RuntimeError("no Hermes desktop window is attached to this turn")
     publish(event, dict(payload or {}))
+
+
+def turn_owner():
+    """``(authority, canonical session id, agent)`` of the local-viewer turn running on this thread (by the
+    turn's bound ``HERMES_SESSION_ID``), or ``None`` outside one."""
+    from gateway.session_context import get_session_env
+    key = get_session_env("HERMES_SESSION_ID", "")
+    with _lock:
+        return _turn_owners.get(key) if key else None
 
 
 def _install_emitter() -> None:
@@ -265,6 +276,7 @@ def wire(turn, agent):
     process_key = str(getattr(turn._ctx, "session_key", "") or "")
     with _lock:
         _turns[key] = publish
+        _turn_owners[key] = (owner[0], owner[1], agent)
         if process_key:
             _process_routes[process_key] = (owner[0], owner[1])
     agent.read_terminal_callback = _read_block(turn, agent, "terminal.read", _TERMINAL_READ_TIMEOUT_S)
@@ -287,3 +299,4 @@ def release(token) -> None:
     with _lock:
         if _turns.get(key) is publish:
             _turns.pop(key, None)
+            _turn_owners.pop(key, None)
