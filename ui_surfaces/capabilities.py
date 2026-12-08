@@ -102,6 +102,17 @@ def any_advertised(transports: Iterable[Any]) -> bool:
     return any(advertised(transport) is not None for transport in transports)
 
 
+# A viewer that hosts only MCP App views (renderer ``mcp_app``, e.g. Hermes.app's desktop host) advertises
+# surfaces but draws nothing the card tools (ui_render / ui_ask) write, so it alone never offers them.
+VIEW_ONLY_RENDERERS = frozenset({"mcp_app"})
+
+
+def draws_cards(transports: Iterable[Any]) -> bool:
+    """Whether a viewer among *transports* advertises a renderer other than the view-only ones."""
+    return any(advert is not None and any(name not in VIEW_ONLY_RENDERERS for name in advert.renderers)
+               for advert in map(advertised, transports))
+
+
 def viewer_support(transports: Iterable[Any], renderer: str, version: str) -> ViewerSupport:
     """Whether any viewer among *transports* draws *renderer* at *version*, with which catalogs and how
     large a payload."""

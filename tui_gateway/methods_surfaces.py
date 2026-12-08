@@ -67,7 +67,7 @@ def _surface_viewers(sid: str) -> list:
 
 def _surface_toolset_offered(sid: str) -> bool:
     from ui_surfaces import capabilities
-    return capabilities.any_advertised(_surface_viewers(sid))
+    return capabilities.draws_cards(_surface_viewers(sid))
 
 
 def _fold_surface_toolset(offered: bool, enabled, disabled, toolset: str = SURFACE_TOOLSET) -> tuple:
