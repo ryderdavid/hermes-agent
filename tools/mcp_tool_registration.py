@@ -85,6 +85,21 @@ def _record_tool_trust_metadata(server_name: str, config: dict, tools: list[Any]
         _record_cost_policy(server_name, config, key)
         hints = _core._tool_read_only_hints.setdefault(key, {})
         hints.update({t.name: _annotation_read_only_hint(t) for t in tools if getattr(t, "name", None)})
+        _record_tool_app_metadata(key, tools)
+
+
+def _record_tool_app_metadata(key, tools: list[Any]) -> None:
+    """MCP Apps (openspec mcp-apps-host): each tool's checked ``_meta.ui`` and ``destructiveHint``, from the same
+    discovery data as the read-only hint. Caller holds ``_core._lock``."""
+    from ui_surfaces.mcp_apps.meta import destructive_hint, tool_ui_of
+    named = [t for t in tools if getattr(t, "name", None)]
+    ui = _core._tool_ui_meta.setdefault(key, {})
+    for t in named:
+        if (declared := tool_ui_of(t)) is None:
+            ui.pop(t.name, None)
+        else:
+            ui[t.name] = declared
+    _core._tool_destructive_hints.setdefault(key, {}).update({t.name: destructive_hint(t) for t in named})
 
 
 def _warn_unknown_cost_keys(server_name: str, key, tool_names: list[str]) -> None:
@@ -267,7 +282,8 @@ def _cached_tools(raws: Iterable[Any]) -> list[SimpleNamespace]:
     are dropped. Missing or non-dict ``annotations`` (older cache files) fail closed to write-capable."""
     return [SimpleNamespace(name=raw["name"], description=raw.get("description") or "",
                             inputSchema=raw["inputSchema"] if isinstance(raw.get("inputSchema"), dict) else {},
-                            annotations=raw["annotations"] if isinstance(raw.get("annotations"), dict) else None)
+                            annotations=raw["annotations"] if isinstance(raw.get("annotations"), dict) else None,
+                            meta=raw["_meta"] if isinstance(raw.get("_meta"), dict) else None)
             for raw in raws if isinstance(raw, dict) and raw.get("name")]
 
 
@@ -405,6 +421,7 @@ def _write_schema_cache(name: str, server: "MCPServerTask", config: dict, should
         # Write-through (#56832): refresh the on-disk schema cache after a live connect so the next startup
         # can lazily register this server without spawning it. Cache failures never break registration.
         from tools.mcp_schema_cache import config_fingerprint, write_cache_entry
+        from ui_surfaces.mcp_apps.meta import destructive_hint, tool_ui_of
         tools_payload = []
         for t in server._tools:
             if not should_register(t.name):
@@ -415,11 +432,18 @@ def _write_schema_cache(name: str, server: "MCPServerTask", config: dict, should
             # ``inputSchema`` into the schema cache on every write-through, so a ``lazy: true`` server
             # registered from cache with every parameter stripped. ``mcp_field`` reads both spellings.
             schema_obj = mcp_field(t, "input_schema", "inputSchema")
-            tools_payload.append({
+            entry = {
                 "name": t.name, "description": t.description or "",
                 "inputSchema": schema_obj if isinstance(schema_obj, dict) else {},
                 "annotations": {"readOnlyHint": _annotation_read_only_hint(t)},  # lazy path trust-gates identically
-            })
+            }
+            # MCP Apps: the checked ``_meta.ui`` and ``destructiveHint``, so a lazy server's view calls are
+            # classified identically (re-checked on read: the cache file is user-writable).
+            if (destructive := destructive_hint(t)) is not None:
+                entry["annotations"]["destructiveHint"] = destructive
+            if (ui := tool_ui_of(t)) is not None:
+                entry["_meta"] = {"ui": ui}
+            tools_payload.append(entry)
         utility_payload = [{"schema": e["schema"], "handler_key": e["handler_key"]}
                            for e in _select_utility_schemas(name, server, config)]
         cache_meta = getattr(server, "_list_cache_meta", None) or {}

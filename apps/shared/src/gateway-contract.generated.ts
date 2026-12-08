@@ -2235,6 +2235,7 @@ export interface ClientSurfaces {
 export interface SurfaceRendererSupport {
   versions?: string[]
   catalogs?: string[] | null
+  servers?: string[] | null
 }
 export interface ClientCapabilitiesResult {
   server_requests: string[]
@@ -3455,6 +3456,7 @@ export interface PromptSubmitParams {
   voice_context?: string | null
   voice_turn?: boolean | null
   surface_context?: SurfaceContext | null
+  mcp_app_context?: McpAppContext | null
   title_preview?: string | null
   truncate_before_user_ordinal?: number | null
   truncate_before_row_id?: number | null
@@ -3481,6 +3483,10 @@ export interface SurfaceComment {
   n: number
   element_id: string
   label?: string | null
+}
+/** The MCP App surfaces displayed or selected in the client when the message was sent (openspec mcp-apps-host, design M4): their stored model context reaches the model with this message only. */
+export interface McpAppContext {
+  surface_ids: string[]
 }
 /** ``status`` is absent only on the typed-stop-phrase reply (``voice_stopped``). After a truncation the survivor row ids let the client rebind its cached ``rowId``s (``None`` map entries: drop the cached id). ``turn_isolation`` marks a compute-host dispatch. */
 export interface PromptSubmitResult {
@@ -5415,6 +5421,61 @@ export interface CanvasUnwatchResult {
   surface_id: string
   watching: boolean
 }
+export interface McpViewMessageParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  message: unknown
+  gesture_age_ms?: number | null
+  host_context?: unknown | null
+}
+/** What the host does: post ``reply`` to the view unchanged (null: post nothing), then the ``apply`` step: ``{kind: deliver, messages}`` (post each, in order), ``{kind: open_link, url}``, ``{kind: resize, width?, height?}`` or ``{kind: display_mode, mode}``. */
+export interface McpViewDecision {
+  decision: string
+  reason?: string | null
+  reply?: unknown | null
+  apply?: unknown | null
+}
+export interface McpViewCallParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  request_id: unknown
+  name: string
+  arguments?: unknown | null
+  gesture_age_ms?: number | null
+}
+export interface McpResourceParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  uri?: string | null
+}
+export interface McpResourceResult {
+  surface_id: string
+  uri: string
+  status: string
+  fallback_text: string
+  reason?: string | null
+  note?: string | null
+  html?: string | null
+  content_hash?: string | null
+  csp?: unknown | null
+  permissions?: string[] | null
+  prefers_border?: boolean | null
+  display_mode?: string | null
+}
+export interface McpHostsResult {
+  desktop_attached: boolean
+}
+export interface McpOpenOnDesktopParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+}
+export interface McpOpenOnDesktopResult {
+  delivered: number
+}
 export interface MockWaiveParams {
   session_id: string
   profile?: string | null
@@ -7279,6 +7340,11 @@ export interface CanvasViewport {
   y: number
   zoom: number
 }
+export interface McpDesktopOpenPayload {
+  session_id: string
+  session_key: string
+  surface_id: string
+}
 export interface MockRefusedPayload {
   name: string
   surface_id?: string | null
@@ -7824,6 +7890,16 @@ export interface RpcMethods {
   'ui.canvas.unwatch': { params: CanvasParams; result: CanvasUnwatchResult }
   /** The calling client has this canvas open: returns its facts and keeps them fresh with ui.canvas.facts until ui.canvas.unwatch or the end of the connection. */
   'ui.canvas.watch': { params: CanvasParams; result: CanvasWatchResult }
+  /** A view's tools/call in flat form: the same mediator and decision as ui.mcp.message. 4004 with data.reason unknown_surface for an id that is not one of this session's app surfaces. */
+  'ui.mcp.call': { params: McpViewCallParams; result: McpViewDecision }
+  /** Whether a desktop MCP App host (Hermes.app) is connected; the phone shows Open on the Mac only then. */
+  'ui.mcp.hosts': { params: SessionParams; result: McpHostsResult }
+  /** A message an MCP App view posted, forwarded unchanged with the time since the last gesture in that view; answered with the mediator's decision, which the host applies as given. 4004 with data.reason unknown_surface for an id that is not one of this session's app surfaces. */
+  'ui.mcp.message': { params: McpViewMessageParams; result: McpViewDecision }
+  /** Push this session and surface to the connected desktop host (ui.mcp.desktop_open). 4004 unknown_surface when the surface is not this session's; 4090 no_desktop_host when none is connected. */
+  'ui.mcp.open_on_desktop': { params: McpOpenOnDesktopParams; result: McpOpenOnDesktopResult }
+  /** The view document of one app surface, read through the declaring server's connection. Anything but status ok means: show the stored text result with the note. 4004 with data.reason unknown_surface for an id that is not one of this session's app surfaces. */
+  'ui.mcp.resource': { params: McpResourceParams; result: McpResourceResult }
   /** The PNG of one poster of a mock of this session. 4004 with data.reason unknown_surface or poster_unavailable (not rendered, or not one of this mock's posters). */
   'ui.mock.poster.get': { params: MockPosterGetParams; result: MockPosterGetResult }
   /** The owner keeps a target platform set for a mock from the Studio; stored on the next revision. A refusal is an error whose data.reason names the rule (unknown_surface, invalid_reason, ...). */
@@ -8144,6 +8220,11 @@ export const RPC_METHODS = [
   'ui.canvas.image.put',
   'ui.canvas.unwatch',
   'ui.canvas.watch',
+  'ui.mcp.call',
+  'ui.mcp.hosts',
+  'ui.mcp.message',
+  'ui.mcp.open_on_desktop',
+  'ui.mcp.resource',
   'ui.mock.poster.get',
   'ui.mock.targets',
   'ui.mock.unwaive',
@@ -8550,6 +8631,8 @@ export interface BackendGatewayEventMap {
   'ui.canvas.facts': CanvasFactsPayload
   /** A transient pointer from the other editor: a selection and/or a viewport. Changes no revision. */
   'ui.canvas.hint': CanvasHintPayload
+  /** Sent to desktop MCP App hosts only: open this session and show this surface (Open on the Mac). */
+  'ui.mcp.desktop_open': McpDesktopOpenPayload
   /** A mock revision's posters were rendered in the background: fetch them with ui.mock.poster.get. */
   'ui.mock.posters': MockPostersPayload
   /** A mock_render or mock_edit was refused by the lint rules; nothing was stored. The Studio's findings sheet shows the failures and offers the owner a waiver. */
@@ -8658,6 +8741,7 @@ export const GATEWAY_EVENT_TYPES = [
   'tool.start',
   'ui.canvas.facts',
   'ui.canvas.hint',
+  'ui.mcp.desktop_open',
   'ui.mock.posters',
   'ui.mock.refused',
   'ui.surface.patch',

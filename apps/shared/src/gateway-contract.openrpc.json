@@ -4777,6 +4777,96 @@
       }
     },
     {
+      "name": "ui.mcp.call",
+      "summary": "A view's tools/call in flat form: the same mediator and decision as ui.mcp.message. 4004 with data.reason unknown_surface for an id that is not one of this session's app surfaces.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/McpViewCallParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/McpViewDecision"
+        }
+      }
+    },
+    {
+      "name": "ui.mcp.hosts",
+      "summary": "Whether a desktop MCP App host (Hermes.app) is connected; the phone shows Open on the Mac only then.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/SessionParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/McpHostsResult"
+        }
+      }
+    },
+    {
+      "name": "ui.mcp.message",
+      "summary": "A message an MCP App view posted, forwarded unchanged with the time since the last gesture in that view; answered with the mediator's decision, which the host applies as given. 4004 with data.reason unknown_surface for an id that is not one of this session's app surfaces.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/McpViewMessageParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/McpViewDecision"
+        }
+      }
+    },
+    {
+      "name": "ui.mcp.open_on_desktop",
+      "summary": "Push this session and surface to the connected desktop host (ui.mcp.desktop_open). 4004 unknown_surface when the surface is not this session's; 4090 no_desktop_host when none is connected.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/McpOpenOnDesktopParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/McpOpenOnDesktopResult"
+        }
+      }
+    },
+    {
+      "name": "ui.mcp.resource",
+      "summary": "The view document of one app surface, read through the declaring server's connection. Anything but status ok means: show the stored text result with the note. 4004 with data.reason unknown_surface for an id that is not one of this session's app surfaces.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/McpResourceParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/McpResourceResult"
+        }
+      }
+    },
+    {
       "name": "ui.mock.poster.get",
       "summary": "The PNG of one poster of a mock of this session. 4004 with data.reason unknown_surface or poster_unavailable (not rendered, or not one of this mock's posters).",
       "params": [
@@ -26761,6 +26851,24 @@
         "title": "MachineInfo",
         "type": "object"
       },
+      "McpAppContext": {
+        "additionalProperties": false,
+        "description": "The MCP App surfaces displayed or selected in the client when the message was sent (openspec\nmcp-apps-host, design M4): their stored model context reaches the model with this message only.",
+        "properties": {
+          "surface_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Surface Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "surface_ids"
+        ],
+        "title": "McpAppContext",
+        "type": "object"
+      },
       "McpCatalogEntry": {
         "additionalProperties": false,
         "properties": {
@@ -26830,6 +26938,44 @@
           "servers"
         ],
         "title": "McpCatalogResult",
+        "type": "object"
+      },
+      "McpDesktopOpenPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "session_key": {
+            "title": "Session Key",
+            "type": "string"
+          },
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "session_key",
+          "surface_id"
+        ],
+        "title": "McpDesktopOpenPayload",
+        "type": "object"
+      },
+      "McpHostsResult": {
+        "additionalProperties": false,
+        "properties": {
+          "desktop_attached": {
+            "title": "Desktop Attached",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "desktop_attached"
+        ],
+        "title": "McpHostsResult",
         "type": "object"
       },
       "McpOauthCallbackParams": {
@@ -27165,6 +27311,51 @@
         "title": "McpOauthStartResult",
         "type": "object"
       },
+      "McpOpenOnDesktopParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "surface_id"
+        ],
+        "title": "McpOpenOnDesktopParams",
+        "type": "object"
+      },
+      "McpOpenOnDesktopResult": {
+        "additionalProperties": false,
+        "properties": {
+          "delivered": {
+            "title": "Delivered",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "delivered"
+        ],
+        "title": "McpOpenOnDesktopResult",
+        "type": "object"
+      },
       "McpProbeTool": {
         "additionalProperties": false,
         "properties": {
@@ -27182,6 +27373,175 @@
           "description"
         ],
         "title": "McpProbeTool",
+        "type": "object"
+      },
+      "McpResourceParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Uri"
+          }
+        },
+        "required": [
+          "session_id",
+          "surface_id"
+        ],
+        "title": "McpResourceParams",
+        "type": "object"
+      },
+      "McpResourceResult": {
+        "additionalProperties": false,
+        "properties": {
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "fallback_text": {
+            "title": "Fallback Text",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Note"
+          },
+          "html": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Html"
+          },
+          "content_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Content Hash"
+          },
+          "csp": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Csp"
+          },
+          "permissions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Permissions"
+          },
+          "prefers_border": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Prefers Border"
+          },
+          "display_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Display Mode"
+          }
+        },
+        "required": [
+          "surface_id",
+          "uri",
+          "status",
+          "fallback_text"
+        ],
+        "title": "McpResourceResult",
         "type": "object"
       },
       "McpRuntimeStatus": {
@@ -27767,6 +28127,172 @@
           "oauth_needed"
         ],
         "title": "McpServersTestResult",
+        "type": "object"
+      },
+      "McpViewCallParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "arguments": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Arguments"
+          },
+          "gesture_age_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gesture Age Ms"
+          }
+        },
+        "required": [
+          "session_id",
+          "surface_id",
+          "request_id",
+          "name"
+        ],
+        "title": "McpViewCallParams",
+        "type": "object"
+      },
+      "McpViewDecision": {
+        "additionalProperties": false,
+        "description": "What the host does: post ``reply`` to the view unchanged (null: post nothing), then the ``apply`` step:\n``{kind: deliver, messages}`` (post each, in order), ``{kind: open_link, url}``, ``{kind: resize, width?,\nheight?}`` or ``{kind: display_mode, mode}``.",
+        "properties": {
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "reply": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reply"
+          },
+          "apply": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Apply"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "McpViewDecision",
+        "type": "object"
+      },
+      "McpViewMessageParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "surface_id": {
+            "title": "Surface Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message"
+          },
+          "gesture_age_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gesture Age Ms"
+          },
+          "host_context": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Host Context"
+          }
+        },
+        "required": [
+          "session_id",
+          "surface_id",
+          "message"
+        ],
+        "title": "McpViewMessageParams",
         "type": "object"
       },
       "MessageCompletePayload": {
@@ -37890,6 +38416,17 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/SurfaceContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "mcp_app_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/McpAppContext"
               },
               {
                 "type": "null"
@@ -52280,6 +52817,21 @@
             ],
             "default": null,
             "title": "Catalogs"
+          },
+          "servers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Servers"
           }
         },
         "title": "SurfaceRendererSupport",
@@ -59598,6 +60150,18 @@
           "name": "payload",
           "schema": {
             "$ref": "#/components/schemas/CanvasHintPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ui.mcp.desktop_open",
+      "summary": "Sent to desktop MCP App hosts only: open this session and show this surface (Open on the Mac).",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/McpDesktopOpenPayload"
           }
         }
       ]

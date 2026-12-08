@@ -19,6 +19,7 @@ class _Advertised(BaseModel):
 class SurfaceRendererSupport(_Advertised):
     versions: list[str] = Field(default_factory=list)
     catalogs: list[str] | None = None  # renderer ``a2ui``: the catalog ids the client draws
+    servers: list[str] | None = None  # renderer ``mcp_app``: the MCP servers whose views it hosts; absent = all
 
 
 class ClientSurfaces(_Advertised):

@@ -42,6 +42,13 @@ class SurfaceContext(Params):
     comments: list[SurfaceComment] | None = None  # a mock only: 1 to 20 comments, in the message's order
 
 
+class McpAppContext(Params):
+    """The MCP App surfaces displayed or selected in the client when the message was sent (openspec
+    mcp-apps-host, design M4): their stored model context reaches the model with this message only."""
+
+    surface_ids: list[str]  # at most 8 surface ids
+
+
 class PromptSubmitParams(SessionParams):
     """``text`` is normally a string; the relay / hosted paths may hand a structured (parts list)
     payload, and the busy path renders it. Truncation (rewind / edit / regenerate) needs explicit
@@ -56,6 +63,7 @@ class PromptSubmitParams(SessionParams):
     voice_context: str | None = None  # recent spoken transcript, model input only (voice-live)
     voice_turn: bool | None = None  # a spoken voice-conversation turn: runs on auxiliary.voice_chat
     surface_context: SurfaceContext | None = None  # a canvas selection: model input only, with this message
+    mcp_app_context: McpAppContext | None = None  # app views on screen: their model context, with this message
     # Desktop-generated large-paste preview (first ~1000 chars); TITLE input only, never the model turn.
     title_preview: str | None = None
     truncate_before_user_ordinal: int | None = None

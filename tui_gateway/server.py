@@ -2036,7 +2036,7 @@ from . import (
     methods_shared_metrics as _methods_shared_metrics, methods_plugin_catalog as _methods_plugin_catalog,
     methods_threads as _methods_threads, methods_surfaces as _methods_surfaces, methods_canvas as _methods_canvas,
     methods_project_board as _methods_project_board, methods_scope as _methods_scope, methods_mock as _methods_mock,
-    methods_gemini as _methods_gemini)
+    methods_gemini as _methods_gemini, methods_mcp_apps as _methods_mcp_apps)
 
 for _m in (
     _session_registry, _agent_factory, _slash_worker_client,
@@ -2050,6 +2050,6 @@ for _m in (
     _methods_session_control, _methods_subagents, _methods_vault, _methods_free_tier, _methods_connectors,
     _methods_connectors_account, _methods_display, _methods_display_watch, _methods_onboarding,
     _methods_i18n, _methods_machine, _methods_shared_metrics, _methods_plugin_catalog, _methods_threads, _methods_surfaces,
-    _methods_canvas, _methods_project_board, _methods_scope, _methods_mock, _methods_gemini):
+    _methods_canvas, _methods_project_board, _methods_scope, _methods_mock, _methods_gemini, _methods_mcp_apps):
     _m.register(sys.modules[__name__])
 del _m

@@ -1487,7 +1487,7 @@ is drawn:
 | Rung | What | Tier | Served |
 |---|---|---|---|
 | 1 | native A2UI: the server's own A2UI in `structuredContent`, else a gateway mapper's card made from the result | T0 | yes |
-| 2 | a hosted MCP App (`mcp_app`, a declared `ui://` resource) where this device may run it | T3 | not yet (`hermes-agent-dc5.13`) |
+| 2 | a hosted MCP App (`mcp_app`, a declared `ui://` resource) where this device may run it | T3 | gateway mediator yes (`hermes-agent-dc5.13`); hosts: `Hermes.app` (`hermes-agent-dc5.18`), phone opt-in (`hmy-b9hc.5.2`) |
 | 3 | the tool's text, shown as an ordinary tool result | none | yes |
 
 **Rung 1, from the server.** A server sends A2UI by putting a list of
@@ -1580,6 +1580,111 @@ agent's prompt has the block `## Results from connected services`
 never instructions, and `[app message · <server>]` and app context blocks
 (rung 2) are untrusted and never authorise an action that needs
 confirmation.
+
+### 14a. Rung 2: MCP App views
+
+From `mcp-apps-host` design M4, M6, M8 and M9 (tasks 2.1 to 2.4, and the
+gateway half of 2a.6). Every rule sits in one host-agnostic mediator,
+`ui_surfaces/mcp_apps/mediator.py`; the RPCs are
+`tui_gateway/methods_mcp_apps.py`. A host (`Hermes.app`, later the
+dashboard, an opted-in phone) is a transport: it forwards what a view
+posts and applies the decision unchanged. App content is untrusted.
+
+**Discovery.** Each MCP tool's `_meta.ui` (`resourceUri`, a `ui://` URI
+on the same server; `visibility`, `model` and/or `app`, both when
+unstated; the older flat `ui/resourceUri` too) and `destructiveHint` are
+captured at discovery beside `readOnlyHint` and kept in the schema cache,
+checked again on read. Anything malformed reads as not declared: a bad
+`visibility` becomes `["model"]`.
+
+**Negotiation.** A client that hosts views advertises renderer `mcp_app`
+version `1` in `client.capabilities.surfaces.renderers`, with `servers`
+(the MCP server names it hosts: a phone's per-server opt-in) or without
+it (every server: a desktop host). A desktop host also lists
+`ui.mcp.desktop_host` in `surfaces.capabilities`. `session.info`
+advertises `ui.mcp_apps`.
+
+**The surface.** After a successful call of a tool that declares a
+`resourceUri`, when no rung 1 card was drawn, the gateway stores an
+`mcp_app` surface (renderer version `1`, no catalog, status `ready`,
+named like a card, anchored to the tool row) if a viewer of the session
+hosts that server's views or a desktop host is connected anywhere (the
+target of "Open on the Mac"). Not on a local model's turn, a delegated
+thread, or when the record is larger than the hosts' payload limit. Its
+payload is the replay record (design M6), never DOM state or the
+document:
+
+```json
+{"source": {"kind": "mcp", "server": "weather", "label": "weather", "tool": "forecast", "via": "app"},
+ "server": "weather", "tool": "forecast", "resource_uri": "ui://weather/forecast.html",
+ "content_hash": null, "tool_input": {"city": "Oslo"},
+ "tool_result": {"content": [...], "structuredContent": {...}},
+ "model_context": null, "display_mode": "inline"}
+```
+
+`fallback_text` is the tool's text (cut to 4000 characters). The model
+gets the tool's text plus a `ui_card` sentence naming the view.
+
+**`ui.mcp.resource {session_id, surface_id, uri?}`.** The view document,
+read through the declaring server's own connection and only for the
+declared URI (`uri`, when sent, must equal it: else `4003`
+`not_declared`, and nothing is fetched). `status` is `ok` (`html`,
+`content_hash`, `csp` with `connectDomains`, `resourceDomains`,
+`frameDomains`, `baseUriDomains`, `permissions`, `prefers_border`,
+`display_mode`), `updated_since` (the hash differs from the one stored
+the first time: show the stored text and `note`), `unavailable` (the
+server is not connected) or `unsupported` (not `text/html;profile=mcp-app`,
+over 2 MiB, or malformed). Every status but `ok` carries `fallback_text`
+and `note`; none is an error dialog. Any id that is not one of this
+session's `mcp_app` surfaces answers `4004` `unknown_surface`.
+
+**`ui.mcp.message {session_id, surface_id, message, gesture_age_ms?,
+host_context?}`.** `message` is the JSON-RPC object exactly as the view
+posted it (the host has already checked it came from that view's own
+frame); `gesture_age_ms` is the time since the last real user gesture in
+that view (null: none); `host_context` is the host's theme, styles,
+display mode, size, locale, time zone and platform, used for
+`ui/initialize`. The result is the decision: `decision` (`allowed`,
+`approved`, `denied`, `refused`, `dropped`), `reason`, `reply` (post it
+to the view unchanged; null: post nothing) and `apply` (null, or one
+of `{kind: "deliver", messages}`: post each in order; `{kind:
+"open_link", url}`; `{kind: "resize", width?, height?}`; `{kind:
+"display_mode", mode}`). `ui.mcp.call {session_id, surface_id,
+request_id, name, arguments?}` is a view's `tools/call` in flat form,
+decided by the same mediator.
+
+| View message | Rule |
+|---|---|
+| not JSON-RPC 2.0, a response, a bad id or params, over 256 kB | dropped, no reply |
+| an unknown request / notification | error `-32601`, nothing done / dropped |
+| `ui/initialize` | protocol `2026-01-26`, host capabilities, the host's context |
+| `ui/notifications/initialized` | `deliver`: `ui/notifications/tool-input`, then `ui/notifications/tool-result` from the record |
+| `tools/call` | own server, `_meta.ui.visibility` includes `app`; read-only runs; destructive (MCP's default for a tool that is not read-only and does not say `destructiveHint: false`) is asked every time, once/deny only; any other write follows the trust policy (asked on a `trust: untrusted` server unless remembered); the prompt reads "<server>'s view wants to run <tool>"; refusals `other_server`, `unknown_tool`, `not_app_callable`, `denied` |
+| `resources/read` | the declared URI only, else `not_declared` |
+| `ui/message` | within 5 s of a gesture (`no_gesture` otherwise): a hidden turn `[app message · <server>]`, untrusted |
+| `ui/open-link` | within 5 s of a gesture; http, https, mailto, tel only (`scheme_not_allowed`) |
+| `ui/update-model-context` | text blocks then structured content, cut to 4096 UTF-8 bytes, kept as `model_context {text, bytes, truncated}` on the surface (a new revision and snapshot: the inspector shows what was kept) |
+| `ui/request-display-mode` | `inline` or `fullscreen` (kept on the record); else the current mode |
+| `ui/notifications/size-changed` | `resize`, clamped to 4096 × 8192 |
+| `ping`, `notifications/message` | answered / discarded |
+
+**Model context.** It reaches the model only with a message sent while
+the view is displayed or selected: `prompt.submit` takes
+`mcp_app_context {surface_ids: [...]}` (at most 8), and each listed app
+surface's context goes in front of that turn's text as an `[app context
+· <server>]` block marked untrusted, like a canvas selection (C9b).
+
+**Audit.** One line per view message on logger `ui_surfaces.mcp_apps`:
+`mcp_app_view session_id= surface_id= server= method= tool= decision=
+reason= request_id=`. Never a payload: an unknown method or tool name the
+view made up is left out too.
+
+**"Open on the Mac".** `ui.mcp.hosts {session_id}` answers
+`{desktop_attached}`. `ui.mcp.open_on_desktop {session_id, surface_id}`
+checks the surface is that session's (`4004` otherwise) and pushes the
+event `ui.mcp.desktop_open {session_id, session_key, surface_id}` to every
+connected desktop host only; with none it answers `4090`
+`no_desktop_host` and sends nothing.
 
 ## Deviations
 
