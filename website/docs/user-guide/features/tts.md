@@ -27,7 +27,7 @@ Convert text to speech with eleven providers:
 | **OpenAI TTS** | Good | Paid | `VOICE_TOOLS_OPENAI_KEY` |
 | **MiniMax TTS** | Excellent | Paid | `MINIMAX_API_KEY` or `MINIMAX_CN_API_KEY` |
 | **Mistral (Voxtral TTS)** | Excellent | Paid | `MISTRAL_API_KEY` |
-| **Google Gemini TTS** | Excellent | Free tier | `GEMINI_API_KEY` |
+| **Google Gemini TTS** | Excellent | Metered (Gemini API budget) | Gemini API key from 1Password (`providers.gemini.key_ref`) |
 | **xAI TTS** | Excellent | Paid | `XAI_API_KEY` |
 | **DeepInfra TTS** | Good | Paid | `DEEPINFRA_API_KEY` |
 | **NeuTTS** | Good | Free (local) | None needed |
@@ -123,6 +123,17 @@ MiniMax TTS selects its region, endpoint, and credential together:
 - An explicitly selected region must have its matching credential. Hermes never borrows the other region's key. A `base_url` override does not change the selected credential, and an override pointing at the other region's official endpoint is rejected.
 
 **Speed control**: The global `tts.speed` value applies to all providers by default. Each provider can override it with its own `speed` setting (e.g., `tts.openai.speed: 1.5`). Provider-specific speed takes precedence over the global value. Default is `1.0` (normal speed).
+
+### Gemini API Key
+
+Gemini TTS uses the metered Gemini API route: the key is read from 1Password through
+`providers.gemini.key_ref` and kept in memory only. Hermes does not save `GEMINI_API_KEY` or
+`GOOGLE_API_KEY` to `.env`. A TTS request counts as a background use, so it needs the Gemini API
+turned on and **Background tasks** allowed (`providers.gemini.allow.background`, Settings → Model →
+Gemini). Each request is checked against the monthly budget and recorded in the Gemini API ledger.
+The key is sent only to Google, never to a `tts.gemini.base_url` proxy. While the Gemini API is off,
+a `GEMINI_API_KEY` / `GOOGLE_API_KEY` already in your environment keeps working as before.
+`tts.streaming.provider: auto` never picks Gemini while the Gemini API is on; name it to use it.
 
 ### Gemini Persona Prompts
 

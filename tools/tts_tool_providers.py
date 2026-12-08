@@ -559,11 +559,10 @@ def _gemini_error_detail(response: Any) -> str:
 def _generate_gemini_tts(text: str, output_path: str, tts_config: dict[str, Any]) -> str:
     """Generate audio via Gemini ``generateContent`` (``responseModalities=["AUDIO"]``). The reply is
     base64 24kHz mono 16-bit PCM, wrapped as WAV and ffmpeg-converted to the requested container."""
+    from tools import tts_gemini_route
     origin = _origin()
-    api_key = origin._resolve_provider_key("GEMINI_API_KEY", "gemini") or origin._resolve_provider_key(
-        "GOOGLE_API_KEY", "gemini")
-    if not api_key:
-        raise ValueError("GEMINI_API_KEY not set. Get one at https://aistudio.google.com/app/apikey")
+    # Route B's 1Password key (background use: switch, budget, ledger) or, with route B off, a legacy env key.
+    key = tts_gemini_route.resolve_key()
     gemini_config = _section(tts_config, "gemini")
     model = str(gemini_config.get("model", DEFAULT_GEMINI_TTS_MODEL)).strip() or DEFAULT_GEMINI_TTS_MODEL
     voice = str(gemini_config.get("voice", DEFAULT_GEMINI_TTS_VOICE)).strip() or DEFAULT_GEMINI_TTS_VOICE
@@ -572,6 +571,7 @@ def _generate_gemini_tts(text: str, output_path: str, tts_config: dict[str, Any]
     base_url = normalize_gemini_base_url(
         gemini_config.get("base_url") or get_env_value("GEMINI_BASE_URL") or DEFAULT_GEMINI_TTS_BASE_URL,
     )
+    tts_gemini_route.check_host(key, base_url)
     persona_prompt = _read_gemini_persona_prompt(gemini_config)
     tts_script = text
     if _gemini_audio_tags_enabled(gemini_config, model):
@@ -593,18 +593,27 @@ def _generate_gemini_tts(text: str, output_path: str, tts_config: dict[str, Any]
         },
     }
     # HTTP errors include request URLs, so credentials must stay in headers.
-    headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
+    headers = {"Content-Type": "application/json", "x-goog-api-key": key.value}
     if urlparse(base_url).hostname == "generativelanguage.googleapis.com":
         try:
             from hermes_cli.version_info import get_version_info
             headers["X-Goog-Api-Client"] = f"hermes-agent/{get_version_info().base_version}"
         except Exception:
             headers["X-Goog-Api-Client"] = "hermes-agent/0.0.0"
-    response = _post_json(f"{base_url}/models/{model}:generateContent", payload, headers)
+    url = f"{base_url}/models/{model}:generateContent"
+    response = _post_json(url, payload, headers)
+    if response.status_code in tts_gemini_route.AUTH_STATUSES and (fresh := tts_gemini_route.reread(key)):
+        key = fresh
+        with contextlib.suppress(Exception):
+            response.close()
+        response = _post_json(url, payload, {**headers, "x-goog-api-key": key.value})
+        if response.status_code in tts_gemini_route.AUTH_STATUSES:
+            raise tts_gemini_route.refused(key)
     if response.status_code != 200:
         raise RuntimeError(f"Gemini TTS API error (HTTP {response.status_code}): {_gemini_error_detail(response)}")
     try:
         data = _read_tts_response_json(response, label="Gemini TTS")
+        tts_gemini_route.succeeded(key, model, data.get("usageMetadata") if isinstance(data, dict) else None)
         parts = data["candidates"][0]["content"]["parts"]
         audio_part = next((p for p in parts if "inlineData" in p or "inline_data" in p), None)
         if audio_part is None:

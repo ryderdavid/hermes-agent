@@ -62,6 +62,26 @@ def estimate_cost(model: str, *, prompt_tokens: int, cached_tokens: int, output_
     return float(amount), _UNPRICED_SOURCE
 
 
+def record_usage(model: str, usage: Any, *, session_id: str, kind: str) -> None:
+    """One ledger row for a route-B call from OpenAI-shaped ``usage`` (``_usage_from_metadata``). Also
+    used by Gemini TTS, which sends its own requests. A database failure is logged, never raised."""
+    prompt = int(getattr(usage, "prompt_tokens", 0) or 0)
+    completion = int(getattr(usage, "completion_tokens", 0) or 0)
+    details = getattr(usage, "prompt_tokens_details", None)
+    cached = int(getattr(details, "cached_tokens", 0) or 0)
+    thinking = int(getattr(getattr(usage, "completion_tokens_details", None), "reasoning_tokens", 0) or 0)
+    visible = max(0, completion - thinking)
+    cost, source = estimate_cost(model, prompt_tokens=prompt, cached_tokens=cached, output_tokens=visible,
+                                 thinking_tokens=thinking)
+    try:
+        from agent.gemini_ledger import record_call
+        record_call(session_id=session_id, kind=kind, model=model, input_tokens=max(0, prompt - cached),
+                    cached_tokens=cached, output_tokens=visible, thinking_tokens=thinking,
+                    estimated_cost_usd=cost, cost_source=source)
+    except Exception:
+        logger.warning("Gemini API ledger row not written (model=%s)", model, exc_info=True)
+
+
 class MeteredGeminiClient(GeminiNativeClient):
     """``GeminiNativeClient`` that never holds the key in its own fields (``api_key`` is the placeholder)."""
 
@@ -83,25 +103,11 @@ class MeteredGeminiClient(GeminiNativeClient):
 
     # ── ledger ────────────────────────────────────────────────────────────────────────────────
     def _record(self, model: str, usage: Any) -> None:
-        prompt = int(getattr(usage, "prompt_tokens", 0) or 0)
-        completion = int(getattr(usage, "completion_tokens", 0) or 0)
-        details = getattr(usage, "prompt_tokens_details", None)
-        cached = int(getattr(details, "cached_tokens", 0) or 0)
-        thinking = int(getattr(getattr(usage, "completion_tokens_details", None), "reasoning_tokens", 0) or 0)
-        visible = max(0, completion - thinking)
-        cost, source = estimate_cost(model, prompt_tokens=prompt, cached_tokens=cached, output_tokens=visible,
-                                     thinking_tokens=thinking)
         try:
             session_id, kind = self._context()
         except Exception:
             session_id, kind = "", "unknown"
-        try:
-            from agent.gemini_ledger import record_call
-            record_call(session_id=session_id, kind=kind, model=model, input_tokens=max(0, prompt - cached),
-                        cached_tokens=cached, output_tokens=visible, thinking_tokens=thinking,
-                        estimated_cost_usd=cost, cost_source=source)
-        except Exception:
-            logger.warning("Gemini API ledger row not written (model=%s)", model, exc_info=True)
+        record_usage(model, usage, session_id=session_id, kind=kind)
 
     def _refused_twice(self) -> gemini_route.GeminiRouteUnavailable:
         gemini_route.set_key_state("refused")

@@ -133,3 +133,21 @@ def validate_mcp_server_entry(name: str, entry: dict[str, Any]) -> list[str]:
             f"MCP server"
         )
     return issues
+
+
+def plaintext_key_env_issues(name: str, entry: dict[str, Any]) -> list[str]:
+    """Save-time only (not spawn time, so an existing entry keeps starting): an MCP server ``env`` that
+    would put the Gemini API key in ``config.yaml`` in plain text (gemini-chat-routes GR14). A
+    ``${NAME}`` reference and an empty value are not a key and stay allowed."""
+    env = entry.get("env") if isinstance(entry, dict) else None
+    if not isinstance(env, dict):
+        return []
+    from hermes_cli.config import plaintext_env_key_refusal
+    issues: list[str] = []
+    for key, value in env.items():
+        text = str(value or "").strip()
+        if not text or (text.startswith("${") and text.endswith("}")):
+            continue
+        if refusal := plaintext_env_key_refusal(str(key)):
+            issues.append(f"MCP server '{name}': {refusal.replace(' is not saved to .env', ' is not saved in config.yaml', 1)}")
+    return issues
