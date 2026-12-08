@@ -1,0 +1,5 @@
+name: antigravity-provider
+kind: model-provider
+version: 1.0.0
+description: Antigravity CLI (agy) as a chat model, on the owner's Antigravity subscription (experimental)
+author: Hermes

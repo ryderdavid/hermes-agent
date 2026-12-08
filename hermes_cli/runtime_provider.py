@@ -1001,6 +1001,11 @@ def _resolve_requested_shortcuts(requested_provider, explicit_api_key, explicit_
                                               target_model=target_model)
     if requested_provider in _VERTEX_NAMES:
         return _resolve_vertex_runtime(requested_provider)
+    from agent.antigravity_route import antigravity_runtime, is_antigravity_provider
+    if is_antigravity_provider(requested_provider):
+        # Route A (gemini-chat-routes GR1/GR12): agy owns its sign-in, so there is no credential to find and no
+        # rung below may run (they end on OpenRouter's key). Never raises AuthError: no fallback chain walks.
+        return antigravity_runtime(requested_provider)
     return None
 
 
