@@ -328,7 +328,7 @@ def test_instructions_carry_the_tool_split_and_the_guidance_for_the_offered_tool
     assert pb.SESSION_SEARCH_GUIDANCE in text
     assert pb.build_memory_guidance(True, True, skill_manage_available=False) in text
     assert "skills_list" in text and "skill_view" in text and "delegate_task always runs in the background" in text
-    assert text.endswith(guidance.prompt_section(tuple(CARDS), payload_form=payload_form.DIRECT_JSON))
+    assert text.endswith(guidance.prompt_section(tuple(CARDS), payload_form=payload_form.EXPRESS))
     assert "skill_manage" not in text.replace("skill_manage_available", "")
 
     no_cards = bridge_mod.Scope("chat", agent, ("skills_list", "skill_view", "session_search"))  # no viewer

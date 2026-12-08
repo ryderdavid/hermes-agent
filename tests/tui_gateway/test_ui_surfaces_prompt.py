@@ -132,19 +132,21 @@ def test_the_sections_say_what_they_must_and_stay_short():
     assert follow_up_text(surface, "go", {}).startswith("[surface action]")  # the label the section names
 
 
-def test_the_card_section_asks_the_agents_provider_for_its_payload_form(build, tmp_path, monkeypatch):
-    """openspec surface-guardrails-and-baseline 3.3: an unmeasured provider is asked for Direct JSON; one the
-    config table sets to Express is asked for Express."""
+def test_the_card_section_asks_a_cloud_model_for_express_unless_the_config_says_otherwise(build, tmp_path,
+                                                                                       monkeypatch):
+    """openspec surface-guardrails-and-baseline 3.3, owner decision 2026-12-07 (hermes-agent-dc5.37): a cloud
+    model is asked for Express by default; the config table still wins."""
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HERMES_HOME", str(home))
-    agent = build(A2UI, provider="openrouter")
-    assert agent.provider == "openrouter"
-    prompt = build_system_prompt(agent)
-    assert prompt.count(DIRECT_JSON_GUIDANCE) == 1 and EXPRESS_GUIDANCE not in prompt
+    for provider in ("openrouter", "openai-codex"):
+        agent = build(A2UI, provider=provider)
+        assert agent.provider == provider
+        prompt = build_system_prompt(agent)
+        assert prompt.count(EXPRESS_GUIDANCE) == 1 and DIRECT_JSON_GUIDANCE not in prompt, provider
 
     import yaml
     (home / "config.yaml").write_text(yaml.safe_dump(
-        {"ui_surfaces": {"payload_forms": {"openrouter": "express"}}}), encoding="utf-8")
+        {"ui_surfaces": {"payload_forms": {"openrouter": "direct_json"}}}), encoding="utf-8")
     prompt = build_system_prompt(build(A2UI, provider="openrouter"))
-    assert prompt.count(EXPRESS_GUIDANCE) == 1 and DIRECT_JSON_GUIDANCE not in prompt
+    assert prompt.count(DIRECT_JSON_GUIDANCE) == 1 and EXPRESS_GUIDANCE not in prompt

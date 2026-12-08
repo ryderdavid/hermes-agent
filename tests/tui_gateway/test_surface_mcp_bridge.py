@@ -408,17 +408,17 @@ def test_instructions_match_the_offered_tools_and_the_payload_form(gw, monkeypat
         bridge.close()
     text = init["result"]["instructions"]
     assert tools == ["ui_render", "ui_ask"]
-    assert text.endswith(guidance.prompt_section(("ui_render", "ui_ask"), payload_form=payload_form.DIRECT_JSON))
-    assert guidance.DIRECT_JSON_GUIDANCE in text and guidance.CANVAS_GUIDANCE not in text
+    assert text.endswith(guidance.prompt_section(("ui_render", "ui_ask"), payload_form=payload_form.EXPRESS))
+    assert guidance.EXPRESS_GUIDANCE in text and guidance.CANVAS_GUIDANCE not in text
     assert f"at most {int(bridge_mod.MAX_ASK_SECONDS)} seconds" in text
 
     monkeypatch.setattr("hermes_cli.config.load_config_readonly",
-                        lambda: {"ui_surfaces": {"payload_forms": {"antigravity-acp": "express"}}})
-    express = _chat_bridge(gw)
+                        lambda: {"ui_surfaces": {"payload_forms": {"antigravity-acp": "direct_json"}}})
+    pinned = _chat_bridge(gw)
     try:
-        assert guidance.EXPRESS_GUIDANCE in bridge_mod.instructions(express.scope, express.payload_form)
+        assert guidance.DIRECT_JSON_GUIDANCE in bridge_mod.instructions(pinned.scope, pinned.payload_form)
     finally:
-        express.close()
+        pinned.close()
 
 
 # ── 1.6: snapshot at once, answers, taps and timeouts ─────────────────────────────────────────

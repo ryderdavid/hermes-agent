@@ -754,21 +754,29 @@ form with one example per component; they travel with the catalog file
 for clients and tooling and are not added to the prompt.
 
 **Payload form per provider.** The tool descriptions explain both A2UI
-forms; the `## Writing a card` section tells the agent which one to write.
-The choice is a table in `config.yaml`, keyed by the agent's provider id
-(`ui_surfaces/payload_form.py`):
+forms; the `## Writing a card` section tells the agent which one to write
+(`ui_surfaces/payload_form.py`, `for_agent`). The default is Express for
+every cloud model (Claude, Codex, Antigravity and any other provider that is
+not local) and Direct JSON for a local model, which normally gets no surface
+tools at all (the local-model guardrail). This is the owner's decision of
+2026-12-07 (openspec `surface-guardrails-and-baseline`, "Step 0 results"),
+after Step 0 picked Express for Claude and Codex under GB-D5.
+
+A table in `config.yaml` overrides the default per provider:
 
 ```yaml
 ui_surfaces:
   payload_forms:
-    openai-codex: express   # only after a clear Step 0 win; anything else means direct_json
+    openai-codex: direct_json   # pins Codex back to Direct JSON
+    lmstudio: express
 ```
 
-A provider with no entry, or with any value other than `express`, is
-asked for Direct JSON (openspec `surface-guardrails-and-baseline`,
-GB-D5). Changing the table needs no code; it takes effect when a system
-prompt is next built (a new session, or a rebuild). The form only steers the prompt: `ui_render` and
-`ui_ask` accept Express and Direct JSON from every provider.
+An entry wins over the default whatever its value: `express` means
+Express, anything else Direct JSON; an empty entry counts as none.
+Changing the table needs no code; it takes effect when a system prompt is
+next built (a new session, or a rebuild). The form only steers the prompt:
+`ui_render` and `ui_ask` accept Express and Direct JSON from every
+provider.
 
 ## 7. The `ui_render` tool
 
@@ -914,9 +922,9 @@ cap. If the async pool is full, delegation's own fallback runs the batch
 inside the call, as natively.
 
 **Guidance.** The MCP `initialize` result's `instructions` carry the
-section 7b guidance for the offered card tools, in the payload form the
-provider table names for the agent's provider (`antigravity-acp`: Direct
-JSON until Step 0 says otherwise), after one line on where the tools draw
+section 7b guidance for the offered card tools, in the agent's payload form
+(section 7b: Express unless `ui_surfaces.payload_forms` names the agent's
+provider), after one line on where the tools draw
 (and, for a worker, which names it may use). A chat scope with Hermes tools
 starts with the tool split (GR8): "Use these Hermes tools for memory,
 skills, past sessions, threads and cards; use your own tools for files,
