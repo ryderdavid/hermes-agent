@@ -237,13 +237,20 @@ def test_a_read_only_app_tool_runs_without_a_prompt(app):
 
 
 @pytest.mark.parametrize("name, reason", [("send_email", "other_server"), ("mcp__fastmail__send_email", "other_server"),
-                                          ("admin_reset", "not_app_callable"), ("model_only", "not_app_callable"),
+                                          ("model_only", "not_app_callable"),
                                           ("teleport", "unknown_tool")])
 def test_a_tool_a_view_may_not_call_is_refused(app, name, reason):
     surface = _stored(app)
     got = _call(app, "ui.mcp.call", surface_id=surface.surface_id, request_id=1, name=name)["result"]
     assert (got["decision"], got["reason"]) == ("refused", reason) and got["reply"]["error"]["data"]["reason"] == reason
     assert app.mcp.calls == [] and app.asked == []
+
+
+def test_a_tool_without_ui_meta_is_app_callable_by_the_spec_default(app):
+    """MCP Apps spec: visibility defaults to ["model", "app"]; a read-only tool with no _meta.ui runs."""
+    surface = _stored(app)
+    got = _call(app, "ui.mcp.call", surface_id=surface.surface_id, request_id=12, name="admin_reset")["result"]
+    assert got["decision"] == "allowed" and app.mcp.calls == [("admin_reset", {})] and app.asked == []
 
 
 def test_a_destructive_call_is_held_with_the_views_wording_and_a_no_never_runs(app):

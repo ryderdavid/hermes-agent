@@ -78,9 +78,10 @@ def destructive_hint(mcp_tool: Any) -> bool | None:
 
 
 def app_callable(ui: dict | None) -> bool:
-    """Whether a view may call the tool: it declares ``_meta.ui`` and its visibility includes ``app``. A tool
-    without ``_meta.ui`` is not marked for apps."""
-    return isinstance(ui, dict) and "app" in (ui.get("visibility") or ())
+    """Whether a view may call the tool (from its own server; the mediator checks that). The MCP Apps spec
+    defaults ``visibility`` to ``["model", "app"]`` when omitted, so a tool without ``_meta.ui`` is callable;
+    one that declares a visibility must include ``app``. Approval rules still apply to every call."""
+    return ui is None or (isinstance(ui, dict) and "app" in (ui.get("visibility") or ()))
 
 
 def model_visible(ui: dict | None) -> bool:
