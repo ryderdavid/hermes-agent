@@ -11,6 +11,39 @@ Resolve provider API keys from [1Password](https://1password.com/) at process st
 
 Hermes never authenticates on your behalf and never downloads `op`: it shells out to your already-installed, already-trusted CLI. If `op` is missing, your session is locked, or a reference is wrong, Hermes prints a one-line warning and continues with whatever credentials `.env` already had — it never blocks startup.
 
+## Connect mode (no `op` CLI)
+
+If you run a [1Password Connect](https://developer.1password.com/docs/connect/) server, Hermes can resolve the same `env:` map through Connect's REST API instead of the `op` CLI. The Connect token stays in its own file, never in `~/.hermes/.env`:
+
+```bash
+chmod 600 ~/op-connect/access-token
+hermes secrets onepassword setup --connect-token-file ~/op-connect/access-token
+hermes secrets onepassword set MCP_FASTMAIL_API_KEY "op://Private/Fastmail MCP/credential"
+hermes secrets onepassword sync     # dry-run through Connect
+```
+
+```yaml
+secrets:
+  onepassword:
+    enabled: true
+    connect_host: http://127.0.0.1:8083
+    connect_token_file: ~/op-connect/access-token
+    env:
+      MCP_FASTMAIL_API_KEY: "op://Private/Fastmail MCP/credential"
+```
+
+Setting `connect_token_file` selects Connect mode:
+
+- The token file must be a regular file owned by the Hermes user with no group or world permission bits (`chmod 600`). Otherwise Hermes refuses it and says why; the file's contents never appear in a message or log.
+- The `op` CLI is never run, and resolved values are **not cached** — not in memory and not in `op_cache.json`. Every process start asks Connect again. `account`, `service_account_token_env`, `binary_path` and `cache_ttl_seconds` are ignored.
+- A failed fetch (token refused, server down, item or field missing) prints a warning and leaves that variable's existing value alone. It never stops the gateway from starting.
+- Vault and item may be names or Connect ids; the field matches by id or label.
+- The Gemini route (`providers.gemini.key_ref`) uses the same `connect_token_file` and `connect_host` when `OP_CONNECT_TOKEN` is not set.
+
+## Agent shell commands never see these values
+
+Every variable 1Password supplies (either mode), and every name mapped in an enabled `secrets.onepassword.env`, is stripped from the environment of commands the agent runs (the terminal tool, background processes, cron scripts). So are `MCP_<SERVER>_API_KEY` variables, the bearer tokens `hermes mcp add` stores for HTTP MCP servers. They are treated like provider API keys: children Hermes spawns with credentials on purpose (for example the coding-agent CLIs) still receive them, and stdio MCP servers get theirs through their own `env:` config as before.
+
 ## Authentication
 
 `op` supports two non-interactive-friendly modes; Hermes works with either:
@@ -92,6 +125,7 @@ From now on, every `hermes` invocation resolves the references at startup. You'l
 | Command | What it does |
 |---|---|
 | `hermes secrets onepassword setup` | Verify `op`, set account / token env var, enable |
+| `hermes secrets onepassword setup --connect-token-file PATH [--connect-host URL]` | Check the token file is owner-only and enable Connect mode |
 | `hermes secrets onepassword status` | Show config, binary, auth, and configured references |
 | `hermes secrets onepassword token` | Rotate the service-account token: validate with `op whoami`, then store it in `.env` |
 | `hermes secrets onepassword set ENV_VAR "op://…"` | Map an env var to a reference (stored stripped + validated) |
@@ -129,6 +163,8 @@ secrets:
 | `binary_path` | `""` | Absolute path to `op`. When set, it is used verbatim and `PATH` is **not** consulted — pin this to avoid trusting whatever `op` appears first on `PATH`. |
 | `cache_ttl_seconds` | `300` | How long resolved values are reused (in-process and on disk). Set to `0` to disable **both** cache layers — no values are written to disk at all. |
 | `override_existing` | `true` | When true, resolved values overwrite anything already in env (so rotation takes effect). Flip to `false` to let `.env` / shell exports win; those references are then skipped *before* `op` is invoked. |
+| `connect_token_file` | `""` | Path to an owner-only file holding a 1Password Connect token. When set, references resolve through Connect, not `op`, and nothing is cached. See [Connect mode](#connect-mode-no-op-cli). |
+| `connect_host` | `http://127.0.0.1:8083` | Connect server URL. Used only in Connect mode. |
 
 ## Failure modes
 
