@@ -506,6 +506,11 @@ def test_resolve_runtime_provider_gemini_explicit_api_mode_provider_guard(
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_BASE_URL", raising=False)
+    # gemini is route B (agent/gemini_route.py): on here; an explicit key is replaced by the placeholder
+    # the metered client swaps for the 1Password key at send time.
+    from agent import gemini_route
+    monkeypatch.setattr(gemini_route, "_load_config", lambda: {"providers": {"gemini": {"enabled": True}}})
+    monkeypatch.setattr(gemini_route, "key_state", lambda: "unknown")
 
     resolved = rp.resolve_runtime_provider(
         requested="gemini",
@@ -515,9 +520,9 @@ def test_resolve_runtime_provider_gemini_explicit_api_mode_provider_guard(
 
     assert resolved["provider"] == "gemini", case_name
     assert resolved["api_mode"] == expected_api_mode, case_name
-    assert resolved["api_key"] == "fake-gemini-key", case_name
+    assert resolved["api_key"] == gemini_route.ROUTE_KEY_PLACEHOLDER, case_name
     assert resolved["base_url"] == "https://fake-gemini-endpoint.example.com/v1beta", case_name
-    assert resolved["source"] == "explicit", case_name
+    assert resolved["source"] == "1password-connect", case_name
 
 
 def test_resolve_runtime_provider_auto_uses_openrouter_pool(monkeypatch):

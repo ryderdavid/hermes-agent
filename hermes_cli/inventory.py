@@ -138,6 +138,17 @@ def build_models_payload(
     # A local proxy serving a model also in an aggregator's catalog would show under both, and picking
     # the aggregator row silently breaks the call — aggregators only list models no specific provider has.
     _strip_aggregator_overlaps(rows)
+    # Snapshot the read-only config once for this payload: the Gemini route row reads it, and both
+    # metadata decorators consult ``model_overrides`` (rather than letting each model lookup reopen
+    # config.yaml through models_dev._cfg_get()).
+    metadata_config = None
+    try:
+        from hermes_cli.config import load_config_readonly
+
+        metadata_config = load_config_readonly()
+    except Exception:
+        metadata_config = None
+    rows = _with_gemini_route_row(rows, ctx, cfg=metadata_config, show_unavailable=for_picker)
 
     if include_unconfigured:
         rows = list(rows) + _without_slug(_append_unconfigured_rows(rows, ctx), "moa")
@@ -147,17 +158,6 @@ def build_models_payload(
         rows = _reorder_canonical(rows)
     if pricing:
         _apply_pricing(rows, force_fresh_nous_tier=force_fresh_nous_tier, cached_only=pricing_cache_only)
-    # Both metadata decorators consult ``model_overrides``.  Snapshot the
-    # read-only config once for this payload rather than letting each model
-    # lookup reopen config.yaml through models_dev._cfg_get().
-    metadata_config = None
-    if capabilities or featured:
-        try:
-            from hermes_cli.config import load_config_readonly
-
-            metadata_config = load_config_readonly()
-        except Exception:
-            metadata_config = None
     if capabilities:
         _apply_capabilities(rows, metadata_config=metadata_config)
     if featured:
@@ -168,6 +168,25 @@ def build_models_payload(
     drop_unofferable_model_ids(rows)
 
     return {"providers": rows, "model": ctx.current_model, "provider": ctx.current_provider}
+
+
+def _with_gemini_route_row(rows: list[dict], ctx: ConfigContext, *, cfg: dict | None = None,
+                           show_unavailable: bool = True) -> list[dict]:
+    """Route B owns the ``gemini`` row (agent/gemini_route.py): labelled Metered, its Gemini 4 models,
+    and while off unavailable with its reason, whatever key the environment or pool holds. Replaces
+    any discovered ``gemini`` row (env key, pool or ``providers.gemini`` entry) in place. An
+    unavailable row is shown only to human pickers (``show_unavailable``); other listings drop it."""
+    try:
+        from agent.gemini_route import is_gemini_provider, picker_row
+        row = picker_row(ctx.current_provider or "", cfg=cfg)
+    except Exception:
+        logging.getLogger(__name__).warning("Gemini API route row unavailable", exc_info=True)
+        from agent.gemini_route import is_gemini_provider
+        return [r for r in rows if not is_gemini_provider(_slug(r))]
+    at = next((i for i, r in enumerate(rows) if is_gemini_provider(_slug(r))), len(rows))
+    keep = [row] if row["available"] or show_unavailable else []
+    return [*[r for r in rows[:at] if not is_gemini_provider(_slug(r))], *keep,
+            *[r for r in rows[at:] if not is_gemini_provider(_slug(r))]]
 
 
 def _strip_aggregator_overlaps(rows: list[dict]) -> None:

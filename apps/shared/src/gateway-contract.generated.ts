@@ -1542,6 +1542,119 @@ export interface DisplayLeaseReleaseParams {
   viewer_id?: string | null
   force?: boolean | null
 }
+export interface GeminiRoutesResult {
+  antigravity: AntigravityRouteState
+  gemini_api: GeminiApiRouteState
+}
+/** Route A (subscription, experimental). ``signed_in`` is null until route A's chat holder reports it; ``models`` is empty until its model probe has run. */
+export interface AntigravityRouteState {
+  labels: string[]
+  found: boolean
+  version?: string | null
+  error?: string | null
+  signed_in?: boolean | null
+  models: string[]
+  live_chat_sessions: number
+  default_model: string
+  idle_timeout_seconds: number
+}
+/** Route B (metered). ``available`` is false with ``unavailable_reason`` while off, unlinked or refused. ``listed_models`` is null before the first key test. */
+export interface GeminiApiRouteState {
+  labels: string[]
+  enabled: boolean
+  available: boolean
+  unavailable_reason?: string | null
+  key_ref_set: boolean
+  key_ref: string
+  key_state: GeminiKeyState
+  models: string[]
+  listed_models?: string[] | null
+  default_model: string
+  paid_per_call: boolean
+  budget?: GeminiBudgetState | null
+}
+export type GeminiKeyState = 'works' | 'refused' | 'unreachable' | 'unknown'
+/** This calendar month (profile time zone) against the budget. Hermes' estimate, not Google's bill. */
+export interface GeminiBudgetState {
+  month: string
+  monthly_usd: number
+  spent_usd: number
+  fraction: number
+  warning: boolean
+  stopped: boolean
+  calls: number
+  input_tokens: number
+  cached_tokens: number
+  output_tokens: number
+  thinking_tokens: number
+  at_limit: GeminiAtLimit
+  fallback_provider: string
+  fallback_model: string
+  estimate: boolean
+  note: string
+}
+export type GeminiAtLimit = 'stop' | 'fallback'
+/** Only the fields sent change. Turning route B on needs a reference (sent or already set). */
+export interface GeminiRoutesSetParams {
+  profile?: string | null
+  gemini_api?: GeminiApiChanges | null
+  antigravity?: AntigravityChanges | null
+}
+export interface GeminiApiChanges {
+  enabled?: boolean | null
+  key_ref?: string | null
+  default_model?: string | null
+  monthly_usd?: number | null
+  at_limit?: GeminiAtLimit | null
+  fallback_model?: GeminiFallbackModel | null
+}
+export interface GeminiFallbackModel {
+  provider: string
+  model: string
+}
+export interface AntigravityChanges {
+  default_model?: string | null
+  idle_timeout_seconds?: number | null
+}
+/** ``models`` says which of route B's ids the API lists (null when the test did not reach it). */
+export interface GeminiKeyTestResult {
+  ok: boolean
+  state: GeminiKeyState
+  message: string
+  models?: Record<string, boolean> | null
+}
+export interface GeminiUsageResult {
+  month: string
+  totals: GeminiUsageTotals
+  by_day: GeminiUsageDay[]
+  by_session: GeminiUsageSession[]
+}
+export interface GeminiUsageTotals {
+  calls: number
+  input_tokens: number
+  cached_tokens: number
+  output_tokens: number
+  thinking_tokens: number
+  spent_usd: number
+}
+export interface GeminiUsageDay {
+  calls: number
+  input_tokens: number
+  cached_tokens: number
+  output_tokens: number
+  thinking_tokens: number
+  spent_usd: number
+  day: string
+}
+export interface GeminiUsageSession {
+  calls: number
+  input_tokens: number
+  cached_tokens: number
+  output_tokens: number
+  thinking_tokens: number
+  spent_usd: number
+  session_id: string
+}
 export interface GroupsCapabilitiesParams {
   profile?: string | null
 }
@@ -7287,6 +7400,14 @@ export interface RpcMethods {
   'free_tier.status': { params: ProfileParams; result: FreeTierStatusResult }
   /** What THIS build enforces (a client withholds a feature unless advertised). */
   'gateway.capabilities': { params: PingParams; result: GatewayCapabilitiesResult }
+  /** Read the key through 1Password Connect and make one free call (list models); the key is never returned. */
+  'gemini.key.test': { params: ProfileParams; result: GeminiKeyTestResult }
+  /** Both Gemini routes: Antigravity (subscription) and the Gemini API (metered, budgeted). */
+  'gemini.routes.get': { params: ProfileParams; result: GeminiRoutesResult }
+  /** Change route settings; never accepts a key value, only a 1Password reference. */
+  'gemini.routes.set': { params: GeminiRoutesSetParams; result: GeminiRoutesResult }
+  /** This month's Gemini API ledger totals, by day and by session (Hermes' estimate). */
+  'gemini.usage.get': { params: ProfileParams; result: GeminiUsageResult }
   /** Resolve one exact pending approval raised by a local or peer room member. */
   'groups.approve': { params: GroupsApproveParams; result: GroupsApproveResult }
   /** Read one committed attachment for a live room viewer. */
@@ -7803,6 +7924,10 @@ export const RPC_METHODS = [
   'free_tier.provision',
   'free_tier.status',
   'gateway.capabilities',
+  'gemini.key.test',
+  'gemini.routes.get',
+  'gemini.routes.set',
+  'gemini.usage.get',
   'groups.approve',
   'groups.attachment.download',
   'groups.attachment.upload',

@@ -9,6 +9,7 @@ from . import (
     connectors_operation,
     display,
     events,
+    gemini,
     groups_bot_relay,
     i18n,
     liveness,

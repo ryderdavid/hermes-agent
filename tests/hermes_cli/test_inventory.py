@@ -200,7 +200,7 @@ def test_explicit_only_filters_ambient_credentials_but_keeps_current_and_custom_
         {"slug": "openai-codex", "name": "OpenAI Codex", "models": ["gpt-5.4"],
          "total_models": 1, "is_current": True, "is_user_defined": False,
          "source": "hermes"},
-        {"slug": "gemini", "name": "Gemini", "models": ["gemini-2.5-pro"],
+        {"slug": "deepseek", "name": "DeepSeek", "models": ["deepseek-v4-pro"],
          "total_models": 1, "is_current": False, "is_user_defined": False,
          "source": "built-in"},
         {"slug": "copilot", "name": "Copilot", "models": ["gpt-5.4"],
@@ -222,14 +222,14 @@ def test_explicit_only_filters_ambient_credentials_but_keeps_current_and_custom_
         patch("hermes_cli.config.read_raw_config", return_value={}),
         patch(
             "hermes_cli.auth.is_provider_explicitly_configured",
-            side_effect=lambda slug: slug == "gemini",
+            side_effect=lambda slug: slug == "deepseek",
         ),
     ):
         payload = build_models_payload(ctx, explicit_only=True)
 
     assert [row["slug"] for row in payload["providers"]] == [
         "openai-codex",
-        "gemini",
+        "deepseek",
         "custom:lab",
     ]
 

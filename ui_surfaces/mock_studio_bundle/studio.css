@@ -33,12 +33,20 @@ body {
   box-sizing: border-box;
   border: 2px solid var(--hermes-primary);
   border-radius: 6px;
-  transition: left 220ms cubic-bezier(0.2, 0, 0, 1), top 220ms cubic-bezier(0.2, 0, 0, 1),
-    width 220ms cubic-bezier(0.2, 0, 0, 1), height 220ms cubic-bezier(0.2, 0, 0, 1);
+  /* The fast spatial spring (HermesSprings.spatialFast: stiffness 800,
+     damping ratio 0.6) sampled as a curve over 350ms, the duration
+     m3.material.io gives for it in "Web: Convert springs to curves". */
+  --spring-spatial-fast: linear(0, 0.099, 0.317, 0.561, 0.775, 0.934, 1.034, 1.083, 1.095, 1.084,
+    1.063, 1.04, 1.02, 1.005, 0.996, 0.992, 0.991, 0.992, 0.994, 0.996, 1);
+  transition: left 350ms var(--spring-spatial-fast), top 350ms var(--spring-spatial-fast),
+    width 350ms var(--spring-spatial-fast), height 350ms var(--spring-spatial-fast);
 }
 .mock-outline[hidden] {
   display: none;
 }
+/* Deviation (design.md conformance): no M3 component for a numbered pin;
+   24px holds two digits. Pins take no taps (the layer has
+   pointer-events: none): a tap goes to the part under it. */
 .mock-pin {
   position: absolute;
   box-sizing: border-box;
@@ -55,12 +63,24 @@ body {
   background: var(--hermes-on-primary);
   color: var(--hermes-primary);
 }
+/* The done check sits on its own primary disc with an on-primary ring, so
+   it reads on any mock content (3:1 for state marks). */
 .mock-pin[data-status="done"]::after {
   content: "\2713";
   position: absolute;
   right: -6px;
   bottom: -6px;
-  font-size: 10px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid var(--hermes-on-primary);
+  background: var(--hermes-primary);
+  color: var(--hermes-on-primary);
+  font-size: 9px;
 }
 :root[data-reduced-motion] .mock-outline {
   transition: none;
