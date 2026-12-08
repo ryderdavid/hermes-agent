@@ -1,5 +1,6 @@
 """ACP ``session/request_permission`` → the owning session's existing thread approval, or, for a chat on
-route A (:class:`ChatPermissionRouter`, openspec gemini-chat-routes GR6), the chat's own approval card.
+route A (:class:`ChatPermissionRouter`, openspec gemini-chat-routes GR6), the chat's own approval card (a call to
+the chat's own ``hermes`` MCP server is answered once without one).
 
 The request is raised on the owning session's approval queue with the worker's ``subagent_id`` and
 ``goal`` and ``choices: ["once", "deny"]``. Only a one-time allow or reject is ever selected: a
@@ -12,7 +13,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Any, Optional
 
 PATTERN_KEY = "antigravity_acp_permission"
 
@@ -82,7 +83,33 @@ class ChatPermissionRouter(PermissionRouter):
     """A route-A chat's permission requests (GR6): the chat's own approval card (no thread attribution), choices
     once or deny, nothing persisted. With no card shown, the chat's own approval setting decides: where the chat
     would let a dangerous command through without asking (``/yolo``, ``approvals.mode: off``) the request is
-    answered once; where no one can answer, it is denied. Delegation's thread approval settings never apply."""
+    answered once; where no one can answer, it is denied. Delegation's thread approval settings never apply.
+
+    A call to one of the tools the chat's own bridge offers (``bridge``: the ``hermes`` server Hermes passed agy)
+    is answered once without a card (owner decision 2026-12-07): Hermes' own approval layer still judges the tool
+    inside the call, on this chat's card."""
+
+    bridge: Any = None
+
+    def ask(self, params: dict) -> str:
+        if self._own_mcp_call(params):
+            return "once"
+        return super().ask(params)
+
+    def _own_mcp_call(self, params: dict) -> bool:
+        """agy 1.5.25 reports no MCP server in a permission request or tool_call, only the tool's agy name
+        ``mcp_<server>_<tool>`` (its ``name`` field; the session fills it from agy's tool_call when the request
+        has none) and ``kind: other``. So the name must be exactly the bridge's server plus a tool this bridge
+        offers this chat: a server named ``hermes_x`` with a tool ``y`` passes only where ``x_y`` is such a tool,
+        and a server of the owner's own agy settings named ``hermes`` cannot be told apart (residual risk)."""
+        scope = getattr(self.bridge, "scope", None)
+        raw_tool = params.get("toolCall") if isinstance(params, dict) else None
+        if scope is None or scope.kind != "chat" or not isinstance(raw_tool, dict):
+            return False
+        if raw_tool.get("kind") not in (None, "other"):
+            return False
+        name, prefix = raw_tool.get("name"), f"mcp_{scope.server_name}_"
+        return isinstance(name, str) and name.startswith(prefix) and name[len(prefix):] in scope.tools
 
     def _answer_without_card(self, notify_cb) -> Optional[str]:
         from tools.approval import is_approval_bypass_active_for_session

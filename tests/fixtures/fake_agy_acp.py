@@ -69,7 +69,12 @@ Modes:
   mode_locked        like ok, but the ``mode`` option starts at ``accept-edits`` and setting it changes nothing
                      (agy reporting another mode after selection; gemini-chat-routes GR6)
   chat               the route-A chat stand-in for the end-to-end test: ``mcp`` mode's MCP servers and action
-                     lines (MCP:, RUN:, EDIT:, WAIT_CANCEL) when the prompt has any, otherwise an ``ok`` turn
+                     lines (MCP:, RUN:, EDIT:, WAIT_CANCEL) when the prompt has any, otherwise an ``ok`` turn.
+                     As agy 1.5.25 in its default mode (live smoke 2026-12-07), an ``MCP:`` call first reports a
+                     tool_call named ``mcp_<server>_<tool>`` (kind other) and asks permission for it (options
+                     ``allow`` / ``deny``; the request carries no ``name``), and calls the tool only if allowed.
+                     ``MCPEXT: <agy tool name>`` is a call to an MCP server of agy's own settings: the same
+                     tool_call and ask, then ``MCPEXT <name> -> allowed`` or ``denied`` (no server is called)
   served             like ok, and each turn appends agy's records to ``--fake-store DIR/<sessionId>.db``: a user
                      step, then a reply step pointing (steps.metadata 20.3) at a new gen_metadata row naming the
                      current model and thinking level. A prompt containing ``fallback`` first switches the model
@@ -150,6 +155,7 @@ class Fake:
         self.replies: dict = {}
         self.reply_events: dict = {}
         self.mcp: list = []
+        self.mcp_names: list[str] = []
         self.next_perm = 0
         self.turns = 0
 
@@ -189,6 +195,7 @@ class Fake:
             self.log(event="mcp_servers", servers=params.get("mcpServers"))
             for server in params.get("mcpServers") or []:
                 self.mcp.append(McpClient(server))
+                self.mcp_names.append(server.get("name", ""))
                 self.log(event="mcp_initialized", result=self.mcp[-1].init)
         if self.mode == "qualify":
             self.log(event="mcp_servers", servers=params.get("mcpServers"))
@@ -383,21 +390,39 @@ class Fake:
         return "end_turn"
 
     # -- qualify mode -----------------------------------------------------------------------------
-    def ask(self, kind: str, title: str, raw: dict, locations: list | None = None) -> bool:
+    def ask(self, kind: str, title: str, raw: dict, locations: list | None = None, call_id: str | None = None,
+            reject: str = "reject") -> bool:
         self.next_perm += 1
         pid = f"perm-q{self.next_perm}"
         event = self.reply_events[pid] = threading.Event()
         self.send({"id": pid, "method": "session/request_permission", "params": {
             "sessionId": SESSION_ID,
-            "toolCall": {"toolCallId": f"call-{pid}", "title": title, "kind": kind, "status": "pending",
+            "toolCall": {"toolCallId": call_id or f"call-{pid}", "title": title, "kind": kind, "status": "pending",
                          "rawInput": raw, "locations": locations or []},
             "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
-                        {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
+                        {"optionId": reject, "name": reject.title(), "kind": "reject_once"}]}})
         while not event.wait(0.05):
             if self.cancelled.is_set():
                 return False
         outcome = (self.replies.get(pid) or {}).get("outcome") or {}
         return outcome.get("optionId") == "allow"
+
+    def ask_mcp(self, agy_name: str, args: dict) -> str | None:
+        """agy 1.5.25 before an MCP call: a pending tool_call named ``agy_name``, then a permission request for it.
+        The call's id if allowed (the caller ends the call with :meth:`end_mcp`), else ``None``."""
+        self.next_perm += 1
+        call_id, title = f"call-mcp{self.next_perm}", f"Run {agy_name}"
+        raw = {**args, "toolSummary": f"Calling {agy_name}"}
+        self.update({"sessionUpdate": "tool_call", "toolCallId": call_id, "title": title, "name": agy_name,
+                     "kind": "other", "status": "pending", "rawInput": raw})
+        if self.ask("other", title, raw, call_id=call_id, reject="deny"):
+            return call_id
+        self.end_mcp(call_id, False)
+        return None
+
+    def end_mcp(self, call_id: str, ok: bool) -> None:
+        self.update({"sessionUpdate": "tool_call_update", "toolCallId": call_id,
+                     "status": "completed" if ok else "failed"})
 
     def say(self, text: str) -> None:
         self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text + "\n"}})
@@ -405,7 +430,7 @@ class Fake:
     def _turn_mcp(self, text: str) -> str:
         return self._turn_qualify(text)
 
-    _ACTIONS = ("MCP:", "MCPLIST:", "RUN:", "BG:", "READ:", "EDIT:", "WAIT_CANCEL")
+    _ACTIONS = ("MCP:", "MCPEXT:", "MCPLIST:", "RUN:", "BG:", "READ:", "EDIT:", "WAIT_CANCEL")
 
     def _turn_chat(self, text: str):
         if any(line.strip().startswith(self._ACTIONS) for line in text.splitlines()):
@@ -452,11 +477,24 @@ class Fake:
             elif line.startswith("MCPLIST:"):
                 tools = self.mcp[0].call("tools/list", {}).get("tools", []) if self.mcp else []
                 self.say("MCPLIST -> " + ",".join(t.get("name", "") for t in tools))
+            elif line.startswith("MCPEXT:"):
+                agy_name = line.split(":", 1)[1].strip()
+                if (call_id := self.ask_mcp(agy_name, {})) is not None:
+                    self.end_mcp(call_id, True)
+                self.say(f"MCPEXT {agy_name} -> {'denied' if call_id is None else 'allowed'}")
             elif line.startswith("MCP:"):
                 name, _, args = line.split(":", 1)[1].strip().partition(" ")
+                call_id = None
+                if self.mode == "chat" and self.mcp_names:
+                    call_id = self.ask_mcp(f"mcp_{self.mcp_names[0]}_{name}", json.loads(args or "{}"))
+                    if call_id is None:
+                        self.say(f"MCP {name} -> denied")
+                        continue
                 result = self.mcp[0].call("tools/call", {"name": name, "arguments": json.loads(args or "{}")}) \
                     if self.mcp else {"isError": True, "content": [{"text": "no MCP server"}]}
                 body = " ".join(c.get("text", "") for c in result.get("content") or [])
+                if call_id is not None:
+                    self.end_mcp(call_id, not result.get("isError"))
                 self.say(f"MCP {name} -> {'error' if result.get('isError') else 'ok'} {body[:600]}")
             elif line == "WAIT_CANCEL":
                 self.cancelled.wait(120)
