@@ -172,11 +172,13 @@ def _(rid, params: dict) -> dict:
 @_profile_scoped
 def _(rid, params: dict) -> dict:
     from agent.credential_sign_in import SignInRefused, start_sign_in
-    slot, _cfg = _keys_slot(params)
+    slot, cfg = _keys_slot(params)
     if slot is None:
         return _err(rid, _KEYS_NOT_FOUND, "No such key")
+    keys_cfg = cfg.get("keys")
+    callback_base = keys_cfg.get("oauth_callback_base") if isinstance(keys_cfg, dict) else None
     try:
-        return _ok(rid, start_sign_in(slot, _keys_ctx().home))
+        return _ok(rid, start_sign_in(slot, _keys_ctx().home, callback_base))
     except SignInRefused as e:
         code = _KEYS_NOT_FOUND if e.reason == "not_found" else _KEYS_REFUSED
         return _err(rid, code, e.message, data={"reason": e.reason})
