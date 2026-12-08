@@ -112,7 +112,7 @@
     "vega_lite/invalid_usermeta.json": "e69acefb3ae1ef8058c1f01f6bbc5336996a76dcdbc500e7782d9e0c9f22cc37",
     "vega_lite/invalid_vega_spec.json": "2c9189ff6ec7c99a555c557d208df65f9a1aa61c84b29a165218d22a57252d14",
     "vega_lite/invalid_window_event.json": "14ae5cf467e17014ebfe3d471796b236c0082c8a428865a2ff87d7955e2f6a05",
-    "vega_lite/valid_brush_datasets.json": "96edeb512ae0756289210fbc979bea6c468c8a54e752e3ea95b1afcba19bfa79",
+    "vega_lite/valid_brush_datasets.json": "89ce559c7d9fc0912dbf1ae2f2899679eca3da3f27a605682374b5ddb9817794",
     "vega_lite/valid_faceted_benchmarks.json": "6b4a5f9b60a594e24d6b66629fd486319f49d1466f23c6e1a3d0342c82dfd07d",
     "vega_lite/valid_forecast_band.json": "8012eeb24c161cb47bdf8f776840c6eceabaad3a060236a43f5897dbb3fbd33b",
     "vega_lite/valid_generator.json": "79c2db43c9b9c75800c6270c9441ea4ea89c0a01eb3f4f88eec90b9b70297256",

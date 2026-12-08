@@ -192,17 +192,20 @@ DIAGRAM_NO_CANVAS_LINE = (
 # when the agent was built (``agent._surface_vega_lite``, tui_gateway/methods_surfaces.py).
 VEGA_LITE_GUIDANCE = (
     "## Vega-Lite views\n"
-    "The user's app also draws Vega-Lite 5 views. Use one only for a statistical view a Chart cannot express: "
-    "layered marks, facets or small multiples, a map (geoshape), a heatmap, or brushing and cross-filtering. A "
+    "The app draws Vega-Lite 5 views. Use one only for a statistical view a Chart cannot express: "
+    "layered marks, facets, a map (geoshape), a heatmap, or brushing and filtering. A "
     "simple line, bar, scatter or pie series stays a catalog Chart.\n"
-    "- Give ui_render a vega_lite argument instead of a2ui: a JSON object {provenance, unit, as_of, spec}, the "
-    "honesty fields as on a Chart and spec the Vega-Lite specification.\n"
-    "- Put every row inline (data.values, or a top-level datasets entry named by data.name; at most 5000 rows): "
-    "nothing is loaded from an address. No href, image mark, usermeta, Vega signals or events outside the view; a "
+    "- Give ui_render a vega_lite argument instead of a2ui: a JSON object {provenance, unit, as_of, spec}: spec is the "
+    "Vega-Lite spec, the rest as on a Chart.\n"
+    "- Put every row inline (data.values or a datasets entry named by data.name; at most 5000 rows): "
+    "nothing loads from an address. No href, image mark, usermeta, Vega signals or events outside the view; a "
     "refusal names the rule.\n"
-    "- Leave styling out (no config, colour schemes, fonts or backgrounds) unless the user asks for a specific look: "
-    "the app applies the same theme as its native charts.\n"
-    "- The chat shows a still preview and the user opens it to brush and filter, so fallback_text states the "
+    # A finger fires pointer and touch events while it drags, never mousedown or mousemove (hermes-agent-dc5.39).
+    "- Brush with an interval selection and no \"on\": its default pointer events follow a finger; mousedown "
+    "and mousemove do not.\n"
+    "- Leave out styling (config, colour schemes, fonts) unless the user asks for a look: "
+    "the app themes it like its native charts.\n"
+    "- The chat shows a still preview the user opens to brush and filter, so fallback_text states the "
     "finding: some clients show only that."
 )
 

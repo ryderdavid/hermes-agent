@@ -972,14 +972,13 @@ def _vega_lite_files() -> dict[str, object]:
                       {"mark": {"type": "line", "strokeDash": [6, 4]},
                        "encoding": {"y": {"field": "cost", "type": "quantitative"}}}]}})
     files["vega_lite/valid_brush_datasets.json"] = _vega(
-        "Brushing and a legend filter, live in the workspace only: an interval selection driven by events on the "
-        "view, a point selection bound to the legend, a calculate transform, and rows in a top-level datasets entry "
-        "named by data.name.",
+        "Brushing and a legend filter, live in the workspace only: an interval selection on its default pointer "
+        "events (no \"on\", so a finger brushes too: touch never fires mousedown or mousemove), a point selection "
+        "bound to the legend, a calculate transform, and rows in a top-level datasets entry named by data.name.",
         {**_MEASURED, "spec": {
             "$schema": schema, "datasets": {"bench": _BENCH}, "data": {"name": "bench"},
             "transform": [{"calculate": "datum.ms / 1000", "as": "seconds"}],
-            "params": [{"name": "span", "select": {"type": "interval", "encodings": ["x"],
-                                                   "on": "[mousedown, mouseup] > mousemove"}},
+            "params": [{"name": "span", "select": {"type": "interval", "encodings": ["x"]}},
                        {"name": "pick", "select": {"type": "point", "fields": ["suite"]}, "bind": "legend"}],
             "mark": "point",
             "encoding": {"x": {"field": "seconds", "type": "quantitative"}, "y": {"field": "runtime", "type": "nominal"},

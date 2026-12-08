@@ -104,6 +104,19 @@ def test_a_config_entry_wins_over_the_default_and_anything_but_express_is_direct
     assert payload_form.resolve(None, {"": "direct_json"}) == payload_form.EXPRESS
 
 
+def test_antigravity_names_are_aliases_and_its_own_name_wins():
+    """A chat runs as ``antigravity``, a thread as ``antigravity-acp``: an entry under any of Antigravity's names
+    counts for both, and the name the agent runs under wins over an alias (hermes-agent-dc5.38)."""
+    for key in ("antigravity", "antigravity-acp", "agy", " Antigravity-ACP "):
+        for provider in ("antigravity", "antigravity-acp", "agy"):
+            assert payload_form.resolve(provider, {key: "direct_json"}) == payload_form.DIRECT_JSON, (key, provider)
+    both = {"antigravity": "express", "antigravity-acp": "direct_json"}
+    assert payload_form.resolve("antigravity", both) == payload_form.EXPRESS
+    assert payload_form.resolve("antigravity-acp", both) == payload_form.DIRECT_JSON
+    assert payload_form.resolve("agy", both) == payload_form.EXPRESS  # the canonical name before other aliases
+    assert payload_form.resolve("anthropic", {"antigravity-acp": "direct_json"}) == payload_form.EXPRESS
+
+
 def test_the_table_is_read_from_config(tmp_path, monkeypatch):
     from types import SimpleNamespace
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))

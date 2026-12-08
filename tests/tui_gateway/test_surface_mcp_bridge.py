@@ -45,7 +45,8 @@ def _isolated(monkeypatch):
 
 
 def _agent(**over):
-    return SimpleNamespace(**{"provider": "antigravity-acp", "base_url": None, "requested_provider": "", **over})
+    """A chat's own agent on route A: the runtime names it ``antigravity`` (agent/antigravity_route.py PROVIDER)."""
+    return SimpleNamespace(**{"provider": "antigravity", "base_url": None, "requested_provider": "", **over})
 
 
 def _chat_bridge(gw, agent=None):
@@ -412,13 +413,34 @@ def test_instructions_match_the_offered_tools_and_the_payload_form(gw, monkeypat
     assert guidance.EXPRESS_GUIDANCE in text and guidance.CANVAS_GUIDANCE not in text
     assert f"at most {int(bridge_mod.MAX_ASK_SECONDS)} seconds" in text
 
-    monkeypatch.setattr("hermes_cli.config.load_config_readonly",
-                        lambda: {"ui_surfaces": {"payload_forms": {"antigravity-acp": "direct_json"}}})
-    pinned = _chat_bridge(gw)
-    try:
-        assert guidance.DIRECT_JSON_GUIDANCE in bridge_mod.instructions(pinned.scope, pinned.payload_form)
-    finally:
-        pinned.close()
+    # A live chat runs as ``antigravity`` and a thread as ``antigravity-acp``: an entry under any of
+    # Antigravity's names pins both (hermes-agent-dc5.38).
+    for key in ("antigravity", "antigravity-acp", "agy"):
+        monkeypatch.setattr("hermes_cli.config.load_config_readonly",
+                            lambda key=key: {"ui_surfaces": {"payload_forms": {key: "direct_json"}}})
+        for provider in ("antigravity", "antigravity-acp"):
+            pinned = _chat_bridge(gw, _agent(provider=provider))
+            try:
+                text = bridge_mod.instructions(pinned.scope, pinned.payload_form)
+                assert guidance.DIRECT_JSON_GUIDANCE in text, (key, provider)
+            finally:
+                pinned.close()
+
+
+def test_instructions_carry_the_vega_lite_section_when_the_agent_was_built_with_it(gw):
+    """The chat agent's ``_surface_vega_lite`` (a viewer drew renderer vega_lite at build time) selects the
+    Vega-Lite section, as in the native system prompt (hermes-agent-dc5.38)."""
+    gw.advertise()
+    texts = {}
+    for mark in (False, True):
+        bridge = _chat_bridge(gw, _agent(_surface_vega_lite=mark))
+        try:
+            texts[mark] = bridge.handle({"id": 1, "method": "initialize", "params": {}})["result"]["instructions"]
+            assert texts[mark].endswith(guidance.prompt_section(bridge.scope.card_tools, payload_form=bridge.payload_form,
+                                                                vega_lite=mark))
+        finally:
+            bridge.close()
+    assert guidance.VEGA_LITE_GUIDANCE in texts[True] and guidance.VEGA_LITE_GUIDANCE not in texts[False]
 
 
 # ── 1.6: snapshot at once, answers, taps and timeouts ─────────────────────────────────────────
