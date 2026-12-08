@@ -246,7 +246,8 @@ def _save_mcp_server(name: str, server_config: dict) -> bool:
 
 def _validate_or_warn(name: str, server_config: dict) -> bool:
     """Print every suspicious-config issue as a warning; True when the entry is clean."""
-    issues = validate_mcp_server_entry(name, server_config)
+    from hermes_cli.mcp_security import plaintext_key_env_issues
+    issues = validate_mcp_server_entry(name, server_config) + plaintext_key_env_issues(name, server_config)
     for issue in issues:
         _warning(issue)
     if issues:
