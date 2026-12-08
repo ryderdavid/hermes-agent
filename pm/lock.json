@@ -37,6 +37,31 @@
       },
       "version": "2.0.0"
     },
+    "chrome-headless-shell": {
+      "artifacts": {
+        "darwin-arm64": {
+          "sha256": "8510b9b1575538aa6a092ed16d981738b2ebf52c5e41ea4c54a7ce16756cdcf5",
+          "url": "https://storage.googleapis.com/chrome-for-testing-public/145.0.7632.6/mac-arm64/chrome-headless-shell-mac-arm64.zip"
+        },
+        "darwin-x64": {
+          "sha256": "4316f7f98213a173e2356406203359cd4ab5b2b2db36cb219b9d99edec746819",
+          "url": "https://storage.googleapis.com/chrome-for-testing-public/145.0.7632.6/mac-x64/chrome-headless-shell-mac-x64.zip"
+        },
+        "linux-x64": {
+          "sha256": "2536e97d8f410df0394b3e7c4252e88ce9f239f04f3af4e247a26caf45baf49e",
+          "url": "https://storage.googleapis.com/chrome-for-testing-public/145.0.7632.6/linux64/chrome-headless-shell-linux64.zip"
+        },
+        "win32-arm64": {
+          "sha256": "839500db9e1b0865961ce8b05134ba3d3d71b82be5dec236d6c87ecd93e082cd",
+          "url": "https://storage.googleapis.com/chrome-for-testing-public/145.0.7632.6/win64/chrome-headless-shell-win64.zip"
+        },
+        "win32-x64": {
+          "sha256": "839500db9e1b0865961ce8b05134ba3d3d71b82be5dec236d6c87ecd93e082cd",
+          "url": "https://storage.googleapis.com/chrome-for-testing-public/145.0.7632.6/win64/chrome-headless-shell-win64.zip"
+        }
+      },
+      "version": "145.0.7632.6"
+    },
     "chromium": {
       "artifacts": {
         "darwin-arm64": {

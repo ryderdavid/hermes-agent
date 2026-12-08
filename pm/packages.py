@@ -1199,6 +1199,42 @@ class Chromium(Package):
         return {"PLAYWRIGHT_BROWSERS_PATH": str(entry.parent)}
 
 
+@register
+class ChromeHeadlessShell(Package):
+    """Chrome for Testing's chrome-headless-shell, for mock posters
+    (ui_surfaces/mock_posters.py): on macOS the full CfT 145 browser never
+    writes its --screenshot output (2026-12-07), the shell does. Optional
+    and not a default: the full Chromium still serves every browser tool.
+
+    The version is the Chrome version, kept equal to the one in chromium's
+    pin, and the archive comes from Google's own CfT bucket (the URLs in
+    known-good-versions-with-downloads.json). The store entry keeps the
+    default `<name>-<version>-<target>` name, never Playwright's
+    `chromium_headless_shell-<revision>`, so Playwright never picks it up
+    from the store root chromium points it at."""
+
+    name = "chrome-headless-shell"
+    optional = True
+    on_path = False
+    # CfT builds no Linux ARM (chromium takes Playwright's mirror there).
+    gaps = {
+        "linux-arm64": "Chrome for Testing publishes no linux-arm64 build",
+        "linux-arm64-bionic": "no Chromium build for Android/Termux",
+        **{target: "Chrome for Testing publishes no musl build" for target in MUSL_TARGETS},
+    }
+    emulated_arch_targets = frozenset({"win32-arm64"})
+    _STORAGE = "https://storage.googleapis.com/chrome-for-testing-public"
+    _CFT = Chromium._CFT
+
+    def fetch_url(self, version: str, target: str) -> str:
+        plat = self._CFT[target]
+        return f"{self._STORAGE}/{version}/{plat}/chrome-headless-shell-{plat}.zip"
+
+    def binary(self, entry: Path, target: str) -> Optional[Path]:
+        exe = "chrome-headless-shell.exe" if target.startswith("win32") else "chrome-headless-shell"
+        return entry / f"chrome-headless-shell-{self._CFT[target]}" / exe
+
+
 class LlamaCpp(BinaryPackage):
     """One llama.cpp backend build. Backends are dlopen'd plugins, so a
     usable engine is one archive per (target, backend) — plus, for CUDA, the

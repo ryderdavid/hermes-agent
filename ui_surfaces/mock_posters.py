@@ -275,13 +275,26 @@ def headless_shell_executable(roots: list[Path] | None = None) -> str | None:
     return None
 
 
+def pm_headless_shell() -> str | None:
+    """pm's ``chrome-headless-shell`` package when installed, or ``None``. Read-only: nothing is installed."""
+    try:
+        import pm
+        installed = pm.installed_package("chrome-headless-shell")
+    except Exception as exc:  # health: allow BLE001 -- pm unreadable: fall back to the other browsers
+        diagnostics.log("mock_poster", reason=type(exc).__name__)
+        return None
+    binary = installed.binary if installed is not None else None
+    return str(binary) if binary is not None and binary.is_file() and os.access(binary, os.X_OK) else None
+
+
 def poster_executable() -> str | None:
-    """The browser posters run: ``HERMES_MOCK_POSTER_CHROMIUM`` when set, else a chrome-headless-shell
-    (built for one-shot screenshots: on macOS, Chrome for Testing 145's full browser never writes one),
-    else Hermes's full Chromium (``browser.executable_path``, pm's build, ...)."""
+    """The browser posters run: ``HERMES_MOCK_POSTER_CHROMIUM`` when set, else pm's chrome-headless-shell, else
+    one in Playwright's places (a headless shell is built for one-shot screenshots: on macOS, Chrome for
+    Testing 145's full browser never writes one), else Hermes's full Chromium (``browser.executable_path``,
+    pm's build, ...)."""
     if configured := os.environ.get(EXECUTABLE_ENV, "").strip():
         return os.path.expanduser(configured)
-    if shell := headless_shell_executable():
+    if shell := pm_headless_shell() or headless_shell_executable():
         return shell
     from hermes_cli.browser_runtime import chromium_executable
     return chromium_executable()

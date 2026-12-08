@@ -1,6 +1,6 @@
 """A poster run is done once its PNG is complete, even when the browser never exits (2026-12-07: chrome-headless-shell
-on macOS writes the screenshot and stays up), and the poster browser prefers a headless shell. The browsers here are
-stand-in scripts; nothing real is launched."""
+on macOS writes the screenshot and stays up), and the poster browser prefers a headless shell, pm's first
+(hermes-agent-dc5.33). The browsers here are stand-in scripts; nothing real is launched."""
 import os
 import stat
 import subprocess
@@ -118,17 +118,49 @@ def test_the_newest_headless_shell_is_found(tmp_path):
     assert mock_posters.headless_shell_executable([tmp_path / "missing"]) is None
 
 
-def test_poster_browser_order_override_then_headless_shell_then_full_chromium(tmp_path, monkeypatch):
+def test_poster_browser_order_override_then_pm_shell_then_playwright_shell_then_full_chromium(tmp_path, monkeypatch):
+    import pm
     from hermes_cli import browser_runtime
 
+    installed = None
+    monkeypatch.setattr(pm, "installed_package", lambda name: installed if name == "chrome-headless-shell" else None)
     monkeypatch.setattr(browser_runtime, "chromium_executable", lambda: "/full/chromium")
     monkeypatch.setattr(mock_posters, "_playwright_roots", lambda: [tmp_path])
     monkeypatch.delenv(mock_posters.EXECUTABLE_ENV, raising=False)
     assert mock_posters.poster_executable() == "/full/chromium"
     shell = _shell(tmp_path, 1200)
     assert mock_posters.poster_executable() == str(shell)
+    pm_shell = _stand_in(tmp_path / "chrome-headless-shell", "")
+    installed = _Installed(pm_shell)
+    assert mock_posters.poster_executable() == str(pm_shell)
     monkeypatch.setenv(mock_posters.EXECUTABLE_ENV, "/my/browser")
     assert mock_posters.poster_executable() == "/my/browser"
+
+
+class _Installed:
+    def __init__(self, binary: Path) -> None:
+        self.path, self.binary = binary.parent, binary
+
+
+def test_pms_headless_shell_is_used_only_when_installed_and_executable(tmp_path, monkeypatch):
+    import pm
+
+    asked = []
+    found: dict = {}
+    monkeypatch.setattr(pm, "installed_package", lambda name: asked.append(name) or found.get(name))
+    assert mock_posters.pm_headless_shell() is None
+    assert asked == ["chrome-headless-shell"]
+    binary = tmp_path / "chrome-headless-shell"
+    found["chrome-headless-shell"] = _Installed(binary)
+    assert mock_posters.pm_headless_shell() is None  # recorded, but the file is gone
+    _stand_in(binary, "")
+    assert mock_posters.pm_headless_shell() == str(binary)
+
+    def unreadable(name):
+        raise ValueError("damaged facts")
+
+    monkeypatch.setattr(pm, "installed_package", unreadable)
+    assert mock_posters.pm_headless_shell() is None
 
 
 def test_pm_store_and_playwright_cache_are_searched(tmp_path, monkeypatch):
