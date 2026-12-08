@@ -60,6 +60,14 @@ class GeminiBudgetState(Result):
     note: str
 
 
+class GeminiAllow(Result):
+    """GR13a: where Gemini API models may run. Defaults: chats on, delegated tasks off, background off."""
+
+    chat: bool
+    delegation: bool
+    background: bool
+
+
 class GeminiApiRouteState(Result):
     """Route B (metered). ``available`` is false with ``unavailable_reason`` while off, unlinked or
     refused. ``listed_models`` is null before the first key test."""
@@ -75,6 +83,7 @@ class GeminiApiRouteState(Result):
     listed_models: list[str] | None = None
     default_model: str
     paid_per_call: bool
+    allow: GeminiAllow
     budget: GeminiBudgetState | None = None
 
 
@@ -88,6 +97,12 @@ class GeminiFallbackModel(Params):
     model: str
 
 
+class GeminiAllowChanges(Params):
+    chat: bool | None = None
+    delegation: bool | None = None
+    background: bool | None = None
+
+
 class GeminiApiChanges(Params):
     enabled: bool | None = None
     key_ref: str | None = None
@@ -95,6 +110,7 @@ class GeminiApiChanges(Params):
     monthly_usd: float | None = None
     at_limit: GeminiAtLimit | None = None
     fallback_model: GeminiFallbackModel | None = None
+    allow: GeminiAllowChanges | None = None
 
 
 class AntigravityChanges(Params):

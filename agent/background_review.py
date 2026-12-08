@@ -275,11 +275,13 @@ def _resolve_review_runtime(agent: Any, task_cfg: Optional[dict[str, Any]] = Non
     ):
         return parent
     try:
+        from agent.gemini_route import route_use
         from hermes_cli.runtime_provider import resolve_runtime_provider
-        rp = resolve_runtime_provider(
-            requested=task_provider, target_model=task_model,
-            explicit_api_key=task_api_key, explicit_base_url=task_base_url,
-        )
+        with route_use("background"):  # GR13a: a configured review route is background work
+            rp = resolve_runtime_provider(
+                requested=task_provider, target_model=task_model,
+                explicit_api_key=task_api_key, explicit_base_url=task_base_url,
+            )
         return {
             "provider": rp.get("provider") or task_provider, "model": rp.get("model") or task_model,
             **{key: rp.get(key) for key in ("api_key", "base_url", "api_mode", "credential_pool", "command")},
@@ -998,6 +1000,8 @@ def build_cache_parity_fork(
     if not _routed and write_origin == "background_review":
         _warn_ignored_reasoning_effort(agent, task_cfg)
     review_agent = AIAgent(**_fork_init_kwargs(agent, _rt, _routed, max_iterations, task_cfg))
+    if write_origin == "background_review":
+        review_agent._gemini_route_use = "background"  # GR13a: a review fork is background work, not the chat
     review_agent._memory_write_origin = review_agent._memory_write_context = write_origin
     # Fork-turn log tag: the fork shares the parent's session_id (and model on the
     # same-model path), so its turn-start/turn-exit log lines are otherwise

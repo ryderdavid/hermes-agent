@@ -31,6 +31,8 @@ _UNPRICED_RATES = (Decimal("4.00"), Decimal("20.00"), Decimal("0.20"))
 _UNPRICED_SOURCE = "fallback:gemini-4-argon-from-2026-12-01"
 
 LedgerContext = Callable[[], tuple[str, str]]
+# Ledger kind -> the GR13a switch that must allow the call.
+_USE_FOR_KIND = {"chat": "chat", "thread": "delegation", "auxiliary": "background", "background": "background"}
 
 
 def _ambient_context() -> tuple[str, str]:
@@ -69,6 +71,13 @@ class MeteredGeminiClient(GeminiNativeClient):
                          default_headers=default_headers, timeout=timeout, http_client=http_client)
         self._context = context or _ambient_context
 
+    def _use(self) -> str:
+        try:
+            _session, kind = self._context()
+        except Exception:
+            kind = "auxiliary"
+        return _USE_FOR_KIND.get(kind, "background")
+
     def _auth_headers(self) -> dict[str, str]:
         return {"x-goog-api-key": gemini_route.get_key()}
 
@@ -101,7 +110,7 @@ class MeteredGeminiClient(GeminiNativeClient):
 
     # ── requests ──────────────────────────────────────────────────────────────────────────────
     def _generate(self, url: str, request: dict[str, Any], timeout: Any) -> dict[str, Any]:
-        gemini_route.before_call()
+        gemini_route.before_call(use=self._use())
         model = (m.group(1) if (m := _MODEL_IN_URL.search(url)) else "")
         try:
             response = super()._generate(url, request, timeout)
@@ -120,7 +129,7 @@ class MeteredGeminiClient(GeminiNativeClient):
         return response
 
     def _stream_completion(self, model: str, url: str, request: dict[str, Any], timeout: Any) -> Iterator[Any]:
-        gemini_route.before_call()
+        gemini_route.before_call(use=self._use())
         usage, sent, retried = None, False, False
         try:
             while True:
@@ -155,7 +164,8 @@ def make_gemini_client(*, base_url: Optional[str] = None, default_headers: Optio
 
 
 def agent_context(agent: Any) -> LedgerContext:
-    """Ledger attribution for an agent's own calls: its live session id; a thread when delegated."""
+    """Ledger attribution for an agent's own calls: its live session id; ``thread`` when delegated,
+    ``background`` for a background fork (``agent_use``), else ``chat``."""
     import weakref
     try:
         ref = weakref.ref(agent)
@@ -166,5 +176,6 @@ def agent_context(agent: Any) -> LedgerContext:
         live = ref()
         if live is None:
             return "", "chat"
-        return str(getattr(live, "session_id", "") or ""), ("thread" if getattr(live, "_delegate_depth", 0) else "chat")
+        use = gemini_route.agent_use(live)
+        return str(getattr(live, "session_id", "") or ""), {"delegation": "thread", "background": "background"}.get(use, "chat")
     return _ctx

@@ -1571,9 +1571,16 @@ export interface GeminiApiRouteState {
   listed_models?: string[] | null
   default_model: string
   paid_per_call: boolean
+  allow: GeminiAllow
   budget?: GeminiBudgetState | null
 }
 export type GeminiKeyState = 'works' | 'refused' | 'unreachable' | 'unknown'
+/** GR13a: where Gemini API models may run. Defaults: chats on, delegated tasks off, background off. */
+export interface GeminiAllow {
+  chat: boolean
+  delegation: boolean
+  background: boolean
+}
 /** This calendar month (profile time zone) against the budget. Hermes' estimate, not Google's bill. */
 export interface GeminiBudgetState {
   month: string
@@ -1607,10 +1614,16 @@ export interface GeminiApiChanges {
   monthly_usd?: number | null
   at_limit?: GeminiAtLimit | null
   fallback_model?: GeminiFallbackModel | null
+  allow?: GeminiAllowChanges | null
 }
 export interface GeminiFallbackModel {
   provider: string
   model: string
+}
+export interface GeminiAllowChanges {
+  chat?: boolean | null
+  delegation?: boolean | null
+  background?: boolean | null
 }
 export interface AntigravityChanges {
   default_model?: string | null

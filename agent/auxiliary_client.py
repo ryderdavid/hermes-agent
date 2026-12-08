@@ -5123,9 +5123,11 @@ def _resolve_api_key_branch(req: _ResolveRequest, pconfig: Any, resolve_creds: C
         return _route_or_warn(req, client, default_model,
                               "resolve_provider_client: anthropic requested but no Anthropic credentials found")
     if provider == "gemini":
+        # Route B (GR13a): auxiliary work is "background"; while that is not allowed (the default) an
+        # explicit auxiliary provider, or "auto" trying a Gemini API main model first, falls through.
         from agent.gemini_route import unavailable_reason
-        if reason := unavailable_reason():  # route B off: an explicit key does not turn it on
-            logger.debug("resolve_provider_client: gemini unavailable (%s)", reason)
+        if reason := unavailable_reason(use="background"):
+            logger.info("resolve_provider_client: gemini refused for auxiliary use: %s", reason)
             return None, None
     creds = resolve_creds(provider)
     api_key = str(creds.get("api_key", "")).strip()
@@ -6015,6 +6017,22 @@ def _named_custom_provider_present(name: str) -> bool:
 
 
 def _resolve_task_provider_model(
+    task: str | None = None, provider: str | None = None, model: str | None = None, base_url: Optional[str] = None,
+    api_key: Optional[str] = None,
+) -> tuple[str, Optional[str], Optional[str], Optional[str], Optional[str]]:
+    """``_resolve_task_provider_model_raw``, except that a task set to route B (the metered Gemini API)
+    while background use is not allowed (GR13a, the default) is refused, naming the switch, and
+    resolves as ``auto`` instead: the next auxiliary candidate, never the metered route."""
+    resolved = _resolve_task_provider_model_raw(task, provider, model, base_url, api_key)
+    from agent.gemini_route import is_gemini_provider, unavailable_reason
+    if is_gemini_provider(resolved[0]) and (reason := unavailable_reason(use="background")):
+        logger.info("Auxiliary %s: provider gemini refused (%s); using the next auxiliary candidate",
+                    task or "call", reason)
+        return "auto", None, None, None, None
+    return resolved
+
+
+def _resolve_task_provider_model_raw(
     task: str | None = None, provider: str | None = None, model: str | None = None, base_url: Optional[str] = None,
     api_key: Optional[str] = None,
 ) -> tuple[str, Optional[str], Optional[str], Optional[str], Optional[str]]:

@@ -226,7 +226,8 @@ def test_auto_counts_the_route_as_configured_when_on_with_a_reference(monkeypatc
 
 def test_auxiliary_auto_never_discovers_the_route_while_on(monkeypatch, route_config, connect):
     """Auxiliary "auto" with a non-gemini main model: the api-key discovery skips route B even while it
-    is on (and the env holds a Gemini key); an explicit auxiliary provider "gemini" still resolves."""
+    is on (and the env holds a Gemini key); an explicit auxiliary provider "gemini" resolves once
+    background use is allowed."""
     route_config(enabled=True, key_ref=gemini_route.DEFAULT_KEY_REF)
     monkeypatch.setenv("GEMINI_API_KEY", "AIzaEnvironmentKeyThatMustNotBeUsed000000")
     from agent import auxiliary_client
@@ -237,8 +238,9 @@ def test_auxiliary_auto_never_discovers_the_route_while_on(monkeypatch, route_co
     client, _model = auxiliary_client.resolve_provider_client(
         "auto", main_runtime={"provider": "openrouter", "model": "x/y", "base_url": "", "api_key": ""})
     assert not isinstance(client, MeteredGeminiClient)
+    route_config(enabled=True, key_ref=gemini_route.DEFAULT_KEY_REF, allow={"background": True})
     explicit, _model = auxiliary_client.resolve_provider_client("gemini", model="gemini-4-neon")
-    assert isinstance(explicit, MeteredGeminiClient)
+    assert isinstance(explicit, MeteredGeminiClient)  # named explicitly, and background use allowed
 
 
 def test_picker_row_is_unavailable_with_its_reason_while_off(monkeypatch, route_config):
@@ -449,7 +451,7 @@ def test_a_two_call_turn_writes_two_ledger_rows_with_tokens_and_cost(route_confi
 
 
 def test_threads_and_auxiliary_calls_are_charged_too(route_config, connect, monkeypatch):
-    route_config(enabled=True)
+    route_config(enabled=True, allow={"delegation": True, "background": True})  # both off by default (GR13a)
     from agent.gemini_metered_client import agent_context
     google = FakeGemini(connect)
     thread_agent = SimpleNamespace(session_id="thread-session", _delegate_depth=1)

@@ -132,7 +132,9 @@ class TestGeminiAgentInit:
 
 
     def test_gemini_resolve_provider_client_uses_native_client(self, monkeypatch, gemini_route_on):
-        """resolve_provider_client('gemini') should build route B's metered native client."""
+        """resolve_provider_client('gemini') should build route B's metered native client (background allowed)."""
+        monkeypatch.setattr(gemini_route_on, "_load_config", lambda: {"providers": {"gemini": {
+            "enabled": True, "allow": {"background": True}}}})
         with patch("agent.gemini_metered_client.MeteredGeminiClient") as mock_client, \
              patch("agent.auxiliary_client.OpenAI") as mock_openai:
             mock_client.return_value = MagicMock()

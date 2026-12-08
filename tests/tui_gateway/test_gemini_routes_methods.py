@@ -78,6 +78,7 @@ def test_routes_get_reports_both_routes_and_no_key(home, connect):
     assert api["key_ref"] == gemini_route.DEFAULT_KEY_REF and api["key_state"] == "unknown"
     assert api["models"] == ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"]
     assert api["default_model"] == "gemini-4-neon"
+    assert api["allow"] == {"chat": True, "delegation": False, "background": False}  # GR13a defaults
     assert api["budget"]["monthly_usd"] == 40.0 and api["budget"]["spent_usd"] == 0.0
     assert api["budget"]["at_limit"] == "stop" and api["budget"]["fallback_provider"] == "antigravity"
     assert connect.key not in json.dumps(reply)
@@ -168,3 +169,26 @@ def test_the_dashboard_mirror_has_the_same_shapes_and_refuses_a_key(home, connec
     assert client.get("/api/gemini/usage").json()["totals"]["calls"] == 0
     for body in (got, ok.json(), tested):
         assert connect.key not in json.dumps(body)
+
+
+def test_routes_set_writes_the_allow_switches(home):
+    reply = _call("gemini.routes.set", {"gemini_api": {"allow": {"delegation": True, "chat": False}}})
+    assert reply["result"]["gemini_api"]["allow"] == {"chat": False, "delegation": True, "background": False}
+    assert _config(home)["providers"]["gemini"]["allow"] == {"delegation": True, "chat": False}
+    for bad in ({"allow": {"everywhere": True}}, {"allow": {"chat": "yes"}}):
+        refused = _call("gemini.routes.set", {"gemini_api": bad})
+        assert "error" in refused and refused["error"]["code"] in (4000, 4002)
+
+
+def test_the_dashboard_mirror_writes_the_allow_switches(home):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from hermes_cli.web_routers import gemini as gemini_routes
+    app = FastAPI()
+    app.include_router(gemini_routes.router)
+    client = TestClient(app)
+    ok = client.put("/api/gemini/routes", json={"gemini_api": {"allow": {"background": True}}})
+    assert ok.status_code == 200
+    assert ok.json()["gemini_api"]["allow"] == {"chat": True, "delegation": False, "background": True}
+    assert client.put("/api/gemini/routes", json={"gemini_api": {"allow": {"background": 1}}}).status_code == 400
