@@ -61,9 +61,9 @@ def chat(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
 
-    def build(mode="ok", *, key=CHAT, session_db=None, extra=None, model="gemini-4-neon"):
+    def build(mode="ok", *, key=CHAT, session_db=None, extra=None, model="gemini-4-neon", version="1.5.21"):
         from run_agent import AIAgent
-        shim, log = make_agy(tmp_path, mode)
+        shim, log = make_agy(tmp_path, mode, version=version)
         _write_config(tmp_path, shim, extra)
         agent = AIAgent(model=model, provider="antigravity", api_mode="antigravity_acp", api_key="no-key-required",
                         base_url="acp://agy", quiet_mode=True, skip_context_files=True, skip_memory=True,
@@ -170,6 +170,18 @@ def test_an_api_key_sign_in_refuses_the_route_and_spends_nothing(chat, _no_netwo
     assert agent.provider == "antigravity" and agent.api_mode == "antigravity_acp"  # no metered fallback
     assert _no_network == []  # no HTTP request anywhere
     assert route.inventory_row()["unavailable_reason"] == route.API_KEY_SIGN_IN
+
+
+def test_the_sign_in_guard_reads_agy_1_5_25s_tier_object():
+    """The shapes agy 1.5.25 sent in the live smoke (2026-12-07; values made up): the subscription passes, only the
+    tier's id or name can name an API key, and its upgrade link never counts."""
+    from agent.transports.antigravity_acp_session import api_key_sign_in
+    tier = {"name": "Google AI Test", "id": "g1-test-tier", "upgradeUri": "https://antigravity.google/g1-upgrade"}
+    assert not api_key_sign_in({"antigravity": {"tier": tier}}, {"antigravity": {"tier": True}})
+    assert not api_key_sign_in({"antigravity": {"tier": {**tier, "upgradeUri": "https://example.test/apikey-help"}}})
+    assert api_key_sign_in({"antigravity": {"tier": {**tier, "id": "gemini-api-key"}}})
+    assert api_key_sign_in({"antigravity": {"tier": {"name": "Gemini API key"}}})
+    assert api_key_sign_in({"antigravity": {"authMethod": "gemini_api_key"}})
 
 
 def test_not_signed_in_ends_the_turn_and_never_falls_back(chat, _no_network, monkeypatch):
@@ -435,6 +447,17 @@ def test_reseed_text_is_bounded_and_keeps_the_newest():
     huge = reseed_text([{"role": "user", "content": "y" * 100_000 + "END"}])
     assert len(huge) <= RESEED_LIMIT and huge.endswith("END")
     assert reseed_text([]) is None
+
+
+def test_a_chat_on_agy_1_5_25_resumes_its_session_after_a_restart(chat):
+    """1.5.25 is verified (live smoke 2026-12-07): its chat resumes the stored ACP session instead of a re-seed."""
+    db = _Db({ACP_SESSION_KEY: "sess-before-restart"})
+    agent, log = chat(session_db=db, version="1.5.25")
+    result = agent.run_conversation("continue", conversation_history=list(_HISTORY))
+    sent = [e["frame"] for e in read_log(log) if e.get("event") == "recv"]
+    assert [f["params"]["sessionId"] for f in sent if f.get("method") == "session/resume"] == ["sess-before-restart"]
+    assert "session/new" not in [f.get("method") for f in sent] and _prompts(log) == ["continue"]
+    assert result["completed"] is True and FRESH_SESSION_NOTE not in agent._test_statuses
 
 
 def test_resume_only_on_a_verified_version_and_replays_nothing(chat, monkeypatch):

@@ -32,7 +32,8 @@ Code: `agent/antigravity_route.py` (provider, models, settings),
   one. A chat whose session is gone is re-seeded: the next prompt starts with
   its recent messages (at most 32,000 characters) and the chat says so.
   `session/resume` is used only for an `agy` version that a live smoke has
-  verified (none yet).
+  verified: 1.5.25 (2026-12-07; it restores the conversation after
+  `session/close` and a new process, and replays nothing).
 - **Hermes' tools over MCP.** The chat's `agy` session is offered an MCP
   server named `hermes` (`docs/ui-surfaces.md` section 7c): the card tools
   when a viewer draws surfaces, and the chat's `skills_list`, `skill_view`,
@@ -42,6 +43,9 @@ Code: `agent/antigravity_route.py` (provider, models, settings),
   the background; the thread's report comes back as a hidden turn to the
   same ACP session. Hermes' terminal, file, web, browser, code,
   computer-use, messaging and cron tools are not offered: `agy` uses its own.
+  `agy` 1.5.25 shows them to its model as `mcp_hermes_<tool>` (e.g.
+  `mcp_hermes_skills_list`) and, in its `default` mode, asks permission
+  before every MCP call, so each one raises the chat's approval card.
 - **Subscription only.** No credential is passed and Hermes never calls ACP
   `authenticate`; `GEMINI_API_KEY`, `GOOGLE_API_KEY`, Google Cloud and
   `GOOGLE_GENAI_*` variables are stripped from `agy`'s environment. A chat

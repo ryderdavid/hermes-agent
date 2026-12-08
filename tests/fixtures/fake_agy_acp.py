@@ -8,6 +8,9 @@ Usage (the tests wrap it in an executable ``agy`` shim)::
     fake_agy_acp.py [--fake-mode MODE] [--fake-log PATH] [--fake-version V] --version
     fake_agy_acp.py [--fake-mode MODE] [--fake-log PATH] acp [agy acp flags...]
 
+Every mode reports ``_meta.antigravity.tier`` in agy 1.5.25's shape (an object with name, id and upgradeUri, seen
+in the live smoke of 2026-12-07; values made up) and ``--fake-version`` as its ``agentInfo.version``.
+
 Every mode answers ``session/resume``: it first replays one ``agent_message_chunk`` ("replayed"), as a load would,
 then returns the session's options.
 
@@ -54,8 +57,8 @@ Modes:
                      Results are agent_message_chunk lines (``RUN <cmd> -> exit 0``, ``READ <p> -> ok``).
   mcp                qualify's MCP lines (MCPLIST:, MCP: <tool> <json>) and its starting of the stdio MCP
                      servers session/new names, without the sign-in gate (the surfaces bridge tests)
-  api_key_signin     like ok, but session/new reports ``_meta.antigravity.tier: gemini-api-key`` (the guess at
-                     how agy would report an API-key sign-in; gemini-chat-routes GR12)
+  api_key_signin     like ok, but session/new reports a ``_meta.antigravity.tier`` whose id is ``gemini-api-key``
+                     (agy 1.5.25's tier object; a key sign-in's values are a guess, none was recorded; GR12)
   new_model          like ok, and the model option also advertises ``gemini-5-test`` (not in the recording)
   mode_locked        like ok, but the ``mode`` option starts at ``accept-edits`` and setting it changes nothing
                      (agy reporting another mode after selection; gemini-chat-routes GR6)
@@ -108,17 +111,21 @@ def _pb(number: int, value) -> bytes:
 
 
 class Fake:
-    def __init__(self, mode: str, log: str | None, store: str | None = None, agy_log: str | None = None) -> None:
+    def __init__(self, mode: str, log: str | None, store: str | None = None, agy_log: str | None = None,
+                 version: str = "1.5.21") -> None:
         self.mode = mode
+        self.version = version
         self.log_path = log
         self.store = store
         self.agy_log = agy_log
         self.init_result, self.new_result = _recorded()
+        self.new_result["_meta"] = {"antigravity": {"tier": {
+            "name": "Google AI Test", "id": "g1-test-tier", "upgradeUri": "https://antigravity.google/g1-upgrade"}}}
         if mode == "new_model":
             next(o for o in self.new_result["configOptions"] if o["category"] == "model")["options"].append(
                 {"value": "gemini-5-test", "name": "Gemini 5 Test"})
         if mode == "api_key_signin":
-            self.new_result["_meta"] = {"antigravity": {"tier": "gemini-api-key"}}
+            self.new_result["_meta"] = {"antigravity": {"tier": {"name": "Gemini API key", "id": "gemini-api-key"}}}
         if mode == "mode_locked":
             mode_option = next(o for o in self.new_result["configOptions"] if o["category"] == "mode")
             mode_option["currentValue"] = "accept-edits"
@@ -161,6 +168,7 @@ class Fake:
         if self.mode == "hang_startup":
             return
         result = json.loads(json.dumps(self.init_result))
+        result.setdefault("agentInfo", {})["version"] = self.version
         if self.mode == "bad_protocol":
             result["protocolVersion"] = 99
         self.reply(rid, result)
@@ -504,7 +512,7 @@ def main(argv: list[str]) -> int:
         sys.stderr.write("usage: agy acp [flags]\n")
         return 2
     agy_log = rest[rest.index("--log-file") + 1] if "--log-file" in rest[:-1] else None
-    fake = Fake(mode, log, store, agy_log)
+    fake = Fake(mode, log, store, agy_log, version)
     fake.log(event="spawn", argv=rest, cwd=os.getcwd(), env=dict(os.environ), pid=os.getpid())
     fake.serve()
     return 0
