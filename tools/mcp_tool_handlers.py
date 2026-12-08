@@ -57,6 +57,26 @@ def _tool_is_read_only(server_name: str, tool_name: str) -> bool:
     return _core._tool_read_only_hints.get(_resolve_server_key(server_name), {}).get(tool_name) is True
 
 
+def _tool_ui_meta(server_name: str, tool_name: str) -> Optional[dict]:
+    """The tool's checked ``_meta.ui`` captured at discovery (``{"resourceUri", "visibility"}``), or None."""
+    from tools.mcp_tool_scope import _resolve_server_key
+    return _core._tool_ui_meta.get(_resolve_server_key(server_name), {}).get(tool_name)
+
+
+def _tool_destructive(server_name: str, tool_name: str) -> bool:
+    """MCP's defaults over discovery data: destructive unless read-only or ``destructiveHint`` is exactly False."""
+    from tools.mcp_tool_scope import _resolve_server_key
+    from ui_surfaces.mcp_apps.meta import is_destructive
+    hint = _core._tool_destructive_hints.get(_resolve_server_key(server_name), {}).get(tool_name)
+    return is_destructive(_tool_is_read_only(server_name, tool_name), hint)
+
+
+def _tool_known(server_name: str, tool_name: str) -> bool:
+    """Whether discovery saw *tool_name* on *server_name* (the read-only ledger has every discovered tool)."""
+    from tools.mcp_tool_scope import _resolve_server_key
+    return tool_name in _core._tool_read_only_hints.get(_resolve_server_key(server_name), {})
+
+
 def _trust_approval_key(server_name: str, tool_name: str) -> str:
     """Approval key a session/always answer to the trust gate is kept under: one (server, tool) pair,
     so allowing one write tool never covers the server's others. Session entries are per chat;
@@ -121,17 +141,19 @@ def _format_trust_gate_arguments(args: dict) -> str:
 
 
 def _trust_gate_check(server_name: str, tool_name: str, booked: Optional[list] = None,
-                      args: Optional[dict] = None) -> Optional[str]:
+                      args: Optional[dict] = None, *, consented: bool = False) -> Optional[str]:
     """Approval gate for write-capable tools on ``trust: untrusted`` servers, plus the declared spend
     limit on any server. None to proceed, else a ``tool_error``. Fail-closed: approval-system errors
     block. An admitted costed call is charged to the chat's tally and appended to *booked* so the
-    caller can refund it when the call never reaches the server."""
+    caller can refund it when the call never reaches the server. *consented*: the caller already asked
+    the owner about this call (an MCP App view's call, ``ui_surfaces.mcp_apps``), so only the spend
+    limit is left."""
     from tools.mcp_tool_scope import _server_key
     from tools import mcp_tool_costs as _costs
     # Trust and costs are the calling profile's own policy (an adopter of a shared connection keeps its own).
     key = _server_key(server_name)
     trust = _core._server_trust_levels.get(key, _core._TRUST_FULL)
-    gated = (trust == _core._TRUST_UNTRUSTED and not _tool_is_read_only(server_name, tool_name)
+    gated = (not consented and trust == _core._TRUST_UNTRUSTED and not _tool_is_read_only(server_name, tool_name)
              and not _trust_granted(server_name, tool_name))
     charge = None
     if key in _core._server_cost_policies:  # no table: not even a session lookup, main's path byte for byte
@@ -689,14 +711,16 @@ def _render_call_tool_result(result, server_name: str, image_paths: Optional[lis
         return json.dumps({"result": text_result}, ensure_ascii=False)
 
 
-def _offer_native_card(server_name: str, tool_name: str, result, text: str) -> str:
-    """Rung 1 (openspec mcp-apps-host; docs/ui-surfaces.md §14): offer a successful result to the gateway serving
-    this turn, which may draw it as a native card. The model still gets the whole text; when a card was drawn,
-    one ``ui_card`` line is added so it does not draw the same data again. Never fails the call."""
+def _offer_native_card(server_name: str, tool_name: str, result, text: str, args: Optional[dict] = None) -> str:
+    """Rungs 1 and 2 (openspec mcp-apps-host; docs/ui-surfaces.md §14): offer a successful result to the gateway
+    serving this turn, which may draw it as a native card or, for a tool that declares a ``ui://`` view, an
+    ``mcp_app`` surface. The model still gets the whole text; when something was drawn, one ``ui_card`` line is
+    added so it does not draw the same data again. Never fails the call."""
     try:
         from ui_surfaces.mcp_results import offer
         blocks = "\n".join(str(b.text) for b in (getattr(result, "content", None) or []) if getattr(b, "text", None))
-        note = offer(server_name, tool_name, mcp_field(result, "structured_content", "structuredContent"), blocks)
+        note = offer(server_name, tool_name, mcp_field(result, "structured_content", "structuredContent"), blocks,
+                     arguments=args, result=result)
         if note is None:
             return text
         payload = json.loads(text)
@@ -709,8 +733,37 @@ def _offer_native_card(server_name: str, tool_name: str, result, text: str) -> s
         return text
 
 
+def _view_trust_needs_approval(server_name: str, tool_name: str) -> bool:
+    """Whether the existing trust policy would ask before this call: a write-capable tool on a ``trust:
+    untrusted`` server with no remembered answer and no YOLO / ``approvals.mode: off``."""
+    from tools.mcp_tool_scope import _server_key
+    trust = _core._server_trust_levels.get(_server_key(server_name), _core._TRUST_FULL)
+    return (trust == _core._TRUST_UNTRUSTED and not _tool_is_read_only(server_name, tool_name)
+            and not _trust_granted(server_name, tool_name))
+
+
+def call_tool_for_view(server_name: str, tool_name: str, args: dict, tool_timeout: float) -> tuple[Any, str]:
+    """One tool call an MCP App view asked for, after its consent (``ui_surfaces.mcp_apps.mediator``):
+    ``(CallToolResult or None, rendered text)``. The same recovery ladder and spend limit as the agent's
+    calls, no second trust prompt, and never a rung 1 card or image envelope."""
+    raw: list = []
+    text = _make_tool_handler(server_name, tool_name, tool_timeout, consented=True, raw_out=raw)(args)
+    return (raw[0] if raw else None), text
+
+
+def _raw_resource(result, server_name: str) -> dict:
+    """A ``resources/read`` result as wire dicts, unrendered (an MCP App view document)."""
+    contents = []
+    for block in getattr(result, "contents", None) or []:
+        if hasattr(block, "model_dump"):
+            contents.append(block.model_dump(by_alias=True, mode="json", exclude_none=True))
+        elif isinstance(block, dict):
+            contents.append(block)
+    return {"contents": contents}
+
+
 def _make_tool_handler(server_name: str, tool_name: str, tool_timeout: float, *, native_images: bool = False,
-                       native_cards: bool = False):
+                       native_cards: bool = False, consented: bool = False, raw_out: Optional[list] = None):
     """Sync handler (``handler(args_dict, **kwargs)``) calling an MCP tool via the background loop. Always a JSON
     string, except with ``native_images`` (the registry handler the agent loop dispatches): a result carrying
     images then becomes the ``_multimodal`` envelope when the active route takes images in tool results.
@@ -721,7 +774,7 @@ def _make_tool_handler(server_name: str, tool_name: str, tool_timeout: float, *,
     def _handler(args: dict, **kwargs) -> Any:
         # Security boundary: untrusted-server write tools need approval before ANY transport work (incl. lazy spawn).
         booked: list = []  # a costed call's charge; refunded when the call never reaches the server
-        error = _trust_gate_check(server_name, tool_name, booked, args)
+        error = _trust_gate_check(server_name, tool_name, booked, args, consented=consented)
         if error is not None:
             return error
         server, error = None, _check_circuit_breaker(server_name)
@@ -766,9 +819,11 @@ def _make_tool_handler(server_name: str, tool_name: str, tool_timeout: float, *,
             server_name, server, op, _call, tool_timeout,
             (_handle_stdio_child_exited_and_retry, _handle_auth_error_and_retry, session_expired),
             _on_failure, record_outcome=True)
+        if raw_out is not None:
+            raw_out[:] = raw_results
         if native_cards and raw_results and not mcp_field(raw_results[0], "is_error", "isError", False) \
                 and not _result_is_error(text):
-            text = _offer_native_card(server_name, tool_name, raw_results[0], text)
+            text = _offer_native_card(server_name, tool_name, raw_results[0], text, args)
         # Off the MCP loop on purpose: image prep is CPU work (bounded vision pool) that must not stall other servers' I/O.
         return _mcp_result_with_native_images(text, image_paths) if native_images and not _result_is_error(text) else text
     return _handler
@@ -861,6 +916,32 @@ _make_list_resources_handler = _make_utility_handler(
 _make_read_resource_handler = _make_utility_handler(
     "resources/read", "read_resource",
     lambda session, args, sn: session.read_resource(args["uri"]), _render_read_resource, required="uri")
+_make_ui_resource_handler = _make_utility_handler(
+    "resources/read", "ui_resource",
+    lambda session, args, sn: session.read_resource(args["uri"]), _raw_resource, required="uri")
+
+
+def view_tool_timeout(server_name: str) -> float:
+    """The server's own tool-call timeout (its config), else the default."""
+    from tools.mcp_tool_common import _DEFAULT_TOOL_TIMEOUT
+    from tools.mcp_tool_scope import _resolve_server_key
+    with _core._lock:
+        server = _core._servers.get(_resolve_server_key(server_name))
+    timeout = getattr(server, "tool_timeout", None)
+    return float(timeout) if isinstance(timeout, (int, float)) and timeout > 0 else float(_DEFAULT_TOOL_TIMEOUT)
+
+
+def read_ui_resource(server_name: str, uri: str) -> dict:
+    """``resources/read`` of an MCP App view document through the declaring server's own connection:
+    ``{"contents": [...]}`` as wire dicts, or ``{"error": ...}`` (not connected, failed)."""
+    text = _make_ui_resource_handler(server_name, view_tool_timeout(server_name))({"uri": uri})
+    try:
+        payload = json.loads(text)
+    except (TypeError, ValueError):
+        return {"error": "unreadable resource result"}
+    return payload if isinstance(payload, dict) else {"error": "unreadable resource result"}
+
+
 _make_list_prompts_handler = _make_utility_handler(
     "prompts/list", "list_prompts",
     lambda session, args, sn: _core._paginate_full_list(session.list_prompts, "prompts", sn), _render_prompt_list)

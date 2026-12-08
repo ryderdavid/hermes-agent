@@ -91,3 +91,18 @@ def bind_mcp_cards(publisher: Optional[Callable[[list, Optional[str]], Any]]) ->
 
 def mcp_card_publisher() -> Optional[Callable[[list, Optional[str]], Any]]:
     return _mcp_card_publisher
+
+
+# The gateway half of rung 2 for MCP results (``mcp_results.offer``): (app offer, tool_call_id) -> the stored and
+# sent ``mcp_app`` surface, or ``None`` when no host may show it this turn.
+_mcp_app_publisher: Optional[Callable[[Any, Optional[str]], Any]] = None
+
+
+def bind_mcp_apps(publisher: Optional[Callable[[Any, Optional[str]], Any]]) -> None:
+    """Install (or clear) the gateway half of rung 2 for MCP results."""
+    global _mcp_app_publisher
+    _mcp_app_publisher = publisher
+
+
+def mcp_app_publisher() -> Optional[Callable[[Any, Optional[str]], Any]]:
+    return _mcp_app_publisher

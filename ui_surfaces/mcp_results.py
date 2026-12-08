@@ -5,8 +5,9 @@ For every successful MCP tool call the gateway picks the first rung that applies
 put in ``structuredContent`` (key ``a2ui``: a list of A2UI v1.0 messages), else the card a gateway mapper
 registered for that server and tool makes from the result. Each candidate is checked like any ``ui_render``
 payload against the catalog every capable viewer advertised; one that does not pass, an unknown component
-included, is skipped, never drawn in part. Rung 2 (a hosted MCP App) is not served yet, so what is left is
-rung 3: the tool's text, which the model always receives whatever is drawn.
+included, is skipped, never drawn in part. Rung 2 is an ``mcp_app`` surface for a tool that declares a
+``ui://`` view (``mcp_apps/``), where a host may show it. What is left is rung 3: the tool's text, which the
+model always receives whatever is drawn.
 
 A card is an ordinary ``a2ui`` surface (trust tier T0) whose payload also carries ``source``: the server
 and tool it came from, for the chip that names the server. Its name, ``mcp:<tool's registry name>:<8 hex>``,
@@ -203,17 +204,38 @@ def note_for_model(surface: Surface) -> str:
             "redraw it with ui_render; answer in text.")
 
 
-def offer(server: str, tool: str, structured: Any, text: str) -> str | None:
-    """Rung 1 for one successful MCP call on the agent's thread: draw the card through the gateway serving this
-    turn and return the line for the model, or ``None`` (rung 3: the text alone). Never raises."""
+def offer(server: str, tool: str, structured: Any, text: str, *, arguments: dict | None = None,
+          result: Any = None) -> str | None:
+    """Rungs 1 and 2 for one successful MCP call on the agent's thread: draw a rung 1 card through the gateway
+    serving this turn, else, for a tool that declares a ``ui://`` view, store an ``mcp_app`` surface (rung 2);
+    return the line for the model, or ``None`` (rung 3: the text alone). Never raises."""
     from agent.delegation_context import is_delegated_child_context
     from tools.approval_context import _approval_tool_call_id
-    from .runtime import mcp_card_publisher
+    from .runtime import mcp_app_publisher, mcp_card_publisher
+    if is_delegated_child_context():  # a background thread never draws in the chat
+        return None
+    call_id = _approval_tool_call_id.get() or None
     publisher = mcp_card_publisher()
-    if publisher is None or is_delegated_child_context():  # a background thread never draws in the chat
+    if publisher is not None and (found := candidates(server, tool, structured, text)):
+        if (surface := publisher(found, call_id)) is not None:
+            return note_for_model(surface)
+    app_publisher = mcp_app_publisher()
+    if app_publisher is None or result is None or (app := app_offer(server, tool, arguments, result, text)) is None:
         return None
-    found = candidates(server, tool, structured, text)
-    if not found:
+    from .mcp_apps.record import note_for_model as app_note
+    surface = app_publisher(app, call_id)
+    return app_note(surface) if surface is not None else None
+
+
+def app_offer(server: str, tool: str, arguments: dict | None, result: Any, text: str):
+    """The rung 2 offer for a tool whose discovery recorded a ``ui://`` view (``_meta.ui.resourceUri``), else
+    ``None``."""
+    from tools.mcp_tool_handlers import _tool_ui_meta
+    from .mcp_apps.record import AppOffer, call_result
+    ui = _tool_ui_meta(server, tool)
+    if not ui or not ui.get("resourceUri"):
         return None
-    surface = publisher(found, _approval_tool_call_id.get() or None)
-    return note_for_model(surface) if surface is not None else None
+    found = mapper_for(server, tool)
+    label = found[1] if found else server
+    fallback = _string(text, MAX_FALLBACK_CHARS) or f"A result from {label} ({tool})."
+    return AppOffer(server, tool, label, ui["resourceUri"], dict(arguments or {}), call_result(result), fallback)
