@@ -567,6 +567,13 @@ class MCPServerRunMixin:
                     await self._task
                 except asyncio.CancelledError:
                     pass
+            except asyncio.CancelledError:
+                # The run task ended cancelled: start() cancels it when the caller's connect timeout
+                # fires. Re-raise only a cancel aimed at THIS caller; otherwise finish the teardown,
+                # or the connect timeout reaches discovery as a bare "CancelledError" (d4y).
+                current = asyncio.current_task()
+                if current is not None and current.cancelling():
+                    raise
         if self._pending_refresh_tasks:
             for task in list(self._pending_refresh_tasks):
                 task.cancel()
