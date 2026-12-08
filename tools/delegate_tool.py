@@ -14,8 +14,10 @@ tool calls or reasoning.
 import logging
 import time
 import weakref
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from tools.terminal_tool import set_approval_callback as _set_subagent_approval_cb
 from utils import is_truthy_value
@@ -974,6 +976,22 @@ def oneshot_delegate_function(function: dict) -> dict:
     params = function["parameters"]
     properties = {k: v for k, v in params["properties"].items() if k not in _LIVE_CONTROL_PARAMS}
     return {**function, "description": description, "parameters": {**params, "properties": properties}}
+
+
+# Set around a delegate_task call that must detach whatever the session's variant (the bridge for an ACP chat
+# agent, agent/transports/surface_mcp_bridge.py; openspec gemini-chat-routes GR9): its MCP caller must not wait.
+_DETACHED_DELEGATION: ContextVar[bool] = ContextVar("hermes_detached_delegation", default=False)
+
+
+@contextmanager
+def detached_delegation() -> Iterator[None]:
+    """Top-level delegations started in this scope run in the background even when the session carries the
+    joined ``delegate_task`` variant."""
+    token = _DETACHED_DELEGATION.set(True)
+    try:
+        yield
+    finally:
+        _DETACHED_DELEGATION.reset(token)
 
 
 def session_joins_delegation(agent: Any) -> bool:

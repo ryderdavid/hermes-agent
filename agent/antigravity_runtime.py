@@ -1,8 +1,8 @@
 """Turn entry point for ``api_mode == "antigravity_acp"`` (parallel to ``codex_runtime.run_codex_app_server_turn``).
 
 The child's whole turn runs in the user's unmodified ``agy acp``: Hermes sends the task text as the
-prompt (no system prompt, no flattened history; Hermes' surface tools only through the surfaces MCP
-bridge, :mod:`agent.transports.surface_mcp_bridge`), projects the streamed updates into the
+prompt (no system prompt, no flattened history; Hermes' surface tools, and for a chat its Hermes tool set,
+only through the surfaces MCP bridge, :mod:`agent.transports.surface_mcp_bridge`), projects the streamed updates into the
 child's messages and progress callbacks, and returns the chat_completions result shape. A failure is a
 terminal error naming its stage; nothing is retried on another model, backend, provider or credential.
 
@@ -136,7 +136,8 @@ def _surface_bridge(agent: Any) -> Any:
     session its cards, never the turn."""
     try:
         from agent.transports.surface_mcp_bridge import bridge_for
-        return bridge_for(agent)
+        # agy runs the whole turn with its own tools, so a chat is offered its Hermes tool set too (GR7).
+        return bridge_for(agent, hermes_tools=True)
     except Exception:
         logger.warning("Antigravity: the surfaces bridge did not start; this session draws no cards", exc_info=True)
         return None
@@ -167,6 +168,8 @@ def run_antigravity_acp_turn(agent: Any, *, user_message: Any, original_user_mes
         begin_chat_turn(worker)
     try:
         _ensure_session(agent, worker, projector_ref, history=messages[:-1])
+        if worker.surface_bridge is not None:  # bridge calls in this turn run as this turn's own (GR7)
+            worker.surface_bridge.bind_turn(agent)
         # Every turn (a follow-up runs on a fresh child): the server-reported identity, never a placeholder.
         from tools.delegate_tool_worker_rows import publish_runtime_identity
         publish_runtime_identity(agent, worker)

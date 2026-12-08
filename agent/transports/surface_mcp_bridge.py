@@ -21,6 +21,13 @@ in ``session/new``. This module offers ``ui_render``, ``ui_ask`` and ``canvas_ed
   agy's MCP call timeout.
 * **Guardrail** (MB7): an agent on a local model gets no bridge, and a call from one is refused
   (``local_model``), as native calls are.
+* **Hermes tools for a chat** (gemini-chat-routes GR7-GR9): a transport whose agent runs the whole turn with its
+  own tools (the Antigravity runtime) asks for the chat's Hermes tool set too, :data:`HERMES_CHAT_TOOLS`, under
+  the server name :data:`CHAT_SERVER_NAME`. Each is the native executor
+  (:func:`agent.agent_runtime_helpers.invoke_tool`: plugin hooks, middleware, the agent-level executors) run
+  in the chat's own turn context, so a guard that asks for approval asks on the chat's card and waits.
+  ``delegate_task`` always detaches. Hermes' terminal, file, web, browser, code, computer-use, messaging and
+  cron tools are never offered: agy has its own (GR8).
 * **Every ACP agent** (MB8): each ACP transport asks :func:`bridge_for` for the session it starts (the
   Antigravity runtime, ``agent/antigravity_runtime.py``, and the generic ACP client every external-process
   provider uses, ``agent/acp_client.py``). The answer reads only the viewer's surface capability and the
@@ -43,7 +50,8 @@ from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
-SERVER_NAME = "hermes_surfaces"
+SERVER_NAME = "hermes_surfaces"  # a worker (thread) scope: card tools only
+CHAT_SERVER_NAME = "hermes"  # a chat scope (gemini-chat-routes GR7)
 BINDING_ENV = "HERMES_SURFACE_BINDING"
 # The relay agy runs: the binding line first, then agy's stdin, into the bridge's socket ($1).
 RELAY_SCRIPT = '{ printf "%s\\n" "$HERMES_SURFACE_BINDING"; /bin/cat; } | /usr/bin/nc -U "$1"'
@@ -51,6 +59,14 @@ RELAY_SCRIPT = '{ printf "%s\\n" "$HERMES_SURFACE_BINDING"; /bin/cat; } | /usr/b
 AGY_MCP_CALL_TIMEOUT_SECONDS = 600.0
 MAX_ASK_SECONDS = AGY_MCP_CALL_TIMEOUT_SECONDS - 60.0
 CHAT_TOOLS = ("ui_render", "ui_ask", "canvas_edit")
+# The Hermes tools a chat's own ACP agent may be offered (GR7), each only when the chat's own toolsets carry it.
+HERMES_CHAT_TOOLS = ("skills_list", "skill_view", "memory", "session_search", "delegate_task")
+# Never offered over the bridge (GR8): agy has its own shell, files and web; the rest act outside the workspace.
+WITHHELD_TOOLS = frozenset({
+    "terminal", "process_manage", "process", "read_file", "write_file", "patch", "search_files", "web_search",
+    "web_extract", "execute_code", "computer_use", "send_message", "cronjob_manage", "cronjob", "skill_manage"})
+TOOL_SPLIT = ("Use these Hermes tools for memory, skills, past sessions, threads and cards; use your own tools "
+              "for files, shell and the web.")
 UNBOUND_CODE = -32001
 UNBOUND_MESSAGE = "Refused: this connection carries no valid Hermes session binding."
 
@@ -73,11 +89,29 @@ def native_schema(name: str) -> dict:
     return {"ui_render": UI_RENDER_SCHEMA, "ui_ask": UI_ASK_SCHEMA, "canvas_edit": CANVAS_EDIT_SCHEMA}[name]
 
 
-def tool_schemas(names: tuple[str, ...]) -> list[dict]:
+def hermes_schema(agent: Any, name: str) -> Optional[dict]:
+    """The definition of Hermes tool *name* the chat's own model would be sent (its tools[], so dynamic
+    descriptions match), else the registry's. ``delegate_task`` is never the joined variant here: the bridge
+    always detaches it (GR9)."""
+    from tools.registry import registry
+    joined = False
+    if name == "delegate_task":
+        from tools.delegate_tool import session_joins_delegation
+        joined = session_joins_delegation(agent)
+    for tool in () if joined else (getattr(agent, "tools", None) or ()):
+        function = tool.get("function") if isinstance(tool, dict) else None
+        if isinstance(function, dict) and function.get("name") == name:
+            return function
+    return registry.get_schema(name)
+
+
+def tool_schemas(names: tuple[str, ...], agent: Any = None) -> list[dict]:
     """MCP tool entries for *names*, generated from the native schemas (the input schema unchanged)."""
     out = []
     for name in names:
-        native = native_schema(name)
+        native = native_schema(name) if name in CHAT_TOOLS else hermes_schema(agent, name)
+        if not native:
+            continue
         description = native["description"]
         if name == "ui_ask":
             description += f"\nHere a form waits at most {int(MAX_ASK_SECONDS)} seconds."
@@ -97,14 +131,31 @@ class Scope:
     session: Any = None
     subagent_id: str = ""
     targets: Any = None
+    session_key: str = ""
+
+    @property
+    def hermes_tools(self) -> tuple[str, ...]:
+        return tuple(name for name in self.tools if name not in CHAT_TOOLS)
+
+    @property
+    def card_tools(self) -> tuple[str, ...]:
+        return tuple(name for name in self.tools if name in CHAT_TOOLS)
+
+    @property
+    def server_name(self) -> str:
+        return CHAT_SERVER_NAME if self.kind == "chat" else SERVER_NAME
 
 
 def instructions(scope: Scope, payload_form: str) -> str:
     """The MCP instructions: where the tools draw, the scope's limits, then the native guidance for the
     offered tools in the provider's payload form."""
     from ui_surfaces.guidance import prompt_section
-    head = ["These Hermes tools draw in the user's Hermes app, beside this conversation. A card appears when "
-            "the call finishes."]
+    head = [TOOL_SPLIT] if scope.hermes_tools else []
+    if scope.card_tools:
+        head.append("The card tools draw in the user's Hermes app, beside this conversation. A card appears "
+                    "when the call finishes." if scope.hermes_tools else
+                    "These Hermes tools draw in the user's Hermes app, beside this conversation. A card appears "
+                    "when the call finishes.")
     if scope.kind == "worker":
         targets = [f"the card named {scope.targets.card}"] if scope.targets.card else []
         targets += [f"the canvas named {scope.targets.canvas}"] if scope.targets.canvas else []
@@ -113,7 +164,34 @@ def instructions(scope: Scope, payload_form: str) -> str:
                     "to create the card. Report everything else in text.")
     if "ui_ask" in scope.tools:
         head.append(f"A ui_ask form waits at most {int(MAX_ASK_SECONDS)} seconds.")
-    return " ".join(head) + "\n\n" + prompt_section(scope.tools, payload_form=payload_form)
+    text = " ".join(head)
+    if hermes := _hermes_guidance(scope):
+        text += "\n\n" + hermes
+    if scope.card_tools:
+        text += "\n\n" + prompt_section(scope.card_tools, payload_form=payload_form)
+    return text
+
+
+def _hermes_guidance(scope: Scope) -> str:
+    """The native guidance for the offered Hermes tools (agent/system_prompt.py's tool block), plus how the
+    bridge runs ``delegate_task``."""
+    from agent import prompt_builder as pb
+    tools, agent = scope.hermes_tools, scope.agent
+    parts = []
+    if "memory" in tools:
+        parts.append(pb.build_memory_guidance(getattr(agent, "_memory_enabled", True),
+                                              getattr(agent, "_user_profile_enabled", True),
+                                              skill_manage_available=False))
+    if "session_search" in tools:
+        parts.append(pb.SESSION_SEARCH_GUIDANCE)
+    if "skills_list" in tools or "skill_view" in tools:
+        parts.append("Hermes skills hold the owner's saved procedures: list them with skills_list and read one "
+                     "with skill_view before a task it covers.")
+    if "delegate_task" in tools:
+        parts.append("delegate_task always runs in the background here: it returns the thread ids at once, and "
+                     "each thread's report arrives later as a new message in this conversation. Give a one-line "
+                     "status and end your turn rather than waiting for it.")
+    return " ".join(p for p in parts if p)
 
 
 def _result(text: str) -> dict:
@@ -135,14 +213,32 @@ class SurfaceBridge:
         self._secret = secrets.token_urlsafe(32)
         self._calls: dict[int, dict[Any, int]] = {}  # connection -> request id -> its call's thread ident
         self._calls_lock = threading.Lock()
+        # The chat's current turn: its agent (a rebuilt agent replaces the one the scope started with) and its
+        # context (session identity, approval session, admission), which every chat call runs in (GR7).
+        self._turn: Optional[tuple[Any, contextvars.Context]] = None
         self._relay = McpBridge({}, inline=self._serve)
         self.path = self._relay.path
 
     # -- wiring ---------------------------------------------------------------------------------
     def relay_server(self) -> dict:
         """The ``session/new`` MCP server entry: the relay, with the binding in its environment."""
-        return {"name": SERVER_NAME, "command": "/bin/sh", "args": ["-c", RELAY_SCRIPT, "hermes-surfaces", self.path],
+        return {"name": self.scope.server_name, "command": "/bin/sh",
+                "args": ["-c", RELAY_SCRIPT, "hermes-surfaces", self.path],
                 "env": [{"name": BINDING_ENV, "value": self._secret}]}
+
+    def bind_turn(self, agent: Any) -> None:
+        """A chat turn starts in this ACP session: calls made during it run as that turn's own calls, for the
+        turn's agent and in a copy of the turn's context."""
+        if self.scope.kind == "chat":
+            self._turn = (agent, contextvars.copy_context())
+
+    def _agent(self) -> Any:
+        """The chat's live agent: the current turn's, else the live session's, else the one the scope began with."""
+        if self._turn is not None:
+            return self._turn[0]
+        if self.scope.kind == "chat" and (found := _live_session(self.scope)) is not None:
+            return found[1].get("agent") or self.scope.agent
+        return self.scope.agent
 
     def close(self) -> None:
         self._interrupt()
@@ -160,12 +256,12 @@ class SurfaceBridge:
             asked = params.get("protocolVersion")
             result = {"protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
                       "capabilities": {"tools": {"listChanged": False}},
-                      "serverInfo": {"name": SERVER_NAME, "version": "1"},
+                      "serverInfo": {"name": self.scope.server_name, "version": "1"},
                       "instructions": instructions(self.scope, self.payload_form)}
         elif method == "ping":
             result = {}
         elif method == "tools/list":
-            result = {"tools": tool_schemas(self.scope.tools)}
+            result = {"tools": tool_schemas(self.scope.tools, self._agent())}
         else:
             return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"Method not found: {method}"}}
         return {"jsonrpc": "2.0", "id": rid, "result": result}
@@ -178,31 +274,50 @@ class SurfaceBridge:
         if name not in self.scope.tools:
             return _result(tool_error(f"Unknown tool {name!r}. This server offers only {', '.join(self.scope.tools)}."))
         args = dict(args) if isinstance(args, dict) else {}
+        agent = self._agent()
+        if name not in CHAT_TOOLS:
+            if agent_is_local(agent):  # MB7: the bridge is withheld from a local model; a switch onto one counts
+                return _result(tool_error("Refused: this chat now runs on a local model.", reason="local_model"))
+            return _result(self._call_context().run(self._bound_call, None, args, name))
         try:  # MB7: the agent's provider now, so a switch onto a local model after launch counts
-            service.refuse_local_turn(agent_is_local(self.scope.agent), session_id=self.scope.sid or None,
+            service.refuse_local_turn(agent_is_local(agent), session_id=self.scope.sid or None,
                                       renderer="canvas" if name == "canvas_edit" else "a2ui")
         except service.RenderRefused as refused:
             return _result(tool_error(" ".join(refused.messages), reason=refused.code))
         if name == "ui_ask" and (seconds := asks.timeout_seconds(args.get("timeout_seconds"))) is not None:
             args["timeout_seconds"] = min(seconds, MAX_ASK_SECONDS)
         handler = _native_handler(name)
-        return _result(contextvars.Context().run(self._bound_call, handler, args))
+        return _result(self._call_context().run(self._bound_call, handler, args, name))
 
-    def _bound_call(self, handler: Callable[..., str], args: dict) -> str:
-        """Run *handler* as the scope's own call (a fresh context, so nothing leaks between calls)."""
+    def _call_context(self) -> contextvars.Context:
+        """A fresh context per call, so nothing leaks between calls: a copy of the chat's current turn context
+        (the context a native call of that turn has), else an empty one."""
+        return self._turn[1].copy() if self._turn is not None else contextvars.Context()
+
+    def _bound_call(self, handler: Optional[Callable[..., str]], args: dict, name: str = "") -> str:
+        """Run *handler* (or, for a Hermes tool, its native executor) as the scope's own call."""
         from tools.registry import tool_error
         scope = self.scope
         if scope.kind == "worker":
             from agent.delegation_context import delegated_child_context
             with delegated_child_context():
                 return handler(args, task_id=scope.subagent_id)
-        from gateway.session_context import set_session_vars
         from tui_gateway import server
-        session = scope.session
-        if server._sessions.get(scope.sid) is not session or session.get("_closing") or session.get("_finalized"):
-            return tool_error("This chat has ended; nothing was drawn.", reason="no_session")
-        set_session_vars(ui_session_id=scope.sid, session_key=str(session.get("session_key") or ""))
-        return handler(args)
+        found = _live_session(scope)
+        if found is None:
+            done = "nothing was drawn" if handler is not None else "nothing ran"
+            return tool_error(f"This chat has ended; {done}.", reason="no_session")
+        sid, session = found
+        key = str(session.get("session_key") or "")
+        # The chat's own identity, approval session and profile, as a native turn of the chat binds them
+        # (tui_gateway/prompt_turn.py). Never pre-approved, cron, unattended or single-query.
+        from tools.approval_context import set_current_session_key
+        set_current_session_key(key)
+        server._set_session_context(key, ui_session_id=sid)
+        if handler is not None:
+            return handler(args)
+        with server._session_profile_runtime_scope(session):
+            return _invoke_hermes_tool(self._agent(), name, args)
 
     # -- the connection -------------------------------------------------------------------------
     def _interrupt(self, key: Optional[int] = None, rid: Any = None) -> None:
@@ -279,6 +394,60 @@ class SurfaceBridge:
                 conn.close()
 
 
+def _live_session(scope: Scope) -> Optional[tuple[str, dict]]:
+    """``(sid, record)`` of the chat's live session, found by its session key (a reconnect may give the chat a new
+    record), or ``None`` once the chat has ended (closed, deleted or closing)."""
+    from tui_gateway import server
+    key = scope.session_key or str((scope.session or {}).get("session_key") or "")
+    with server._sessions_lock:
+        record = server._sessions.get(scope.sid)
+        if record is not None and (record is scope.session or (key and record.get("session_key") == key)):
+            found = (scope.sid, record)  # the viewer session the bridge started with, while it lives
+        elif key:
+            found = next(((sid, s) for sid, s in server._sessions.items() if s.get("session_key") == key), None)
+        else:
+            found = None
+    if found is None or found[1].get("_closing") or found[1].get("_finalized"):
+        return None
+    return found
+
+
+def _invoke_hermes_tool(agent: Any, name: str, args: dict) -> str:
+    """Hermes tool *name* through the native executor a turn of the chat uses (plugin pre-tool hooks with their
+    approval gate, middleware, the agent-level executors for memory, session_search and delegate_task, the
+    registry for the rest). ``delegate_task`` detaches whatever the session's variant (GR9)."""
+    import uuid
+
+    from agent.agent_runtime_helpers import invoke_tool
+    task_id = str(getattr(agent, "session_id", "") or "")
+    call_id = f"mcp_{uuid.uuid4().hex[:12]}"
+    if name == "delegate_task":
+        from tools.delegate_tool import detached_delegation
+        with detached_delegation():
+            result = invoke_tool(agent, name, args, task_id, tool_call_id=call_id)
+    else:
+        result = invoke_tool(agent, name, args, task_id, tool_call_id=call_id)
+    return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, default=str)
+
+
+def chat_hermes_tools(agent: Any) -> tuple[str, ...]:
+    """The Hermes tools a chat's own ACP agent is offered (GR7): each that the chat's own toolsets carry (sent to
+    the model, or deferred behind ``tool_search``), memory only with its store built (memory on for the
+    profile), never one of :data:`WITHHELD_TOOLS`."""
+    from agent.tool_executor import _tool_search_scoped_names
+    names = set(getattr(agent, "valid_tool_names", None) or ())
+    if not set(HERMES_CHAT_TOOLS) <= names:
+        names |= _tool_search_scoped_names(agent)
+    offered = []
+    for name in HERMES_CHAT_TOOLS:
+        if name not in names or name in WITHHELD_TOOLS:
+            continue
+        if name == "memory" and getattr(agent, "_memory_store", None) is None:
+            continue
+        offered.append(name)
+    return tuple(offered)
+
+
 # -- who gets a bridge -----------------------------------------------------------------------------
 
 def _subagent_id(agent: Any) -> str:
@@ -292,9 +461,10 @@ def _subagent_id(agent: Any) -> str:
     return found if isinstance(found, str) else ""
 
 
-def scope_for(agent: Any) -> Optional[Scope]:
+def scope_for(agent: Any, *, hermes_tools: bool = False) -> Optional[Scope]:
     """The scope an ACP *agent* would get, or ``None``: a thread without a visual grant, an agent that is no
-    live session's own, or a session none of whose viewers draws surfaces."""
+    live session's own, or a chat with nothing to offer (no viewer draws surfaces and, with *hermes_tools*,
+    none of the chat's Hermes tools is on)."""
     if subagent_id := _subagent_id(agent):
         from tools.worker_visuals import VisualTargets
         targets = getattr(agent, "_visual_targets", None)
@@ -313,16 +483,21 @@ def scope_for(agent: Any) -> Optional[Scope]:
     sid, session = found
     tools = (("ui_render", "ui_ask") if server._surface_toolset_offered(sid) else ()) + (
         ("canvas_edit",) if server._canvas_toolset_offered(sid) else ())
-    return Scope("chat", agent, tools, sid=sid, session=session) if tools else None
+    if hermes_tools:
+        tools += chat_hermes_tools(agent)
+    return Scope("chat", agent, tools, sid=sid, session=session,
+                 session_key=str(session.get("session_key") or "")) if tools else None
 
 
-def bridge_for(agent: Any) -> Optional[SurfaceBridge]:
+def bridge_for(agent: Any, *, hermes_tools: bool = False) -> Optional[SurfaceBridge]:
     """A started bridge for the ACP session a transport is starting for *agent*, or ``None`` when it gets no
-    surface tools. MB8: every ACP agent is offered one under the same two conditions, a viewer that draws
-    surfaces (:func:`scope_for`) and a model that is not local (MB7); there is no per-agent list or switch."""
+    tools. MB8: every ACP agent is offered one under the same two conditions, a viewer that draws surfaces
+    (:func:`scope_for`) and a model that is not local (MB7); there is no per-agent list or switch. A transport
+    whose agent runs the whole turn with its own tools passes *hermes_tools* for a chat's Hermes tool set
+    (GR7); one that forwards Hermes' tools in its prompt (the generic ACP client) does not."""
     from agent.inference_locality import agent_is_local
     from ui_surfaces import diagnostics
-    scope = scope_for(agent)
+    scope = scope_for(agent, hermes_tools=hermes_tools)
     if scope is None:
         return None
     if agent_is_local(agent):  # MB7: withheld, as the native toolsets are
@@ -332,6 +507,7 @@ def bridge_for(agent: Any) -> Optional[SurfaceBridge]:
     return SurfaceBridge(scope)
 
 
-__all__ = ["AGY_MCP_CALL_TIMEOUT_SECONDS", "BINDING_ENV", "CHAT_TOOLS", "MAX_ASK_SECONDS", "RELAY_SCRIPT",
-           "SERVER_NAME", "Scope", "SurfaceBridge", "bridge_for", "instructions", "native_schema", "scope_for",
+__all__ = ["AGY_MCP_CALL_TIMEOUT_SECONDS", "BINDING_ENV", "CHAT_SERVER_NAME", "CHAT_TOOLS", "HERMES_CHAT_TOOLS",
+           "MAX_ASK_SECONDS", "RELAY_SCRIPT", "SERVER_NAME", "TOOL_SPLIT", "WITHHELD_TOOLS", "Scope", "SurfaceBridge",
+           "bridge_for", "chat_hermes_tools", "hermes_schema", "instructions", "native_schema", "scope_for",
            "tool_schemas"]
