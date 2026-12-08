@@ -356,6 +356,11 @@ async def mcp_oauth_callback(
         None,
     )
     if flow is None:
+        # A gateway flow (``keys.sign_in`` with ``keys.oauth_callback_base``) redirects here too; it
+        # lives in this process's session registry, not the dashboard's own flow store.
+        from tui_gateway.mcp_oauth_sessions import flow_for_callback
+        flow = flow_for_callback(server_name, state)
+    if flow is None:
         return HTMLResponse("<h1>OAuth flow expired</h1><p>Return to Hermes and try again.</p>", status_code=404)
     try:
         flow.deliver_callback(code=code, state=state, error=error, iss=iss)

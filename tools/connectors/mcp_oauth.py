@@ -261,10 +261,19 @@ def _pinned_redirect_uri(cfg: dict) -> str:
     return f"http://{host}:{oauth['redirect_port']}/callback"
 
 
-def choose_callback_receiver(flow, cfg: dict, client_redirect_uri: Optional[str] = None):
-    """Set the redirect consumed by the SDK and return the optional backend HTTP receiver."""
+def choose_callback_receiver(
+        flow, cfg: dict, client_redirect_uri: Optional[str] = None, *,
+        external_redirect_uri: Optional[str] = None):
+    """Set the redirect consumed by the SDK and return the optional backend HTTP receiver.
+
+    ``external_redirect_uri`` is a caller-validated URL served by the dashboard's callback route
+    (``keys.oauth_callback_base``); a pinned loopback registration still wins over it, because the
+    vendor only accepts the registered URI."""
     if _pinned_loopback(cfg):
         flow.redirect_uri = _pinned_redirect_uri(cfg)
+        return None
+    if external_redirect_uri is not None:
+        flow.redirect_uri = external_redirect_uri
         return None
     if client_redirect_uri is not None:
         flow.redirect_uri = _validate_client_redirect_uri(client_redirect_uri)

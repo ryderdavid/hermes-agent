@@ -65,8 +65,8 @@ def env(tmp_path, monkeypatch, caplog):
                 on_done()
             state.done.set()
 
-    def receiver(flow, cfg, client_redirect_uri=None):
-        flow.redirect_uri = "http://127.0.0.1:49999/callback"
+    def receiver(flow, cfg, client_redirect_uri=None, *, external_redirect_uri=None):
+        flow.redirect_uri = external_redirect_uri or "http://127.0.0.1:49999/callback"
 
     monkeypatch.setattr(sessions, "run_worker", worker)
     monkeypatch.setattr(sessions, "choose_callback_receiver", receiver)
@@ -176,3 +176,114 @@ def test_a_key_slot_is_not_a_sign_in(env):
 def test_unknown_id(env):
     assert _call("keys.sign_in", {"id": "oauth:nope"})["error"]["code"] == 4004
     assert env.flows == []
+
+
+# --- keys.oauth_callback_base (hermes-agent-m6e.5): the redirect the phone's browser can reach ----
+
+BASE = "https://mac.tailnet.test:8454"
+
+
+def _set_config(env, **extra):
+    from tui_gateway import server
+    cfg = yaml.safe_load((env.home / "config.yaml").read_text())
+    cfg.update(extra)
+    (env.home / "config.yaml").write_text(yaml.safe_dump(cfg))
+    server._drop_cfg_cache()
+
+
+def _dashboard_callback(query: str):
+    """The provider's redirect landing on the dashboard route (unauthenticated, as in production)."""
+    from starlette.testclient import TestClient
+    from hermes_cli import web_server
+    response = TestClient(web_server.app).get(f"/api/mcp/oauth/callback/notion?{query}")
+    assert_no_secret({"status": response.status_code, "body": response.text}, SECRETS)
+    return response
+
+
+@pytest.fixture
+def real_receiver(monkeypatch):
+    """The real receiver choice: an external redirect or a pinned registration binds no listener."""
+    from tools.connectors import mcp_oauth
+    monkeypatch.setattr(sessions, "choose_callback_receiver", mcp_oauth.choose_callback_receiver)
+
+
+def test_callback_base_routes_the_redirect_through_the_dashboard_and_finishes(env, real_receiver):
+    _set_config(env, keys={"oauth_callback_base": BASE + "/"})
+    url = _call("keys.sign_in", {"id": "oauth:notion"})["result"]["url"]
+    flow = env.flows[0]
+    assert flow.redirect_uri == f"{BASE}/api/mcp/oauth/callback/notion"
+    with sessions._sessions_lock:
+        assert all(rec["httpd"] is None for rec in sessions._sessions.values())  # no loopback listener
+    state = parse_qs(urlparse(url).query)["state"][0]
+
+    assert _dashboard_callback(f"code=good&state=wrong-{state}").status_code == 404
+    assert not flow.worker_done  # a wrong state is ignored; the flow still waits
+
+    response = _dashboard_callback(f"code=good&state={state}")
+    assert response.status_code == 200 and "Authorization received" in response.text
+    assert env.done.wait(5)
+    assert _call("keys.get", {"id": "oauth:notion"})["result"]["slot"]["status"] == "working"
+    assert env.reconnected == ["notion"]
+    assert _dashboard_callback(f"code=good&state={state}").status_code == 404  # no replay
+
+
+def test_a_loopback_flow_cannot_be_completed_through_the_dashboard(env):
+    url = _call("keys.sign_in", {"id": "oauth:notion"})["result"]["url"]
+    assert env.flows[0].redirect_uri == "http://127.0.0.1:49999/callback"
+    state = parse_qs(urlparse(url).query)["state"][0]
+    assert _dashboard_callback(f"code=good&state={state}").status_code == 404
+    assert not env.flows[0].worker_done
+
+
+def test_an_expired_external_flow_is_not_found(env, real_receiver):
+    _set_config(env, keys={"oauth_callback_base": BASE})
+    url = _call("keys.sign_in", {"id": "oauth:notion"})["result"]["url"]
+    with sessions._sessions_lock:
+        for rec in sessions._sessions.values():
+            rec["created_at"] -= sessions._SESSION_TTL_SECONDS + 1
+    state = parse_qs(urlparse(url).query)["state"][0]
+    assert _dashboard_callback(f"code=good&state={state}").status_code == 404
+
+
+def test_a_pinned_loopback_registration_keeps_its_redirect(env, real_receiver):
+    cfg = yaml.safe_load((env.home / "config.yaml").read_text())
+    cfg["mcp_servers"]["notion"]["oauth"] = {"client_id": "pinned", "redirect_port": 48123}
+    cfg["keys"] = {"oauth_callback_base": BASE}
+    (env.home / "config.yaml").write_text(yaml.safe_dump(cfg))
+    from tui_gateway import server
+    server._drop_cfg_cache()
+    url = _call("keys.sign_in", {"id": "oauth:notion"})["result"]["url"]
+    assert env.flows[0].redirect_uri == "http://127.0.0.1:48123/callback"
+    state = parse_qs(urlparse(url).query)["state"][0]
+    assert _dashboard_callback(f"code=good&state={state}").status_code == 404
+
+
+@pytest.mark.parametrize("base", [
+    "http://mac.tailnet.test:8454", "https://user:pw@mac.tailnet.test", "https://mac.tailnet.test/?a=1",
+    "https://mac.tailnet.test/#x", "ftp://mac.tailnet.test", "mac.tailnet.test", "https://", 8454])
+def test_an_unusable_callback_base_is_refused_before_any_flow(env, base):
+    _set_config(env, keys={"oauth_callback_base": base})
+    reply = _call("keys.sign_in", {"id": "oauth:notion"})
+    assert reply["error"]["code"] == 4420
+    assert reply["error"]["data"] == {"reason": "bad_callback_base"}
+    assert env.flows == []
+
+
+@pytest.mark.parametrize("base", ["", "   ", None])
+def test_an_empty_callback_base_keeps_the_loopback_redirect(env, base):
+    _set_config(env, keys={"oauth_callback_base": base})
+    _call("keys.sign_in", {"id": "oauth:notion"})
+    assert env.flows[0].redirect_uri == "http://127.0.0.1:49999/callback"
+
+
+def test_callback_redirect_uri_shapes():
+    f = credential_sign_in.callback_redirect_uri
+    assert f(None, "notion") is None
+    assert f("https://h.test:8454/", "notion") == "https://h.test:8454/api/mcp/oauth/callback/notion"
+    assert f("https://h.test/hermes", "a/b c") == "https://h.test/hermes/api/mcp/oauth/callback/a%2Fb%20c"
+    assert f("http://127.0.0.1:9119", "notion") == "http://127.0.0.1:9119/api/mcp/oauth/callback/notion"
+
+
+def test_the_config_key_is_settable():
+    from hermes_cli.config import _validate_config_key
+    assert _validate_config_key("keys.oauth_callback_base") == (True, None)

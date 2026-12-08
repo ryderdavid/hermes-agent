@@ -91,11 +91,15 @@ def _finished(rec: dict[str, Any], on_finished: Optional[Callable[[Any], None]])
 def start_flow(
     hermes_home: str, server_name: str, cfg: dict, *, reconnect_live: bool = False,
     url_timeout: float = 30.0, client_redirect_uri: Optional[str] = None,
+    external_redirect_uri: Optional[str] = None,
     on_finished: Optional[Callable[[Any], None]] = None) -> dict[str, Any]:
     """Begin an MCP OAuth flow and return ``{session_id, auth_url, flow}``; blocks up to
     ``url_timeout`` for the authorization URL. With ``client_redirect_uri`` (invalid values
-    raise ``ValueError``) no gateway-side listener is bound. ``on_finished(flow)`` runs on the
-    worker thread once the flow has ended (approved, failed or cancelled)."""
+    raise ``ValueError``) no gateway-side listener is bound. ``external_redirect_uri`` (validated
+    by the caller) is the dashboard's ``/api/mcp/oauth/callback/<server>`` on an external base: no
+    listener either, the dashboard route finds the flow with ``flow_for_callback``.
+    ``on_finished(flow)`` runs on the worker thread once the flow has ended (approved, failed or
+    cancelled)."""
     from tools.mcp_dashboard_oauth import DashboardOAuthFlow
     if client_redirect_uri is not None:
         client_redirect_uri = _validate_client_redirect_uri(client_redirect_uri)
@@ -114,8 +118,13 @@ def start_flow(
     flow = DashboardOAuthFlow(
         flow_id=session_id, server_name=server_name, profile=None, hermes_home=hermes_home,
         redirect_uri="", reconnect_live=reconnect_live)
-    httpd = choose_callback_receiver(flow, cfg, client_redirect_uri)
+    httpd = choose_callback_receiver(
+        flow, cfg, client_redirect_uri, external_redirect_uri=external_redirect_uri)
     rec = register_flow(flow, httpd=httpd)
+    # A pinned loopback registration overrides the external redirect; only a flow that really
+    # redirects to the dashboard may be completed from there.
+    rec["external_callback"] = (
+        external_redirect_uri is not None and flow.redirect_uri == external_redirect_uri)
     threading.Thread(
         target=run_worker, args=(hermes_home, server_name, dict(cfg), reconnect_live),
         kwargs={"flow": flow, "on_done": lambda: _finished(rec, on_finished)},
@@ -141,6 +150,26 @@ def start_flow(
         raise
     # ``flow`` mirrors the provider-OAuth discriminator: open a URL then poll (no user_code).
     return {"session_id": session_id, "auth_url": auth_url, "flow": "pkce"}
+
+
+def flow_for_callback(server_name: str, state: Optional[str]):
+    """The flow a dashboard callback (``/api/mcp/oauth/callback/<server>``) belongs to: started
+    with an external redirect, still waiting for the browser, within the session TTL, and whose
+    ``state`` matches exactly. None otherwise; ``deliver_callback`` checks ``state`` again."""
+    if not state:
+        return None
+    cutoff = time.time() - _SESSION_TTL_SECONDS
+    with _sessions_lock:
+        recs = [r for r in _sessions.values()
+                if r.get("external_callback") and r["server_name"] == server_name
+                and r["created_at"] >= cutoff]
+    for rec in recs:
+        flow = rec["flow"]
+        expected = flow.expected_state
+        if (flow.status == "authorization_required" and expected is not None
+                and secrets.compare_digest(expected, state)):
+            return flow
+    return None
 
 
 def _lookup(
