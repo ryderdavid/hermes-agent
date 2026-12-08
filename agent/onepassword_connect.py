@@ -99,21 +99,31 @@ class ConnectClient:
         self._http = http
 
     def _get(self, path: str, params: Optional[dict] = None) -> Any:
+        return self.request("GET", path, params=params)
+
+    def request(self, method: str, path: str, *, params: Optional[dict] = None, json: Any = None) -> Any:
+        """One Connect REST call. ``None`` for HTTP 404 and for an empty success (a delete's 204).
+        Errors name the status, never a body (a write body carries the value)."""
         headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
+        kwargs: dict[str, Any] = {"params": params, "headers": headers}
+        if json is not None:
+            kwargs["json"] = json
         try:
             if self._http is not None:
-                response = self._http.get(self._base + path, params=params, headers=headers, timeout=_TIMEOUT)
+                response = self._http.request(method, self._base + path, timeout=_TIMEOUT, **kwargs)
             else:
                 # trust_env=False: the bearer token must never go through an HTTP(S)_PROXY.
                 with httpx.Client(timeout=_TIMEOUT, trust_env=False) as http:
-                    response = http.get(self._base + path, params=params, headers=headers)
+                    response = http.request(method, self._base + path, **kwargs)
         except httpx.HTTPError as exc:
             raise ConnectError("unreachable", f"Cannot reach 1Password Connect ({type(exc).__name__})") from None
         if response.status_code in (401, 403):
             raise ConnectError("unauthorized", "1Password Connect refused the token")
         if response.status_code == 404:
             return None
-        if response.status_code != 200:
+        if response.status_code == 204 or (200 <= response.status_code < 300 and not response.content):
+            return None
+        if response.status_code not in (200, 201):
             raise ConnectError("unreachable", f"1Password Connect answered HTTP {response.status_code}")
         try:
             return response.json()

@@ -303,6 +303,73 @@ def reset_secret_source_cache(hermes_home: str | os.PathLike | None = None) -> N
     _SECRET_SOURCE_RESTORE_BY_HOME.pop(home_key, None)
 
 
+def publish_source_value(hermes_home: str | os.PathLike, name: str, value: str | None, *,
+                         source: str = "onepassword") -> None:
+    """Apply ONE name's freshly resolved *value* (``None``: the mapping was removed) for *hermes_home*
+    without re-pulling every source: a keys-settings write re-resolves only the name it changed.
+
+    Updates the per-home snapshot every profile secret scope is built from. For the process's own home
+    outside a routed request it also writes ``os.environ``, with the same write record a full pass
+    keeps, so a later pass can still revoke it. A removal gives the name back to the profile's ``.env``
+    value, else the value it held before the source first wrote it, else nothing. Never logs a value."""
+    home = Path(hermes_home)
+    home_key = str(home.resolve())
+    with _SECRET_SOURCE_CACHE_LOCK:
+        values = dict(_SECRET_SOURCE_VALUES_BY_HOME.get(home_key, {}))
+        restore = dict(_SECRET_SOURCE_RESTORE_BY_HOME.get(home_key, {}))
+        if value is None:
+            values.pop(name, None)
+            restore.pop(name, None)
+        else:
+            values[name] = restore[name] = value
+            _SOURCE_SUPPLIED_NAMES.add(name)
+            _SOURCE_SUPPLIED_BY.setdefault(source, set()).add(name)
+        _SECRET_SOURCE_VALUES_BY_HOME[home_key] = values
+        _SECRET_SOURCE_RESTORE_BY_HOME[home_key] = restore
+        if not _publishes_process_env(home):
+            return
+        writes = _SECRET_SOURCE_WRITES_BY_HOME.setdefault(home_key, {})
+        earlier = writes.get(name)
+        current = os.environ.get(name)
+        if value is not None:
+            prior = earlier[2] if earlier is not None and earlier[1] == current else current
+            os.environ[name] = value
+            writes[name] = (source, value, prior)
+            _SECRET_SOURCES[name] = source
+            return
+        if earlier is not None:
+            writes.pop(name, None)
+            fallback = None
+            if current == earlier[1]:
+                from agent.secret_scope import load_env_file
+
+                fallback = load_env_file(home / ".env").get(name) or earlier[2]
+                if fallback is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = fallback
+            launch_policy = sys.modules.get("tui_gateway.launch_profile_policy")
+            if launch_policy is not None:
+                launch_policy.replace_launch_value(name, expected=earlier[1], value=fallback)
+        if not writes:
+            _SECRET_SOURCE_WRITES_BY_HOME.pop(home_key, None)
+        if _SECRET_SOURCES.get(name) == source:
+            _SECRET_SOURCES.pop(name, None)
+
+
+def _publishes_process_env(home: Path) -> bool:
+    """Whether a write for *home* belongs in the shared ``os.environ`` (the process's own home and not
+    a routed request, the same rule ``hermes_cli.config._publish_env_value`` follows)."""
+    try:
+        from agent.secret_scope import serves_routed_profile
+
+        if serves_routed_profile():
+            return False
+        return home.resolve() == _process_hermes_home().resolve()
+    except Exception:
+        return False
+
+
 def format_secret_source_suffix(env_var: str) -> str:
     """``" (from Bitwarden)"``-style suffix; ``""`` for .env/shell keys (only external sources are named)."""
     source = get_secret_source(env_var)
