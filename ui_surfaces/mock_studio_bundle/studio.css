@@ -90,3 +90,75 @@ body {
     transition: none;
   }
 }
+
+/* The artboard (design MS8b): frames per state and pack on one board the
+   owner zooms and pans. Colours are the app's, passed in: the board is
+   --hermes-board, captions --hermes-on-surface-variant, frame edges
+   --hermes-outline-variant. The single view is hidden meanwhile. */
+:root {
+  --hermes-board: transparent;
+  --hermes-on-surface-variant: #49454f;
+  --hermes-outline-variant: #cac4d0;
+}
+:root[data-artboard] #studio,
+:root[data-artboard] body > .mock-overlay {
+  display: none;
+}
+.artboard {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background: var(--hermes-board);
+}
+.artboard[hidden] {
+  display: none;
+}
+.board {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  --board-inv: 1;
+  --board-cap: 1;
+}
+.board-cell {
+  position: absolute;
+}
+.board-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  padding-bottom: calc(6px * var(--board-cap));
+  font: 500 calc(12px * var(--board-cap)) / 1.34 system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  color: var(--hermes-on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.board-mock {
+  position: absolute;
+  overflow: hidden;
+  box-sizing: border-box;
+  outline: calc(1px * var(--board-inv)) solid var(--hermes-outline-variant);
+  background: color-mix(in srgb, var(--hermes-outline-variant) 24%, transparent);
+}
+.board-cell[data-built] .board-mock {
+  background: transparent;
+}
+.board-overlay {
+  position: absolute;
+  pointer-events: none;
+}
+/* Pins and the outline keep their screen size at any zoom. */
+.board-overlay .mock-pin {
+  transform: scale(var(--board-inv));
+}
+.board-overlay .mock-outline {
+  border-width: calc(2px * var(--board-inv));
+  transition: none;
+}

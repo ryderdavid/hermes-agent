@@ -15,7 +15,8 @@ method = _registry.method
 
 # Feature keys of this gateway, reported in ``session.info.capabilities`` beside the thread keys.
 SURFACE_CAPABILITIES = ("ui.surfaces", "ui.a2ui", "ui.ask", "ui.canvas", "ui.canvas.create", "ui.canvas.actions",
-                        "ui.canvas.selection", "ui.canvas.patch_meta", "ui.mock", "ui.vega_lite", "ui.mcp_apps")
+                        "ui.canvas.selection", "ui.canvas.patch_meta", "ui.mock", "ui.mock.comment_frame",
+                        "ui.vega_lite", "ui.mcp_apps")
 SURFACE_TOOLSET = "ui_surfaces"
 # Session-record key: ``(tool, tool_call_id)`` of surface calls refused for a local model whose tool-result
 # row is not marked text-only yet (it is stored after the call returns).

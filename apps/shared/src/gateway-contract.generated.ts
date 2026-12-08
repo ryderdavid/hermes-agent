@@ -3483,6 +3483,12 @@ export interface SurfaceComment {
   n: number
   element_id: string
   label?: string | null
+  frame?: SurfaceCommentFrame | null
+}
+/** The artboard frame a mock comment was made on (``ui.mock.comment_frame``; ``ui_surfaces/selection.py`` checks the values). */
+export interface SurfaceCommentFrame {
+  state: string
+  pack: string
 }
 /** The MCP App surfaces displayed or selected in the client when the message was sent (openspec mcp-apps-host, design M4): their stored model context reaches the model with this message only. */
 export interface McpAppContext {
