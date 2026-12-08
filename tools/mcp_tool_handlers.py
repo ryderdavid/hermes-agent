@@ -356,6 +356,9 @@ def _handle_auth_error_and_retry(server_name: str, exc: BaseException, retry_cal
         result = _retry_once(server_name, retry_call, op_description, "auth recovery")
         if result is not None:
             return result
+    from agent import credential_status
+    credential_status.record_safely(credential_status.record_auth_failure, f"mcp_server:{server_name}",
+                                    credential_status.error_class_for(exc) or "oauth")
     return _strike(server_name, _NEEDS_REAUTH_MSG.format(s=server_name, detail=_auth_error_detail(exc)),
                    needs_reauth=True, server=server_name)
 
@@ -807,6 +810,8 @@ def _make_tool_handler(server_name: str, tool_name: str, tool_timeout: float, *,
                     server._pending_call_context = None
             if getattr(server, "_mark_session_proven", None) is not None:  # round-trip done: transport healthy
                 server._mark_session_proven()
+            from agent import credential_status  # last_used for the server's credential slots (D3)
+            credential_status.record_safely(credential_status.record_success, f"mcp_server:{server_name}")
             image_paths.clear()
             raw_results[:] = [result]
             return _render_call_tool_result(result, server_name, image_paths)

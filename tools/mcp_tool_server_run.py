@@ -530,6 +530,11 @@ class MCPServerRunMixin:
         rewrites them, a discovery pass has nothing new to try: every nudge replayed the same rejected
         refresh token, so a backend building agents (each one re-runs discovery while no server is
         connected) hit the authorization server once per session, enough for a rate-limit ban."""
+        from agent import credential_status
+        error_class = credential_status.error_class_for(root)
+        if error_class is not None:  # a refused key or sign-in shows on Settings › Keys (keys-settings D3)
+            credential_status.record_safely(credential_status.record_auth_failure,
+                                            f"mcp_server:{self.name}", error_class)
         if self._auth_type == "oauth" and _errors._is_auth_error(root):
             from hermes_constants import get_hermes_home
             from tools.mcp_oauth import HermesTokenStorage

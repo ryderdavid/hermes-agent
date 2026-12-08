@@ -1807,6 +1807,60 @@
       }
     },
     {
+      "name": "keys.get",
+      "summary": "One credential slot by id; never a value.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/KeysGetParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/KeysGetResult"
+        }
+      }
+    },
+    {
+      "name": "keys.list",
+      "summary": "Every credential slot (keys and sign-ins) with status, source and last four characters; never a value.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ProfileParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/KeysListResult"
+        }
+      }
+    },
+    {
+      "name": "keys.test",
+      "summary": "Make the cheapest real call for the slot's owner, record the status and return the slot; never a value.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/KeysGetParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/KeysTestResult"
+        }
+      }
+    },
+    {
       "name": "learning.delete",
       "summary": "Archive a skill (restorable via curator) or remove a memory chunk.",
       "params": [
@@ -25787,6 +25841,231 @@
           "timestamp"
         ],
         "title": "KanbanTranscriptRow",
+        "type": "object"
+      },
+      "KeySlot": {
+        "additionalProperties": false,
+        "description": "One credential slot. Times are Unix seconds. ``source`` is null for a sign-in slot (its OAuth\ntoken is not a key). ``last_error_class`` is ``http_401``, ``http_403``, ``provider_auth`` or\n``oauth``, never an error body.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "owner": {
+            "title": "Owner",
+            "type": "string"
+          },
+          "owner_kind": {
+            "$ref": "#/components/schemas/KeySlotOwnerKind"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/KeySlotKind"
+          },
+          "status": {
+            "$ref": "#/components/schemas/KeySlotStatus"
+          },
+          "last4": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last4"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeySlotSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "last_used": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Used"
+          },
+          "last_checked": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Checked"
+          },
+          "last_error_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Error Class"
+          }
+        },
+        "required": [
+          "id",
+          "display_name",
+          "owner",
+          "owner_kind",
+          "kind",
+          "status"
+        ],
+        "title": "KeySlot",
+        "type": "object"
+      },
+      "KeySlotKind": {
+        "enum": [
+          "key",
+          "sign_in"
+        ],
+        "title": "KeySlotKind",
+        "type": "string"
+      },
+      "KeySlotOwnerKind": {
+        "enum": [
+          "mcp_server",
+          "provider",
+          "plugin"
+        ],
+        "title": "KeySlotOwnerKind",
+        "type": "string"
+      },
+      "KeySlotSource": {
+        "enum": [
+          "1password",
+          "dotenv",
+          "missing"
+        ],
+        "title": "KeySlotSource",
+        "type": "string"
+      },
+      "KeySlotStatus": {
+        "enum": [
+          "working",
+          "failing",
+          "missing",
+          "needs_sign_in",
+          "set_untested"
+        ],
+        "title": "KeySlotStatus",
+        "type": "string"
+      },
+      "KeyTestOutcome": {
+        "enum": [
+          "working",
+          "failing",
+          "unreachable",
+          "needs_sign_in",
+          "missing",
+          "unsupported"
+        ],
+        "title": "KeyTestOutcome",
+        "type": "string"
+      },
+      "KeysGetParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "KeysGetParams",
+        "type": "object"
+      },
+      "KeysGetResult": {
+        "additionalProperties": false,
+        "properties": {
+          "slot": {
+            "$ref": "#/components/schemas/KeySlot"
+          }
+        },
+        "required": [
+          "slot"
+        ],
+        "title": "KeysGetResult",
+        "type": "object"
+      },
+      "KeysListResult": {
+        "additionalProperties": false,
+        "properties": {
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/KeySlot"
+            },
+            "title": "Slots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slots"
+        ],
+        "title": "KeysListResult",
+        "type": "object"
+      },
+      "KeysTestResult": {
+        "additionalProperties": false,
+        "description": "``slot`` is the slot after the test; ``message`` is plain text without any value.",
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/KeyTestOutcome"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "slot": {
+            "$ref": "#/components/schemas/KeySlot"
+          }
+        },
+        "required": [
+          "outcome",
+          "message",
+          "slot"
+        ],
+        "title": "KeysTestResult",
         "type": "object"
       },
       "Landing": {

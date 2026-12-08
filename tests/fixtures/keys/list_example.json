@@ -1,0 +1,82 @@
+{
+  "slots": [
+    {
+      "id": "MCP_FASTMAIL_API_KEY",
+      "display_name": "Fastmail key",
+      "owner": "fastmail",
+      "owner_kind": "mcp_server",
+      "kind": "key",
+      "status": "failing",
+      "last4": "WXYZ",
+      "source": "dotenv",
+      "last_used": 1796745600.0,
+      "last_checked": 1796745660.0,
+      "last_error_class": "http_401"
+    },
+    {
+      "id": "oauth:notion",
+      "display_name": "Notion sign-in",
+      "owner": "notion",
+      "owner_kind": "mcp_server",
+      "kind": "sign_in",
+      "status": "needs_sign_in",
+      "last4": null,
+      "source": null,
+      "last_used": null,
+      "last_checked": null,
+      "last_error_class": null
+    },
+    {
+      "id": "GH_PAT",
+      "display_name": "Github key (GH_PAT)",
+      "owner": "github",
+      "owner_kind": "mcp_server",
+      "kind": "key",
+      "status": "working",
+      "last4": "QRST",
+      "source": "1password",
+      "last_used": 1796749200.0,
+      "last_checked": null,
+      "last_error_class": null
+    },
+    {
+      "id": "WEATHER_API_KEY",
+      "display_name": "Weather key",
+      "owner": "weather",
+      "owner_kind": "plugin",
+      "kind": "key",
+      "status": "missing",
+      "last4": null,
+      "source": "missing",
+      "last_used": null,
+      "last_checked": null,
+      "last_error_class": null
+    },
+    {
+      "id": "ELEVENLABS_API_KEY",
+      "display_name": "ElevenLabs key",
+      "owner": "elevenlabs",
+      "owner_kind": "provider",
+      "kind": "key",
+      "status": "set_untested",
+      "last4": "LMNO",
+      "source": "dotenv",
+      "last_used": null,
+      "last_checked": null,
+      "last_error_class": null
+    },
+    {
+      "id": "gemini.key_ref",
+      "display_name": "Gemini API key",
+      "owner": "gemini",
+      "owner_kind": "provider",
+      "kind": "key",
+      "status": "working",
+      "last4": null,
+      "source": "1password",
+      "last_used": 1796752800.0,
+      "last_checked": 1796752800.0,
+      "last_error_class": null
+    }
+  ]
+}

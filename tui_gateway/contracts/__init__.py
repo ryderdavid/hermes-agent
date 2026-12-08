@@ -12,6 +12,7 @@ from . import (
     gemini,
     groups_bot_relay,
     i18n,
+    keys,
     liveness,
     machine,
     profiles_vault_complete_foreign_subagents,
