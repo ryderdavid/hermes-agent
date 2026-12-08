@@ -18,9 +18,9 @@ _PACKS = "android-m3e, ios-26, macos-26 or web-saas"
 MOCK_RENDER_SCHEMA = {
     "name": "mock_render",
     "description": (
-        "Mock a screen of software the user is designing, as one scriptless HTML/CSS/SVG fragment styled by a "
-        f"bundled platform pack ({_PACKS}). Use it for app or web screens the user plans to build; a briefing, "
-        "deck or document is never a mock. Revise an existing mock with mock_edit, never by rendering again.\n"
+        "Mock a screen of an app or website the user plans to build. The mock is one scriptless HTML/CSS/SVG "
+        f"fragment styled by a bundled platform pack ({_PACKS}). A briefing, deck or document is never a mock. "
+        "Revise an existing mock with mock_edit, never by rendering again.\n"
         "Rules (a call that breaks one is refused and nothing is stored):\n"
         "- No script of any kind: no <script>, no on* attributes, no style or id attributes, no frames, forms or "
         "links to other files. URLs only as #fragment or data:image/...; CSS has no url() but data:image, no "
@@ -63,9 +63,10 @@ MOCK_RENDER_SCHEMA = {
 MOCK_EDIT_SCHEMA = {
     "name": "mock_edit",
     "description": (
-        "Change a mock with data-mid operations, applied all or nothing on top of base_revision (the revision "
-        "your last mock result gave). A stale base_revision is refused with the current revision and what "
-        "changed. Inserted markup follows the mock_render rules and the result is linted again.\n"
+        "Change an existing mock with data-mid operations, applied all or nothing. They apply on top of "
+        "base_revision (the revision your last mock result gave). A stale base_revision is refused with the "
+        "current revision and what changed. Inserted markup follows the mock_render rules and the result is "
+        "linted again.\n"
         "ops is a list:\n"
         '  {"op":"replace_text","mid":"row_2_title","value":"New text"}   (the element\'s own text)\n'
         '  {"op":"set_attr","mid":"filter_waiting","name":"aria-pressed","value":"true"}\n'
