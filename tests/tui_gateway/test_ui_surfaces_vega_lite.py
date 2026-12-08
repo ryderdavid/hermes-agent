@@ -146,6 +146,19 @@ def test_the_vega_lite_guidance_is_there_only_when_a_viewer_advertised_it(gw):
     assert server._surface_vega_lite_offered("ui-1")
 
 
+def test_brushing_is_taught_and_shown_on_the_default_pointer_events():
+    """A finger dragging on a phone fires pointer and touch events, never mousedown or mousemove, so a brush on
+    ``[mousedown, mouseup] > mousemove`` never moves: the guidance and the brushing fixture use the default
+    interval selection (hermes-agent-dc5.39)."""
+    assert 'interval selection and no "on"' in VEGA_LITE_GUIDANCE and "pointer events" in VEGA_LITE_GUIDANCE
+    spec = load("vega_lite/valid_brush_datasets.json")["payload"]["spec"]
+    (brush,) = [p["select"] for p in spec["params"] if isinstance(p.get("select"), dict)
+                and p["select"].get("type") == "interval"]
+    assert "on" not in brush, brush
+    assert "mouse" not in json.dumps(spec)
+    vega_lite.check(load("vega_lite/valid_brush_datasets.json")["payload"])  # still a valid view
+
+
 def test_the_prompt_asks_the_agent_for_its_mark(monkeypatch):
     """``agent/system_prompt.py`` hands the agent's ``_surface_vega_lite`` to the section."""
     from agent import system_prompt

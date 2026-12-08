@@ -208,3 +208,54 @@ def test_resume_lists_a_pending_decision_once(tmp_path, monkeypatch):
     finally:
         mgr.cancel_for_session(stored, reason="test")
         server.handle_request({"jsonrpc": "2.0", "id": 9, "method": "session.close", "params": {"session_id": sid}})
+
+
+def _scope_decision_lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records
+            if r.name == "tui_gateway.methods_scope" and r.levelname == "INFO" and r.getMessage().startswith("scope decision")]
+
+
+def test_each_settled_decision_logs_one_info_line_with_its_outcome_and_duration(tmp_path, monkeypatch, caplog):
+    """hermes-agent-dc5.39: one INFO line per decision (request id, decision, outcome, ms), whether it was answered
+    over the server request, answered by RPC, or expired; no paths or project names."""
+    import logging
+    import re
+
+    vb, p_vb = _seed(tmp_path, monkeypatch)
+    monkeypatch.setattr(server, "_schedule_agent_build", lambda sid: None)
+    monkeypatch.setattr(server, "_start_agent_build", lambda sid, session: None)
+    created = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "session.create", "params": {}})
+    assert "error" not in created, created
+    sid = created["result"]["session_id"]
+    stored = created["result"]["stored_session_id"]
+    mgr = get_scope_consent_manager()
+    monkeypatch.setattr(server_requests, "_answerable", lambda _sid: True)
+
+    def ask(timeout: float = 5.0) -> dict:
+        return mgr.request_decision(get_session_scope(stored), operation="read_file", access_mode="read",
+                                    target_path=str(vb / "README.md"), destination_project_id=p_vb,
+                                    destination_project_name="VoiceBar", destination_root=str(vb),
+                                    timeout_seconds=timeout)
+
+    try:
+        caplog.set_level(logging.INFO, logger="tui_gateway.methods_scope")
+        write, sent = _answer_like_the_app("deny", None)
+        monkeypatch.setattr(server_requests, "_write", write)
+        assert ask().get("status") == "resolved"
+        request_id = next(f["params"]["request_id"] for f in sent if f.get("method") == "scope_decision")
+        (line,) = _scope_decision_lines(caplog)
+        found = re.fullmatch(r"scope decision request_id=(\S+) operation=read_file decision=deny outcome=resolved "
+                             r"reason=- ms=(\d+)", line)
+        assert found and found.group(1) == request_id, line
+        assert int(found.group(2)) < 2000
+        assert str(vb) not in line and "VoiceBar" not in line
+
+        caplog.clear()
+        monkeypatch.setattr(server_requests, "_write", lambda frame: True)  # delivered, never answered
+        assert ask(timeout=0.3).get("status") == "expired"
+        (line,) = _scope_decision_lines(caplog)
+        assert re.fullmatch(r"scope decision request_id=\S+ operation=read_file decision=deny outcome=expired "
+                            r"reason=expired ms=\d+", line), line
+        assert int(line.rsplit("ms=", 1)[1]) >= 250
+    finally:
+        server.handle_request({"jsonrpc": "2.0", "id": 9, "method": "session.close", "params": {"session_id": sid}})

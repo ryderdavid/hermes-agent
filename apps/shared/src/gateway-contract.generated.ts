@@ -3902,6 +3902,7 @@ export interface SessionBranchStoredResult {
   message_count: number
   messages_omitted: boolean
   info: SessionLiveInfo
+  scope?: SessionScopeInfo | null
 }
 /** ``session_id`` is the STORED id (or an exact title); the reply's ``session_id`` is the runtime id. */
 export interface SessionResumeParams {

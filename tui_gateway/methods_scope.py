@@ -468,6 +468,21 @@ def _handle_consent_transition(req, decision: str, chosen_project_id: str | None
     )
 
 
+def _log_scope_decision(req, outcome: dict) -> None:
+    """One INFO line per settled scope decision: its request id, the decision, the outcome and the time from
+    the request to its settlement (a bind includes its transition), so a slow bind can be measured
+    (hermes-agent-dc5.39). No paths, project names or prompt text."""
+    import logging
+    import time
+
+    ms = max(0, round((time.time() - req.created_at) * 1000))
+    logging.getLogger("tui_gateway.methods_scope").info(
+        "scope decision request_id=%s operation=%s decision=%s outcome=%s reason=%s ms=%d",
+        req.request_id, req.operation, outcome.get("decision") or "-", outcome.get("status") or "-",
+        outcome.get("reason") or "-", ms,
+    )
+
+
 def _install_scope_runtime_hooks() -> None:
     from agent.session_scope import set_scratch_persist_hook
     from agent.session_scope_confinement import get_scope_consent_manager
@@ -476,6 +491,7 @@ def _install_scope_runtime_hooks() -> None:
     mgr = get_scope_consent_manager()
     mgr.set_emitter(_emit_scope_decision_via_gateway)
     mgr.set_transition_handler(_handle_consent_transition)
+    mgr.set_decision_listener(_log_scope_decision)
 
 
 @method("scope.get")
