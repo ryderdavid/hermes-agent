@@ -133,8 +133,9 @@ def _chat_session_started(agent: Any, worker: AntigravityWorker, history: list[d
 
 def _surface_bridge(agent: Any) -> Any:
     """The surfaces MCP bridge this session is offered (openspec surface-mcp-bridge), started before agy, which
-    waits only about 10 s for its MCP servers; ``None`` without one. A bridge that cannot start costs the
-    session its cards, never the turn."""
+    drops an MCP server slow to start (agy 1.5.21 dropped one that took 16 s, hermes-agent-0ee.10; how long it
+    waits is unverified: about 10 s was assumed, agy's changelog is said to name 60 s); ``None`` without one. A
+    bridge that cannot start costs the session its cards, never the turn."""
     try:
         from agent.transports.surface_mcp_bridge import bridge_for
         # agy runs the whole turn with its own tools, so a chat is offered its Hermes tool set too (GR7).
