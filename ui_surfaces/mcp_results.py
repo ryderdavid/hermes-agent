@@ -98,11 +98,17 @@ def mapper_for(server: str, tool: str) -> tuple[Mapper, str] | None:
 
 def interface_servers(tool_names) -> list[str]:
     """The MCP servers among *tool_names* (registry names, ``mcp__<server>__<tool>``) that have an interface
-    Hermes can draw: a mapped tool. Sorted, so a prompt built from it is stable."""
+    Hermes can draw: a mapped tool (rung 1), or a tool whose discovery recorded a ``ui://`` view (rung 2). Sorted,
+    so a prompt built from it is stable."""
+    from tools import mcp_tool as core
     from tools.mcp_tool_schema import mcp_prefixed_tool_name
+    from tools.mcp_tool_scope import _key_name
     _load_builtins()
     names = set(tool_names or ())
-    return sorted({server for server, tool in _MAPPERS if mcp_prefixed_tool_name(server, tool) in names})
+    with core._lock:
+        viewed = [(_key_name(key), tool) for key, tools in core._tool_ui_meta.items()
+                  for tool, ui in tools.items() if isinstance(ui, dict) and ui.get("resourceUri")]
+    return sorted({server for server, tool in [*_MAPPERS, *viewed] if mcp_prefixed_tool_name(server, tool) in names})
 
 
 def _parsed(structured: Any, text: str) -> Any:
