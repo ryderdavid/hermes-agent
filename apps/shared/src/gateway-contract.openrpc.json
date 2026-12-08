@@ -1933,6 +1933,24 @@
       }
     },
     {
+      "name": "keys.sign_in",
+      "summary": "Start the existing MCP OAuth flow for an oauth:<server> slot and return its authorization URL without waiting for the browser; a flow already waiting is reopened. On completion the owner's status is recorded and only that server reconnects. The redirect is the gateway host's loopback listener. data.reason not_a_sign_in for a key slot; unknown id 4004.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/KeysGetParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/KeysSignInResult"
+        }
+      }
+    },
+    {
       "name": "keys.test",
       "summary": "Make the cheapest real call for the slot's owner, record the status and return the slot; never a value.",
       "params": [
@@ -26279,6 +26297,37 @@
           "nonce"
         ],
         "title": "KeysSetParams",
+        "type": "object"
+      },
+      "KeysSignInResult": {
+        "additionalProperties": false,
+        "description": "``url`` (http/https) is the authorization page to open in a browser; the existing MCP OAuth\ncallback finishes the exchange and the owner's status follows, so re-read ``keys.get``. ``slot``\nis the slot after sign-in, only when it completed without a browser step.",
+        "properties": {
+          "slot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeySlot"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Url"
+          }
+        },
+        "title": "KeysSignInResult",
         "type": "object"
       },
       "KeysTestResult": {
