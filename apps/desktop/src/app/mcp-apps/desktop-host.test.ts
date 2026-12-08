@@ -139,6 +139,28 @@ describe('Hermes.app MCP App desktop host', () => {
     expect(bridge.post).toHaveBeenCalledWith('mcp:w:1', { jsonrpc: '2.0', id: 1, result: { protocolVersion: '2026-01-26' } })
   })
 
+  it('forwards what the view posts while it is still opening, in order, once its transport exists', async () => {
+    const { bridge, flush, push, requests, viewMessage } = setup()
+
+    let finishOpen: (value: { opened: boolean; viewId: string }) => void = () => {}
+    bridge.open.mockImplementationOnce((spec: { surfaceId: string }) => new Promise(resolve => {
+      // The view loads and posts its handshake and a notification before open() resolves.
+      viewMessage({ viewId: spec.surfaceId, message: { jsonrpc: '2.0', id: 1, method: 'ui/initialize', params: {} }, gestureAgeMs: null })
+      viewMessage({ viewId: spec.surfaceId, message: { jsonrpc: '2.0', method: 'ui/notifications/initialized' }, gestureAgeMs: null })
+      finishOpen = resolve
+    }))
+    push({ session_id: 's1', session_key: 'k', surface_id: 'mcp:w:1' })
+    await flush()
+    expect(requests.filter(([method]) => method === 'ui.mcp.message')).toEqual([])
+
+    finishOpen({ opened: true, viewId: 'mcp:w:1' })
+    await flush()
+
+    const forwarded = requests.filter(([method]) => method === 'ui.mcp.message').map(([, params]) => (params?.message as { method: string }).method)
+    expect(forwarded).toEqual(['ui/initialize', 'ui/notifications/initialized'])
+    expect(bridge.post).toHaveBeenCalledWith('mcp:w:1', { jsonrpc: '2.0', id: 1, result: { protocolVersion: '2026-01-26' } })
+  })
+
   it('ignores a malformed push', async () => {
     const { bridge, flush, gateway, push } = setup()
 
