@@ -144,9 +144,10 @@ class McpBridge:
     def warm(self, timeout: float = WARM_TIMEOUT_SECONDS) -> Optional[str]:
         """Start the server once with no input, before agy connects; None when it came up cleanly,
         else why not. A Hermes home a process has not run under before gets its own dependency
-        environment on first launch (about 16 s and 800 MB on 2026-12-03); agy gives the session's
-        MCP servers 10 s, so a cold home lost the hermes server and the agent saw no tools
-        (hermes-agent-0ee.10). Warm, the server answers in under a second."""
+        environment on first launch (about 16 s and 800 MB on 2026-12-03); agy 1.5.21 gave up on the
+        session's MCP servers before that ("context deadline exceeded"; the exact wait is unverified), so a
+        cold home lost the hermes server and the agent saw no tools (hermes-agent-0ee.10). Warm, the server
+        answers in under a second."""
         log = open(self.log_path, "ab") if self.log_path else subprocess.DEVNULL
         cwd = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         try:

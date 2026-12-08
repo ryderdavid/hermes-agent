@@ -2,7 +2,8 @@
 
 ``agent_message_chunk`` / ``agent_thought_chunk`` are deltas (text accumulates, thoughts are stashed
 onto the next assistant entry); ``tool_call`` + its terminal ``tool_call_update`` become one assistant
-tool_call plus one tool result with a deterministic id from the ACP ``toolCallId``; ``plan`` becomes a
+tool_call plus one tool result with a deterministic id from the ACP ``toolCallId`` (named by agy's own ``name``
+field when it gives one, a Hermes bridge tool by its Hermes name, else ``antigravity.<kind>``); ``plan`` becomes a
 progress note only. agy 1.5.21 reports its plan as an ``update_steps`` tool call instead (``rawInput.steps``):
 it stays a tool call and its steps also become the same progress note. Each item yields at most one assistant
 and one tool entry, so roles alternate.
@@ -10,6 +11,7 @@ and one tool entry, so roles alternate.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import time
@@ -24,8 +26,22 @@ def tool_call_id(acp_tool_call_id: Any, title: str = "") -> str:
     return f"agy_{raw}"
 
 
-def tool_name(kind: Any) -> str:
-    return f"antigravity.{kind or 'tool'}"
+@functools.lru_cache(maxsize=1)
+def _hermes_mcp_prefixes() -> tuple[str, ...]:
+    """agy names an MCP tool ``mcp_<server>_<tool>``; the Hermes bridge's servers, longest first."""
+    from agent.transports.surface_mcp_bridge import CHAT_SERVER_NAME, SERVER_NAME
+    return tuple(sorted({f"mcp_{SERVER_NAME}_", f"mcp_{CHAT_SERVER_NAME}_"}, key=len, reverse=True))
+
+
+def tool_name(kind: Any, name: Any = None) -> str:
+    """A tool row's name: agy's own ``name`` (a non-standard ``tool_call`` field; agy 1.5.25 names an MCP call
+    ``mcp_hermes_skills_list``), a Hermes bridge tool by its Hermes name (``skills_list``), else
+    ``antigravity.<kind>`` when agy names none."""
+    raw = str(name or "").strip()
+    for prefix in _hermes_mcp_prefixes():
+        if raw.startswith(prefix) and len(raw) > len(prefix):
+            return raw[len(prefix):]
+    return raw or f"antigravity.{kind or 'tool'}"
 
 
 def _args_of(raw_input: Any) -> dict:
@@ -71,6 +87,7 @@ class _Tool:
     args: dict
     started: float
     content: str = ""
+    name: str = ""  # agy's own tool name, when it gives one
 
 
 @dataclass
@@ -125,9 +142,10 @@ class AntigravityACPProjector:
     def _on_tool_call(self, update: dict) -> None:
         call_id = tool_call_id(update.get("toolCallId"), str(update.get("title") or ""))
         args = _args_of(update.get("rawInput"))
-        tool = _Tool(str(update.get("title") or ""), str(update.get("kind") or "tool"), args, time.monotonic())
+        tool = _Tool(str(update.get("title") or ""), str(update.get("kind") or "tool"), args, time.monotonic(),
+                     name=tool_name(update.get("kind") or "tool", update.get("name")))
         self._tools[call_id] = tool
-        self._fire("on_tool_started", call_id, tool_name(tool.kind), tool.args, tool.title)
+        self._fire("on_tool_started", call_id, tool.name, tool.args, tool.title)
         self._steps_note(args)
         if update.get("status") in _TERMINAL_TOOL_STATUSES:
             self._on_tool_update(update)
@@ -136,7 +154,8 @@ class AntigravityACPProjector:
         call_id = tool_call_id(update.get("toolCallId"), str(update.get("title") or ""))
         tool = self._tools.get(call_id)
         if tool is None:  # an update for a call we never saw start: project it on its own
-            tool = _Tool(str(update.get("title") or ""), str(update.get("kind") or "tool"), {}, time.monotonic())
+            tool = _Tool(str(update.get("title") or ""), str(update.get("kind") or "tool"), {}, time.monotonic(),
+                         name=tool_name(update.get("kind") or "tool", update.get("name")))
             self._tools[call_id] = tool
         if update.get("rawInput") is not None and update.get("sessionUpdate") == "tool_call_update":
             tool.args = _args_of(update.get("rawInput"))  # input that arrives after the call started
@@ -150,11 +169,11 @@ class AntigravityACPProjector:
         self._tools.pop(call_id, None)
         is_error = status == "failed"
         result = tool.content or f"status={status}"
-        self._fire("on_tool_completed", call_id, tool_name(tool.kind), tool.args, result, is_error,
+        self._fire("on_tool_completed", call_id, tool.name, tool.args, result, is_error,
                    time.monotonic() - tool.started)
         assistant = self._assistant(self._take_text() or None)
         assistant["tool_calls"] = [{"id": call_id, "type": "function", "function": {
-            "name": tool_name(tool.kind),
+            "name": tool.name,
             "arguments": json.dumps({"title": tool.title, **tool.args}, ensure_ascii=False, sort_keys=True)}}]
         self.messages += [assistant, {"role": "tool", "tool_call_id": call_id,
                                       "content": ("[error] " if is_error else "") + result[:4000]}]

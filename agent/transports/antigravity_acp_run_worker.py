@@ -132,7 +132,7 @@ class AcpRunAttempt:
         profile = seal_mod.write_profile(self.seal(), self.acp_dir / "seal.sb")
         seal_mod.sealed_argv([self.executable], profile)  # fail before spawning when the seal cannot run
         self.bridge = McpBridge(self._server_env(), log_path=str(self.acp_dir / "mcp-server.log"))
-        why = self.bridge.warm()  # before agy: it waits only 10 s for the session's MCP servers
+        why = self.bridge.warm()  # before agy: it drops an MCP server slow to start (its wait is unverified)
         if why:
             logger.warning("Antigravity attempt: %s", why)
         self.mcp_servers = (self.bridge.relay_server(),)

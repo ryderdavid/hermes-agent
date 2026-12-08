@@ -45,7 +45,9 @@ Code: `agent/antigravity_route.py` (provider, models, settings),
   computer-use, messaging and cron tools are not offered: `agy` uses its own.
   `agy` 1.5.25 shows them to its model as `mcp_hermes_<tool>` (e.g.
   `mcp_hermes_skills_list`) and, in its `default` mode, asks permission
-  before every MCP call, so each one raises the chat's approval card.
+  before every MCP call, so each one raises the chat's approval card. Its
+  tool rows show the Hermes tool name (`skills_list`); `agy`'s own tools show
+  by the `name` `agy` gives, else `antigravity.<kind>`.
 - **Subscription only.** No credential is passed and Hermes never calls ACP
   `authenticate`; `GEMINI_API_KEY`, `GOOGLE_API_KEY`, Google Cloud and
   `GOOGLE_GENAI_*` variables are stripped from `agy`'s environment. A chat
@@ -53,9 +55,14 @@ Code: `agent/antigravity_route.py` (provider, models, settings),
   so is a guess until a key sign-in is recorded). Route A never spends
   metered money.
 - **No Hermes extras.** No fallback model, no Hermes compression (`agy`
-  manages its own context), no token counts or cost (ACP reports none),
-  text attachments only. Auxiliary tasks (titles, summaries) never run on
-  route A.
+  manages its own context), no cost, text attachments only. Auxiliary tasks
+  (titles, summaries) never run on route A.
+- **What `agy` reports is used.** Its `usage_update` (context in use of a
+  1,048,576 window) is the chat's context ring; the token `usage` on each
+  prompt result goes into the chat's token counts. Its generated title
+  (`session_info_update`) names a chat that has no title or only Hermes'
+  placeholder; the owner's title, or one the auxiliary title model already
+  wrote, is never replaced.
 
 ### What `agy` does without asking
 

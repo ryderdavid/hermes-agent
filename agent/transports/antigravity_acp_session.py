@@ -200,6 +200,7 @@ class TurnOutcome:
     # prompt with a JSON-RPC error, kept in ``rpc_error``), ``refusal`` (stopReason refusal).
     kind: Optional[str] = None
     rpc_error: Optional[dict] = None
+    usage: Optional[dict] = None  # the prompt result's token ``usage`` (ACP Usage), when agy reported it
 
 
 @dataclass
@@ -266,6 +267,10 @@ class AntigravitySession:
         self._turn_options: Optional[list[dict]] = None  # the last config_option_update in this turn
         self.last_turn: Optional[dict[str, Any]] = None
         self.turn_log_lines: list[str] = []  # capacity and retry lines agy logged during the last turn
+        # agy 1.5.25 also reports the title it generated (``session_info_update``) and the context it holds
+        # (``usage_update`` ``{used, size}``); the latest of each, for a chat to use (gemini-chat-routes GR5).
+        self.title: Optional[str] = None
+        self.context_usage: Optional[dict[str, int]] = None
 
     # -- state --------------------------------------------------------------------------------
     def _set_state(self, state: str) -> None:
@@ -479,6 +484,18 @@ class AntigravitySession:
             self.config_options = list(options)
             self._turn_options = self.config_options
 
+    def _on_session_report(self, update: dict) -> None:
+        """agy's own title (``session_info_update``; a null title leaves the last one) and its context in use
+        (``usage_update``; both counts must be whole numbers, ``size`` above zero)."""
+        if update.get("sessionUpdate") == "session_info_update":
+            title = update.get("title")
+            if isinstance(title, str) and title.strip():
+                self.title = title.strip()
+            return
+        used, size = update.get("used"), update.get("size")
+        if all(isinstance(v, int) and not isinstance(v, bool) for v in (used, size)) and size > 0 and used >= 0:
+            self.context_usage = {"used": used, "size": size}
+
     def _option_switches(self) -> list[str]:
         """A model or thinking level that ended this turn different from the confirmed one (e.g. a fallback)."""
         options, self._turn_options = self._turn_options, None
@@ -537,12 +554,13 @@ class AntigravitySession:
 
     def _finish_turn(self, result: dict) -> TurnOutcome:
         stop = result.get("stopReason")
+        usage = dict(result["usage"]) if isinstance(result.get("usage"), dict) else None
         if stop == "cancelled":
-            return TurnOutcome("interrupted", stop)
+            return TurnOutcome("interrupted", stop, usage=usage)
         if stop in ("refusal",):
             return TurnOutcome("error", stop, error=f"{REFUSAL_TEXT} (stopReason: refusal).", stage="turn",
-                               kind="refusal")
-        return TurnOutcome("completed", stop)  # end_turn; max_tokens completes with OUTPUT_LIMIT_WARNING
+                               kind="refusal", usage=usage)
+        return TurnOutcome("completed", stop, usage=usage)  # end_turn; max_tokens completes with OUTPUT_LIMIT_WARNING
 
     def _lost_text(self, client: AntigravityACPClient) -> str:
         return (f"Antigravity worker process ended during the turn (exit code {client.returncode()}); "
@@ -626,9 +644,12 @@ class AntigravitySession:
             if note.get("method") != "session/update":
                 continue
             update = (note.get("params") or {}).get("update") or {}
-            if update.get("sessionUpdate") == "config_option_update":
+            kind = update.get("sessionUpdate")
+            if kind == "config_option_update":
                 with contextlib.suppress(Exception):
                     self._on_config_update(update)
+            elif kind in ("session_info_update", "usage_update"):
+                self._on_session_report(update)
             if self.on_update:
                 with contextlib.suppress(Exception):
                     self.on_update(update)

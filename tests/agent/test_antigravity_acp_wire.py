@@ -41,7 +41,7 @@ def test_request_reply_and_notifications(client_for):
     pending = client.send_request("session/prompt", {"sessionId": new["sessionId"],
                                                      "prompt": [{"type": "text", "text": "hi"}]})
     assert wait_until(lambda: pending.poll() is not None, timeout=10)
-    assert pending.poll() == {"stopReason": "end_turn"}
+    assert pending.poll()["stopReason"] == "end_turn"
     updates = []
     while (note := client.take_notification()) is not None:
         updates.append(note["params"]["update"]["sessionUpdate"])
