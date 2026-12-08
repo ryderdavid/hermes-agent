@@ -9,7 +9,10 @@ terminal error naming its stage; nothing is retried on another model, backend, p
 A chat on provider ``antigravity`` (openspec gemini-chat-routes) runs here too: its worker is attached by
 :func:`agent.antigravity_chat.ensure_chat_worker`, its ACP session stays open between turns and after an
 interrupt agy honoured in time, and a fresh session is resumed (verified agy only) or re-seeded from the
-chat's transcript. A chat never falls back to another model and refuses an API-key sign-in.
+chat's transcript. A chat never falls back to another model and refuses an API-key sign-in. Its turn maps per
+GR5 (output-limit and model-switch warnings, refusal as an error, text only), agy runs in its ``default`` mode
+and asks through the chat's own approval card (GR6), and every failure is one named line with Retry and Change
+model (GR11, :mod:`agent.antigravity_failures`).
 """
 
 from __future__ import annotations
@@ -63,17 +66,22 @@ def _ensure_session(agent: Any, worker: AntigravityWorker, projector_ref: dict,
                     history: Optional[list[dict]] = None) -> None:
     """Spawn, handshake and select once per worker; a follow-up reuses the live session."""
     if worker.session is not None:
+        # A kept session projects into this turn's projector and reports to this turn's agent (a chat's agent
+        # may have been rebuilt since): the callbacks bound at start-up would feed the first turn's.
+        worker.session.on_update = lambda update: projector_ref["p"].feed(update)
+        worker.session.on_state = lambda state: _guarded(agent, "_touch_activity", f"antigravity worker {state}")
         if worker.is_chat:
             from agent.antigravity_chat import sync_selection
             sync_selection(worker)
         return
-    from agent.antigravity_permissions import PermissionRouter
+    from agent.antigravity_permissions import ChatPermissionRouter, PermissionRouter
     from agent.transports.antigravity_acp_session import AntigravitySession
     if worker.is_chat and not worker.executable:
         from agent.antigravity_route import NOT_INSTALLED
         raise AntigravityWorkerError("availability", f"{NOT_INSTALLED}: no usable Antigravity CLI was found.")
     acquire_slot(worker)
-    router = PermissionRouter(worker.owner_session_key, worker.subagent_id, worker.goal)
+    router = (ChatPermissionRouter if worker.is_chat else PermissionRouter)(
+        worker.owner_session_key, worker.subagent_id, worker.goal)
     worker.surface_bridge = _surface_bridge(agent)
     worker.session = AntigravitySession(
         worker.settings, worker.executable, worker.agent_version, cwd=worker.cwd, owner_home=worker.owner_home,
@@ -81,8 +89,10 @@ def _ensure_session(agent: Any, worker: AntigravityWorker, projector_ref: dict,
         on_permission=router.ask, on_permission_cancel=router.withdraw,
         on_state=lambda state: _guarded(agent, "_touch_activity", f"antigravity worker {state}"),
         mcp_servers=(worker.surface_bridge.relay_server(),) if worker.surface_bridge is not None else (),
-        # A chat runs only on the subscription and keeps its session through an honoured interrupt.
+        # A chat runs only on the subscription and in agy's default mode, and keeps its session through an
+        # honoured interrupt and a turn error agy answered (the caller closes it unless it was a quota limit).
         require_subscription=worker.is_chat, keep_on_cancel=worker.is_chat,
+        require_default_mode=worker.is_chat, keep_on_turn_error=worker.is_chat,
     )
     try:
         worker.session.start(resume_session_id=_resume_id(agent, worker))
@@ -160,6 +170,9 @@ def run_antigravity_acp_turn(agent: Any, *, user_message: Any, original_user_mes
         # Every turn (a follow-up runs on a fresh child): the server-reported identity, never a placeholder.
         from tools.delegate_tool_worker_rows import publish_runtime_identity
         publish_runtime_identity(agent, worker)
+        if worker.is_chat:
+            from agent.antigravity_chat import chat_prompt_text
+            user_message = chat_prompt_text(agent, user_message)
         outcome = worker.session.prompt(worker.next_prompt(user_message), interrupted=lambda: _interrupted(agent),
                                         timeout=worker.settings.turn_timeout_seconds)
     except AntigravityWorkerError as exc:
@@ -168,6 +181,9 @@ def run_antigravity_acp_turn(agent: Any, *, user_message: Any, original_user_mes
             park_idle(worker)  # a refused re-selection: the session itself is still good
         elif worker.is_chat and worker.state != "terminal":
             close_worker(worker, f"{exc.stage}_failed")  # never started: the next turn starts afresh
+        if worker.is_chat:
+            from agent.antigravity_failures import startup_failure
+            return _chat_failure(agent, worker, messages, startup_failure(exc, worker.settings.startup_timeout_seconds))
         return _result(agent, worker, messages, completed=False, error=str(exc), final_response=str(exc),
                        status="error")
     _publish_model_run(agent, worker)
@@ -178,7 +194,15 @@ def run_antigravity_acp_turn(agent: Any, *, user_message: Any, original_user_mes
     if getattr(agent, "_session_db", None) is not None:
         with suppress(Exception):
             agent._flush_messages_to_session_db(messages)
-    kept = worker.is_chat and outcome.status == "interrupted" and worker.session.state != "terminal"
+    failure = None
+    if worker.is_chat:
+        _chat_turn_warnings(agent, worker)
+        if outcome.status in ("error", "timeout"):
+            from agent.antigravity_failures import turn_failure
+            failure = turn_failure(outcome, worker.session.turn_log_lines)
+    alive = worker.session.state != "terminal"
+    kept = worker.is_chat and alive and (
+        outcome.status == "interrupted" or (failure is not None and failure.keeps_session))
     if outcome.status == "completed" or kept:
         park_idle(worker)
     else:
@@ -186,6 +210,10 @@ def run_antigravity_acp_turn(agent: Any, *, user_message: Any, original_user_mes
     error = outcome.error if outcome.status in ("error", "timeout") else None
     if outcome.forced_termination and outcome.error:
         agent._antigravity_forced_note = outcome.error
+    if failure is not None:
+        agent._antigravity_last_error = {"stage": outcome.stage or "turn", "message": str(outcome.error or "")}
+        return _chat_failure(agent, worker, messages, failure, partial=final_text,
+                             tool_iterations=projector.tool_iterations)
     return _result(agent, worker, messages, completed=outcome.status == "completed", error=error,
                    final_response=final_text if outcome.status == "completed" else (final_text or error),
                    status=outcome.status, tool_iterations=projector.tool_iterations)
@@ -210,6 +238,28 @@ def _result(agent: Any, worker: AntigravityWorker, messages: list, *, completed:
         **({"model_runs": [dict(worker.session.last_turn)]}
            if worker.session is not None and worker.session.last_turn else {}),
     }
+
+
+def _chat_failure(agent: Any, worker: AntigravityWorker, messages: list, failure: Any, *,
+                  partial: Optional[str] = None, tool_iterations: int = 0) -> dict[str, Any]:
+    """A route-A chat turn that failed: the GR11 line as the turn's error, Retry and Change model on its row
+    (``route_error`` -> ``error_surface``), the chat's model unchanged. Text agy streamed before it stays."""
+    logger.info("Antigravity chat turn failed: %s", failure.code)
+    result = _result(agent, worker, messages, completed=False, error=failure.message,
+                     final_response=partial or failure.message, status="error", tool_iterations=tool_iterations)
+    result["failure_reason"] = failure.failure_reason
+    result["failure_retryable"] = True
+    result["route_error"] = failure.route_error()
+    return result
+
+
+def _chat_turn_warnings(agent: Any, worker: AntigravityWorker) -> None:
+    """GR5's turn warnings: agy moved the model or thinking level, or stopped at its output limit."""
+    from agent.transports.antigravity_acp_session import OUTPUT_LIMIT_WARNING
+    turn = worker.session.last_turn if worker.session is not None else None
+    for warning in (turn or {}).get("warnings") or ():
+        if warning == OUTPUT_LIMIT_WARNING or str(warning).startswith("Antigravity switched the "):
+            _guarded(agent, "_emit_warning", warning)
 
 
 def _publish_model_run(agent: Any, worker: AntigravityWorker) -> None:

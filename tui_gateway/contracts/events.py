@@ -256,7 +256,8 @@ class UsageLimit(Payload):
 class ErrorSurface(Payload):
     """``agent/error_surface.py::_surface`` — advisory {layer, code, retryable} (+ identity, + auth hint,
     + ``resets_at`` epoch seconds when the provider named when its limit lifts, + ``usage_limit`` on a
-    usage-window plan's limit)."""
+    usage-window plan's limit, + ``message`` and ``actions`` on a route's own failure row: route A's
+    ``antigravity_*`` codes carry the one line the chat shows and ``["retry", "change_model"]``)."""
 
     layer: str
     code: str
@@ -265,6 +266,8 @@ class ErrorSurface(Payload):
     model: str | None = None
     resets_at: float | None = None
     usage_limit: UsageLimit | None = None
+    message: str | None = None
+    actions: list[str] | None = None
     model_config = Payload.model_config | {"extra": "allow"}
 
 

@@ -149,7 +149,7 @@ def test_a_mid_session_fallback_and_capacity_errors_become_warnings(tmp_path):
         assert turn["served"] == ["gemini-4-hydrogen"] and turn["mismatch"] is True
         warnings = turn["warnings"]
         assert warnings[0].startswith("agy records Gemini 4 Hydrogen (Medium) for this turn, not gemini-4-carbon")
-        assert "Antigravity switched the model from gemini-4-carbon to gemini-4-hydrogen mid-session" in warnings
+        assert "Antigravity switched the model from gemini-4-carbon to gemini-4-hydrogen" in warnings  # GR5 wording
         assert any("No capacity available for model gemini-4-neon" in w for w in warnings)
         session.prompt("quiet")
         assert "Antigravity switched" not in " ".join(session.last_turn.get("warnings", []))

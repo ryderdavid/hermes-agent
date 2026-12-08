@@ -17,6 +17,9 @@ from agent.transports.antigravity_acp import AntigravityACPError, AntigravityWor
 
 MODEL_CATEGORY = "model"
 EFFORT_CATEGORY = "thought_level"
+MODE_CATEGORY = "mode"
+#: agy's mode that asks before edits and commands; a chat runs only in it (gemini-chat-routes GR6).
+DEFAULT_MODE = "default"
 _STAGE = {MODEL_CATEGORY: "model_selection", EFFORT_CATEGORY: "effort_selection"}
 _LABEL = {MODEL_CATEGORY: "model", EFFORT_CATEGORY: "thinking level"}
 _MODEL_ALIASES = {
@@ -158,3 +161,30 @@ def select_options(request: Callable[[str, dict], dict], session_id: str, config
         effort_prov = {"requested": None, "value": _current(options, EFFORT_CATEGORY),
                        "source": "antigravity_default", "state": "antigravity_default"}
     return model_prov, effort_prov, options
+
+
+def ensure_default_mode(request: Callable[[str, dict], dict], session_id: str,
+                        config_options: list[dict]) -> tuple[Optional[str], list[dict]]:
+    """Set agy's ``mode`` option to ``default`` (asks before edits and commands) and confirm it (GR6). Returns
+    ``(reported mode or None when no mode option is advertised, final config options)``. Never selects
+    ``accept-edits`` or ``auto``; a session that reports another mode afterwards is refused."""
+    options = list(config_options or [])
+    option = find_option(options, MODE_CATEGORY)
+    if option is None:
+        return None, options
+    try:
+        result = request("session/set_config_option",
+                         {"sessionId": session_id, "configId": option["id"], "value": DEFAULT_MODE})
+    except AntigravityACPError as exc:
+        result = None
+        refused = f" agy refused it: {exc}."
+    else:
+        refused = ""
+    updated = result.get("configOptions") if isinstance(result, dict) else None
+    options = updated if isinstance(updated, list) else options
+    reported = _current(options, MODE_CATEGORY)
+    if reported != DEFAULT_MODE:
+        raise AntigravityWorkerError("mode_selection", (
+            f"Antigravity reports mode {reported!r} instead of {DEFAULT_MODE!r} (ask before edits and commands), so "
+            f"this chat did not start.{refused} Hermes runs Antigravity chats only in its default mode."))
+    return reported, options

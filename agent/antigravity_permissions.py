@@ -1,4 +1,5 @@
-"""ACP ``session/request_permission`` → the owning session's existing thread approval.
+"""ACP ``session/request_permission`` → the owning session's existing thread approval, or, for a chat on
+route A (:class:`ChatPermissionRouter`, openspec gemini-chat-routes GR6), the chat's own approval card.
 
 The request is raised on the owning session's approval queue with the worker's ``subagent_id`` and
 ``goal`` and ``choices: ["once", "deny"]``. Only a one-time allow or reject is ever selected: a
@@ -31,12 +32,21 @@ class PermissionRouter:
         auto = subagent_approval_mode() == "auto" and is_truthy_value(_cfg().get("subagent_auto_approve", False))
         return "once" if auto else "deny"
 
-    def ask(self, params: dict) -> str:
-        from tools import approval
+    def _answer_without_card(self, notify_cb) -> Optional[str]:
+        """The answer when no card is shown (None: ask on the card). Threads follow D9."""
         from tools.delegate_tool_config import subagent_approval_mode
-        notify_cb = approval._gateway_notify_cb(self.session_key) if self.session_key else None
         if subagent_approval_mode() == "auto" or notify_cb is None:
             return self._no_client_answer()
+        return None
+
+    def _description(self, kind: str, title: str) -> str:
+        return f"Antigravity worker requests permission ({kind}): {title}"
+
+    def ask(self, params: dict) -> str:
+        from tools import approval
+        notify_cb = approval._gateway_notify_cb(self.session_key) if self.session_key else None
+        if (answer := self._answer_without_card(notify_cb)) is not None:
+            return answer
         raw_tool = params.get("toolCall")
         tool: dict = raw_tool if isinstance(raw_tool, dict) else {}
         title = str(tool.get("title") or "tool call")
@@ -45,7 +55,7 @@ class PermissionRouter:
         self.open_ids[id(params)] = request_id
         data = {
             "request_id": request_id, "command": title,
-            "description": f"Antigravity worker requests permission ({kind}): {title}",
+            "description": self._description(kind, title),
             "pattern_key": PATTERN_KEY, "pattern_keys": [], "choices": ["once", "deny"],
             "allow_session": False, "allow_permanent": False,
             **({"subagent_id": self.subagent_id, "goal": self.goal} if self.subagent_id else {}),
@@ -65,3 +75,20 @@ class PermissionRouter:
         if request_id and self.session_key:
             from tools import approval
             approval.withdraw_gateway_approval(self.session_key, request_id, "worker cancelled")
+
+
+@dataclass
+class ChatPermissionRouter(PermissionRouter):
+    """A route-A chat's permission requests (GR6): the chat's own approval card (no thread attribution), choices
+    once or deny, nothing persisted. With no card shown, the chat's own approval setting decides: where the chat
+    would let a dangerous command through without asking (``/yolo``, ``approvals.mode: off``) the request is
+    answered once; where no one can answer, it is denied. Delegation's thread approval settings never apply."""
+
+    def _answer_without_card(self, notify_cb) -> Optional[str]:
+        from tools.approval import is_approval_bypass_active_for_session
+        if self.session_key and is_approval_bypass_active_for_session(self.session_key):
+            return "once"
+        return "deny" if notify_cb is None else None
+
+    def _description(self, kind: str, title: str) -> str:
+        return f"Antigravity asks permission ({kind}): {title}"

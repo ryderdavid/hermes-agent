@@ -172,6 +172,14 @@ def build_error_surface_from_result(result: Any, provider: str = "", model: str 
         # provider stack; hermes_state owns the pattern list.
         if error_text and _disk_full(error_text):
             return _surface(LAYER_DISK, "disk_full", False, provider, model)
+        # A route's own failure row (route A: agent/antigravity_failures.py): its code, the one line the chat
+        # shows and the row's actions (``retry``, ``change_model``), so the client never parses the text.
+        if isinstance(route_error := result.get("route_error"), dict) and route_error.get("code"):
+            surface = _surface(LAYER_PROVIDER, str(route_error["code"]), bool(route_error.get("retryable", True)),
+                               provider, model)
+            surface["message"] = str(route_error.get("message") or error_text)
+            surface["actions"] = [str(a) for a in route_error.get("actions") or ()]
+            return surface
         if result.get("billing_block") or reason in ("billing", "billing_unverified"):
             if window_message := str(result.get("usage_window_message") or ""):
                 # A window plan's limit, not an empty account: the card shows the stop-line sentence.

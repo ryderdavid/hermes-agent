@@ -249,7 +249,8 @@ class AntigravityWorkerError(RuntimeError):
     ``handshake``, ``auth``, ``model_selection``, ``effort_selection``, ``turn``, ``cancel``).
     Never retried on another route: the message names the cause and the fix."""
 
-    def __init__(self, stage: str, message: str, *, status: str = "error") -> None:
+    def __init__(self, stage: str, message: str, *, status: str = "error", kind: Optional[str] = None) -> None:
         super().__init__(message)
         self.stage = stage
         self.status = status
+        self.kind = kind  # a finer cause within the stage (``startup_timeout``), for the chat's failure row
