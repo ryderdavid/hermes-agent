@@ -37,11 +37,20 @@ class GeminiProfile(ProviderProfile):
         return {"thinking_config": raw, **({"max_output_tokens": budget} if budget and is_native_gemini_base_url(base_url) else {})}
 
 
+def _classify_route_error(error: Any, **_: Any) -> dict[str, Any] | None:
+    """Route B refusals made before anything was sent (route off, key refused, budget used): end the
+    turn with the message, no retry and no fallback model (only the owner's at-limit choice moves it)."""
+    from agent.gemini_route import GeminiBudgetReached, GeminiRouteUnavailable
+    if isinstance(error, (GeminiBudgetReached, GeminiRouteUnavailable)):
+        return {"reason": "format_error", "retryable": False, "should_fallback": False}
+    return None
+
+
 gemini = GeminiProfile(
     name="gemini", aliases=("google", "google-gemini", "google-ai-studio"), api_mode="chat_completions",
     env_vars=("GOOGLE_API_KEY", "GEMINI_API_KEY"),
     base_url="https://generativelanguage.googleapis.com/v1beta", auth_type="api_key",
-    default_aux_model="gemini-3.6-flash",
+    default_aux_model="gemini-3.6-flash", classify_api_error=_classify_route_error,
 )
 
 register_provider(gemini)

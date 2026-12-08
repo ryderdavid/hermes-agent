@@ -2224,6 +2224,12 @@ def resolve_api_key_provider_credentials(provider_id: str) -> dict[str, Any]:
             provider=provider_id, code="invalid_provider")
 
     api_key, key_source = _resolve_api_key_provider_secret(provider_id, pconfig)
+    if pconfig.id == "gemini":
+        # Route B (agent/gemini_route.py): the key comes from 1Password Connect at send time, never
+        # from the environment or the pool; an empty key while the route is off hides it everywhere.
+        from agent.gemini_route import credentials as _gemini_route_credentials
+        _route = _gemini_route_credentials()
+        api_key, key_source = _route["api_key"], _route["source"]
     # No-auth LM Studio: a placeholder so runtime / auxiliary_client see the local server as
     # configured. doctor still reports unconfigured because the status path uses the raw secret.
     if not api_key and provider_id == "lmstudio":

@@ -1062,6 +1062,10 @@ def resolve_runtime_provider(*, requested: Optional[str] = None, explicit_api_ke
     requested_provider = resolve_requested_provider(requested)
     from hermes_cli.left_core_migration import recover_for_provider
     recover_for_provider(requested_provider)  # a provider whose plugin left core: install it before resolving
+    from agent import gemini_route
+    if gemini_route.is_gemini_provider(requested_provider):
+        # Route B: off unless the owner turned it on; its key is a 1Password reference (GR13, GR14).
+        gemini_route.require_available()
     _raise_if_provider_disabled(requested_provider)
     # Same alias expansion the auxiliary client applies, so ``provider: openai`` means one thing on
     # every path (background review, curator, MoA slots, delegation) instead of "Unknown provider".
@@ -1071,6 +1075,10 @@ def resolve_runtime_provider(*, requested: Optional[str] = None, explicit_api_ke
     requested_provider, explicit_base_url = expand_direct_api_alias(requested_provider, explicit_base_url)
     _raise_if_local_alias_missing_endpoint(requested_provider, explicit_base_url)
     runtime = next(r for r in _ladder_rungs(requested_provider, explicit_api_key, explicit_base_url, target_model) if r)
+    if gemini_route.is_gemini_provider(runtime.get("provider")):
+        # Any rung that landed on gemini ("auto", a pool entry): same gate, and never an env, pool or
+        # explicit key — the runtime carries the placeholder the metered client swaps at send time.
+        runtime = gemini_route.gate_runtime(runtime)
     _raise_for_credentialless_bare_custom(requested_provider, runtime)
     # model.openai_runtime is applied ONCE, after the ladder: every rung (pool, OAuth store,
     # explicit --api-key/--base-url, env key) hardcodes the wire api_mode for openai/openai-codex,
