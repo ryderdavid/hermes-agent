@@ -100,9 +100,9 @@ def _assert_owner(view: dict) -> None:
     assert view["explicit"] == SLUG
     assert view["creds"] is True
     assert view["runtime_explicit"] == (SLUG, "https://ambient-fake.invalid/v1", True)
-    # ambient credentials never auto-select, even where the plugin lives
-    assert view["auto"] == "gemini"
-    assert view["runtime_auto"][0] == "gemini"
+    # ambient credentials never auto-select, even where the plugin lives; nor does the ambient
+    # GEMINI_API_KEY while route B is off (GR13): auto falls through and finds nothing configured
+    _assert_auto_skips_ambient_and_gemini(view)
 
 
 def _assert_absent(view: dict) -> None:
@@ -114,8 +114,14 @@ def _assert_absent(view: dict) -> None:
     assert isinstance(view["explicit"], AuthError)
     assert isinstance(view["creds"], AuthError)
     assert isinstance(view["runtime_explicit"], Exception)
-    assert view["auto"] == "gemini"
-    assert view["runtime_auto"][0] == "gemini" and view["runtime_auto"][2] is False
+    _assert_auto_skips_ambient_and_gemini(view)
+
+
+def _assert_auto_skips_ambient_and_gemini(view: dict) -> None:
+    from hermes_cli.auth import AuthError
+
+    assert isinstance(view["auto"], AuthError) and view["auto"].code == "no_provider_configured"
+    assert isinstance(view["runtime_auto"], AuthError)  # not the route-B refusal: gemini was never picked
 
 
 def test_mirrored_row_is_absent_in_a_home_without_the_plugin_a_b_a(homes):

@@ -193,6 +193,33 @@ def test_route_is_off_by_default_and_an_env_key_does_not_turn_it_on(monkeypatch,
             resolve_runtime_provider(requested=name, target_model="gemini-4-neon")
 
 
+def test_auto_never_selects_the_route_while_off_and_falls_through(monkeypatch, route_config):
+    route_config(enabled=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaEnvironmentKeyThatMustNotBeUsed000000")
+    from hermes_cli.auth import AuthError, resolve_provider
+    with pytest.raises(AuthError) as refused:
+        resolve_provider("auto")
+    assert refused.value.code == "no_provider_configured"
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-deepseek-key")
+    assert resolve_provider("auto") == "deepseek"
+
+
+def test_auto_counts_the_route_as_configured_when_on_with_a_reference(monkeypatch, route_config):
+    """Route B on with a 1Password reference: its credential is the reference, so auto finds it in
+    registry order with no env key at all, and the runtime carries only the placeholder."""
+    route_config(enabled=True, key_ref=gemini_route.DEFAULT_KEY_REF)
+    from hermes_cli.auth import resolve_provider
+    from hermes_cli.runtime_provider import resolve_runtime_provider
+    assert resolve_provider("auto") == "gemini"
+    runtime = resolve_runtime_provider(requested=None)
+    assert runtime["provider"] == "gemini"
+    assert runtime["api_key"] == gemini_route.ROUTE_KEY_PLACEHOLDER
+    route_config(enabled=True, key_ref="")  # on but unlinked: unavailable, so skipped again
+    from hermes_cli.auth import AuthError
+    with pytest.raises(AuthError):
+        resolve_provider("auto")
+
+
 def test_picker_row_is_unavailable_with_its_reason_while_off(monkeypatch, route_config):
     route_config(enabled=False)
     monkeypatch.setenv("GEMINI_API_KEY", "AIzaEnvironmentKeyThatMustNotBeUsed000000")
