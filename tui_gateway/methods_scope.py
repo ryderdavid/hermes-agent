@@ -411,9 +411,14 @@ def _emit_scope_decision_via_gateway(req) -> dict | None:
         )
     if not live_sid:
         return None
+    from tui_gateway import server_requests
+
     payload = req.to_wire(runtime_session_id=live_sid)
     try:
-        answer = _ask("scope_decision", live_sid, payload, timeout=max(1.0, req.expires_at - time.time()))
+        # The answer is the structured ScopeDecisionResult dict. ``_ask`` keeps only a ``value`` string,
+        # which dropped the decision and left the tool waiting for the request to expire (hmy-4wjj).
+        answer = server_requests.send("scope_decision", live_sid, payload,
+                                      timeout=max(1.0, req.expires_at - time.time()))
         if isinstance(answer, dict) and answer.get("decision"):
             return {
                 "decision": answer.get("decision"),
@@ -541,6 +546,11 @@ def _(rid, params: dict) -> dict:
     except (ValueError, RuntimeError, OSError) as exc:
         details = getattr(exc, "details", None)
         return _err(rid, 4002, str(exc), details)
+    # Answered by RPC rather than over its server request: withdraw that request so the tool call
+    # blocked on it resumes now instead of at the request's timeout (hmy-4wjj).
+    from tui_gateway import server_requests
+
+    server_requests.cancel_matching("scope_decision", "request_id", request_id, reason="answered")
     return _ok(rid, outcome)
 
 
@@ -607,7 +617,16 @@ def _attach_resume_scope(ctx, sid: str, session: dict, payload: dict) -> None:
     scope_open = get_scope_consent_manager().open_requests_for_session(ctx.target)
     if scope_open:
         existing_open = list(payload.get("open_requests") or [])
+        # A decision still waiting on its server request is already replayed under that request's id; a
+        # second entry keyed by the consent id would draw a duplicate card whose answer no request awaits.
+        replayed = {
+            str((entry.get("params") or {}).get("request_id") or "")
+            for entry in existing_open
+            if isinstance(entry, dict) and entry.get("method") == "scope_decision"
+        }
         for req_wire in scope_open:
+            if req_wire["request_id"] in replayed:
+                continue
             existing_open.append({
                 "id": req_wire["request_id"],
                 "method": "scope_decision",
