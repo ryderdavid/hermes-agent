@@ -813,10 +813,11 @@ section 1; checked before everything else).
 
 ## 7c. ACP agents: the surfaces MCP bridge
 
-openspec `surface-mcp-bridge`. An agent Hermes drives over ACP runs its own
-loop and tools. It reaches the surface tools through an MCP server named in
-ACP `session/new` `mcpServers`: `hermes_surfaces`
-(`agent/transports/surface_mcp_bridge.py`).
+openspec `surface-mcp-bridge`, and `gemini-chat-routes` GR7-GR9 for a
+chat's Hermes tools. An agent Hermes drives over ACP runs its own loop and
+tools. It reaches Hermes' tools through an MCP server named in ACP
+`session/new` `mcpServers` (`agent/transports/surface_mcp_bridge.py`):
+`hermes` for a chat scope, `hermes_surfaces` for a worker scope.
 
 **Who gets it.** Every ACP agent, by default (MB8): each ACP transport asks
 `bridge_for` for the session it starts, and the answer reads only the
@@ -825,7 +826,10 @@ name. There is no per-agent list or switch. The transports today:
 
 - Antigravity (`api_mode: antigravity_acp`): `agent/antigravity_runtime.py`
   starts the bridge before `agy`, which waits about 10 s for its MCP servers.
-  `agy` never sees Hermes' system prompt or tool list.
+  `agy` never sees Hermes' system prompt or tool list. Its chat scope is live
+  for route A, a chat on provider `antigravity` (gemini-chat-routes), and
+  carries the chat's Hermes tool set as well as the cards, because `agy`
+  runs the whole turn with its own tools.
 - Every external-process provider (`agent/acp_client.py`, the generic ACP
   client): a prompt that would forward a surface tool runs in an ACP session
   offered the bridge, and the bridged tools are then left out of the tools
@@ -836,11 +840,31 @@ The bridge has one of two scopes:
 
 | Scope | When | Tools |
 |---|---|---|
-| chat | the ACP agent is a live session's own agent and a viewer of that session advertised surfaces | `ui_render` and `ui_ask` when a viewer draws `a2ui`, `canvas_edit` when one draws `canvas` (section 1) |
+| chat | the ACP agent is a live session's own agent, and it has something to offer: a viewer of that session advertised surfaces, or (Antigravity only) the chat carries a Hermes tool below | `ui_render` and `ui_ask` when a viewer draws `a2ui`, `canvas_edit` when one draws `canvas` (section 1); on Antigravity also the Hermes tool set below |
 | worker | the ACP agent is a background thread (an Antigravity worker's or a delegated child's own id) holding a visual grant (`delegate_task` `visual_targets`) | `ui_render` for its card, `canvas_edit` for its canvas; never `ui_ask` |
 
-No bridge, and `session/new` gets `mcpServers: []`, otherwise: no viewer
-draws surfaces, a thread has no grant, or the agent's model is local
+**The chat's Hermes tool set** (GR7, Antigravity chat scope only):
+
+| Tool | Offered when | Notes |
+|---|---|---|
+| `skills_list`, `skill_view` | the chat's toolsets carry them | read only; `skill_manage` is never offered |
+| `memory` | the chat carries it and memory is on for the profile (its store is built) | the chat's own store and limits |
+| `session_search` | the chat carries it (sent, or deferred behind `tool_search`) | the owner's past sessions |
+| `delegate_task` | the chat carries it | always background (below) |
+
+"The chat carries it" means the tool is in the toolsets a native turn of
+this chat would have. Hermes' `terminal`, `process_manage`, file tools, web
+tools, browser tools, `execute_code`, `computer_use`, `send_message` and
+`cronjob_manage` are never offered (GR8): `agy` has its own shell, files and
+web, and those tools would give it a second way to run a command with a
+second approval path. Each schema is the definition the chat's own model
+would be sent (its tools[]), else the registry's. The generic ACP client
+keeps the card tools only: it forwards Hermes' other tools in its prompt and
+Hermes runs them in its own loop.
+
+No bridge, and `session/new` gets `mcpServers: []`, otherwise: nothing to
+offer (no viewer draws surfaces and, on Antigravity, the chat carries none
+of the Hermes tools), a thread has no grant, or the agent's model is local
 (section 1; a later switch onto a local model is refused per call with
 `reason: "local_model"`). Epic-run workers keep their own Hermes MCP server
 (`agent/transports/antigravity_run_worker_mcp.py`) and get no surface tools:
@@ -862,11 +886,44 @@ MCP `inputSchema` is the native schema, unchanged. A refusal is the native
 stored and `ui.surface.snapshot` is sent before the MCP result returns.
 A card keeps its renderer's trust tier (section 13).
 
+**The chat's own calls** (GR7). A chat bridge call runs as a call of the
+chat's current turn: in a copy of that turn's context (bound by the
+Antigravity runtime at each turn, `SurfaceBridge.bind_turn`), with the
+chat's approval session key, session identity and profile scope bound
+again on top, for the turn's agent (so an agent rebuilt on reconnect serves
+the calls). The chat is found by its session key, so a viewer that
+reconnected on a new session record still reaches it; once the chat has
+ended, a call is refused with `reason: "no_session"` and nothing runs. A
+Hermes tool goes through the native executor a turn uses
+(`agent.agent_runtime_helpers.invoke_tool`): plugin `pre_tool_call` hooks
+with their approval gate, middleware, the agent-level executors for
+`memory`, `session_search` and `delegate_task`, the registry for the
+skills tools. A guard that asks for approval shows the chat's own approval
+card and waits; a denial comes back as the native text. The bridge never
+marks a call pre-approved, cron, unattended or single-query.
+
+**`delegate_task` detaches** (GR9). Through the bridge it always runs in
+the background (`tools.delegate_tool.detached_delegation`), even when the
+session carries the joined variant (`delegation.gateway_mode: inline`), so
+the MCP call returns at once with the thread ids. The threads are the
+chat's (routed by its session key and viewer session), and each report
+comes back through the gateway's notification poller as the usual hidden
+turn to the chat's agent: the same ACP session. A thread on
+`worker_runtime=antigravity` counts against the thread cap, not the chat
+cap. If the async pool is full, delegation's own fallback runs the batch
+inside the call, as natively.
+
 **Guidance.** The MCP `initialize` result's `instructions` carry the
-section 7b guidance for the offered tools, in the payload form the provider
-table names for the agent's provider (`antigravity-acp`: Direct JSON until
-Step 0 says otherwise), after one line on where the tools draw (and, for a
-worker, which names it may use).
+section 7b guidance for the offered card tools, in the payload form the
+provider table names for the agent's provider (`antigravity-acp`: Direct
+JSON until Step 0 says otherwise), after one line on where the tools draw
+(and, for a worker, which names it may use). A chat scope with Hermes tools
+starts with the tool split (GR8): "Use these Hermes tools for memory,
+skills, past sessions, threads and cards; use your own tools for files,
+shell and the web.", then the native guidance for the offered Hermes tools
+(memory and `session_search`, as in the system prompt's tool block), one
+line on reading skills, and one on `delegate_task` running in the
+background.
 
 **Snapshot only.** ACP has no argument-delta message, so cards from this
 route are never streamed (section 3, `ui.surface.stream` is not listed).
