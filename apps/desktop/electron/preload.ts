@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 
 import type { DesktopProfileRoute } from './desktop-profile'
 import type { HudModifierApi, HudModifierStatus } from './hud-modifier-types'
+import { mcpAppsEnabled } from './mcp-app-gate'
 import { customWindowControlsEnabled } from './window-controls'
 
 // Which translucency the OS can back. Asked synchronously because the renderer
@@ -450,6 +451,27 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   dropPreviewSigninsForProfile: (request: { profile: string }) =>
     ipcRenderer.invoke('hermes:preview-signins:profile-deleted', request),
   openExternal: url => ipcRenderer.invoke('hermes:openExternal', url),
+  // MCP App views (openspec mcp-apps-host): a transport to view windows; the gateway decides every message.
+  mcpApps: {
+    enabled: mcpAppsEnabled(),
+    open: spec => ipcRenderer.invoke('hermes:mcp-app:open', spec),
+    post: (viewId, message) => ipcRenderer.send('hermes:mcp-app:post', viewId, message),
+    resize: (viewId, size) => ipcRenderer.send('hermes:mcp-app:resize', viewId, size),
+    setDisplayMode: (viewId, mode) => ipcRenderer.send('hermes:mcp-app:display-mode', viewId, mode),
+    close: viewId => ipcRenderer.invoke('hermes:mcp-app:close', viewId),
+    onViewMessage: callback => {
+      const listener = (_event, payload) => callback(payload)
+      ipcRenderer.on('hermes:mcp-app:view-message', listener)
+
+      return () => ipcRenderer.removeListener('hermes:mcp-app:view-message', listener)
+    },
+    onClosed: callback => {
+      const listener = (_event, payload) => callback(payload)
+      ipcRenderer.on('hermes:mcp-app:closed', listener)
+
+      return () => ipcRenderer.removeListener('hermes:mcp-app:closed', listener)
+    }
+  },
   freeTierChallenge: {
     // Load the account service's challenge page in a hidden window (revealed
     // only if the page asks for the human). Resolves with how it ended.

@@ -30,6 +30,7 @@ function productIdentity(source, stamp) {
 /** Every file bundleElectronMain writes: the only outputs that bake the install stamp. */
 export const electronOutputs = Object.freeze({
   main: 'electron-main.mjs', preload: 'electron-preload.js', previewGuestPreload: 'preview-guest-preload.js',
+  mcpAppHostPreload: 'mcp-app-host-preload.js',
 })
 
 /** Bundle main/preload using only the prepared workspace's compiler. */
@@ -85,6 +86,13 @@ export async function bundleElectronMain({ source, out, stamp, dev = false }) {
     entryPoints: [join(source, 'apps/desktop/electron/preview-guest-preload-entry.ts')],
     format: 'cjs',
     outfile: join(out, electronOutputs.previewGuestPreload),
+  })
+  // MCP App host page preload; mcp-app-host.ts hands this path to each view window.
+  await build({
+    ...common,
+    entryPoints: [join(source, 'apps/desktop/electron/mcp-app-host-preload.ts')],
+    format: 'cjs',
+    outfile: join(out, electronOutputs.mcpAppHostPreload),
   })
   return { stampClock: bakedStamp }
 }
