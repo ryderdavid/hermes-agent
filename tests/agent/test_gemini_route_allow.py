@@ -202,3 +202,85 @@ def test_chats_off_refuses_selection_the_picker_and_the_turn(config):
     assert row["available"] is False and row["unavailable_reason"] == CHAT_REFUSED
     chat = SimpleNamespace(provider="gemini", _delegate_depth=0, _emit_warning=lambda m: None)
     assert gemini_route.turn_gate(chat) == CHAT_REFUSED
+
+
+# ── GR16: threads of a Gemini API chat run on the delegation route ────────────────────────────
+
+GOOGLE = "https://generativelanguage.googleapis.com/v1beta"
+
+
+def _delegate_from_gemini_chat(delegation_cfg):
+    """Real ``delegate_task`` from a coordinator on route B, one task naming no route. Real route and
+    credential resolution; the child's construction is recorded and its run is not started.
+    Returns ``(tool result, AIAgent kwargs of the one child)``."""
+    import json
+    from unittest.mock import MagicMock, patch
+
+    from tests.tools.test_delegation_route_fields import _construct, _parent
+    parent = _parent()
+    parent.provider, parent.model, parent.base_url = "gemini", "gemini-4-neon", GOOGLE
+    parent.api_key, parent.requested_provider = gemini_route.ROUTE_KEY_PLACEHOLDER, "gemini"
+    batches = []
+    with (
+        patch("tools.delegate_tool._load_config", return_value=delegation_cfg),
+        patch("tools.delegate_tool_config._load_config", return_value=delegation_cfg),
+        patch("run_agent.AIAgent", side_effect=_construct) as agent,
+        patch("tools.delegate_tool._run_batch",
+              side_effect=lambda batch, background: batches.append(batch) or json.dumps({"status": "built"})),
+    ):
+        from tools.delegate_tool import delegate_task
+        result = json.loads(delegate_task(tasks=[{"goal": "Implement the parser"}], parent_agent=parent))
+    assert isinstance(agent, MagicMock) and len(agent.call_args_list) == 1, result
+    return result, agent.call_args_list[0].kwargs
+
+
+def _child_client(kwargs):
+    """The client the child agent would build for its route (the one that writes ledger rows on route B)."""
+    from agent.agent_runtime_helpers import create_openai_client
+    child = SimpleNamespace(provider=kwargs.get("provider"), model=kwargs.get("model"), session_id="thread-1",
+                            _delegate_depth=1, _client_log_context=lambda: "test",
+                            _build_keepalive_http_client=lambda *a, **k: None)
+    return create_openai_client(child, {"api_key": kwargs.get("api_key"), "base_url": kwargs.get("base_url")},
+                                reason="test", shared=False)
+
+
+def test_a_delegated_thread_naming_no_route_runs_on_the_delegation_route_and_adds_no_ledger_row(config, connect,
+                                                                                                monkeypatch):
+    config()  # route B on for chats; delegation keeps its default (off)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-deepseek-key")
+    google = FakeGemini(connect)
+    result, child = _delegate_from_gemini_chat({"provider": "deepseek", "model": "deepseek-v4-pro"})
+    assert result == {"status": "built"}
+    assert child["provider"] == "deepseek" and child["model"] == "deepseek-v4-pro"
+    assert child["api_key"] == "test-deepseek-key" and "googleapis" not in str(child.get("base_url"))
+    from agent.gemini_metered_client import MeteredGeminiClient
+    client = _child_client(child)
+    try:
+        assert not isinstance(client, MeteredGeminiClient)
+    finally:
+        client.close()
+    assert google.requests == [] and connect.item_reads == 0
+    assert _ledger_calls() == 0
+
+
+def test_a_thread_that_does_run_on_route_b_is_charged(config, connect):
+    """The contrast: with delegated tasks allowed and no delegation route set, the thread inherits route B,
+    builds the metered client and its call adds a ``thread`` row."""
+    config(allow={"delegation": True})
+    _result, child = _delegate_from_gemini_chat({})
+    assert child.get("provider") in (None, "gemini")  # inherits the coordinator's route
+    import httpx
+
+    from agent.gemini_metered_client import MeteredGeminiClient, agent_context
+    google = FakeGemini(connect)
+    client = _child_client({"provider": "gemini", "api_key": gemini_route.ROUTE_KEY_PLACEHOLDER, "base_url": GOOGLE})
+    try:
+        assert isinstance(client, MeteredGeminiClient)
+    finally:
+        client.close()
+    thread = SimpleNamespace(session_id="thread-1", _delegate_depth=1)
+    metered = MeteredGeminiClient(base_url=GOOGLE, context=agent_context(thread),
+                                  http_client=httpx.Client(transport=httpx.MockTransport(google.handler)))
+    _ask(metered)
+    from agent.gemini_ledger import _rows
+    assert _rows("SELECT session_id, kind FROM gemini_api_calls", ()) == [{"session_id": "thread-1", "kind": "thread"}]
