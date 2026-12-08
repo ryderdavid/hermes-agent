@@ -2551,6 +2551,10 @@ DEFAULT_CONFIG = {
             "cache_ttl_seconds": 300,
             # Overwrite existing env vars so rotation takes effect; False lets .env win.
             "override_existing": True,
+            # Owner-only file holding a 1Password Connect token. Set = resolve env refs through
+            # Connect at connect_host instead of op (no op CLI, nothing cached). Empty = op CLI.
+            "connect_token_file": "",
+            "connect_host": "http://127.0.0.1:8083",
         },
     },
     # Paste collapse thresholds (TUI + CLI); 0 disables each. threshold: bracketed pastes with this

@@ -212,9 +212,22 @@ _redacted: set[int] = set()
 
 
 def connect_credentials() -> tuple[str, str]:
-    """Connect host and token from the profile's secret scope, where the gateway reads them today."""
+    """Connect host and token. ``OP_CONNECT_HOST``/``OP_CONNECT_TOKEN`` from the profile's secret scope
+    win; without a token, ``secrets.onepassword.connect_token_file`` (owner-only, else
+    :class:`ConnectError`) and ``connect_host`` are used, so the token need not live in ``.env``."""
     from agent.secret_scope import get_secret
-    return str(get_secret("OP_CONNECT_HOST", "") or ""), str(get_secret("OP_CONNECT_TOKEN", "") or "")
+    host = str(get_secret("OP_CONNECT_HOST", "") or "")
+    token = str(get_secret("OP_CONNECT_TOKEN", "") or "")
+    if token:
+        return host, token
+    from agent.secret_sources.onepassword import connect_host, connect_token_file
+    cfg = _load_config().get("secrets")
+    op_cfg = cfg.get("onepassword") if isinstance(cfg, dict) else None
+    token_file = connect_token_file(op_cfg)
+    if not token_file:
+        return host, token
+    from agent.onepassword_connect import read_token_file
+    return host or connect_host(op_cfg), read_token_file(token_file)
 
 
 def _connect_client():
