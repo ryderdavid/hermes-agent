@@ -1661,7 +1661,7 @@ decided by the same mediator.
 |---|---|
 | not JSON-RPC 2.0, a response, a bad id or params, over 256 kB | dropped, no reply |
 | an unknown request / notification | error `-32601`, nothing done / dropped |
-| `ui/initialize` | protocol `2026-01-26`, host capabilities, the host's context |
+| `ui/initialize` | protocol `2026-01-26` (the stable MCP Apps spec; the ext-apps SDK's `LATEST_PROTOCOL_VERSION` and only supported version), host capabilities, the host's context |
 | `ui/notifications/initialized` | `deliver`: `ui/notifications/tool-input`, then `ui/notifications/tool-result` from the record |
 | `tools/call` | own server, `_meta.ui.visibility` includes `app`; read-only runs; destructive (MCP's default for a tool that is not read-only and does not say `destructiveHint: false`) is asked every time, once/deny only; any other write follows the trust policy (asked on a `trust: untrusted` server unless remembered); the prompt reads "<server>'s view wants to run <tool>"; refusals `other_server`, `unknown_tool`, `not_app_callable`, `denied` |
 | `resources/read` | the declared URI only, else `not_declared` |
