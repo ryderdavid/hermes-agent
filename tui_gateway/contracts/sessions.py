@@ -173,6 +173,9 @@ class SessionBranchStoredResult(Result):
     message_count: int
     messages_omitted: bool
     info: SessionLiveInfo
+    # The child's initial project scope: branch_stored rides session.create's plumbing, which answers it
+    # (methods_scope._persist_create_scope); the contract left it out (hermes-agent-dc5.39).
+    scope: SessionScopeInfo | None = None
 
 
 method("session.branch_stored", params=SessionBranchStoredParams, result=SessionBranchStoredResult,

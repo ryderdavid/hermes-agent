@@ -2108,6 +2108,8 @@ def test_session_branch_stored_accepts_idempotency_key(server, monkeypatch):
         def __exit__(self, *_args):
             return False
 
+    persisted: list = []
+
     class _FakeDB:
         def get_resume_conversations(self, key):
             assert key == "parent"
@@ -2116,7 +2118,15 @@ def test_session_branch_stored_accepts_idempotency_key(server, monkeypatch):
                 {"role": "assistant", "content": "first answer", "timestamp": 2},
             ]
 
-    monkeypatch.setattr(server, "_profile_db", lambda _params: _Scope(_FakeDB()))
+        def create_or_get_session_scope(self, session_key, *, idempotency_key=None, **fields):
+            # The create path persists the child's initial scope through a writer handle
+            # (methods_scope._persist_create_scope), keyed by the same idempotency key.
+            persisted.append(idempotency_key)
+            return {**fields, "session_id": session_key, "allowed_roots": list(fields.get("allowed_roots") or []),
+                    "scratch_dir": None, "revision": 1, "legacy_ambiguous": False}, True
+
+    # Same signature as server._profile_db: the scope write asks for writer=True.
+    monkeypatch.setattr(server, "_profile_db", lambda _params=None, *, writer=False: _Scope(_FakeDB()))
 
     params = {
         "cols": 96,
@@ -2134,3 +2144,4 @@ def test_session_branch_stored_accepts_idempotency_key(server, monkeypatch):
     assert "error" not in second, second.get("error")
     assert second["result"]["session_id"] == first_sid
     assert len(server._sessions) == 1
+    assert persisted == ["branch-stored-retry-abc"]  # the retry made no second scope row
