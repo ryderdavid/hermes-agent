@@ -39,6 +39,9 @@ _SECRET_SOURCES: dict[str, str] = {}
 # names applied values; the scrub that keeps a launch profile's source-supplied names out of a routed
 # child must see the skipped ones too, or a name already in the process env leaks with the launch value.
 _SOURCE_SUPPLIED_NAMES: set[str] = set()
+# The same names keyed by the source that supplied them (``"onepassword"`` → names), so a policy can
+# single out one backend's names (the terminal scrub strips every 1Password-supplied name).
+_SOURCE_SUPPLIED_BY: dict[str, set[str]] = {}
 # Every KEY name a dotenv file loaded into ``os.environ`` during this process's lifetime. A key removed
 # or renamed in the launch ``.env`` after boot stays in ``os.environ`` (dotenv never unsets), but a
 # re-parse of the current file no longer names it — so the launch-residue strip for a routed child must
@@ -131,6 +134,9 @@ def _record_supplied_names(report) -> set[str]:
     supplied = set(report.provenance)
     for src in report.sources:
         supplied.update(src.skipped_existing)
+        by_source = _SOURCE_SUPPLIED_BY.setdefault(src.name, set())
+        by_source.update(src.applied)
+        by_source.update(src.skipped_existing)
     _SOURCE_SUPPLIED_NAMES.update(supplied)
     return supplied
 
@@ -148,6 +154,22 @@ def source_supplied_names() -> tuple[str, ...]:
     process value (``skipped_existing``). The launch value in ``os.environ`` is still not a routed
     profile's to inherit, so the strip must see the skipped names too."""
     return tuple(sorted(set(_SECRET_SOURCES) | _SOURCE_SUPPLIED_NAMES))
+
+
+def onepassword_env_names() -> frozenset[str]:
+    """Every env-var name 1Password supplied in this process (any home, either mode), plus the names
+    the active home's enabled ``secrets.onepassword.env`` map binds — so a name whose fetch failed and
+    whose value came from ``.env`` is still known to be a 1Password-managed credential. Names only."""
+    names = set(_SOURCE_SUPPLIED_BY.get("onepassword", ()))
+    try:
+        from hermes_constants import get_hermes_home
+
+        op_cfg = _load_secrets_config(Path(get_hermes_home())).get("onepassword")
+        if isinstance(op_cfg, dict) and op_cfg.get("enabled") and isinstance(op_cfg.get("env"), dict):
+            names.update(n for n in op_cfg["env"] if isinstance(n, str))
+    except Exception:
+        pass  # the recorded names above still apply
+    return frozenset(names)
 
 
 def launch_dotenv_keys() -> frozenset[str]:
@@ -270,6 +292,7 @@ def reset_secret_source_cache(hermes_home: str | os.PathLike | None = None) -> N
         _APPLIED_HOMES.clear()
         _SECRET_SOURCES.clear()
         _SOURCE_SUPPLIED_NAMES.clear()
+        _SOURCE_SUPPLIED_BY.clear()
         _SECRET_SOURCE_VALUES_BY_HOME.clear()
         _SECRET_SOURCE_RESTORE_BY_HOME.clear()
         _SECRET_SOURCE_WRITES_BY_HOME.clear()

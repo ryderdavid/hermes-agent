@@ -167,11 +167,29 @@ def _registry_adapter_secret_env() -> frozenset:
                      if n.upper().endswith(PLATFORM_SECRET_ENV_SUFFIXES))
 
 
+def _secret_source_credential_env() -> frozenset:
+    """Names 1Password manages (``secrets.onepassword``, op CLI or Connect mode): every name it
+    supplied in this process plus the active home's mapped names (Tier 2, read per call because
+    sources apply after import). A value moved out of ``.env`` into 1Password must not reach agent
+    shell commands through the gateway's process env."""
+    from hermes_cli.env_loader import onepassword_env_names
+    return frozenset(n.upper() for n in onepassword_env_names())
+
+
 def _registered_adapter_secret_env() -> frozenset:
     """Per-call adapter secrets: the bound profile's user-plugin declarations (Tier 1, see
     :func:`_home_adapter_secret_env`) plus the registered adapters' (Tier 2,
-    :func:`_registry_adapter_secret_env`)."""
-    return _registry_adapter_secret_env() | _home_adapter_secret_env()
+    :func:`_registry_adapter_secret_env`), plus 1Password-managed names
+    (:func:`_secret_source_credential_env`)."""
+    return _registry_adapter_secret_env() | _home_adapter_secret_env() | _secret_source_credential_env()
+
+
+# ``hermes mcp add`` stores an HTTP server's bearer token as ``MCP_<SERVER>_API_KEY`` and renders it
+# into that server's headers (``hermes_cli.mcp_config._server_env_key``). A credential for Hermes's
+# own MCP client, matched by shape because the server names are user-chosen. Tier 2: stdio MCP
+# children get their env from ``tools.mcp_tool_config._build_safe_env``, not from this scrub.
+def _is_mcp_api_key_env(upper: str) -> bool:
+    return upper.startswith("MCP_") and upper.endswith("_API_KEY") and len(upper) > len("MCP__API_KEY")
 
 
 def _is_provider_env_blocklisted(name: str, _registered: frozenset | None = None) -> bool:
@@ -182,6 +200,8 @@ def _is_provider_env_blocklisted(name: str, _registered: frozenset | None = None
     ``_registered`` so the registry is read once per env, not once per key."""
     upper = name.upper()
     if name in _HERMES_PROVIDER_ENV_BLOCKLIST or upper in _HERMES_PROVIDER_ENV_BLOCKLIST:
+        return True
+    if _is_mcp_api_key_env(upper):
         return True
     return upper in (_registered_adapter_secret_env() if _registered is None else _registered)
 
