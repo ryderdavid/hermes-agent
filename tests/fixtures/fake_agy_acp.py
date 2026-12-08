@@ -20,6 +20,8 @@ lines (``{"event": ...}``) so tests can assert on what the client really sent.
 Modes:
   ok                 recorded handshake; a prompt streams a thought, two message chunks and a plan,
                      and a prompt containing ``use-tool`` adds a tool_call + tool_call_update; one containing
+                     ``use-mcp-tool`` adds agy 1.5.25's MCP call shape (a ``name`` field ``mcp_hermes_skills_list``,
+                     title ``Run mcp_hermes_skills_list``, kind other, rawInput ``toolSummary``); one containing
                      ``use-steps`` adds agy 1.5.21's ``update_steps`` plan call (rawInput.steps, repeated on its
                      terminal update) instead of the ``plan`` update; ends end_turn. Turn-mapping keywords
                      (gemini-chat-routes GR5/GR11): ``stop-max-tokens`` / ``stop-refusal`` end with that
@@ -263,6 +265,12 @@ class Fake:
                          "kind": "execute", "status": "pending", "rawInput": {"command": "ls"}})
             self.update({"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "completed",
                          "content": [{"type": "content", "content": {"type": "text", "text": "a.txt"}}]})
+        if "use-mcp-tool" in text:
+            self.update({"sessionUpdate": "tool_call", "toolCallId": "call-mcp", "title": "Run mcp_hermes_skills_list",
+                         "name": "mcp_hermes_skills_list", "kind": "other", "status": "pending",
+                         "rawInput": {"toolSummary": "List the skills"}})
+            self.update({"sessionUpdate": "tool_call_update", "toolCallId": "call-mcp", "status": "completed",
+                         "content": [{"type": "content", "content": {"type": "text", "text": '{"skills": []}'}}]})
         if "use-steps" in text:
             steps = {"steps": [{"title": "Inspect repo", "status": "done"},
                                {"title": "Harden checks", "status": "in_progress"}]}
