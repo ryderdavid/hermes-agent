@@ -2135,6 +2135,41 @@ export interface I18nCatalogResult {
   surface: LocaleSurface
   messages: Record<string, string>
 }
+export interface KeysListResult {
+  slots: KeySlot[]
+}
+/** One credential slot. Times are Unix seconds. ``source`` is null for a sign-in slot (its OAuth token is not a key). ``last_error_class`` is ``http_401``, ``http_403``, ``provider_auth`` or ``oauth``, never an error body. */
+export interface KeySlot {
+  id: string
+  display_name: string
+  owner: string
+  owner_kind: KeySlotOwnerKind
+  kind: KeySlotKind
+  status: KeySlotStatus
+  last4?: string | null
+  source?: KeySlotSource | null
+  last_used?: number | null
+  last_checked?: number | null
+  last_error_class?: string | null
+}
+export type KeySlotOwnerKind = 'mcp_server' | 'provider' | 'plugin'
+export type KeySlotKind = 'key' | 'sign_in'
+export type KeySlotStatus = 'working' | 'failing' | 'missing' | 'needs_sign_in' | 'set_untested'
+export type KeySlotSource = '1password' | 'dotenv' | 'missing'
+export interface KeysGetParams {
+  profile?: string | null
+  id: string
+}
+export interface KeysGetResult {
+  slot: KeySlot
+}
+/** ``slot`` is the slot after the test; ``message`` is plain text without any value. */
+export interface KeysTestResult {
+  outcome: KeyTestOutcome
+  message: string
+  slot: KeySlot
+}
+export type KeyTestOutcome = 'working' | 'failing' | 'unreachable' | 'needs_sign_in' | 'missing' | 'unsupported'
 export interface SurfaceGetParams {
   session_id: string
   profile?: string | null
@@ -7569,6 +7604,12 @@ export interface RpcMethods {
   'input.detect_drop': { params: InputDetectDropParams; result: InputDetectDropResult }
   /** Session/message counts over the last ``days`` for the (optionally scoped) profile store. */
   'insights.get': { params: InsightsGetParams; result: InsightsGetResult }
+  /** One credential slot by id; never a value. */
+  'keys.get': { params: KeysGetParams; result: KeysGetResult }
+  /** Every credential slot (keys and sign-ins) with status, source and last four characters; never a value. */
+  'keys.list': { params: ProfileParams; result: KeysListResult }
+  /** Make the cheapest real call for the slot's owner, record the status and return the slot; never a value. */
+  'keys.test': { params: KeysGetParams; result: KeysTestResult }
   /** Archive a skill (restorable via curator) or remove a memory chunk. */
   'learning.delete': { params: LearningNodeParams; result: LearningMutationResult }
   /** Node content (SKILL.md or memory chunk) for an edit prefill. */
@@ -8064,6 +8105,9 @@ export const RPC_METHODS = [
   'image.render',
   'input.detect_drop',
   'insights.get',
+  'keys.get',
+  'keys.list',
+  'keys.test',
   'learning.delete',
   'learning.detail',
   'learning.edit',
