@@ -28,10 +28,11 @@ def test_a_malformed_visibility_takes_app_access_away(visibility):
     assert ui["visibility"] == ["model"] and not meta.app_callable(ui)
 
 
-def test_app_callable_needs_a_ui_declaration_with_app():
+def test_app_callable_follows_the_spec_visibility_default():
     assert meta.app_callable({"resourceUri": None, "visibility": ["app"]})
     assert not meta.app_callable({"resourceUri": URI, "visibility": ["model"]})
-    assert not meta.app_callable(None)  # a tool without _meta.ui is not marked for apps
+    assert meta.app_callable(None)  # no _meta.ui: spec default visibility ["model", "app"]
+    assert meta.app_callable(meta.tool_ui({"ui": {"resourceUri": URI}}))  # visibility omitted: same default
 
 
 def test_destructive_follows_mcp_defaults():
