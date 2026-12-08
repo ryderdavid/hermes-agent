@@ -360,18 +360,26 @@ def antigravity_offers(model: str) -> bool:
 
 
 def gemini_offers(model: str) -> bool:
-    """Whether the Gemini API route's catalog lists ``model`` (its static catalog; never a network call)."""
+    """Whether the Gemini API route offers ``model``: route B's own models (agent/gemini_route.py, GR16) or the
+    provider's static catalog. Never a network call."""
+    wanted = str(model or "").strip().lower()
+    try:
+        from agent.gemini_route import MODELS
+        if wanted in {m.lower() for m in MODELS}:
+            return True
+    except Exception:
+        pass
     try:
         from hermes_cli.models import _model_in_provider_catalog
-        return _model_in_provider_catalog(str(model or "").strip().lower(), {GEMINI_PROVIDER})
+        return _model_in_provider_catalog(wanted, {GEMINI_PROVIDER})
     except Exception:
         return False
 
 
 def _is_gemini(provider: Any) -> bool:
     try:
-        from hermes_cli.models import normalize_provider
-        return normalize_provider(str(provider or "")) == GEMINI_PROVIDER
+        from agent.gemini_route import is_gemini_provider
+        return is_gemini_provider(provider)
     except Exception:
         return str(provider or "").strip().lower() == GEMINI_PROVIDER
 

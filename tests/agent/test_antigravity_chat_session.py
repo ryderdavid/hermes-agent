@@ -183,6 +183,30 @@ def test_not_signed_in_ends_the_turn_and_never_falls_back(chat, _no_network, mon
     assert route.inventory_row()["unavailable_reason"] == route.NOT_SIGNED_IN
 
 
+def test_route_b_budget_fallback_lands_on_antigravity_through_this_provider(chat, _no_network, monkeypatch):
+    """Route B's Fall back (agent/gemini_route._fall_back) moves a metered chat to Antigravity gemini-4-neon: it
+    resolves through the antigravity provider and the next turn runs in agy, with no metered fallback left."""
+    from agent import gemini_route
+    from run_agent import AIAgent
+    _agent, log = chat()  # writes the config naming the fake agy
+    monkeypatch.setattr(gemini_route, "_load_config", lambda: {"providers": {"gemini": {
+        "enabled": True, "key_ref": gemini_route.DEFAULT_KEY_REF,
+        "budget": {"at_limit": "fallback", "fallback_model": {"provider": "antigravity", "model": "gemini-4-neon"}}}}})
+    metered = AIAgent(model="gemini-4-neon", provider="gemini", api_mode="chat_completions",
+                      api_key=gemini_route.ROUTE_KEY_PLACEHOLDER,
+                      base_url="https://generativelanguage.googleapis.com/v1beta", quiet_mode=True,
+                      skip_context_files=True, skip_memory=True, enabled_toolsets=[], session_id="metered-chat",
+                      fallback_model=[{"provider": "openrouter", "model": "google/gemini-4-neon"}])
+    failure = gemini_route._fall_back(metered, {"fallback_provider": "antigravity", "fallback_model": "gemini-4-neon"})
+    assert failure is None
+    assert metered.provider == "antigravity" and metered.api_mode == "antigravity_acp"
+    assert metered._fallback_chain == [] and metered.compression_enabled is False
+    result = metered.run_conversation("carry on")
+    assert result["completed"] is True and result["final_response"] == "ok"
+    assert metered._antigravity_worker.chat_session_key == "metered-chat" and _no_network == []
+    assert _prompts(log) == ["carry on"]
+
+
 # -- 2.2 chat holder, idle map, close reasons, cap --------------------------------------------------------
 
 def test_second_turn_reaches_the_same_session(chat):

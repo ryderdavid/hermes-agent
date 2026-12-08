@@ -166,11 +166,30 @@ def _antigravity_section(cfg: dict) -> dict[str, Any]:
         idle = int(block.get("idle_timeout_seconds") or _ANTIGRAVITY_IDLE_DEFAULT)
     except (TypeError, ValueError):
         idle = _ANTIGRAVITY_IDLE_DEFAULT
-    # Sign-in, the advertised model list and live chat sessions belong to route A's chat holder
-    # (hermes-agent-m82.1); until it reports them they read as unknown / empty here.
-    return {"labels": ["subscription", "experimental"], "found": found, "version": version, "error": error,
-            "signed_in": None, "models": [], "live_chat_sessions": 0,
+    signed_in, models, reason, live = _antigravity_state(cfg)
+    return {"labels": ["subscription", "experimental"], "found": found, "version": version,
+            "error": error or (reason if signed_in is False else None),
+            "signed_in": signed_in, "models": models, "live_chat_sessions": live,
             "default_model": str(block.get("default_model") or ""), "idle_timeout_seconds": idle}
+
+
+def _antigravity_state(cfg: dict) -> tuple[Optional[bool], list[str], Optional[str], int]:
+    """Route A's ``(signed_in, models, unavailable_reason, live chat sessions)`` from what the last probe or
+    chat session learned (agent/antigravity_route.py); starts nothing. ``signed_in`` is None until known."""
+    try:
+        from agent import antigravity_route as route
+        from agent.antigravity_worker import live_chat_count
+        status = route.route_status(cfg)
+        live = live_chat_count()
+    except Exception:
+        logger.debug("Antigravity route state unavailable", exc_info=True)
+        return None, [], None, 0
+    models = status.models.ids if status.models is not None else []
+    if status.reason in (route.NOT_SIGNED_IN, route.API_KEY_SIGN_IN):
+        signed_in: Optional[bool] = False
+    else:
+        signed_in = True if status.available else None
+    return signed_in, models, status.reason, live
 
 
 def _gemini_section(cfg: dict) -> dict[str, Any]:

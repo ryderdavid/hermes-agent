@@ -241,3 +241,32 @@ def test_validation_accepts_only_advertised_models(home):
     assert validate_requested_model("claude-sonnet-5-5", "antigravity", base_url="acp://agy")["accepted"]
     refused = validate_requested_model("gpt-5.6", "antigravity", base_url="acp://agy")
     assert not refused["accepted"] and "does not advertise" in refused["message"]
+
+
+def test_an_id_on_both_real_routes_is_ambiguous(home):
+    """With route B's own Gemini 4 models (agent/gemini_route.py), no catalog patch needed."""
+    for model in ("gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"):
+        assert route.route_before_detection(model, "anthropic")[1] == route.ambiguous_text(model)
+        assert route.route_before_detection(model, "antigravity") == ("antigravity", None)
+        assert route.route_before_detection(model, "google") == ("gemini", None)
+
+
+def test_gemini_routes_get_reports_route_a(home, tmp_path):
+    from hermes_cli.gemini_routes import routes_payload
+    shim, _ = make_agy(tmp_path, "ok")
+    cfg = _config(home, shim)
+    before = routes_payload(cfg)["antigravity"]
+    assert before["found"] is True and before["signed_in"] is None and before["models"] == []
+    route.inventory_row(refresh=True)
+    after = routes_payload(cfg)["antigravity"]
+    assert after["signed_in"] is True and after["models"] == list(route.RECORDED_MODELS)
+    assert after["live_chat_sessions"] == 0 and after["labels"] == ["subscription", "experimental"]
+
+
+def test_gemini_routes_get_reports_not_signed_in(home, tmp_path):
+    from hermes_cli.gemini_routes import routes_payload
+    shim, _ = make_agy(tmp_path, "auth_required")
+    cfg = _config(home, shim)
+    route.inventory_row(refresh=True)
+    state = routes_payload(cfg)["antigravity"]
+    assert state["signed_in"] is False and state["error"] == route.NOT_SIGNED_IN
