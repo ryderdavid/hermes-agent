@@ -87,31 +87,33 @@ def test_section_order_and_size():
 
 # --- 3.3 payload form per provider ---------------------------------------------------------------------
 
-def test_claude_and_codex_default_to_express_and_others_to_direct_json():
-    assert payload_form.resolve("anthropic", None) == payload_form.EXPRESS
-    assert payload_form.resolve("claude-subscription-directsdk-experimental", {}) == payload_form.EXPRESS
-    assert payload_form.resolve("OpenAI-Codex", None) == payload_form.EXPRESS
-    assert payload_form.resolve("openrouter", None) == payload_form.DIRECT_JSON  # unmeasured
-    assert payload_form.resolve(None, {"openai-codex": "express"}) == payload_form.DIRECT_JSON
+def test_every_cloud_model_defaults_to_express_and_a_local_one_to_direct_json():
+    for provider in ("anthropic", "claude-subscription-directsdk-experimental", "OpenAI-Codex", "antigravity",
+                     "openrouter", None):
+        assert payload_form.resolve(provider, None) == payload_form.EXPRESS, provider
+    assert payload_form.resolve("lmstudio", {}, local=True) == payload_form.DIRECT_JSON
 
 
 def test_a_config_entry_wins_over_the_default_and_anything_but_express_is_direct_json():
     assert payload_form.resolve("openai-codex", {"openai-codex": "direct_json"}) == payload_form.DIRECT_JSON
     assert payload_form.resolve("anthropic", {"Anthropic": " Direct_JSON "}) == payload_form.DIRECT_JSON
     assert payload_form.resolve("openai-codex", {"openai-codex": "fastest"}) == payload_form.DIRECT_JSON
-    assert payload_form.resolve("openrouter", {"OpenRouter": " Express "}) == payload_form.EXPRESS
+    assert payload_form.resolve("lmstudio", {"LMStudio": " Express "}, local=True) == payload_form.EXPRESS
     assert payload_form.resolve("anthropic", {"openai-codex": "direct_json"}) == payload_form.EXPRESS  # not its entry
     assert payload_form.resolve("anthropic", {"anthropic": None}) == payload_form.EXPRESS  # an empty entry is none
+    assert payload_form.resolve(None, {"": "direct_json"}) == payload_form.EXPRESS
 
 
 def test_the_table_is_read_from_config(tmp_path, monkeypatch):
+    from types import SimpleNamespace
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    local = SimpleNamespace(provider="lmstudio", base_url="http://127.0.0.1:1234/v1", requested_provider="")
     assert payload_form.for_provider("openai-codex") == payload_form.EXPRESS  # no table at all: the default
-    assert payload_form.for_provider("openrouter") == payload_form.DIRECT_JSON
+    assert payload_form.for_agent(local) == payload_form.DIRECT_JSON
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(
-        {"ui_surfaces": {"payload_forms": {"openai-codex": "direct_json", "openrouter": "express"}}}), encoding="utf-8")
+        {"ui_surfaces": {"payload_forms": {"openai-codex": "direct_json", "lmstudio": "express"}}}), encoding="utf-8")
     assert payload_form.for_provider("openai-codex") == payload_form.DIRECT_JSON
-    assert payload_form.for_provider("openrouter") == payload_form.EXPRESS
+    assert payload_form.for_agent(local) == payload_form.EXPRESS
     assert payload_form.for_provider("anthropic") == payload_form.EXPRESS
 
 
@@ -132,7 +134,7 @@ def test_the_direct_json_example_in_the_guidance_is_a_valid_card():
 def test_either_form_is_accepted_whatever_the_provider_was_told(tmp_path, monkeypatch):
     """A provider told Direct JSON that writes Express still gets its card: compiling never asks the table."""
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
-    assert payload_form.for_provider("openrouter") == payload_form.DIRECT_JSON
+    assert payload_form.for_provider("openrouter", local=True) == payload_form.DIRECT_JSON
     express = 'root = Card(Metric("Sum", formatNumber(add($/a, 3)), provenance="measured", unit="count", as_of="now"))'
     from_express = a2ui.compile_surface(express, surface_id="s_aaaaaaaaaaaa", data={"a": 2})
     direct = json.dumps(from_express.messages)

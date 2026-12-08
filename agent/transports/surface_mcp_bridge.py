@@ -209,7 +209,7 @@ class SurfaceBridge:
         from agent.transports.antigravity_run_worker_mcp import McpBridge
         from ui_surfaces import payload_form as forms
         self.scope = scope
-        self.payload_form = payload_form or forms.for_provider(getattr(scope.agent, "provider", None))
+        self.payload_form = payload_form or forms.for_agent(scope.agent)
         self._secret = secrets.token_urlsafe(32)
         self._calls: dict[int, dict[Any, int]] = {}  # connection -> request id -> its call's thread ident
         self._calls_lock = threading.Lock()
