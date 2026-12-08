@@ -1105,6 +1105,78 @@
       }
     },
     {
+      "name": "gemini.key.test",
+      "summary": "Read the key through 1Password Connect and make one free call (list models); the key is never returned.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ProfileParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/GeminiKeyTestResult"
+        }
+      }
+    },
+    {
+      "name": "gemini.routes.get",
+      "summary": "Both Gemini routes: Antigravity (subscription) and the Gemini API (metered, budgeted).",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ProfileParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/GeminiRoutesResult"
+        }
+      }
+    },
+    {
+      "name": "gemini.routes.set",
+      "summary": "Change route settings; never accepts a key value, only a 1Password reference.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/GeminiRoutesSetParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/GeminiRoutesResult"
+        }
+      }
+    },
+    {
+      "name": "gemini.usage.get",
+      "summary": "This month's Gemini API ledger totals, by day and by session (Hermes' estimate).",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ProfileParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/GeminiUsageResult"
+        }
+      }
+    },
+    {
       "name": "groups.approve",
       "summary": "Resolve one exact pending approval raised by a local or peer room member.",
       "params": [
@@ -5779,6 +5851,119 @@
           }
         },
         "title": "AgentsListResult",
+        "type": "object"
+      },
+      "AntigravityChanges": {
+        "additionalProperties": false,
+        "properties": {
+          "default_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Default Model"
+          },
+          "idle_timeout_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Idle Timeout Seconds"
+          }
+        },
+        "title": "AntigravityChanges",
+        "type": "object"
+      },
+      "AntigravityRouteState": {
+        "additionalProperties": false,
+        "description": "Route A (subscription, experimental). ``signed_in`` is null until route A's chat holder reports\nit; ``models`` is empty until its model probe has run.",
+        "properties": {
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "found": {
+            "title": "Found",
+            "type": "boolean"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error"
+          },
+          "signed_in": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Signed In"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "live_chat_sessions": {
+            "title": "Live Chat Sessions",
+            "type": "integer"
+          },
+          "default_model": {
+            "title": "Default Model",
+            "type": "string"
+          },
+          "idle_timeout_seconds": {
+            "title": "Idle Timeout Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "labels",
+          "found",
+          "models",
+          "live_chat_sessions",
+          "default_model",
+          "idle_timeout_seconds"
+        ],
+        "title": "AntigravityRouteState",
         "type": "object"
       },
       "ApprovalCancelledPayload": {
@@ -21308,6 +21493,566 @@
           "max_payload_bytes"
         ],
         "title": "GatewaySurfaces",
+        "type": "object"
+      },
+      "GeminiApiChanges": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Enabled"
+          },
+          "key_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Key Ref"
+          },
+          "default_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Default Model"
+          },
+          "monthly_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Monthly Usd"
+          },
+          "at_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GeminiAtLimit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "fallback_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GeminiFallbackModel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "title": "GeminiApiChanges",
+        "type": "object"
+      },
+      "GeminiApiRouteState": {
+        "additionalProperties": false,
+        "description": "Route B (metered). ``available`` is false with ``unavailable_reason`` while off, unlinked or\nrefused. ``listed_models`` is null before the first key test.",
+        "properties": {
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Unavailable Reason"
+          },
+          "key_ref_set": {
+            "title": "Key Ref Set",
+            "type": "boolean"
+          },
+          "key_ref": {
+            "title": "Key Ref",
+            "type": "string"
+          },
+          "key_state": {
+            "$ref": "#/components/schemas/GeminiKeyState"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "listed_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Listed Models"
+          },
+          "default_model": {
+            "title": "Default Model",
+            "type": "string"
+          },
+          "paid_per_call": {
+            "title": "Paid Per Call",
+            "type": "boolean"
+          },
+          "budget": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GeminiBudgetState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "labels",
+          "enabled",
+          "available",
+          "key_ref_set",
+          "key_ref",
+          "key_state",
+          "models",
+          "default_model",
+          "paid_per_call"
+        ],
+        "title": "GeminiApiRouteState",
+        "type": "object"
+      },
+      "GeminiAtLimit": {
+        "enum": [
+          "stop",
+          "fallback"
+        ],
+        "title": "GeminiAtLimit",
+        "type": "string"
+      },
+      "GeminiBudgetState": {
+        "additionalProperties": false,
+        "description": "This calendar month (profile time zone) against the budget. Hermes' estimate, not Google's bill.",
+        "properties": {
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "monthly_usd": {
+            "title": "Monthly Usd",
+            "type": "number"
+          },
+          "spent_usd": {
+            "title": "Spent Usd",
+            "type": "number"
+          },
+          "fraction": {
+            "title": "Fraction",
+            "type": "number"
+          },
+          "warning": {
+            "title": "Warning",
+            "type": "boolean"
+          },
+          "stopped": {
+            "title": "Stopped",
+            "type": "boolean"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "cached_tokens": {
+            "title": "Cached Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "thinking_tokens": {
+            "title": "Thinking Tokens",
+            "type": "integer"
+          },
+          "at_limit": {
+            "$ref": "#/components/schemas/GeminiAtLimit"
+          },
+          "fallback_provider": {
+            "title": "Fallback Provider",
+            "type": "string"
+          },
+          "fallback_model": {
+            "title": "Fallback Model",
+            "type": "string"
+          },
+          "estimate": {
+            "title": "Estimate",
+            "type": "boolean"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "monthly_usd",
+          "spent_usd",
+          "fraction",
+          "warning",
+          "stopped",
+          "calls",
+          "input_tokens",
+          "cached_tokens",
+          "output_tokens",
+          "thinking_tokens",
+          "at_limit",
+          "fallback_provider",
+          "fallback_model",
+          "estimate",
+          "note"
+        ],
+        "title": "GeminiBudgetState",
+        "type": "object"
+      },
+      "GeminiFallbackModel": {
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model"
+        ],
+        "title": "GeminiFallbackModel",
+        "type": "object"
+      },
+      "GeminiKeyState": {
+        "enum": [
+          "works",
+          "refused",
+          "unreachable",
+          "unknown"
+        ],
+        "title": "GeminiKeyState",
+        "type": "string"
+      },
+      "GeminiKeyTestResult": {
+        "additionalProperties": false,
+        "description": "``models`` says which of route B's ids the API lists (null when the test did not reach it).",
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/components/schemas/GeminiKeyState"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "models": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "boolean"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Models"
+          }
+        },
+        "required": [
+          "ok",
+          "state",
+          "message"
+        ],
+        "title": "GeminiKeyTestResult",
+        "type": "object"
+      },
+      "GeminiRoutesResult": {
+        "additionalProperties": false,
+        "properties": {
+          "antigravity": {
+            "$ref": "#/components/schemas/AntigravityRouteState"
+          },
+          "gemini_api": {
+            "$ref": "#/components/schemas/GeminiApiRouteState"
+          }
+        },
+        "required": [
+          "antigravity",
+          "gemini_api"
+        ],
+        "title": "GeminiRoutesResult",
+        "type": "object"
+      },
+      "GeminiRoutesSetParams": {
+        "additionalProperties": false,
+        "description": "Only the fields sent change. Turning route B on needs a reference (sent or already set).",
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "gemini_api": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GeminiApiChanges"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "antigravity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AntigravityChanges"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "title": "GeminiRoutesSetParams",
+        "type": "object"
+      },
+      "GeminiUsageDay": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "cached_tokens": {
+            "title": "Cached Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "thinking_tokens": {
+            "title": "Thinking Tokens",
+            "type": "integer"
+          },
+          "spent_usd": {
+            "title": "Spent Usd",
+            "type": "number"
+          },
+          "day": {
+            "title": "Day",
+            "type": "string"
+          }
+        },
+        "required": [
+          "calls",
+          "input_tokens",
+          "cached_tokens",
+          "output_tokens",
+          "thinking_tokens",
+          "spent_usd",
+          "day"
+        ],
+        "title": "GeminiUsageDay",
+        "type": "object"
+      },
+      "GeminiUsageResult": {
+        "additionalProperties": false,
+        "properties": {
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/GeminiUsageTotals"
+          },
+          "by_day": {
+            "items": {
+              "$ref": "#/components/schemas/GeminiUsageDay"
+            },
+            "title": "By Day",
+            "type": "array"
+          },
+          "by_session": {
+            "items": {
+              "$ref": "#/components/schemas/GeminiUsageSession"
+            },
+            "title": "By Session",
+            "type": "array"
+          }
+        },
+        "required": [
+          "month",
+          "totals",
+          "by_day",
+          "by_session"
+        ],
+        "title": "GeminiUsageResult",
+        "type": "object"
+      },
+      "GeminiUsageSession": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "cached_tokens": {
+            "title": "Cached Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "thinking_tokens": {
+            "title": "Thinking Tokens",
+            "type": "integer"
+          },
+          "spent_usd": {
+            "title": "Spent Usd",
+            "type": "number"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "calls",
+          "input_tokens",
+          "cached_tokens",
+          "output_tokens",
+          "thinking_tokens",
+          "spent_usd",
+          "session_id"
+        ],
+        "title": "GeminiUsageSession",
+        "type": "object"
+      },
+      "GeminiUsageTotals": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "cached_tokens": {
+            "title": "Cached Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "thinking_tokens": {
+            "title": "Thinking Tokens",
+            "type": "integer"
+          },
+          "spent_usd": {
+            "title": "Spent Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "calls",
+          "input_tokens",
+          "cached_tokens",
+          "output_tokens",
+          "thinking_tokens",
+          "spent_usd"
+        ],
+        "title": "GeminiUsageTotals",
         "type": "object"
       },
       "GoalContractSnapshot": {
