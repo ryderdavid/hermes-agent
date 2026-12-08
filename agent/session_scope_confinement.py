@@ -376,6 +376,7 @@ class ScopeConsentManager:
         self._grants: dict[str, ScopeGrant] = {}
         self._emitter: Optional[Callable[[PendingScopeDecision], Optional[dict[str, Any]]]] = None
         self._transition_handler: Optional[Callable[[PendingScopeDecision, str, Optional[str]], dict[str, Any]]] = None
+        self._decision_listener: Optional[Callable[[PendingScopeDecision, dict[str, Any]], None]] = None
 
     def set_emitter(
         self,
@@ -395,6 +396,14 @@ class ScopeConsentManager:
     ) -> None:
         """Install atomic bind/switch commit handler ``(req, decision, chosen_project_id) -> scope_dict``."""
         self._transition_handler = handler
+
+    def set_decision_listener(
+        self,
+        listener: Optional[Callable[[PendingScopeDecision, dict[str, Any]], None]],
+    ) -> None:
+        """Install an observer ``(req, outcome)`` told once per request when ``request_decision`` returns,
+        however the request settled (answered, refused, expired, cancelled). It cannot change the outcome."""
+        self._decision_listener = listener
 
     @staticmethod
     def allowed_decisions_for(scope: SessionScope, operation: str, *, allow_bind: bool = True) -> tuple[str, ...]:
@@ -625,6 +634,16 @@ class ScopeConsentManager:
             effect_summary=effect_summary,
             timeout_seconds=timeout_seconds,
         )
+        outcome = self._decide(req)
+        if (listener := self._decision_listener) is not None:
+            try:
+                listener(req, dict(outcome))
+            except Exception:  # health: allow BLE001 -- an observer never changes or blocks a decision
+                pass
+        return outcome
+
+    def _decide(self, req: PendingScopeDecision) -> dict[str, Any]:
+        """Deliver *req* and block until it settles; the outcome ``request_decision`` returns."""
         emitter = self._emitter
         if emitter is None:
             with self._lock:
