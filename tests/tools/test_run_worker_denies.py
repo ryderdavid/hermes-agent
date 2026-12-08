@@ -195,12 +195,13 @@ def test_direct_dispatch_refuses_a_denied_terminal_call(run_worker):
 # The goal's never list reaches the worker through its boundary
 # --------------------------------------------------------------------------
 
-def test_never_list_travels_from_run_terms_to_the_worker_env():
+def test_never_list_travels_from_run_terms_to_the_worker_env(tmp_path):
     from hermes_cli import kanban_run_worker as rw
     assert rw.never_list(json.dumps({"never": ["make release", " ", 3]})) == ("make release",)
     assert rw.never_list(None) == () and rw.never_list("{bad") == () and rw.never_list('{"never": "x"}') == ()
     fields = dict(run_id="er_1", task_id="t", attempt=1, checkout="/c", git_dir="/g", git_common_dir="/g",
-                  snapshot="/s", snapshot_digest="d", attempt_dir="/a", web_cache="/w", image="img")
+                  snapshot="/s", snapshot_digest="d", attempt_dir=str(tmp_path / "a"), web_cache="/w", image="img")
+    # attempt_dir is real: worker_env writes the attempt's sealed agy launcher there.
     old = rw.RunWorkerBoundary.from_dict(fields)  # a boundary recorded before the never list existed
     assert old.never == ()
     boundary = rw.RunWorkerBoundary.from_dict({**fields, "never": ["make release"]})

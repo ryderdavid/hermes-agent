@@ -26,7 +26,7 @@ Hermes Agent 支持跨所有消息平台的文字转语音（TTS）输出和语�
 | **OpenAI TTS** | 良好 | 付费 | `VOICE_TOOLS_OPENAI_KEY` |
 | **MiniMax TTS** | 优秀 | 付费 | `MINIMAX_API_KEY` |
 | **Mistral (Voxtral TTS)** | 优秀 | 付费 | `MISTRAL_API_KEY` |
-| **Google Gemini TTS** | 优秀 | 免费额度 | `GEMINI_API_KEY` |
+| **Google Gemini TTS** | 优秀 | 按量计费（Gemini API 预算） | 来自 1Password 的 Gemini API 密钥（`providers.gemini.key_ref`） |
 | **xAI TTS** | 优秀 | 付费 | `XAI_API_KEY` |
 | **NeuTTS** | 良好 | 免费（本地） | 无需 |
 | **KittenTTS** | 良好 | 免费（本地） | 无需 |
@@ -101,6 +101,15 @@ tts:
 KittenTTS 不支持 Intel macOS 和 Windows ARM64：其依赖没有为这些平台发布 `onnxruntime` 或 PyTorch wheel。在这些平台上选择它会报告该提供商不可用。
 
 **速度控制**：全局 `tts.speed` 值默认应用于所有提供商。每个提供商可用自身的 `speed` 设置覆盖它（例如 `tts.openai.speed: 1.5`）。提供商级别的速度优先于全局值。默认值为 `1.0`（正常速度）。
+
+### Gemini API 密钥
+
+Gemini TTS 使用按量计费的 Gemini API 路由：密钥通过 `providers.gemini.key_ref` 从 1Password 读取，
+且只保存在内存中。Hermes 不会把 `GEMINI_API_KEY` 或 `GOOGLE_API_KEY` 写入 `.env`。一次 TTS 请求算作后台用途，
+因此需要开启 Gemini API 并允许 **后台任务**（`providers.gemini.allow.background`，设置 → 模型 → Gemini）。
+每次请求都会对照月度预算检查，并记录到 Gemini API 账本中。密钥只会发送给 Google，绝不会发送给
+`tts.gemini.base_url` 代理。Gemini API 关闭时，环境中已有的 `GEMINI_API_KEY` / `GOOGLE_API_KEY` 仍像以前一样可用。
+Gemini API 开启时，`tts.streaming.provider: auto` 不会选择 Gemini；如需使用，请明确指定它。
 
 
 ### 输入长度限制

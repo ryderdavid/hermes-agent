@@ -86,7 +86,8 @@ def _build_apikey_providers_list() -> list:
     _known_names = {t[0] for t in _static}
     # Providers with a dedicated health check (custom headers/auth): skip their pluggable profiles so
     # the generic Bearer loop doesn't run a duplicate, broken check (Anthropic needs x-api-key).
-    _dedicated_canonical = {"anthropic", "openrouter", "bedrock"}
+    # Gemini is route B: its key comes from 1Password, never the env (``_probe_gemini_route``).
+    _dedicated_canonical = {"anthropic", "openrouter", "bedrock", "gemini"}
     # Canonical profile names of the static rows, so profiles without a display_name don't duplicate.
     _known_canonical = {
         "zai", "kimi-coding", "stepfun", "kimi-coding-cn", "arcee", "gmi", "deepseek", "huggingface", "nvidia",
@@ -172,6 +173,33 @@ def _probe_anthropic() -> ProbeResult:
     except Exception as e:
         return _row(name, "warn", f"({e})")
     return _row(name, *{200: ("ok",), 401: ("fail", "(invalid API key)")}.get(r.status_code, ("warn", "(couldn't verify)")))
+
+
+def _probe_gemini_route() -> ProbeResult:
+    """Route B (the metered Gemini API) from local state only: enabled, 1Password reference set, and
+    the key's last verdict. It never calls Google or Connect; an env ``GEMINI_API_KEY`` is not used."""
+    name = "Gemini API (route B)"
+    label = name.ljust(20)
+    try:
+        from agent import gemini_route as gr
+        s = gr.settings()
+    except Exception as e:
+        return _row(name, "warn", f"(settings unreadable: {e})", label=label)
+    env_var = next((v for v in ("GEMINI_API_KEY", "GOOGLE_API_KEY") if os.getenv(v)), None)
+    if not s["enabled"]:
+        if env_var:
+            return _row(name, "warn", f"(off; {env_var} in the environment is not used)", label=label)
+        return _skip(name)
+    if not s["key_ref"]:
+        return _row(name, "fail", "(no 1Password reference)", [gr.MSG_NO_REF], label=label)
+    state = gr.key_state()
+    if state == "works":
+        return _row(name, "ok", "(1Password reference set; key last worked)", label=label)
+    if state == "refused":
+        return _row(name, "fail", "(key refused by Google)", [f"{gr.MSG_REFUSED}: update the item or test the key in Settings"], label=label)
+    if state == "unreachable":
+        return _row(name, "warn", "(1Password Connect was unreachable)", [gr.MSG_UNREACHABLE], label=label)
+    return _row(name, "warn", "(key not tested yet; test it in Settings)", label=label)
 
 
 def _probe_apikey_provider(pname, env_vars, default_url, base_env, supports_health_check) -> ProbeResult:
@@ -417,6 +445,7 @@ def build_probes() -> list:
         ("OpenRouter API", _probe_openrouter), ("Anthropic API", _probe_anthropic),
         # functools.partial binds each row's args so every callable keeps its own provider.
         *((row[0], functools.partial(_probe_apikey_provider, *row)) for row in _APIKEY_PROVIDERS_CACHE),
+        ("Gemini API (route B)", _probe_gemini_route),
         ("AWS Bedrock", _probe_bedrock), ("Azure Foundry (Entra ID)", _probe_azure_entra),
         ("GitHub token", _probe_github_token),
     ]
