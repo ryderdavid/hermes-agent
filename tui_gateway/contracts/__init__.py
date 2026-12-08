@@ -24,6 +24,7 @@ from . import (
     tools_commands,
     tools_mcp_plugins,
     ui_canvas,
+    ui_mcp_apps,
     ui_mock,
     ui_surfaces,
 )

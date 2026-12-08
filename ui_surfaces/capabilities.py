@@ -18,10 +18,17 @@ _ATTRIBUTE = "ui_surfaces_advert"
 STREAM_CAPABILITY = "ui.surface.stream"
 
 
+# The client is a desktop MCP App host (``Hermes.app``) that takes ``ui.mcp.open_on_desktop`` pushes (design M9).
+DESKTOP_HOST_CAPABILITY = "ui.mcp.desktop_host"
+
+
 @dataclass(frozen=True)
 class RendererSupport:
     versions: tuple[str, ...]
     catalogs: tuple[str, ...] = ()
+    # Renderer ``mcp_app``: the MCP servers whose views this client hosts (a phone's per-server opt-in);
+    # ``None`` when the client did not name any, which means every server (a desktop host).
+    servers: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -55,7 +62,8 @@ def parse_client_surfaces(raw: Any) -> ClientSurfaces | None:
     if not isinstance(raw, dict) or raw.get("schema") != SCHEMA or not isinstance(raw.get("renderers"), dict):
         return None
     renderers = {
-        name: RendererSupport(_strings(spec.get("versions")), _strings(spec.get("catalogs")))
+        name: RendererSupport(_strings(spec.get("versions")), _strings(spec.get("catalogs")),
+                              _strings(spec["servers"]) if isinstance(spec.get("servers"), list) else None)
         for name, spec in raw["renderers"].items()
         if isinstance(name, str) and isinstance(spec, dict) and _strings(spec.get("versions"))}
     if not renderers:
@@ -106,3 +114,16 @@ def viewer_support(transports: Iterable[Any], renderer: str, version: str) -> Vi
     catalogs = tuple(catalog for catalog in first if all(catalog in other for other in rest))
     return ViewerSupport(True, catalogs, min(advert.max_payload_bytes for advert in capable),
                          viewers=len(peers), capable=len(capable))
+
+
+def hosts_app(transport: Any, renderer: str, version: str, server: str) -> bool:
+    """Whether *transport* hosts MCP App views (*renderer* at *version*) of the MCP server *server*."""
+    advert = advertised(transport)
+    support = advert.renderers.get(renderer) if advert is not None else None
+    return (support is not None and version in support.versions
+            and (support.servers is None or server in support.servers))
+
+
+def is_desktop_host(transport: Any) -> bool:
+    advert = advertised(transport)
+    return advert is not None and DESKTOP_HOST_CAPABILITY in advert.capabilities
