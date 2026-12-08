@@ -49,23 +49,34 @@ REFUSAL_TEXT = "Antigravity declined this request"
 VERIFIED_STEER_VERSIONS: frozenset[str] = frozenset()
 
 #: agy versions whose ``session/resume`` was shown by the live smoke to restore the conversation (gemini-chat-routes
-#: GR4, task 2.5). Empty until then: a chat that lost its session is re-seeded from the Hermes transcript instead.
-VERIFIED_RESUME_VERSIONS: frozenset[str] = frozenset()
+#: GR4, task 2.5): 1.5.25 on 2026-12-07, after a ``session/close`` and a new process, replaying nothing. Any other
+#: version: a chat that lost its session is re-seeded from the Hermes transcript instead.
+VERIFIED_RESUME_VERSIONS: frozenset[str] = frozenset({"1.5.25"})
+
+_SIGN_IN_KEYS = ("tier", "authMethod", "auth_method", "signIn", "sign_in")
+
+
+def _names_api_key(value: Any) -> bool:
+    """A sign-in value naming an API key. agy 1.5.25's tier is an object: only its ``id`` and ``name`` count (its
+    ``upgradeUri`` is a link, not the sign-in)."""
+    if isinstance(value, dict):
+        return any(_names_api_key(value.get(key)) for key in ("id", "name"))
+    if isinstance(value, bool) or value is None:
+        return False
+    text = str(value).strip().lower().replace("_", "-").replace(" ", "-")
+    return "api-key" in text or "apikey" in text
 
 
 def api_key_sign_in(*metas: Any) -> bool:
-    """Whether agy reports that it is signed in with an API key (GR12). agy 1.5.21 reports no sign-in method as
-    such: ``session/new`` carries ``_meta.antigravity.tier`` (its value redacted in the recording), and
-    ``agentCapabilities._meta.antigravity.tier`` is ``true``. Any of those, or an ``authMethod`` field, naming an
-    API key counts. A guess at the shape until a key sign-in is recorded; every other value passes."""
+    """Whether agy reports that it is signed in with an API key (GR12). agy reports no sign-in method as such over
+    ACP. 1.5.25 (live smoke, 2026-12-07) answers ``session/new`` and ``session/resume`` with
+    ``_meta.antigravity.tier`` = ``{"name": "Google AI …", "id": "g1-…-tier", "upgradeUri": …}`` on the subscription,
+    and ``agentCapabilities._meta.antigravity.tier`` is ``true``. A tier (or an ``authMethod`` field) whose id or
+    name names an API key counts; how a key sign-in reports itself is still a guess (none was recorded)."""
     for meta in metas:
         own = meta.get("antigravity") if isinstance(meta, dict) else None
-        if not isinstance(own, dict):
-            continue
-        for key in ("tier", "authMethod", "auth_method", "signIn", "sign_in"):
-            text = str(own.get(key) or "").strip().lower().replace("_", "-").replace(" ", "-")
-            if text and not isinstance(own.get(key), bool) and ("api-key" in text or "apikey" in text):
-                return True
+        if isinstance(own, dict) and any(_names_api_key(own.get(key)) for key in _SIGN_IN_KEYS):
+            return True
     return False
 
 PermissionHandler = Callable[[dict], Optional[str]]  # request params -> "once" | "deny" | None (no answer)
