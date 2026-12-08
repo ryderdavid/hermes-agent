@@ -257,6 +257,7 @@ class AntigravitySession:
         self._turn_lock = threading.Lock()
         self._record: Optional[Path] = None
         self._open_permissions: dict[Any, _OpenPermission] = {}
+        self._tool_names: dict[str, str] = {}  # this turn's toolCallId -> agy's ``name`` (``mcp_hermes_<tool>``)
         self._active_pending: Any = None
         # Served-model record (agy's conversation store), its own log, and mid-session option changes.
         self.log_path: Optional[Path] = None
@@ -428,6 +429,7 @@ class AntigravitySession:
             self._prompted = True
             self._set_state("active")
             self.last_turn = None
+            self._tool_names = {}
             self._turn_options = None  # reports before this turn (the selection's echo) are not switches
             started = time.time()
             try:
@@ -574,6 +576,7 @@ class AntigravitySession:
     def _drain(self, client: AntigravityACPClient) -> None:
         self._drain_updates(client)
         while (req := client.take_agent_request()) is not None:
+            self._drain_updates(client)  # agy's tool_call read before this request names the call it asks about
             self._on_agent_request(client, req)
         for rid, open_perm in list(self._open_permissions.items()):
             if open_perm.done.is_set():
@@ -586,7 +589,7 @@ class AntigravitySession:
         if req.get("method") != "session/request_permission":
             client.respond_error(req.get("id"), -32601, "Method not supported by Hermes")
             return
-        params = req.get("params") or {}
+        params = self._named(req.get("params") or {})
         open_perm = _OpenPermission(params)
         self._open_permissions[req.get("id")] = open_perm
         self._set_state("waiting")
@@ -599,6 +602,15 @@ class AntigravitySession:
             open_perm.answer.append(answer)
             open_perm.done.set()
         threading.Thread(target=ask, daemon=True, name="agy-acp-permission").start()
+
+    def _named(self, params: dict) -> dict:
+        """A permission request whose ``toolCall`` has no ``name`` gets the one agy's own tool_call reported for the
+        same toolCallId (agy 1.5.25 names an MCP call ``mcp_<server>_<tool>`` there); a shallow copy."""
+        tool = params.get("toolCall")
+        if not isinstance(tool, dict) or tool.get("name") or not tool.get("toolCallId"):
+            return params
+        name = self._tool_names.get(str(tool["toolCallId"]))
+        return {**params, "toolCall": {**tool, "name": name}} if name else params
 
     # -- cancel / close -----------------------------------------------------------------------
     def cancel(self) -> TurnOutcome:
@@ -650,6 +662,9 @@ class AntigravitySession:
                     self._on_config_update(update)
             elif kind in ("session_info_update", "usage_update"):
                 self._on_session_report(update)
+            elif kind in ("tool_call", "tool_call_update") and isinstance(update.get("name"), str) \
+                    and update.get("toolCallId"):
+                self._tool_names[str(update["toolCallId"])] = update["name"]
             if self.on_update:
                 with contextlib.suppress(Exception):
                     self.on_update(update)

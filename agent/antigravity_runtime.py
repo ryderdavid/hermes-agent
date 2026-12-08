@@ -81,9 +81,10 @@ def _ensure_session(agent: Any, worker: AntigravityWorker, projector_ref: dict,
         from agent.antigravity_route import NOT_INSTALLED
         raise AntigravityWorkerError("availability", f"{NOT_INSTALLED}: no usable Antigravity CLI was found.")
     acquire_slot(worker)
-    router = (ChatPermissionRouter if worker.is_chat else PermissionRouter)(
-        worker.owner_session_key, worker.subagent_id, worker.goal)
     worker.surface_bridge = _surface_bridge(agent)
+    # A chat answers agy's asks for its own bridge's tools without a card (GR6); everything else asks on the card.
+    owner = (worker.owner_session_key, worker.subagent_id, worker.goal)
+    router = ChatPermissionRouter(*owner, bridge=worker.surface_bridge) if worker.is_chat else PermissionRouter(*owner)
     worker.session = AntigravitySession(
         worker.settings, worker.executable, worker.agent_version, cwd=worker.cwd, owner_home=worker.owner_home,
         on_update=lambda update: projector_ref["p"].feed(update),

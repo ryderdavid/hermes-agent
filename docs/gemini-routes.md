@@ -45,9 +45,12 @@ Code: `agent/antigravity_route.py` (provider, models, settings),
   computer-use, messaging and cron tools are not offered: `agy` uses its own.
   `agy` 1.5.25 shows them to its model as `mcp_hermes_<tool>` (e.g.
   `mcp_hermes_skills_list`) and, in its `default` mode, asks permission
-  before every MCP call, so each one raises the chat's approval card. Its
-  tool rows show the Hermes tool name (`skills_list`); `agy`'s own tools show
-  by the `name` `agy` gives, else `antigravity.<kind>`.
+  before every MCP call. Hermes answers allow, without a card, when the call
+  names this chat's own `hermes` server and a tool it offers the chat (owner
+  decision 2026-12-07); the tool's own Hermes approval (`approvals.mode`,
+  a guard inside the handler) still asks on the chat's card. Its tool rows
+  show the Hermes tool name (`skills_list`); `agy`'s own tools show by the
+  `name` `agy` gives, else `antigravity.<kind>`.
 - **Subscription only.** No credential is passed and Hermes never calls ACP
   `authenticate`; `GEMINI_API_KEY`, `GOOGLE_API_KEY`, Google Cloud and
   `GOOGLE_GENAI_*` variables are stripped from `agy`'s environment. A chat
@@ -70,7 +73,13 @@ Hermes runs `agy` in its `default` mode ("ask before edits and commands")
 and refuses a session that reports another mode. Every
 `session/request_permission` becomes the chat's own approval card (once or
 deny, nothing persisted); with nobody to answer, the chat's own approval
-setting decides. But what `agy` does **without** asking is decided by `agy`
+setting decides. The one exception is a call to the chat's own `hermes`
+server, answered allow (above). `agy` 1.5.25 names no MCP server in its
+request, only the tool as `mcp_<server>_<tool>`, so Hermes allows only that
+exact name for a tool it offers this chat, with `kind: other`. A server of
+the owner's own `agy` settings that is also named `hermes`, or one named
+`hermes_x` with a tool `y` where `x_y` is a Hermes tool, cannot be told
+apart: that is the remaining risk. But what `agy` does **without** asking is decided by `agy`
 and the owner's `agy` settings, not by Hermes: reads inside the workspace,
 web search and fetch, and anything else `agy` treats as safe. Its shell and
 file tools are confined by `--sandbox` (on) and the chat's workspace. This

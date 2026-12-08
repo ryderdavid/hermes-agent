@@ -84,6 +84,12 @@ def _text(result: dict) -> str:
     return result["content"][0]["text"]
 
 
+def _said(result: dict) -> str:
+    """Everything agy said in the turn: text before a tool call is an earlier assistant message, not the final one."""
+    texts = [m.get("content") for m in result["messages"] if m.get("role") == "assistant"]
+    return "\n".join(t for t in [*texts, result["final_response"]] if isinstance(t, str))
+
+
 # ── 4.1: the chat-scope tool set ──────────────────────────────────────────────────────────────
 
 def test_agy_lists_the_hermes_tools_and_no_terminal_or_file_tool(gw, home):
@@ -103,9 +109,9 @@ def test_agy_lists_the_hermes_tools_and_no_terminal_or_file_tool(gw, home):
 def test_without_a_viewer_the_hermes_tools_are_still_offered(gw, home):
     agent = _chat_agent(gw)  # nobody advertised surfaces
     result = agent.run_conversation("MCPLIST:\nMCP: skills_list {}")
-    listed = result["final_response"].split("MCPLIST -> ", 1)[1].splitlines()[0].strip().split(",")
+    listed = _said(result).split("MCPLIST -> ", 1)[1].splitlines()[0].strip().split(",")
     assert listed == HERMES
-    assert "MCP skills_list -> ok" in result["final_response"], result["final_response"]
+    assert "MCP skills_list -> ok" in _said(result), _said(result)
 
 
 def test_tools_list_follows_the_chat_toolsets_and_memory_setting(gw, monkeypatch):
@@ -328,3 +334,116 @@ def test_instructions_carry_the_tool_split_and_the_guidance_for_the_offered_tool
     no_cards = bridge_mod.Scope("chat", agent, ("skills_list", "skill_view", "session_search"))  # no viewer
     bare = bridge_mod.instructions(no_cards, payload_form.DIRECT_JSON)
     assert bridge_mod.TOOL_SPLIT in bare and guidance.SURFACES_GUIDANCE not in bare
+
+
+# ── GR6: agy's permission asks for the chat's own hermes server (hermes-agent-m82.12) ──────────────────
+
+@pytest.fixture
+def cards():
+    """``cards(agy_choice)`` -> the chat's approval cards as shown: each is recorded and answered, agy's own asks
+    with *agy_choice*, a Hermes approval raised inside a tool with deny."""
+    from agent.antigravity_permissions import PATTERN_KEY
+    from tools import approval
+
+    def register(agy_choice: str = "once") -> list:
+        shown: list = []
+
+        def notify(data):
+            shown.append(dict(data))
+            choice = agy_choice if data.get("pattern_key") == PATTERN_KEY else "deny"
+            threading.Timer(0.05, approval.resolve_gateway_approval, (KEY, choice)).start()
+        approval.register_gateway_notify(KEY, notify)
+        return shown
+    yield register
+    approval.unregister_gateway_notify(KEY)
+
+
+def _answers(log) -> list:
+    """The optionId Hermes answered each of agy's permission requests with, in order."""
+    return [((e["frame"].get("result") or {}).get("outcome") or {}).get("optionId") for e in read_log(log)
+            if e.get("event") == "recv" and "method" not in e["frame"] and str(e["frame"].get("id", "")).startswith("perm")]
+
+
+def _agy_cards(shown) -> list:
+    from agent.antigravity_permissions import PATTERN_KEY
+    return [c for c in shown if c.get("pattern_key") == PATTERN_KEY]
+
+
+def test_agys_ask_for_a_hermes_tool_is_allowed_without_a_card(gw, home, cards):
+    log = home
+    gw.advertise()  # a viewer that would show the card
+    shown = cards()
+    agent = _chat_agent(gw)
+    result = agent.run_conversation("MCP: skills_list {}")
+    assert result["completed"] is True and "MCP skills_list -> ok" in result["final_response"], result
+    assert shown == [] and _answers(log) == ["allow"], shown
+
+
+def test_another_mcp_servers_ask_still_raises_the_chats_card(gw, home, cards):
+    """Only the bridge's own server and tools pass: a server of agy's own settings, and names that copy the
+    ``mcp_hermes_`` prefix without naming a tool this chat's bridge offers, ask on the card."""
+    log = home
+    shown = cards("deny")
+    agent = _chat_agent(gw)
+    result = agent.run_conversation("MCP: skills_list {}\nMCPEXT: mcp_github_list_issues\n"
+                                    "MCPEXT: mcp_hermes_terminal\nMCPEXT: mcp_hermes_x_skills_list")
+    final = _said(result)
+    assert "MCP skills_list -> ok" in final, final
+    for name in ("mcp_github_list_issues", "mcp_hermes_terminal", "mcp_hermes_x_skills_list"):
+        assert f"MCPEXT {name} -> denied" in final, final
+    assert [c["command"] for c in _agy_cards(shown)] == [
+        "Run mcp_github_list_issues", "Run mcp_hermes_terminal", "Run mcp_hermes_x_skills_list"]
+    assert _answers(log) == ["allow", "deny", "deny", "deny"]
+
+
+def test_agys_own_edit_and_command_still_raise_the_chats_card(gw, home, tmp_path, cards):
+    log = home
+    shown = cards("deny")
+    agent = _chat_agent(gw)
+    target = tmp_path / "notes.txt"
+    result = agent.run_conversation(f"MCP: skills_list {{}}\nEDIT: {target} hello\nRUN: echo hi")
+    final = _said(result)
+    assert "MCP skills_list -> ok" in final and f"EDIT {target} -> denied" in final and "RUN echo hi -> denied" in final
+    assert not target.exists()
+    assert ["(edit)" in c["description"] for c in shown] == [True, False]
+    assert "(execute)" in shown[1]["description"] and len(_agy_cards(shown)) == 2
+    assert _answers(log) == ["allow", "reject", "reject"]
+
+
+def test_a_hermes_tool_needing_hermes_approval_still_asks_on_the_chats_card(gw, home, asking_skills_list,
+                                                                           monkeypatch, cards):
+    """agy's ask is answered without a card; the tool's own Hermes approval, raised inside the call, is the one
+    card the chat shows, and its denial is the call's result."""
+    for name, value in {"HERMES_GATEWAY_SESSION": "1", "HERMES_EXEC_ASK": "1", "HERMES_INTERACTIVE": "1"}.items():
+        monkeypatch.setenv(name, value)  # the gateway process's own prompts setting (server._enable_gateway_prompts)
+    log = home
+    shown = cards("once")
+    agent = _chat_agent(gw)
+    result = agent.run_conversation("MCP: skills_list {}")
+    final = result["final_response"]
+    assert "MCP skills_list -> error" in final and ("BLOCKED" in final or "denied" in final.lower()), final
+    (card,) = shown
+    from agent.antigravity_permissions import PATTERN_KEY
+    assert card["pattern_key"] != PATTERN_KEY and "skills_list" in json.dumps(card), card
+    assert _answers(log) == ["allow"]
+
+
+def test_identifying_the_hermes_server():
+    """The name must be the bridge's chat server plus a tool it offers; kind other (or none); no bridge, no pass."""
+    from types import SimpleNamespace
+    from agent.antigravity_permissions import ChatPermissionRouter
+    scope = bridge_mod.Scope("chat", None, ("ui_render", "skills_list"))
+    router = ChatPermissionRouter("k", None, "", bridge=SimpleNamespace(scope=scope))
+
+    def own(**tool):
+        return router._own_mcp_call({"toolCall": tool})
+    assert own(name="mcp_hermes_skills_list", kind="other") and own(name="mcp_hermes_ui_render")
+    assert not own(name="mcp_hermes_skill_view", kind="other")  # not offered to this chat
+    assert not own(name="mcp_hermes_skills_list", kind="edit")
+    assert not own(name="mcp_hermes_surfaces_ui_render", kind="other")
+    assert not own(title="Run mcp_hermes_skills_list", kind="other")  # a title alone never counts
+    worker = bridge_mod.Scope("worker", None, ("ui_render",))
+    assert not ChatPermissionRouter("k", None, "", bridge=SimpleNamespace(scope=worker))._own_mcp_call(
+        {"toolCall": {"name": "mcp_hermes_surfaces_ui_render", "kind": "other"}})
+    assert not ChatPermissionRouter("k", None, "")._own_mcp_call(
+        {"toolCall": {"name": "mcp_hermes_skills_list", "kind": "other"}})
