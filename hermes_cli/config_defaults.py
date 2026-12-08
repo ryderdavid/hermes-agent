@@ -1007,6 +1007,19 @@ DEFAULT_CONFIG = {
         # protocol ping so an event-loop stall never kills a healthy local connection.
         "ws_ping_interval": 20.0,
         "ws_ping_timeout": 20.0,
+        # Per-peer admission for /api/ws (tui_gateway/ws_admission.py): one client in a reconnect
+        # loop must not use up the process's file descriptors (hermes-agent-7z9). Per client IP:
+        # at most ``max_sockets`` open at once and ``max_accepts`` new ones per ``window_s``; past
+        # either, the upgrade is refused at once with close code 1013 (try again later), logged once
+        # per peer per window. Loopback and socketless peers (local workers, the Desktop, a reverse
+        # proxy in front of the listener) use the ``loopback_`` limits. 0 disables that limit.
+        "ws_peer_limits": {
+            "max_sockets": 32,
+            "max_accepts": 20,
+            "window_s": 10.0,
+            "loopback_max_sockets": 512,
+            "loopback_max_accepts": 600,
+        },
         # Grace (seconds) before a WS-orphaned gateway session is interrupted/reaped after its
         # client disconnects. 0 = park forever. Env: HERMES_TUI_WS_ORPHAN_REAP_GRACE_S.
         "ws_orphan_reap_grace_s": 20.0,

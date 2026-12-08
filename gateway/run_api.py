@@ -357,6 +357,16 @@ class GatewayRuntimeAPI:
     async def __call__(self, scope, receive, send):
         if scope['type'] != 'websocket' or scope.get('path') != '/api/ws':
             return await self._serve(scope, receive, send)
+        from tui_gateway.ws_admission import REFUSED_CLOSE_CODE, admitted
+        # Counted per peer before any ticket, auth or handler work: a client in a reconnect storm is
+        # refused here, cheaply, instead of using up the process's sockets (hermes-agent-7z9).
+        with admitted(scope) as ok:
+            if not ok:
+                await send({'type': 'websocket.close', 'code': REFUSED_CLOSE_CODE})
+                return
+            return await self._serve_session_socket(scope, receive, send)
+
+    async def _serve_session_socket(self, scope, receive, send):
         started = accepted = False
 
         async def send_watched(message):

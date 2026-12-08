@@ -467,6 +467,14 @@ def _reset_foreground_exit_fence():
 
 
 @pytest.fixture(autouse=True)
+def _reset_ws_peer_admission():
+    """Per-peer /api/ws admission counts live for the process: a test's sockets must not count against the next."""
+    yield
+    if (admission := sys.modules.get("tui_gateway.ws_admission")) is not None:
+        admission.reset_admission()
+
+
+@pytest.fixture(autouse=True)
 def _neutralize_kanban_memory_guard(request, monkeypatch):
     """Pin the kanban dispatcher's memory guard to "no data" for every test.
 

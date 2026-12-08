@@ -649,14 +649,28 @@ def _authority_for_ticket_home(authority, home: str):
 
 @router.websocket("/api/ws")
 async def gateway_ws(ws: WebSocket) -> None:
+    from tui_gateway.ws_admission import REFUSED_CLOSE_CODE, admitted
+
+    # Per-peer socket and accept-rate bound, before the auth gate's work (hermes-agent-7z9). Under the
+    # gateway listener the socket was already counted there and passes straight through.
+    with admitted(ws.scope) as ok:
+        if not ok:
+            await ws.close(code=REFUSED_CLOSE_CODE)
+            return
+        await _gateway_ws(ws)
+
+
+async def _gateway_ws(ws: WebSocket) -> None:
     if not await _close_unless_sidecar_allowed(ws, allow_internal=True, socket=GATEWAY_SOCKET):
         return
-    from hermes_cli.mcp_startup import start_deferred_mcp_discovery_now
+    from hermes_cli.mcp_startup import mcp_discovery_deferred_armed, start_deferred_mcp_discovery_now
     from tui_gateway.ws import handle_ws
 
     # First chat client of a standalone dashboard: fire the discovery armed at boot (no-op
-    # otherwise). Off-loop: the first act is a config read + the ~350 ms `mcp` SDK import.
-    await asyncio.to_thread(start_deferred_mcp_discovery_now)
+    # otherwise). Off-loop: the first act is a config read + the ~350 ms `mcp` SDK import. Every
+    # later socket skips the pool hop, so a reconnect storm queues no thread work here.
+    if mcp_discovery_deferred_armed():
+        await asyncio.to_thread(start_deferred_mcp_discovery_now)
 
     # The authenticated identity (ticket / internal credential) stamped by
     # _ws_auth_reason becomes the identity authority for session ownership and
