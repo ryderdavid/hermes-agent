@@ -327,6 +327,16 @@ def _get_env_vars_sync(profile: Optional[str] = None):
         row["category"] = "custom"
         row["is_password"] = True
         result[var_name] = row
+    # GR14: never suggest a plain-text Gemini key. An existing value stays listed (reveal and
+    # delete still work) with a description that says where the key belongs now.
+    from hermes_cli.config import PLAINTEXT_REFUSED_ENV_KEYS, plaintext_env_key_refusal
+    for var_name in PLAINTEXT_REFUSED_ENV_KEYS:
+        if var_name not in result:
+            continue
+        if env_on_disk.get(var_name):
+            result[var_name]["description"] = plaintext_env_key_refusal(var_name) + " Delete this value."
+        else:
+            del result[var_name]
     return result
 
 

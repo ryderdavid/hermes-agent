@@ -134,6 +134,21 @@ _ENV_VAR_NAME_DENYLIST: frozenset[str] = frozenset({
     "HERMES_SESSION_KEY", "HERMES_SESSION_PLATFORM"})
 
 
+# Names whose value would be the Gemini API key in plain text (gemini-chat-routes GR14). Route B
+# reads its key only from 1Password Connect via ``providers.gemini.key_ref`` and ignores these.
+# Refused on write with a non-empty value only: reading, revealing, clearing and deleting an
+# existing value keep working so the owner can clean up.
+PLAINTEXT_REFUSED_ENV_KEYS: frozenset[str] = frozenset({"GEMINI_API_KEY", "GOOGLE_API_KEY"})
+
+
+def plaintext_env_key_refusal(key: str) -> Optional[str]:
+    """The refusal message when ``key`` must not be written to ``.env`` with a value, else None."""
+    if _env_var_policy_name(str(key or "")) not in map(_env_var_policy_name, PLAINTEXT_REFUSED_ENV_KEYS):
+        return None
+    return (f"{key} is not saved to .env: the Gemini API key comes from 1Password. Set its reference "
+            "(providers.gemini.key_ref, op://vault/item/field) on the Gemini settings page instead.")
+
+
 def _env_var_policy_name(key: str, *, is_windows: Optional[bool] = None) -> str:
     """Name used for env policy comparisons: Windows env names are case-insensitive, POSIX not.
     The override keeps both semantics testable on any host."""
@@ -2692,6 +2707,8 @@ def save_env_value(key: str, value: str):
         return
     validate_env_var_name_for_write(key)
     value = value.replace("\n", "").replace("\r", "")
+    if value.strip() and (refusal := plaintext_env_key_refusal(key)):
+        raise ValueError(refusal)
     value = _check_non_ascii_credential(key, value)
     ensure_hermes_home()
     env_path = get_env_path()

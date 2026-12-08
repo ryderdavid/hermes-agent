@@ -705,8 +705,10 @@ def _prompt_api_key(pconfig, existing_key: str, provider_id: str = "", existing_
     [C]lear when a key exists (a malformed paste is recoverable without editing ``.env``).
     Returns ``(resolved_key, abort)``; ``abort=True`` means the caller must ``return`` at once."""
     from hermes_cli.auth import LMSTUDIO_NOAUTH_PLACEHOLDER
-    from hermes_cli.config import save_env_value
+    from hermes_cli.config import plaintext_env_key_refusal, save_env_value
     key_env = pconfig.api_key_env_vars[0] if pconfig.api_key_env_vars else ""
+    # GR14: a key that may not live in .env is refused before the user pastes it.
+    refusal = plaintext_env_key_refusal(key_env) if key_env else None
 
     def _prompt_new_key(*, allow_lmstudio_default: bool) -> str:
         lmstudio_default = provider_id == "lmstudio" and allow_lmstudio_default
@@ -724,6 +726,9 @@ def _prompt_api_key(pconfig, existing_key: str, provider_id: str = "", existing_
     if not existing_key:
         print(f"No {pconfig.name} API key configured.")
         if not key_env:
+            return "", True
+        if refusal:
+            print(refusal)
             return "", True
         new_key = _prompt_new_key(allow_lmstudio_default=True)
         if not new_key:
@@ -746,6 +751,9 @@ def _prompt_api_key(pconfig, existing_key: str, provider_id: str = "", existing_
     choice = _ask(menu, raw=True, cancel_msg="", on_cancel="k").lower()
 
     if choice.startswith("r"):
+        if refusal:
+            print(f"  {refusal}")
+            return existing_key, False
         new_key = _prompt_new_key(allow_lmstudio_default=False)
         if not new_key:
             _say("  No change.", "")

@@ -347,6 +347,10 @@ def _prompt_api_key(var: dict):
 
 def _prompt_and_save_env_var(var: dict, saved_msg: str, skipped_msg: str) -> None:
     """Prompt for one env-var value (masked when secret); persist and confirm, or report the skip."""
+    from hermes_cli.config import plaintext_env_key_refusal
+    if refusal := plaintext_env_key_refusal(var["name"]):  # GR14: no plain-text Gemini key in .env
+        print_warning(f"  {refusal}")
+        return
     value = prompt(f"  {var.get('prompt', var['name'])}", password=bool(var.get("password")))
     if value:
         save_env_value(var["name"], value)
