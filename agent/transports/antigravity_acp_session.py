@@ -23,7 +23,9 @@ from typing import Any, Callable, NoReturn, Optional
 from agent.transports.antigravity_acp import (
     AntigravityACPClient, AntigravityACPError, AntigravityACPTransportError, AntigravityWorkerError,
 )
-from agent.transports.antigravity_acp_options import EFFORT_CATEGORY, MODEL_CATEGORY, Requested, select_options
+from agent.transports.antigravity_acp_options import (
+    EFFORT_CATEGORY, MODEL_CATEGORY, Requested, ensure_default_mode, select_options,
+)
 from agent.transports import antigravity_served as served_store
 
 SUPPORTED_PROTOCOL_VERSIONS = frozenset({1})
@@ -38,6 +40,9 @@ GOOGLE_KEY_STRIP = frozenset({
 })
 GOOGLE_KEY_STRIP_PREFIXES = ("GOOGLE_GENAI_", "GOOGLE_CLOUD_", "GEMINI_", "VERTEX_")
 API_KEY_SIGN_IN = "Antigravity is signed in with an API key; this route runs only on the subscription"
+#: GR5: ``stopReason: max_tokens`` completes the turn with this warning.
+OUTPUT_LIMIT_WARNING = "Antigravity stopped at its output limit"
+REFUSAL_TEXT = "Antigravity declined this request"
 
 #: agy versions whose mid-turn ``session/prompt`` steering was verified by the live release smoke.
 #: Empty until that smoke passes (docs/releases); steering is refused for every other version.
@@ -180,6 +185,10 @@ class TurnOutcome:
     forced_termination: bool = False
     error: Optional[str] = None
     stage: Optional[str] = None
+    # Why an error turn failed: ``lost`` (the process or transport went away), ``rpc_error`` (agy answered the
+    # prompt with a JSON-RPC error, kept in ``rpc_error``), ``refusal`` (stopReason refusal).
+    kind: Optional[str] = None
+    rpc_error: Optional[dict] = None
 
 
 @dataclass
@@ -198,12 +207,18 @@ class AntigravitySession:
                  on_permission_cancel: Optional[Callable[[dict], None]] = None,
                  on_state: Optional[Callable[[str], None]] = None,
                  launch: Optional[Launch] = None, mcp_servers: tuple[dict, ...] = (),
-                 require_subscription: bool = False, keep_on_cancel: bool = False) -> None:
+                 require_subscription: bool = False, keep_on_cancel: bool = False,
+                 require_default_mode: bool = False, keep_on_turn_error: bool = False) -> None:
         self.settings = settings
         # Route A (gemini-chat-routes): refuse an API-key sign-in (GR12); keep the session when agy honours a
-        # cancel in time (GR5). Threads keep today's behaviour (both False).
+        # cancel in time (GR5); run only in agy's ``default`` mode (GR6); keep the session when agy answers a
+        # prompt with an error, for the caller to decide (a quota error keeps it, GR11). Threads keep today's
+        # behaviour (all False).
         self.require_subscription = require_subscription
         self.keep_on_cancel = keep_on_cancel
+        self.require_default_mode = require_default_mode
+        self.keep_on_turn_error = keep_on_turn_error
+        self.mode: Optional[str] = None
         self.resumed = False
         self.launch = launch
         self.mcp_servers = tuple(mcp_servers)  # delegation's: the surfaces bridge (a Launch names its own)
@@ -239,6 +254,7 @@ class AntigravitySession:
         self._turns = 0
         self._turn_options: Optional[list[dict]] = None  # the last config_option_update in this turn
         self.last_turn: Optional[dict[str, Any]] = None
+        self.turn_log_lines: list[str] = []  # capacity and retry lines agy logged during the last turn
 
     # -- state --------------------------------------------------------------------------------
     def _set_state(self, state: str) -> None:
@@ -344,11 +360,11 @@ class AntigravitySession:
     def _startup_request(self, method: str, params: dict, deadline: float) -> dict:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            self._fail("handshake", self._timeout_text(method))
+            self._fail("handshake", self._timeout_text(method), kind="startup_timeout")
         try:
             return self.client.request(method, params, timeout=remaining)  # type: ignore[union-attr]
         except TimeoutError:
-            self._fail("handshake", self._timeout_text(method))
+            self._fail("handshake", self._timeout_text(method), kind="startup_timeout")
 
     def _timeout_text(self, method: str) -> str:
         return (f"Antigravity ACP handshake failed: no reply to {method} within the "
@@ -365,6 +381,9 @@ class AntigravitySession:
             self.model, self.effort, self.config_options = select_options(
                 self._request, self.session_id or "", self.config_options, model, effort,
                 legacy_models=self.legacy_models)
+            if self.require_default_mode:
+                self.mode, self.config_options = ensure_default_mode(
+                    self._request, self.session_id or "", self.config_options)
         except AntigravityWorkerError:
             self.close("selection_failed")
             raise
@@ -372,9 +391,9 @@ class AntigravitySession:
     def _request(self, method: str, params: dict) -> dict:
         return self.client.request(method, params, timeout=float(self.settings.startup_timeout_seconds))  # type: ignore[union-attr]
 
-    def _fail(self, stage: str, message: str) -> NoReturn:
+    def _fail(self, stage: str, message: str, *, kind: Optional[str] = None) -> NoReturn:
         self.close(f"{stage}_failed")
-        raise AntigravityWorkerError(stage, message)
+        raise AntigravityWorkerError(stage, message, kind=kind)
 
     def _stderr_hint(self) -> str:
         if self.client is None:
@@ -399,7 +418,8 @@ class AntigravitySession:
                 pending = self.client.send_request("session/prompt", {
                     "sessionId": self.session_id, "prompt": [{"type": "text", "text": text}]})
             except AntigravityACPTransportError as exc:
-                return self._turn_failure("turn", f"Antigravity ACP transport lost while sending the prompt: {exc}")
+                return self._turn_failure("turn", f"Antigravity ACP transport lost while sending the prompt: {exc}",
+                                          kind="lost")
             self._active_pending = pending
             try:
                 outcome = self._pump(pending, interrupted, timeout)
@@ -407,7 +427,7 @@ class AntigravitySession:
                 self._active_pending = None
             with contextlib.suppress(Exception):  # a display record must never break the turn
                 self._record_turn(outcome, started)
-            if outcome.status == "completed":
+            if outcome.status == "completed" or outcome.kind == "refusal":  # agy ended the turn; the session is good
                 self._set_state("idle")
             return outcome
 
@@ -421,8 +441,10 @@ class AntigravitySession:
         if store is not None:
             turn, self._step_mark = served_store.read_turn(store, self._step_mark)
         logged, self._log_offset = served_store.scan_log(self.log_path, self._log_offset)
+        self.turn_log_lines = list(logged)
         mismatch = served_store.mismatch(turn.served, turn.label, model, effort)
-        warnings = self._option_switches() + logged
+        warnings = self._option_switches() + ([OUTPUT_LIMIT_WARNING] if outcome.stop_reason == "max_tokens" else []) \
+            + logged
         if mismatch:
             warnings.insert(0, f"agy records {turn.label or ', '.join(turn.served)} for this turn, not "
                                f"{model}{f' ({effort})' if effort else ''}")
@@ -458,7 +480,7 @@ class AntigravitySession:
             option = find_option(options, category)
             new, old = (option.get("currentValue") if option else None), (held or {}).get("value")
             if new and old and new != old:
-                switches.append(f"Antigravity switched the {label} from {old} to {new} mid-session")
+                switches.append(f"Antigravity switched the {label} from {old} to {new}")
         return switches
 
     def steer(self, text: str) -> None:
@@ -480,9 +502,15 @@ class AntigravitySession:
                 result = pending.poll(timeout=0.05)
             except AntigravityACPTransportError:
                 self._drain(client)
-                return self._turn_failure("turn", self._lost_text(client))
+                return self._turn_failure("turn", self._lost_text(client), kind="lost")
             except AntigravityACPError as exc:
-                return self._turn_failure("turn", f"Antigravity turn failed: {exc}.")
+                rpc = {"code": exc.code, "message": exc.message, "data": exc.data}
+                if self.keep_on_turn_error and client.is_alive():  # the turn ended; the session is still good
+                    self._drain(client)
+                    self._set_state("idle")
+                    return TurnOutcome("error", error=f"Antigravity turn failed: {exc}.", stage="turn",
+                                       kind="rpc_error", rpc_error=rpc)
+                return self._turn_failure("turn", f"Antigravity turn failed: {exc}.", kind="rpc_error", rpc_error=rpc)
             if result is not None:
                 self._drain(client)
                 return self._finish_turn(result)
@@ -494,24 +522,25 @@ class AntigravitySession:
                     f"Antigravity turn exceeded the {timeout:g}s turn timeout and was cancelled."), "turn")
             if not client.is_alive():
                 self._drain(client)
-                return self._turn_failure("turn", self._lost_text(client))
+                return self._turn_failure("turn", self._lost_text(client), kind="lost")
 
     def _finish_turn(self, result: dict) -> TurnOutcome:
         stop = result.get("stopReason")
         if stop == "cancelled":
             return TurnOutcome("interrupted", stop)
         if stop in ("refusal",):
-            return TurnOutcome("error", stop, error="Antigravity refused the request (stopReason: refusal).",
-                               stage="turn")
-        return TurnOutcome("completed", stop)
+            return TurnOutcome("error", stop, error=f"{REFUSAL_TEXT} (stopReason: refusal).", stage="turn",
+                               kind="refusal")
+        return TurnOutcome("completed", stop)  # end_turn; max_tokens completes with OUTPUT_LIMIT_WARNING
 
     def _lost_text(self, client: AntigravityACPClient) -> str:
         return (f"Antigravity worker process ended during the turn (exit code {client.returncode()}); "
                 f"the ACP transport was lost.{self._stderr_hint()} No replacement worker was started.")
 
-    def _turn_failure(self, stage: str, message: str) -> TurnOutcome:
+    def _turn_failure(self, stage: str, message: str, *, kind: Optional[str] = None,
+                      rpc_error: Optional[dict] = None) -> TurnOutcome:
         self.close(f"{stage}_error")
-        return TurnOutcome("error", error=message, stage=stage)
+        return TurnOutcome("error", error=message, stage=stage, kind=kind, rpc_error=rpc_error)
 
     def _drain(self, client: AntigravityACPClient) -> None:
         self._drain_updates(client)

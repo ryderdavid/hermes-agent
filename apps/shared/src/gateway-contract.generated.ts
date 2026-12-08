@@ -6807,7 +6807,7 @@ export interface BillingBlock {
   message: string
   unverified?: boolean | null
 }
-/** ``agent/error_surface.py::_surface`` — advisory {layer, code, retryable} (+ identity, + auth hint, + ``resets_at`` epoch seconds when the provider named when its limit lifts, + ``usage_limit`` on a usage-window plan's limit). */
+/** ``agent/error_surface.py::_surface`` — advisory {layer, code, retryable} (+ identity, + auth hint, + ``resets_at`` epoch seconds when the provider named when its limit lifts, + ``usage_limit`` on a usage-window plan's limit, + ``message`` and ``actions`` on a route's own failure row: route A's ``antigravity_*`` codes carry the one line the chat shows and ``["retry", "change_model"]``). */
 export interface ErrorSurface {
   layer: string
   code: string
@@ -6816,6 +6816,8 @@ export interface ErrorSurface {
   model?: string | null
   resets_at?: number | null
   usage_limit?: UsageLimit | null
+  message?: string | null
+  actions?: string[] | null
   [key: string]: unknown
 }
 /** ``agent/plan_limits.py::LimitHit`` — a usage-window plan's limit: what ran out, when it resets, and the one-click ways on (switch to a recommended model, use / add credits). */

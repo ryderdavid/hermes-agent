@@ -13,6 +13,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 from typing import Any, Mapping, Optional
 
 from agent.antigravity_route import is_antigravity_provider
@@ -106,6 +107,38 @@ def sync_selection(worker: Any) -> None:
     want_effort = worker.effort.value if worker.effort.source == "explicit" else None
     if (want_model and want_model != held_model) or (want_effort and want_effort != held_effort):
         session.select(worker.model, worker.effort, reselect=True)
+
+
+# -- attachments (GR5: text only) -------------------------------------------------------------------
+
+IMAGE_NOT_SENT = "Antigravity got this message's text only; the attached image was not sent."
+_IMAGE_NOTE = "[The user attached an image ({name}); it was not sent: Antigravity chats take text only.]"
+# The gateway's reference to an attached image (tui_gateway/session_history.py::_build_image_ref_message).
+_IMAGE_REF = re.compile(r"\[The user attached an image: (?P<name>[^\]\n]*)\]\n"
+                        r"\[Examine it with the vision_analyze tool using image_url: [^\]\n]*\]")
+
+
+def chat_prompt_text(agent: Any, user_message: Any) -> str:
+    """The text a chat sends agy: text parts and text attachments only. An attached image (an image part, or the
+    gateway's image reference naming a Hermes tool agy does not have) is left out with a note in the prompt, and
+    the turn says so once."""
+    dropped = 0
+    if isinstance(user_message, list):
+        texts = [str(p.get("text") or "") for p in user_message if isinstance(p, dict) and p.get("type") == "text"]
+        dropped = sum(1 for p in user_message if not (isinstance(p, dict) and p.get("type") == "text"))
+        text = "\n".join(texts)
+        if dropped:
+            name = f"{dropped} attachment{'s' if dropped > 1 else ''}"
+            text = "\n".join([text, _IMAGE_NOTE.format(name=name)]).strip()
+    else:
+        text = str(user_message or "")
+    text, refs = _IMAGE_REF.subn(lambda m: _IMAGE_NOTE.format(name=m.group("name")), text)
+    if dropped or refs:
+        emit = getattr(agent, "_emit_warning", None)
+        if callable(emit):
+            with contextlib.suppress(Exception):
+                emit(IMAGE_NOT_SENT)
+    return text
 
 
 # -- resume or re-seed (GR4) ------------------------------------------------------------------------

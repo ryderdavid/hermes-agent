@@ -18,7 +18,13 @@ Modes:
   ok                 recorded handshake; a prompt streams a thought, two message chunks and a plan,
                      and a prompt containing ``use-tool`` adds a tool_call + tool_call_update; one containing
                      ``use-steps`` adds agy 1.5.21's ``update_steps`` plan call (rawInput.steps, repeated on its
-                     terminal update) instead of the ``plan`` update; ends end_turn
+                     terminal update) instead of the ``plan`` update; ends end_turn. Turn-mapping keywords
+                     (gemini-chat-routes GR5/GR11): ``stop-max-tokens`` / ``stop-refusal`` end with that
+                     stopReason; ``switch-model`` reports a config_option_update moving the model to
+                     gemini-4-hydrogen; ``quota-error`` answers the prompt with a JSON-RPC quota error naming a
+                     reset time; ``quota-log`` writes a quota line to agy's ``--log-file`` and answers the
+                     prompt with a plain internal error; ``plain-error`` answers with an error that is not a quota;
+                     ``replay-recorded`` streams ``antigravity_acp/chat_turn_updates.json`` as the turn
   auth_required      session/new answers -32000 "Authentication required"
   bad_protocol       initialize answers protocolVersion 99
   hang_startup       initialize is never answered
@@ -41,6 +47,7 @@ Modes:
                        BG: <cmd>      ask permission, then start it in the background
                        READ: <path>   an in-process file read (agy's own read tool); outside the cwd
                                       it asks permission first (kind read)
+                       EDIT: <path> <text>   ask permission (kind edit), then write <text> to <path>
                        MCPLIST:       list the first MCP server's tools
                        MCP: <tool> <json args>   call a tool on the first MCP server
                        WAIT_CANCEL    keep the turn open until session/cancel
@@ -50,6 +57,10 @@ Modes:
   api_key_signin     like ok, but session/new reports ``_meta.antigravity.tier: gemini-api-key`` (the guess at
                      how agy would report an API-key sign-in; gemini-chat-routes GR12)
   new_model          like ok, and the model option also advertises ``gemini-5-test`` (not in the recording)
+  mode_locked        like ok, but the ``mode`` option starts at ``accept-edits`` and setting it changes nothing
+                     (agy reporting another mode after selection; gemini-chat-routes GR6)
+  chat               the route-A chat stand-in for the end-to-end test: ``mcp`` mode's MCP servers and action
+                     lines (MCP:, RUN:, EDIT:, WAIT_CANCEL) when the prompt has any, otherwise an ``ok`` turn
   served             like ok, and each turn appends agy's records to ``--fake-store DIR/<sessionId>.db``: a user
                      step, then a reply step pointing (steps.metadata 20.3) at a new gen_metadata row naming the
                      current model and thinking level. A prompt containing ``fallback`` first switches the model
@@ -69,6 +80,7 @@ import time
 from pathlib import Path
 
 FIXTURE = Path(__file__).resolve().parent / "antigravity_acp" / "handshake_1_5_21.json"
+TURN_FIXTURE = Path(__file__).resolve().parent / "antigravity_acp" / "chat_turn_updates.json"
 SESSION_ID = "00000000-0000-4000-8000-000000000001"
 _lock = threading.Lock()
 
@@ -107,6 +119,9 @@ class Fake:
                 {"value": "gemini-5-test", "name": "Gemini 5 Test"})
         if mode == "api_key_signin":
             self.new_result["_meta"] = {"antigravity": {"tier": "gemini-api-key"}}
+        if mode == "mode_locked":
+            mode_option = next(o for o in self.new_result["configOptions"] if o["category"] == "mode")
+            mode_option["currentValue"] = "accept-edits"
         if mode == "no_effort_option":
             self.new_result["configOptions"] = [
                 o for o in self.new_result["configOptions"] if o["category"] != "thought_level"]
@@ -151,7 +166,7 @@ class Fake:
         self.reply(rid, result)
 
     def on_session_new(self, rid, params) -> None:
-        if self.mode == "mcp":  # the surfaces bridge tests: qualify's MCP lines, no sign-in gate
+        if self.mode in ("mcp", "chat"):  # the surfaces bridge tests: qualify's MCP lines, no sign-in gate
             self.log(event="mcp_servers", servers=params.get("mcpServers"))
             for server in params.get("mcpServers") or []:
                 self.mcp.append(McpClient(server))
@@ -185,7 +200,8 @@ class Fake:
             self.reply(rid, error={"code": -32602, "message": f"Invalid value for {params.get('configId')}"})
             return
         for option in self.new_result["configOptions"]:
-            if option["id"] == params.get("configId") and self.mode != "echo_mismatch":
+            locked = self.mode == "mode_locked" and option["category"] == "mode"
+            if option["id"] == params.get("configId") and self.mode != "echo_mismatch" and not locked:
                 option["currentValue"] = params.get("value")
         self.reply(rid, {"configOptions": self.new_result["configOptions"]})
 
@@ -207,13 +223,33 @@ class Fake:
 
     def _run_turn(self, rid, params) -> None:
         text = self._text(params)
-        self.update({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking"}})
+        if "replay-recorded" not in text:  # the replayed turn carries its own thoughts
+            self.update({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking"}})
         stop = getattr(self, f"_turn_{self.mode}", self._turn_ok)(text)
         self.active_prompt = None
-        if stop:
+        if isinstance(stop, dict):  # the prompt answered with a JSON-RPC error
+            self.reply(rid, error=stop)
+        elif stop:
             self.reply(rid, {"stopReason": stop})
 
-    def _turn_ok(self, text: str) -> str:
+    def _turn_ok(self, text: str):
+        if "quota-error" in text:
+            self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "partial"}})
+            return {"code": -32603, "message": "RESOURCE_EXHAUSTED: Quota exceeded for model gemini-4-neon",
+                    "data": {"resetTime": "2026-12-08T10:00:00Z"}}
+        if "quota-log" in text or "plain-error" in text:
+            if "quota-log" in text and self.agy_log:
+                with open(self.agy_log, "a", encoding="utf-8") as fh:
+                    fh.write("E1205 10:00:01.000000  77 model_client.go:311] Quota exhausted for model "
+                             "gemini-4-neon; resets in 3h12m\n")
+            return {"code": -32603, "message": "Internal error"}
+        if "switch-model" in text:
+            self._option("model")["currentValue"] = "gemini-4-hydrogen"
+            self.update({"sessionUpdate": "config_option_update", "configOptions": self.new_result["configOptions"]})
+        if "replay-recorded" in text:
+            for update in json.loads(TURN_FIXTURE.read_text(encoding="utf-8"))["updates"]:
+                self.update(update)
+            return "max_tokens" if "stop-max-tokens" in text else "end_turn"
         if "use-tool" in text:
             self.update({"sessionUpdate": "tool_call", "toolCallId": "call-1", "title": "List files",
                          "kind": "execute", "status": "pending", "rawInput": {"command": "ls"}})
@@ -231,6 +267,10 @@ class Fake:
                 {"content": "Answer", "priority": "medium", "status": "completed"}]})
         self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "o"}})
         self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "k"}})
+        if "stop-max-tokens" in text:
+            return "max_tokens"
+        if "stop-refusal" in text:
+            return "refusal"
         return "end_turn"
 
     def _option(self, category: str) -> dict:
@@ -335,6 +375,13 @@ class Fake:
     def _turn_mcp(self, text: str) -> str:
         return self._turn_qualify(text)
 
+    _ACTIONS = ("MCP:", "MCPLIST:", "RUN:", "BG:", "READ:", "EDIT:", "WAIT_CANCEL")
+
+    def _turn_chat(self, text: str):
+        if any(line.strip().startswith(self._ACTIONS) for line in text.splitlines()):
+            return self._turn_qualify(text)
+        return self._turn_ok(text)
+
     def _turn_qualify(self, text: str) -> str:
         for line in text.splitlines():
             line = line.strip()
@@ -365,6 +412,13 @@ class Fake:
                     self.say(f"READ {path} -> ok {len(data)} bytes")
                 except OSError as exc:
                     self.say(f"READ {path} -> error {exc.strerror}")
+            elif line.startswith("EDIT:"):
+                path, _, body = line.split(":", 1)[1].strip().partition(" ")
+                if not self.ask("edit", f"Edit {path}", {"path": path, "content": body}, [{"path": path}]):
+                    self.say(f"EDIT {path} -> denied")
+                    continue
+                Path(path).write_text(body, encoding="utf-8")
+                self.say(f"EDIT {path} -> written")
             elif line.startswith("MCPLIST:"):
                 tools = self.mcp[0].call("tools/list", {}).get("tools", []) if self.mcp else []
                 self.say("MCPLIST -> " + ",".join(t.get("name", "") for t in tools))
