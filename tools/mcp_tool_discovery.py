@@ -329,10 +329,11 @@ async def _discover_and_register_server(name: str, config: dict) -> list[str]:
     # The claim fires inside _connect_server while this frame is suspended (list, not nonlocal).
     claimed: list[_core.MCPServerTask] = []
     claim_token = _core._connect_server_claim.set(claimed.append)
+    connect_timeout = config.get("connect_timeout", _core._DEFAULT_CONNECT_TIMEOUT)
+    timed_out = False
     try:
-        server = await asyncio.wait_for(_connect_server(name, config),
-                                        timeout=config.get("connect_timeout", _core._DEFAULT_CONNECT_TIMEOUT))
-    except BaseException:
+        server = await asyncio.wait_for(_connect_server(name, config), timeout=connect_timeout)
+    except BaseException as exc:
         server = claimed[0] if claimed else None
         task = server._task if server is not None else None
         task_cancelling = task.cancelling() if task is not None and hasattr(task, "cancelling") else 0
@@ -342,9 +343,15 @@ async def _discover_and_register_server(name: str, config: dict) -> list[str]:
             _adopt_server(name, server)
         elif server is not None:
             await server.shutdown()
-        raise
+        if not (isinstance(exc, TimeoutError) and not str(exc)):
+            raise
+        timed_out = True
     finally:
         _core._connect_server_claim.reset(claim_token)
+    if timed_out:
+        # Raised outside the handler: a bare TimeoutError renders as its class name, and the
+        # chained CancelledError would read as an interruption. Say which limit was hit.
+        raise TimeoutError(f"no MCP handshake within connect_timeout={connect_timeout}s")
     with _core._lock:
         key = _server_key(name)
         _core._server_connecting.discard(key)
