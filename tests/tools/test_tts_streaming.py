@@ -286,6 +286,8 @@ def test_gemini_streamer_decodes_sse_pcm_chunks(monkeypatch):
         })
 
     class _Resp:
+        status_code = 200
+
         def __enter__(self):
             return self
 
@@ -313,7 +315,8 @@ def test_gemini_streamer_decodes_sse_pcm_chunks(monkeypatch):
     fake_requests = types.ModuleType("requests")
     fake_requests.post = _post
     monkeypatch.setitem(sys.modules, "requests", fake_requests)
-    monkeypatch.setattr(ts, "_resolve_key", lambda env, pid: "g-key")
+    # Route B off (the default): the legacy env key path through the shared provider-key resolver.
+    monkeypatch.setattr("tools.tts_tool._resolve_provider_key", lambda env, pid: "g-key")
 
     streamer = ts.GeminiStreamer({}, {"voice": "Kore"})
     assert list(streamer.stream("Hello there.")) == [pcm1, pcm2]

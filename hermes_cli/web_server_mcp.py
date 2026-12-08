@@ -64,7 +64,8 @@ def _normalize_mcp_server_create(body: MCPServerCreate) -> tuple[str, dict[str, 
         if body.env:
             server_config["env"] = dict(body.env)
 
-    issues = validate_mcp_server_entry(name, server_config)
+    from hermes_cli.mcp_security import plaintext_key_env_issues
+    issues = validate_mcp_server_entry(name, server_config) + plaintext_key_env_issues(name, server_config)
     if issues:
         raise ValueError(f"Server '{name}' rejected: {'; '.join(issues)}")
     return name, server_config, bearer_token

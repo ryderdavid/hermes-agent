@@ -594,6 +594,12 @@ def _xai_requirements() -> bool:
         return False
 
 
+def _gemini_requirements() -> bool:
+    # Route B's 1Password key when the Gemini API is on (needs the background switch), else a legacy env key.
+    from tools.tts_gemini_route import available
+    return available()
+
+
 # Must mirror text_to_speech_tool dispatch: unrelated cloud credentials never make the Edge
 # default usable, and an explicit provider is checked on its own.
 #
@@ -609,7 +615,7 @@ _BUILTIN_REQUIREMENTS: dict[str, Callable[[], bool]] = {
     "deepinfra": lambda: _package_installed("openai") and bool(_resolve_provider_key("DEEPINFRA_API_KEY", "deepinfra")),
     "minimax": _minimax_requirements,
     "xai": _xai_requirements,
-    "gemini": lambda: bool(_resolve_provider_key("GEMINI_API_KEY", "gemini") or _resolve_provider_key("GOOGLE_API_KEY", "gemini")),
+    "gemini": _gemini_requirements,
     "mistral": lambda: _pm_extra_available("mistral") and bool(_resolve_provider_key("MISTRAL_API_KEY", "mistral")),
     "neutts": lambda: _check_neutts_available(),
     "kittentts": lambda: _check_kittentts_available(),
