@@ -2,6 +2,7 @@
 
     scripts/run-in-hermes-env python3 -m evals.surface_payload_form.run live --route claude --model claude-opus-5-5
     scripts/run-in-hermes-env python3 -m evals.surface_payload_form.run live --route codex --model gpt-6.2-sol
+    scripts/run-in-hermes-env python3 -m evals.surface_payload_form.run live --route antigravity --model gemini-4-neon
     scripts/run-in-hermes-env python3 -m evals.surface_payload_form.run report evals/surface_payload_form/runs/*.jsonl
 
 With ``--streaming`` (openspec surface-streaming SS9, bead dc5.21) each turn also goes through the gateway's
@@ -15,6 +16,10 @@ written (the fixtures are in ``cards.py``).
 The process runs with ``HERMES_HOME`` on a scratch home (unless one is set), so nothing is written to the
 owner's Hermes home. The installed DirectSDK plugin and the Codex sign-in are read from the live home
 (``S0A_LIVE_HERMES_HOME``, default ``~/.hermes``), read only.
+
+``--route antigravity`` runs each card in a fresh ``agy acp`` session through the surfaces MCP bridge
+(:mod:`.acp_bridge`, hermes-agent-dc5.23) and writes ``runs/antigravity/...``; agy works in an empty scratch
+folder next to the scratch home.
 """
 
 from __future__ import annotations
@@ -48,6 +53,11 @@ def _route(name: str, model: str):
         return routes.ClaudeDirectSdkRoute(model)
     if name == "codex":
         return routes.CodexRoute(model)
+    if name == "antigravity":
+        from .acp_bridge import AntigravityBridgeRoute
+        cwd = Path(os.environ["HERMES_HOME"]).parent / "s0b-agy-cwd"
+        cwd.mkdir(mode=0o700, exist_ok=True)
+        return AntigravityBridgeRoute(model, cwd=cwd)
     raise SystemExit(f"unknown route {name}")
 
 
@@ -67,14 +77,15 @@ def live(args) -> int:
     forms = args.forms or list(FORMS)
     RUNS.mkdir(exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    folder = RUNS / "streaming" if args.streaming else RUNS
+    folder = RUNS / "streaming" if args.streaming else RUNS / "antigravity" if args.route == "antigravity" else RUNS
     folder.mkdir(exist_ok=True)
     out = Path(args.out) if args.out else folder / f"{args.route}-{args.model}-{stamp}.jsonl"
     print(f"writing {out}", file=sys.stderr)
     with out.open("a") as handle:
         for card in selected:
             for form in forms:
-                record = run_card(route, card, form, streaming=args.streaming)
+                record = (route.run_card(card, form) if args.route == "antigravity"
+                          else run_card(route, card, form, streaming=args.streaming))
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
                 handle.flush()
                 first = record["attempts"][0] if record["attempts"] else {}
@@ -87,7 +98,8 @@ def live(args) -> int:
 def report(args) -> int:
     from . import report as rep
     records = rep.load(args.files)
-    labels = {"claude-subscription-directsdk-experimental": "1. Claude", "openai-codex": "2. Codex"}
+    labels = {"claude-subscription-directsdk-experimental": "1. Claude", "openai-codex": "2. Codex",
+              "antigravity": "3. Antigravity"}
     print("### Per model\n")
     print(rep.table(records, lambda r: f"{labels.get(r['provider'], r['provider'])} {r['model']}"))
     print("\n### Per provider (decision)\n")
@@ -110,7 +122,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="evals.surface_payload_form.run")
     sub = parser.add_subparsers(dest="command", required=True)
     run_p = sub.add_parser("live")
-    run_p.add_argument("--route", choices=("claude", "codex"), required=True)
+    run_p.add_argument("--route", choices=("claude", "codex", "antigravity"), required=True)
     run_p.add_argument("--model", required=True)
     run_p.add_argument("--cards", nargs="*")
     run_p.add_argument("--forms", nargs="*", choices=("json", "express"))
