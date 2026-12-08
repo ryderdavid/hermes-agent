@@ -1684,7 +1684,11 @@ reason= request_id=`. Never a payload: an unknown method or tool name the
 view made up is left out too.
 
 **"Open on the Mac".** `ui.mcp.hosts {session_id}` answers
-`{desktop_attached}`. `ui.mcp.open_on_desktop {session_id, surface_id}`
+`{desktop_attached}`. When that answer changes (the first desktop host
+advertises `ui.mcp.desktop_host`, or the last one withdraws it or
+disconnects), the gateway sends the event `ui.mcp.hosts_changed
+{desktop_attached}` to the viewers of every live session, so a phone
+need not poll; a second host attaching sends nothing. `ui.mcp.open_on_desktop {session_id, surface_id}`
 checks the surface is that session's (`4004` otherwise) and pushes the
 event `ui.mcp.desktop_open {session_id, session_key, surface_id}` to every
 connected desktop host only; with none it answers `4090`

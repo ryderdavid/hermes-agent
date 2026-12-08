@@ -26964,6 +26964,20 @@
         "title": "McpDesktopOpenPayload",
         "type": "object"
       },
+      "McpHostsChangedPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "desktop_attached": {
+            "title": "Desktop Attached",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "desktop_attached"
+        ],
+        "title": "McpHostsChangedPayload",
+        "type": "object"
+      },
       "McpHostsResult": {
         "additionalProperties": false,
         "properties": {
@@ -60162,6 +60176,18 @@
           "name": "payload",
           "schema": {
             "$ref": "#/components/schemas/McpDesktopOpenPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ui.mcp.hosts_changed",
+      "summary": "Sent to the viewers of every live session when a desktop MCP App host (Hermes.app) connects or the last one leaves: show or hide Open on the Mac without polling ui.mcp.hosts.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/McpHostsChangedPayload"
           }
         }
       ]

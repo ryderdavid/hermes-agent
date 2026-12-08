@@ -99,3 +99,12 @@ class McpDesktopOpenPayload(Payload):
 
 event("ui.mcp.desktop_open", McpDesktopOpenPayload,
       doc="Sent to desktop MCP App hosts only: open this session and show this surface (Open on the Mac).")
+
+
+class McpHostsChangedPayload(Payload):
+    desktop_attached: bool  # what ui.mcp.hosts would now answer
+
+
+event("ui.mcp.hosts_changed", McpHostsChangedPayload,
+      doc="Sent to the viewers of every live session when a desktop MCP App host (Hermes.app) connects or the "
+          "last one leaves: show or hide Open on the Mac without polling ui.mcp.hosts.")

@@ -6,6 +6,7 @@ on the Mac" (``ui.mcp.open_on_desktop``). Every rule lives in ``ui_surfaces/mcp_
 resolves the live session, its viewers, its database and the MCP connection, and publishes."""
 
 import contextlib
+import threading
 
 from .method_ctx import HandlerRegistry, bind_module
 
@@ -15,6 +16,10 @@ method = _registry.method
 # ``prompt.submit`` param: the app surfaces displayed or selected in the client when the message was sent.
 MCP_APP_CONTEXT_PARAM = "mcp_app_context"
 _MCP_APP_CONTEXT_MAX = 8
+# Whether a desktop host was connected when ``ui.mcp.hosts_changed`` last went out (a container: handlers are
+# rebound onto server.py globals), and the lock that keeps two changes from crossing.
+_mcp_hosts_state = {"desktop_attached": False}
+_mcp_hosts_lock = threading.Lock()
 
 
 # ── rung 2: the stored surface ────────────────────────────────────────────────────────────────
@@ -352,6 +357,34 @@ def _(rid, params: dict) -> dict:
     return _ok(rid, {"desktop_attached": bool(_mcp_desktop_hosts())})
 
 
+def _mcp_hosts_sync(_transport=None) -> bool | None:
+    """After a client advertised or withdrew ``ui.mcp.desktop_host``, or disconnected: when that changed whether a
+    desktop host is connected, tell the viewers of every live session (``ui.mcp.hosts_changed``) and return the
+    new state; ``None`` when nothing changed. A phone shows "Open on the Mac" from this without polling."""
+    from ui_surfaces import diagnostics
+    with _mcp_hosts_lock:
+        attached = bool(_mcp_desktop_hosts())
+        if attached == _mcp_hosts_state["desktop_attached"]:
+            return None
+        _mcp_hosts_state["desktop_attached"] = attached
+        sids = [sid for sid, session in list(_sessions.items()) if _session_live_transports(session)]
+        for sid in sids:
+            with contextlib.suppress(Exception):
+                _emit("ui.mcp.hosts_changed", sid, {"desktop_attached": attached})
+    diagnostics.log("mcp_app", reason="desktop_attached" if attached else "desktop_detached")
+    return attached
+
+
+def _mcp_hosts_capabilities(inner):
+    """``client.capabilities``: a call naming ``surfaces`` may add or withdraw a desktop host."""
+    def capabilities(rid, params: dict) -> dict:
+        response = inner(rid, params)
+        if isinstance(params, dict) and "surfaces" in params:
+            _mcp_hosts_sync()
+        return response
+    return capabilities
+
+
 @method("ui.mcp.open_on_desktop")
 def _(rid, params: dict) -> dict:
     """Ask the attached desktop host to open this session on one of its surfaces. The surface must be this
@@ -393,5 +426,7 @@ def register(server) -> None:
     from ui_surfaces import runtime
     bind_module(globals(), server, skip=("_",))
     server._methods["prompt.submit"] = server._mcp_app_context_submit(server._methods["prompt.submit"])
+    server._methods["client.capabilities"] = server._mcp_hosts_capabilities(server._methods["client.capabilities"])
+    server._transport_gone_hooks.append(server._mcp_hosts_sync)
     server._LONG_HANDLERS = server._LONG_HANDLERS | {"ui.mcp.message", "ui.mcp.call", "ui.mcp.resource"}
     runtime.bind_mcp_apps(server._mcp_app_publish)
