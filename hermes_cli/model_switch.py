@@ -1436,6 +1436,15 @@ def _route_from_model_input(st: _Switch) -> Optional[ModelSwitchResult]:
             return st.fail(
                 f"{st.new_model} needs a Nous account or an API key. "
                 "Use /login to sign in, or /model to pick another provider.")
+    # d.4 — the two Gemini routes (gemini-chat-routes GR1): an Antigravity id stays on Antigravity, an id both
+    # offer is ambiguous unless the chat is already on one of them; never a silent move onto the metered route.
+    from agent.antigravity_route import route_after_detection, route_before_detection
+    routed, refusal = route_before_detection(st.new_model, current_provider)
+    if refusal:
+        return st.fail(refusal)
+    if routed:
+        st.target_provider = routed
+        return None
     config_routed = _route_configured_provider(st)  # d.5 — deliberately NOT gated on ``not is_custom``
     if isinstance(config_routed, ModelSwitchResult):
         return config_routed
@@ -1444,7 +1453,12 @@ def _route_from_model_input(st: _Switch) -> Optional[ModelSwitchResult]:
         or base_url_hostname(st.current_base_url or "") in ("localhost", "127.0.0.1"))
     if not config_routed and not is_custom:  # e
         detected = detect_provider_for_model(st.new_model, current_provider)
-        if detected:
+        routed, refusal = route_after_detection(st.new_model, current_provider, detected[0] if detected else None)
+        if refusal:
+            return st.fail(refusal)
+        if routed:
+            st.target_provider = routed
+        elif detected:
             st.target_provider, st.new_model = detected
     return None
 

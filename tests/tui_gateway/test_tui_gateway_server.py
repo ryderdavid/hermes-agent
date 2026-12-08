@@ -17152,7 +17152,9 @@ def test_model_options_preserves_canonical_custom_row_after_agent_init(monkeypat
 
     assert "result" in resp, resp
     assert resp["result"]["provider"] == "custom:local-ollama"
-    assert [row["slug"] for row in resp["result"]["providers"]] == [
+    # The two Gemini route rows (gemini-chat-routes) are owned by their routes and always listed with their
+    # labels and, when they cannot run, their reason; every discovered row still follows explicit_only.
+    assert [row["slug"] for row in resp["result"]["providers"] if not row.get("route_labels")] == [
         "custom:local-ollama"
     ]
 

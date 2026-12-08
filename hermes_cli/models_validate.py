@@ -120,6 +120,23 @@ def _validate_moa(req: _Request) -> dict[str, Any]:
         return _reject(f"Could not read MoA presets: {exc}")
 
 
+def _is_antigravity(req: _Request) -> bool:
+    from agent.antigravity_route import is_antigravity_provider
+    return is_antigravity_provider(req.normalized) or is_antigravity_provider(req.provider)
+
+
+def _validate_antigravity(req: _Request) -> dict[str, Any]:
+    """Route A (gemini-chat-routes): only a model agy advertises (the last probed list, else the recorded
+    defaults). Never a network call; agy confirms the selection when the session starts."""
+    from agent.antigravity_route import advertised_model_ids
+    offered = advertised_model_ids()
+    match = next((m for m in offered if m.lower() == req.requested.lower()), None)
+    if match is not None:
+        return _accept()
+    return _reject(f"Antigravity does not advertise `{req.requested}`. Advertised: {', '.join(offered)}. "
+                   "Refresh the model list if agy was updated.")
+
+
 def _reject_whitespace(req: _Request) -> Optional[dict[str, Any]]:
     # Cloud catalogs never contain spaces. Self-hosted servers and a user-configured
     # base_url do (VLLM "My Custom Model", a local router's "Go reasoning"). The
@@ -759,6 +776,7 @@ def _for(*providers: str) -> Callable[[_Request], bool]:
 # Anthropic Messages → external process → live listing → Bedrock → curated-catalog fallback (always decides).
 _LADDER: tuple[tuple[Callable[[_Request], bool], Callable[[_Request], Optional[dict[str, Any]]]], ...] = (
     (_for("moa"), _validate_moa),
+    (_is_antigravity, _validate_antigravity),
     (lambda req: True, _reject_whitespace),
     (_for("openrouter"), _parse_openrouter_preset),
     (_for("lmstudio"), _validate_lmstudio),

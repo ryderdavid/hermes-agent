@@ -5295,6 +5295,12 @@ def resolve_provider_client(
             if explicit_base_url and str(explicit_base_url).lower().startswith("moa://"):
                 explicit_base_url = None
                 explicit_api_key = None
+    from agent.antigravity_route import is_antigravity_provider
+    if is_antigravity_provider(provider) or is_antigravity_provider(original_provider):
+        # Route A is a chat's own agy session, not a callable model: titles, summaries and compression never
+        # run on it (gemini-chat-routes). "auto" then takes the configured auxiliary/fallback route instead.
+        logger.info("resolve_provider_client: auxiliary tasks never run on Antigravity (%s)", original_provider)
+        return None, None
     from agent.auxiliary_local_runtime import bare_llamacpp_endpoint
     local = bare_llamacpp_endpoint(original_provider, explicit_base_url, explicit_api_key)
     if local is not None:

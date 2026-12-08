@@ -1,11 +1,12 @@
 """Antigravity worker state shared by the turn runtime, delegation and the Threads controls.
 
 An :class:`AntigravityWorker` is attached to a delegated child (``child._antigravity_worker``) whose
-``api_mode`` is ``antigravity_acp``. It holds the resolved settings, the requested model and effort, and
-the live :class:`AntigravitySession`. This module also owns the per-process bookkeeping every worker
-goes through: the live-worker cap, the bounded idle map that keeps a finished worker's ACP session open
-for a same-session follow-up, and the one ``close_worker`` path used by stop, session close, idle expiry
-and shutdown.
+``api_mode`` is ``antigravity_acp``, or to a chat agent on provider ``antigravity`` (``chat_session_key`` set,
+no ``subagent_id``: openspec gemini-chat-routes GR2/GR3). It holds the resolved settings, the requested model and
+effort, and the live :class:`AntigravitySession`. This module also owns the per-process bookkeeping every worker
+goes through: the live-worker cap (threads) and the chat cap counted apart from it, the bounded idle maps that
+keep a finished worker's ACP session open for a follow-up (by ``subagent_id``) or for the chat's next turn (by
+session key), and the one ``close_worker`` path used by stop, session close, idle expiry and shutdown.
 """
 
 from __future__ import annotations
@@ -41,10 +42,25 @@ class AntigravityWorker:
     plan: Optional[list[dict[str, str]]] = None
     # The surfaces MCP bridge its ACP session was offered (agent/transports/surface_mcp_bridge.py), or None.
     surface_bridge: Any = None
+    # A chat's own worker (gemini-chat-routes): the Hermes session key it serves; None for a thread.
+    chat_session_key: Optional[str] = None
+    # Chat only: the re-seed text the next new session's first prompt starts with (GR4), or None.
+    seed: Optional[str] = None
+    # Chat only: ``providers.antigravity.max_chat_sessions`` when it was attached.
+    chat_cap: int = 3
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
+    @property
+    def is_chat(self) -> bool:
+        return bool(self.chat_session_key) and not self.subagent_id
+
     def next_prompt(self, user_message: Any) -> str:
-        """The first turn sends the task (goal + context); a follow-up sends the user's text."""
+        """A thread's first turn sends the task (goal + context), a follow-up the user's text. A chat sends the
+        user's text, after the re-seed history when a fresh session starts with one."""
+        if self.is_chat:
+            text, seed, self.seed = _plain_text(user_message), self.seed, None
+            self.prompted = True
+            return f"{seed}\n\n{text}" if seed else text
         if not self.prompted:
             self.prompted = True
             return self.first_prompt
@@ -100,9 +116,13 @@ def reap_orphans_once() -> None:
         reap_orphan_records()
 
 
-def acquire_slot(worker: AntigravityWorker) -> None:
-    """Count ``worker`` against ``max_workers``; refuse (no process started) when the cap is reached."""
+def acquire_slot(worker: AntigravityWorker, chat_cap: Optional[int] = None) -> None:
+    """Count ``worker`` against ``max_workers`` (a chat: against the chat cap); refuse (no process started)
+    when the cap is reached."""
     reap_orphans_once()
+    if worker.is_chat:
+        _acquire_chat_slot(worker, int(chat_cap or worker.chat_cap or 3))
+        return
     cap = int(worker.settings.max_workers)
     with _live_lock:
         if id(worker) in _live:
@@ -117,6 +137,11 @@ def acquire_slot(worker: AntigravityWorker) -> None:
 def release_slot(worker: AntigravityWorker) -> None:
     with _live_lock:
         _live.discard(id(worker))
+    with _chat_lock:
+        _chat_live.discard(id(worker))
+        if worker.chat_session_key and _chats.get(worker.chat_session_key) is worker:
+            _chats.pop(worker.chat_session_key, None)
+            _chat_idle_since.pop(worker.chat_session_key, None)
 
 
 def live_worker_count() -> int:
@@ -140,6 +165,11 @@ _MAX_ENDED = 256
 
 def close_worker(worker: AntigravityWorker, reason: str) -> None:
     """The one teardown path: stop, session close or reset, idle expiry and shutdown all end here."""
+    if worker.is_chat:
+        with _chat_lock:
+            _chat_ended[worker.chat_session_key] = reason
+            while len(_chat_ended) > _MAX_ENDED:
+                _chat_ended.pop(next(iter(_chat_ended)))
     with _idle_lock:
         if worker.subagent_id and _idle.get(worker.subagent_id, _Idle(worker, 0)).worker is worker:
             _idle.pop(worker.subagent_id, None)
@@ -162,7 +192,15 @@ def close_worker(worker: AntigravityWorker, reason: str) -> None:
 
 
 def park_idle(worker: AntigravityWorker) -> None:
-    """Keep a finished worker's session open for ``idle_timeout_seconds`` so a follow-up reaches it."""
+    """Keep a finished worker's session open for ``idle_timeout_seconds`` so a follow-up reaches it. A chat's
+    worker stays under its session key, its idle clock started at the end of this turn."""
+    if worker.is_chat:
+        with _chat_lock:
+            if _chats.get(worker.chat_session_key) is worker:
+                _chat_idle_since[worker.chat_session_key] = time.monotonic()
+        worker.state = "idle"
+        _ensure_reaper()
+        return
     if not worker.subagent_id:
         close_worker(worker, "finished")
         return
@@ -232,6 +270,9 @@ def expire_idle(now: Optional[float] = None) -> list[str]:
     now = time.monotonic() if now is None else now
     with _idle_lock:
         expired = [(sid, e.worker) for sid, e in _idle.items() if e.expires_at <= now]
+    with _chat_lock:
+        expired += [(key, _chats[key]) for key, since in _chat_idle_since.items()
+                    if key in _chats and since + float(_chats[key].settings.idle_timeout_seconds) <= now]
     for _sid, worker in expired:
         close_worker(worker, "idle_expired")
     return [sid for sid, _ in expired]
@@ -248,9 +289,95 @@ def close_owner_workers(owner_session_key: str, reason: str = "session_closed") 
 def close_all_workers(reason: str = "shutdown") -> int:
     with _idle_lock:
         workers = [e.worker for e in _idle.values()]
+    with _chat_lock:
+        workers += list(_chats.values())
     for worker in workers:
         close_worker(worker, reason)
     return len(workers)
+
+
+# -- chat holder (gemini-chat-routes GR3) ------------------------------------------------------------
+# One worker per Hermes chat, keyed by session key, alive from the chat's first Antigravity turn until it
+# idles past ``idle_timeout_seconds``, the chat closes or switches provider, the gateway stops, or the chat
+# cap needs its slot. Only the end of a turn moves its idle clock (a reconnecting viewer does not).
+
+_chats: dict[str, AntigravityWorker] = {}
+_chat_idle_since: dict[str, float] = {}  # session key -> when its last turn ended (absent: in a turn)
+_chat_ended: dict[str, str] = {}  # session key -> why its last session ended (bounded)
+_chat_lock = threading.Lock()
+CHAT_SLOTS_BUSY = "All Antigravity chat slots are busy"
+
+
+def chat_worker(session_key: str) -> Optional[AntigravityWorker]:
+    """The chat's live worker (its session may still be starting), or None."""
+    with _chat_lock:
+        return _chats.get(session_key)
+
+
+def chat_ended_reason(session_key: str) -> Optional[str]:
+    with _chat_lock:
+        return _chat_ended.get(session_key)
+
+
+def register_chat(worker: AntigravityWorker) -> AntigravityWorker:
+    """Hold ``worker`` for its chat; an existing live worker for the same chat wins (and is returned)."""
+    with _chat_lock:
+        held = _chats.get(worker.chat_session_key or "")
+        if held is not None and held.state != "terminal":
+            return held
+        _chats[worker.chat_session_key] = worker
+        _chat_idle_since[worker.chat_session_key] = time.monotonic()
+    _ensure_reaper()
+    return worker
+
+
+def begin_chat_turn(worker: AntigravityWorker) -> None:
+    """A turn started: the session is busy (never closed for the cap) and its idle clock stops."""
+    with _chat_lock:
+        if _chats.get(worker.chat_session_key or "") is worker:
+            _chat_idle_since.pop(worker.chat_session_key, None)
+
+
+def _chat_busy(worker: AntigravityWorker) -> bool:
+    return worker.chat_session_key not in _chat_idle_since or (
+        worker.session is not None and worker.session.state in ("active", "waiting"))
+
+
+_chat_live: set[int] = set()
+
+
+def _acquire_chat_slot(worker: AntigravityWorker, cap: int) -> None:
+    """Count a chat's session against the chat cap; at the cap, close the session idle the longest (never one
+    in a turn or waiting on an approval or form). Every slot busy: refuse, nothing queued."""
+    while True:
+        with _chat_lock:
+            if id(worker) in _chat_live:
+                return
+            live = [w for w in _chats.values() if id(w) in _chat_live]
+            if len(live) < cap:
+                _chat_live.add(id(worker))
+                return
+            idle = sorted((w for w in live if w is not worker and not _chat_busy(w)),
+                          key=lambda w: _chat_idle_since.get(w.chat_session_key or "", 0.0))
+        if not idle:
+            raise AntigravityWorkerError("availability", (
+                f"{CHAT_SLOTS_BUSY} ({len(live)} of {cap} in use). Wait for one to finish, or raise "
+                "providers.antigravity.max_chat_sessions."))
+        close_worker(idle[0], "cap_evicted")
+
+
+def close_chat(session_key: str, reason: str) -> bool:
+    """Close the chat's session (chat closed or deleted, provider switch). False when it had none."""
+    worker = chat_worker(session_key)
+    if worker is None:
+        return False
+    close_worker(worker, reason)
+    return True
+
+
+def live_chat_count() -> int:
+    with _chat_lock:
+        return sum(1 for w in _chats.values() if id(w) in _chat_live)
 
 
 _reaper: Optional[threading.Thread] = None
@@ -264,9 +391,13 @@ def _ensure_reaper() -> None:
     def loop() -> None:
         while True:
             with _idle_lock:
-                if not _idle:
-                    return
-                soonest = min(e.expires_at for e in _idle.values())
+                deadlines = [e.expires_at for e in _idle.values()]
+            with _chat_lock:
+                deadlines += [since + float(_chats[key].settings.idle_timeout_seconds)
+                              for key, since in _chat_idle_since.items() if key in _chats]
+            if not deadlines and not _chats:
+                return
+            soonest = min(deadlines) if deadlines else time.monotonic() + 5.0
             threading.Event().wait(max(0.05, min(5.0, soonest - time.monotonic())))
             expire_idle()
     _reaper = threading.Thread(target=loop, daemon=True, name="antigravity-idle-reaper")

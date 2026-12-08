@@ -269,6 +269,11 @@ def build_model_options_payload(
     )
     _apply_limits(payload["providers"])
     _apply_usage(payload["providers"])
+    # Route A of gemini-chat-routes: the Antigravity row (agy's own models, Subscription/Experimental labels,
+    # an unavailable reason); the picker's refresh re-reads agy's model list (agent/antigravity_route.py).
+    from agent.antigravity_route import with_inventory_row
+    payload["providers"] = with_inventory_row(payload["providers"], ctx.current_provider, ctx.current_model,
+                                              refresh=refresh)
     if not refresh:
         _prewarm_pricing_async(payload["providers"], current_provider=ctx.current_provider,
                                current_base_url=ctx.current_base_url)

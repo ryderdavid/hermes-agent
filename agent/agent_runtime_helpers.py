@@ -2474,6 +2474,9 @@ def switch_model(
     _reset_stale_streak(agent)
     agent._primary_runtime = _build_primary_runtime_snapshot(agent, api_mode)
     _finish_switch(agent, new_provider, old_norm, new_norm)
+    # A chat leaving Antigravity closes its ACP session; one arriving attaches its worker on the next turn.
+    from agent.antigravity_chat import close_on_provider_switch
+    close_on_provider_switch(agent, old_norm, new_norm)
     logger.info(
         "Model switched in-place: %s (%s) -> %s (%s)",
         old_model, old_provider, new_model, new_provider,

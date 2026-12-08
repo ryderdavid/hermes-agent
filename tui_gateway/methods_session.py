@@ -1167,6 +1167,9 @@ def _(rid, params: dict) -> dict:
             return _err(rid, 4023, "cannot delete an active session")
         except Exception as e:
             return _err(rid, 5036, f"delete failed: {e}")
+    if deleted:  # a deleted chat's parked Antigravity session closes at once (gemini-chat-routes GR3)
+        from agent.antigravity_chat import close_chat_session
+        close_chat_session(target, "chat_deleted")
     return _ok(rid, {"deleted": target}) if deleted else _err(rid, 4007, "session not found")
 
 
