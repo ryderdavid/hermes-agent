@@ -1,5 +1,5 @@
 {
-  "_comment": "Brushing and a legend filter, live in the workspace only: an interval selection driven by events on the view, a point selection bound to the legend, a calculate transform, and rows in a top-level datasets entry named by data.name.",
+  "_comment": "Brushing and a legend filter, live in the workspace only: an interval selection on its default pointer events (no \"on\", so a finger brushes too: touch never fires mousedown or mousemove), a point selection bound to the legend, a calculate transform, and rows in a top-level datasets entry named by data.name.",
   "payload": {
     "provenance": "measured",
     "unit": "ms",
@@ -71,8 +71,7 @@
             "type": "interval",
             "encodings": [
               "x"
-            ],
-            "on": "[mousedown, mouseup] > mousemove"
+            ]
           }
         },
         {
