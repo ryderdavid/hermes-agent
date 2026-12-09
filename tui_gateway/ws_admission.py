@@ -4,8 +4,9 @@ A phone in a reconnect loop opened thousands of gateway sockets in minutes and h
 answering heartbeats; the gateway reached its file-descriptor limit (``socket.accept() out of system
 resource``) and stopped accepting anyone. Each socket is counted against its peer (client IP) before
 any auth, ticket or handler work: past ``max_sockets`` open at once, or ``max_accepts`` new ones in
-``window_s``, the upgrade is refused at once with close code 1013 (try again later), and the refusal is
-logged once per peer per window. Limits come from ``dashboard.ws_peer_limits``.
+``window_s``, the upgrade is refused at once with close code 1013 (try again later). Refusals are
+counted per table-wide window of ``window_s`` and written as one summary line per window in which any
+occurred, at the window's end (hermes-agent-m82.13). Limits come from ``dashboard.ws_peer_limits``.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ ADMITTED_SCOPE_KEY = "hermes.ws_admitted"
 REFUSED_CLOSE_CODE = 1013
 # Idle peers are dropped once the table grows past this; peers with open sockets always stay.
 _PRUNE_AT = 1024
+# Peers named in one refusal summary line, most refused first.
+_SUMMARY_TOP_PEERS = 5
 
 
 @dataclass(frozen=True)
@@ -74,24 +77,48 @@ def is_local_peer(host: Optional[str]) -> bool:
 
 
 class _Peer:
-    __slots__ = ("accepts", "logged", "open", "refused", "window_start")
+    __slots__ = ("accepts", "open", "window_start")
 
     def __init__(self, now: float) -> None:
         self.open = 0
         self.window_start = now
         self.accepts = 0
-        self.refused = 0  # refusals not yet reported in a log line
-        self.logged = False  # a refusal was logged in the current window
+
+
+class _Refusals:
+    """Refusals in the current summary window: totals, by reason, and per peer."""
+    __slots__ = ("by_peer", "by_reason", "start", "total")
+
+    def __init__(self, start: float) -> None:
+        self.start = start
+        self.total = 0
+        self.by_reason: dict[str, int] = {}
+        self.by_peer: dict[str, list[int]] = {}  # peer -> [refused, open at last refusal]
+
+
+def _daemon_timer(delay: float, fn: Callable[[], None]) -> None:
+    timer = threading.Timer(delay, fn)
+    timer.daemon = True
+    timer.start()
 
 
 class WSPeerAdmission:
-    """Counts open sockets and recent accepts per peer. Thread-safe; every call is O(1) amortized."""
+    """Counts open sockets and recent accepts per peer. Thread-safe; every call is O(1) amortized.
 
-    def __init__(self, limits: WSPeerLimits, *, clock: Callable[[], float] = time.monotonic) -> None:
+    *flush_timer* ``(delay, fn)`` arranges for a window's refusal summary to be written when no later
+    call comes to do it; the default is a daemon timer with the real clock and none with a test clock
+    (call :meth:`flush_refusals`).
+    """
+
+    def __init__(self, limits: WSPeerLimits, *, clock: Callable[[], float] = time.monotonic,
+                 flush_timer: Optional[Callable[[float, Callable[[], None]], Any]] = None) -> None:
         self.limits = limits
         self._clock = clock
         self._lock = threading.Lock()
         self._peers: dict[str, _Peer] = {}
+        self._refusals: Optional[_Refusals] = None
+        self._flush_timer = flush_timer if flush_timer is not None else (
+            _daemon_timer if clock is time.monotonic else None)
 
     def admit(self, host: Optional[str]) -> Optional[str]:
         """Count one new socket from *host* and return ``None``, or return why it is refused (not counted)."""
@@ -100,6 +127,9 @@ class WSPeerAdmission:
         max_sockets = self.limits.loopback_max_sockets if local else self.limits.max_sockets
         max_accepts = self.limits.loopback_max_accepts if local else self.limits.max_accepts
         now = self._clock()
+        pending = self._refusals
+        if pending is not None and now - pending.start >= self.limits.window_s:
+            self.flush_refusals()  # the timer has not run (or there is none): close the old window first
         with self._lock:
             peer = self._peers.get(key)
             if peer is None:
@@ -107,7 +137,7 @@ class WSPeerAdmission:
                     self._prune(now)
                 peer = self._peers[key] = _Peer(now)
             elif now - peer.window_start >= self.limits.window_s:
-                peer.window_start, peer.accepts, peer.logged = now, 0, False
+                peer.window_start, peer.accepts = now, 0
             if max_sockets and peer.open >= max_sockets:
                 reason = "too_many_sockets"
             elif max_accepts and peer.accepts >= max_accepts:
@@ -116,18 +146,39 @@ class WSPeerAdmission:
                 peer.open += 1
                 peer.accepts += 1
                 return None
-            peer.refused += 1
-            if peer.logged:
-                return reason
-            peer.logged = True
-            refused, peer.refused = peer.refused, 0
-            open_now, accepts = peer.open, peer.accepts
-        _log.warning(
-            "ws admission refused peer=%s reason=%s open=%d accepted_in_window=%d max_sockets=%d "
-            "max_accepts=%d window_s=%g refused_since_last_log=%d (further refusals this window are "
-            "counted, not logged)", key or "?", reason, open_now, accepts, max_sockets, max_accepts,
-            self.limits.window_s, refused)
+            start_timer = self._count_refusal_locked(now, key, reason, peer.open)
+        if start_timer and self._flush_timer is not None:
+            self._flush_timer(self.limits.window_s + 0.05, self.flush_refusals)
         return reason
+
+    def _count_refusal_locked(self, now: float, key: str, reason: str, open_now: int) -> bool:
+        """Add one refusal to the current window; True when it opened a new window."""
+        window = self._refusals
+        opened = window is None
+        if opened:
+            window = self._refusals = _Refusals(now)
+        window.total += 1
+        window.by_reason[reason] = window.by_reason.get(reason, 0) + 1
+        entry = window.by_peer.setdefault(key, [0, 0])
+        entry[0] += 1
+        entry[1] = open_now
+        return opened
+
+    def flush_refusals(self, *, force: bool = False) -> bool:
+        """Write the summary of the refusal window once it has ended (any time with *force*); True if written."""
+        with self._lock:
+            window = self._refusals
+            if window is None or (not force and self._clock() - window.start < self.limits.window_s):
+                return False
+            self._refusals = None
+        top = sorted(window.by_peer.items(), key=lambda kv: kv[1][0], reverse=True)[:_SUMMARY_TOP_PEERS]
+        _log.warning(
+            "ws admission refused %d sockets in window_s=%g peers=%d reasons=%s top=%s max_sockets=%d "
+            "max_accepts=%d", window.total, self.limits.window_s, len(window.by_peer),
+            ",".join(f"{r}:{n}" for r, n in sorted(window.by_reason.items())),
+            ",".join(f"{p or '?'}:{n}(open={o})" for p, (n, o) in top),
+            self.limits.max_sockets, self.limits.max_accepts)
+        return True
 
     def release(self, host: Optional[str]) -> None:
         key = host or ""
@@ -136,7 +187,7 @@ class WSPeerAdmission:
             if peer is None:
                 return
             peer.open = max(0, peer.open - 1)
-            if not peer.open and self._clock() - peer.window_start >= self.limits.window_s and not peer.refused:
+            if not peer.open and self._clock() - peer.window_start >= self.limits.window_s:
                 del self._peers[key]
 
     def open_sockets(self, host: Optional[str]) -> int:

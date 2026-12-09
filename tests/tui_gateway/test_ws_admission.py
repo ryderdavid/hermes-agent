@@ -82,6 +82,56 @@ def test_storm_from_one_peer_stays_bounded_and_another_peer_still_connects(caplo
     assert table.admit(PHONE) is None
 
 
+def _summaries(caplog):
+    return [r.getMessage() for r in caplog.records if "ws admission refused" in r.getMessage()]
+
+
+def test_every_window_with_refusals_gets_one_count_line_and_quiet_windows_none(caplog):
+    """hermes-agent-m82.13: a count per window, including the last one, not one line per peer at best."""
+    caplog.set_level(logging.WARNING, logger=adm.__name__)
+    clock = _Clock()
+    table = WSPeerAdmission(WSPeerLimits(max_sockets=1, max_accepts=0, window_s=10), clock=clock)
+    assert table.admit(PHONE) is None  # the one allowed socket stays open
+    for _ in range(5):
+        assert table.admit(PHONE) == "too_many_sockets"
+    assert table.admit(DESKTOP) is None
+    assert table.admit(DESKTOP) == "too_many_sockets"
+    assert _summaries(caplog) == [], "written when the window ends, not per refusal"
+    clock.now += 10
+    assert table.flush_refusals()
+    clock.now += 25  # two quiet windows
+    assert not table.flush_refusals()
+    for _ in range(3):
+        assert table.admit(PHONE) == "too_many_sockets"
+    clock.now += 10
+    assert table.admit(PHONE) == "too_many_sockets"  # a later refusal closes the old window itself
+    clock.now += 10
+    assert table.flush_refusals()
+    lines = _summaries(caplog)
+    assert len(lines) == 3
+    assert "refused 6 sockets" in lines[0] and "peers=2" in lines[0]
+    assert f"{PHONE}:5(open=1)" in lines[0] and f"{DESKTOP}:1(open=1)" in lines[0]
+    assert "too_many_sockets:6" in lines[0]
+    assert "refused 3 sockets" in lines[1] and "refused 1 sockets" in lines[2]
+
+
+def test_refusal_window_schedules_its_own_flush():
+    """The trailing window is written even when no later socket arrives to close it."""
+    clock = _Clock()
+    scheduled = []
+    table = WSPeerAdmission(WSPeerLimits(max_sockets=0, max_accepts=1, window_s=10), clock=clock,
+                            flush_timer=lambda delay, fn: scheduled.append((delay, fn)))
+    assert table.admit(PHONE) is None
+    for _ in range(50):
+        assert table.admit(PHONE) == "accept_rate"
+    assert len(scheduled) == 1, "one timer per window, not per refusal"
+    delay, fn = scheduled[0]
+    assert delay >= 10
+    clock.now += delay
+    assert fn() is True
+    assert not table.flush_refusals(force=True)
+
+
 def test_concurrent_cap_refuses_new_sockets_until_one_closes():
     clock = _Clock()
     table = WSPeerAdmission(WSPeerLimits(max_sockets=3, max_accepts=0), clock=clock)

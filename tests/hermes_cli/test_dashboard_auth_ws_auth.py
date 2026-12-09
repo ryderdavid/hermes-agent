@@ -13,6 +13,7 @@ pre-existing regression unrelated to dashboard-auth.
 
 from __future__ import annotations
 
+import json
 import time
 from types import SimpleNamespace
 
@@ -225,6 +226,81 @@ def _fake_ws(
         client=SimpleNamespace(host=client_host),
         url=SimpleNamespace(path=path),
     )
+
+
+class TestWsTicketRateLimit:
+    """Per-peer ticket budget (hermes-agent-m82.13): a reconnect storm gets 429, a reconnect does not."""
+
+    PHONE = "100.70.101.118"
+    ORIGIN = {"Origin": "https://fly-app.fly.dev"}
+
+    @pytest.fixture
+    def limited(self, gated_app, monkeypatch, tmp_path):
+        from hermes_cli.dashboard_auth import audit as audit_mod
+        from hermes_cli.dashboard_auth import routes
+
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+        audit_mod._reset_for_tests()
+        routes._reset_ws_ticket_rate_limit()
+        peer = {"ip": self.PHONE}
+        monkeypatch.setattr(routes, "_client_ip", lambda request: peer["ip"])
+        _logged_in(gated_app)
+        yield gated_app, peer, tmp_path / "logs" / "dashboard-auth.log"
+        routes._reset_ws_ticket_rate_limit()
+        audit_mod._reset_for_tests()
+
+    def test_a_normal_reconnect_is_unaffected(self, limited):
+        client, _, _ = limited
+        for _ in range(5):
+            assert client.post("/api/auth/ws-ticket", headers=self.ORIGIN).status_code == 200
+
+    def test_storm_past_the_budget_gets_429_with_retry_after(self, limited):
+        client, peer, log = limited
+        from hermes_cli.dashboard_auth import audit as audit_mod
+        from hermes_cli.dashboard_auth import routes
+
+        codes = [client.post("/api/auth/ws-ticket", headers=self.ORIGIN).status_code for _ in range(20)]
+        assert codes == [200] * routes._WS_TICKET_RATE_MAX
+        refused = [client.post("/api/auth/ws-ticket", headers=self.ORIGIN) for _ in range(30)]
+        assert {r.status_code for r in refused} == {429}
+        retry = int(refused[0].headers["Retry-After"])
+        assert 1 <= retry <= routes._WS_TICKET_RATE_WINDOW_SEC
+        assert "ticket" not in refused[0].json()
+
+        peer["ip"] = "100.110.97.10"  # another device keeps its own budget
+        assert client.post("/api/auth/ws-ticket", headers=self.ORIGIN).status_code == 200
+
+        audit_mod.flush()
+        events = [json.loads(line) for line in log.read_text().splitlines()]
+        limited_lines = [e for e in events if e["event"] == "ws_ticket_rate_limited"]
+        assert len(limited_lines) == 2, "30 rejections: the first line plus one counted line"
+        assert limited_lines[0]["ip"] == self.PHONE and "count" not in limited_lines[0]
+        assert limited_lines[1]["count"] == 29
+
+    def test_budget_frees_up_after_the_window(self, limited, monkeypatch):
+        client, _, _ = limited
+        from hermes_cli.dashboard_auth import routes
+
+        now = [1000.0]
+        monkeypatch.setattr(routes.time, "monotonic", lambda: now[0])
+        for _ in range(routes._WS_TICKET_RATE_MAX):
+            assert client.post("/api/auth/ws-ticket", headers=self.ORIGIN).status_code == 200
+        assert client.post("/api/auth/ws-ticket", headers=self.ORIGIN).status_code == 429
+        now[0] += routes._WS_TICKET_RATE_WINDOW_SEC + 0.01
+        assert client.post("/api/auth/ws-ticket", headers=self.ORIGIN).status_code == 200
+
+    def test_loopback_peers_get_the_larger_budget(self, limited):
+        client, peer, _ = limited
+        from hermes_cli.dashboard_auth import routes
+
+        peer["ip"] = "127.0.0.1"
+        for _ in range(routes._WS_TICKET_RATE_MAX + 5):
+            assert client.post("/api/auth/ws-ticket", headers=self.ORIGIN).status_code == 200
+
+    def test_password_login_throttle_is_unchanged(self):
+        from hermes_cli.dashboard_auth import routes
+
+        assert (routes._PW_RATE_MAX_ATTEMPTS, routes._PW_RATE_WINDOW_SEC) == (10, 60.0)
 
 
 class TestWsAuthOkLoopback:
