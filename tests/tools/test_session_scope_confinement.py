@@ -31,6 +31,15 @@ from model_tools import handle_function_call
 from tools.project_tools import project_list, project_switch
 
 
+@pytest.fixture(autouse=True)
+def _isolated_user_home(tmp_path, monkeypatch):
+    # Confined commands create a per-project tool cache under the user's cache dir; keep it in tmp.
+    user_home = tmp_path / "user-home"
+    user_home.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(user_home))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+
+
 def _setup_two_fixture_repos(tmp_path: Path, monkeypatch):
     home = tmp_path / ".hermes"
     home.mkdir()

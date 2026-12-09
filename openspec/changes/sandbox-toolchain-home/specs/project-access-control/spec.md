@@ -7,6 +7,10 @@ Confined general-purpose execution SHALL be able to read a declared set of toolc
 - **WHEN** a chat scoped to a project runs that project's Gradle build on a host whose Android SDK is in a default toolchain location
 - **THEN** the build can read the SDK and the user's git identity, and any attempt to write into the SDK or the identity files is denied
 
+#### Scenario: The SDK is reached through a link in the home folder
+- **WHEN** the configured SDK location is a symbolic link inside the home folder that points to another disk, and a build opens and canonicalizes files through that link
+- **THEN** the build reads the SDK through the link, while the folder that holds the link stays unreadable
+
 #### Scenario: The owner adds a toolchain location
 - **WHEN** the owner adds an existing folder to the profile's toolchain list and starts a new confined command
 - **THEN** that command can read the folder, without a code change or gateway release

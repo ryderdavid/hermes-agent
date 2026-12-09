@@ -51,6 +51,9 @@ bubblewrap gets `--ro-bind` for each resolved toolchain root, `--bind` for the c
 ### D7. Profile scope
 The toolchain list and cache path are resolved from the session's owning profile (`gateway/AGENTS.md` § Profile scope). They are never read from launch-profile globals.
 
+### D8. Toolchains reached through symlinks
+Found while building hermes-material in the sandbox: `~/Library/Android/sdk` is a link to an external drive. Granting only the canonical target is not enough. Gradle opens files through the link path, and Java's `toRealPath` stats every component of that path. So for each symlink met while resolving a granted entry, the Seatbelt profile allows `file-read-metadata` on the link and on each directory above it. That covers stat only, never directory listings or contents. bubblewrap recreates the link with `--symlink` beside the bound target.
+
 ## Risks / Trade-offs
 
 - [First build in each project re-downloads dependencies, and per-project Gradle caches can reach gigabytes] → Document it. `hermes doctor` reports the cache size per project. Deleting a project's cache folder is safe.

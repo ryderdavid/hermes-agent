@@ -445,6 +445,13 @@ terminal:
   #   real    - force your real OS-user HOME
   #   profile - force HERMES_HOME/home for strict per-profile CLI config isolation
   home_mode: "auto"
+  # Project chats run their shell in an OS sandbox. Read-only toolchain folders it may use outside
+  # the project (only existing ones are granted; credentials, Hermes state and other projects are
+  # refused whatever is listed). Tool caches go to ~/Library/Caches/hermes-sandbox/<profile>/<project>.
+  # See website/docs/user-guide/features/terminal-sandbox.md.
+  sandbox:
+    # toolchain_roots: [...]          # shipped defaults: uv, cargo, pyenv, nvm, git/Dolt identity, Android SDK, JDKs
+    extra_toolchain_roots: []         # your additions, e.g. ["~/tools/flutter"]
   docker_mount_cwd_to_workspace: false  # SECURITY: off by default. Opt in to mount the launch cwd into Docker /workspace.
   lifetime_seconds: 300
   # Two process_manage wait/poll calls in a row with no new output on a running background process
