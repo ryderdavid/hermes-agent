@@ -27,11 +27,12 @@ _TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 
 class ConnectError(Exception):
     """``kind``: ``not_configured``, ``insecure_token_file``, ``bad_reference``, ``unreachable``,
-    ``unauthorized`` or ``not_found``."""
+    ``unauthorized`` or ``not_found``. ``status`` is the HTTP status when Connect answered one."""
 
-    def __init__(self, kind: str, message: str):
+    def __init__(self, kind: str, message: str, status: Optional[int] = None):
         super().__init__(message)
         self.kind = kind
+        self.status = status
 
 
 def parse_reference(ref: str) -> tuple[str, str, str]:
@@ -118,13 +119,14 @@ class ConnectClient:
         except httpx.HTTPError as exc:
             raise ConnectError("unreachable", f"Cannot reach 1Password Connect ({type(exc).__name__})") from None
         if response.status_code in (401, 403):
-            raise ConnectError("unauthorized", "1Password Connect refused the token")
+            raise ConnectError("unauthorized", "1Password Connect refused the token", response.status_code)
         if response.status_code == 404:
             return None
         if response.status_code == 204 or (200 <= response.status_code < 300 and not response.content):
             return None
         if response.status_code not in (200, 201):
-            raise ConnectError("unreachable", f"1Password Connect answered HTTP {response.status_code}")
+            raise ConnectError("unreachable", f"1Password Connect answered HTTP {response.status_code}",
+                               response.status_code)
         try:
             return response.json()
         except ValueError:

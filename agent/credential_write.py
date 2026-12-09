@@ -160,6 +160,31 @@ def _describe(exc: Exception) -> str:
     return str(exc) if isinstance(exc, ConnectError) else type(exc).__name__
 
 
+def _log_detail(exc: Exception) -> str:
+    """For logs: the exception class, plus a ConnectError's kind and HTTP status. Never a message
+    (a message is safe by design, but logs carry only what cannot hold a value)."""
+    from agent.onepassword_connect import ConnectError
+    parts = [type(exc).__name__]
+    if isinstance(exc, ConnectError):
+        parts.append(f"kind={exc.kind}")
+        if isinstance(exc.status, int):
+            parts.append(f"status={exc.status}")
+    elif isinstance(exc, KeyWriteRefused):
+        parts.append(f"reason={exc.reason}")
+    return " ".join(parts)
+
+
+def _create_or_reuse(writer, slot, value: str, current: Optional[str]) -> str:
+    """A hermes item holding ``value`` for the slot: one an earlier failed write left behind (not
+    the item ``current`` maps to) is reused, else a new one is created."""
+    existing = writer.find_hermes_item(slot.id, exclude_ref=current)
+    if existing is None:
+        return writer.create(slot.id, value)
+    writer.reuse(existing, slot.id, value)
+    logger.info("keys: reusing an unmapped hermes item for %s", slot.id)
+    return existing
+
+
 # ── applying one name ─────────────────────────────────────────────────────────────────────────
 
 def _apply(ctx: WriteContext, slot, value: Optional[str]) -> None:
@@ -256,19 +281,24 @@ def set_key(ctx: WriteContext, slot, value: str) -> dict[str, Any]:
             # No item, or one Hermes did not create: a new hermes item, remapped; the old one is
             # never touched (its reference is kept for keys.restore_previous).
             remapped_from = ref if item_id is not None else None
-            item_id = writer.create(slot.id, slot.display_name, value)
+            item_id = _create_or_reuse(writer, slot, value, ref)
             created = True
     except Exception as exc:  # health: allow BLE001 -- every Connect failure is a refusal; nothing was written
+        logger.warning("keys: set for %s failed at write (%s)", slot.id, _log_detail(exc))
         raise _connect_failed(exc) from None
     value = None  # held only for the write (D5)
     new_ref = writer.reference(item_id)
+    step = "write_mapping"
     try:
         if created:
             ctx.write_mapping(path, new_ref)
-        resolved = writer.read(item_id)
+        step = "read"
+        resolved = writer.read_after_write(item_id)
+        step = "apply"
         _apply(ctx, slot, resolved)
         resolved = None
     except Exception as exc:  # health: allow BLE001 -- roll back whatever was written, then refuse
+        logger.warning("keys: set for %s failed at %s (%s); rolling back", slot.id, step, _log_detail(exc))
         _roll_back(ctx, slot, writer, item_id, created=created, path=path, old_ref=ref)
         raise KeyWriteRefused("write_failed", f"Could not apply the key ({_describe(exc)}); it was rolled back") from None
     key = (str(ctx.home), slot.id)
@@ -283,16 +313,18 @@ def set_key(ctx: WriteContext, slot, value: str) -> dict[str, Any]:
 
 def _roll_back(ctx: WriteContext, slot, writer, item_id: str, *, created: bool, path: str,
                old_ref: Optional[str]) -> None:
+    step = "restore_mapping" if created else "restore_previous"
     try:
         if created:
             current = current_ref(slot, dict(ctx.load_cfg() or {}))
             if current != old_ref:
                 ctx.write_mapping(path, old_ref)
-            writer.delete(item_id)
+            step = "delete"
+            writer.delete_new(item_id)
         else:
             writer.restore_previous(item_id)
     except Exception as exc:  # health: allow BLE001 -- best effort; the refusal already says the write failed
-        logger.warning("keys: rollback for %s incomplete (%s)", slot.id, type(exc).__name__)
+        logger.warning("keys: rollback for %s incomplete at %s (%s)", slot.id, step, _log_detail(exc))
 
 
 def restore_previous(ctx: WriteContext, slot) -> dict[str, Any]:
@@ -388,14 +420,21 @@ def move_to_1password(ctx: WriteContext, slot) -> dict[str, Any]:
     path = mapping_path(slot)
     try:
         writer = _writer(cfg, None)
-        item_id = writer.create(slot.id, slot.display_name, value)
+        item_id = _create_or_reuse(writer, slot, value, old_ref)
     except Exception as exc:  # health: allow BLE001 -- nothing was written
+        logger.warning("keys: move for %s failed at write (%s)", slot.id, _log_detail(exc))
         raise _connect_failed(exc) from None
     value = None
+    step = "write_mapping"
     try:
         ctx.write_mapping(path, writer.reference(item_id))
-        _apply(ctx, slot, writer.read(item_id))
+        step = "read"
+        resolved = writer.read_after_write(item_id)
+        step = "apply"
+        _apply(ctx, slot, resolved)
+        resolved = None
     except Exception as exc:  # health: allow BLE001 -- roll back, keep .env
+        logger.warning("keys: move for %s failed at %s (%s); rolling back", slot.id, step, _log_detail(exc))
         _roll_back(ctx, slot, writer, item_id, created=True, path=path, old_ref=old_ref)
         _apply(ctx, slot, None)
         raise KeyWriteRefused("write_failed", f"Could not move the key ({_describe(exc)}); .env is unchanged") from None

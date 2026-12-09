@@ -142,7 +142,7 @@ def test_save_a_new_key(env):
     assert result["outcome"] == "working"
     slot = result["slot"]
     assert (slot["source"], slot["last4"], slot["status"]) == ("1password", "ASDF", "working")
-    created = [i for i in env.vault.items.values() if i["title"] == "Linear key"]
+    created = [i for i in env.vault.items.values() if i["title"] == "hermes_LINEAR_API_KEY"]
     assert len(created) == 1 and created[0]["tags"] == ["hermes", "LINEAR_API_KEY"]
     assert _mapping(env.home)["LINEAR_API_KEY"] == f"op://{VAULT_ID}/{created[0]['id']}/credential"
     assert env.reconnected == ["linear"]
@@ -406,3 +406,110 @@ def test_write_contracts_validate():
     KeysChallengeResult.model_validate({"nonce": "n", "expires_at": 1.0})
     KeysWriteResult.model_validate({"slot": slot, "outcome": "set_untested"})
     KeysMoveResult.model_validate({"slot": slot, "outcome": "undone", "message": "m"})
+
+
+# ── Connect sync lag and retries (hermes-agent-m6e.7) ─────────────────────────────────────────
+
+@pytest.fixture
+def slept(monkeypatch):
+    import agent.onepassword_writer as writer_mod
+    delays: list[float] = []
+    monkeypatch.setattr(writer_mod, "_sleep", delays.append, raising=False)
+    return delays
+
+
+def _move():
+    return _call("keys.move_to_1password", {"id": "MCP_FASTMAIL_API_KEY", "nonce": _nonce("MCP_FASTMAIL_API_KEY")})
+
+
+def _warnings(caplog):
+    return [r.getMessage() for r in caplog.records if r.name == "agent.credential_write" and r.levelno >= logging.WARNING]
+
+
+def test_move_waits_for_connect_to_show_the_new_item(env, slept):
+    """The live failure: Connect 404s a just-created item for a moment. The move now succeeds."""
+    env.vault.hide_new = 3
+    reply = _move()
+    assert "error" not in reply, reply
+    assert reply["result"]["outcome"] == "moved"
+    assert len(_hermes_items(env, "MCP_FASTMAIL_API_KEY")) == 1
+    assert 0 < sum(slept) <= 5.0
+
+
+def test_move_read_failure_is_logged_and_rolled_back(env, slept, caplog):
+    """Read never succeeds within the window: the first failure is logged (step, class, kind), the
+    rollback waits for the item and deletes it, and .env is kept."""
+    dotenv = (env.home / ".env").read_text()
+    env.vault.hide_new = 7  # every read attempt (7) 404s, then the item shows
+    reply = _move()
+    assert _reason(reply) == "write_failed" and reply["error"]["code"] == 5421
+    assert _hermes_items(env, "MCP_FASTMAIL_API_KEY") == {}
+    assert "MCP_FASTMAIL_API_KEY" not in _mapping(env.home)
+    assert (env.home / ".env").read_text() == dotenv
+    warnings = _warnings(caplog)
+    assert any("move for MCP_FASTMAIL_API_KEY failed at read (ConnectError kind=not_found)" in w for w in warnings)
+    assert not any("incomplete" in w for w in warnings)
+
+
+def test_incomplete_rollback_names_its_step(env, slept, caplog):
+    env.vault.hide_new = 1000
+    assert _reason(_move()) == "write_failed"
+    warnings = _warnings(caplog)
+    assert any("failed at read (ConnectError kind=not_found)" in w for w in warnings)
+    assert any("rollback for MCP_FASTMAIL_API_KEY incomplete at delete (ConnectError kind=not_found)" in w
+               for w in warnings)
+
+
+def test_move_failure_at_write_mapping_is_logged(env, slept, caplog, monkeypatch):
+    from tui_gateway import server
+
+    def broken(updates):
+        raise OSError("disk full")
+    monkeypatch.setattr(server, "_write_config_keys", broken)
+    assert _reason(_move()) == "write_failed"
+    assert any("failed at write_mapping (OSError)" in w for w in _warnings(caplog))
+    assert _hermes_items(env, "MCP_FASTMAIL_API_KEY") == {}
+
+
+def test_move_retry_reuses_the_item_a_failed_move_left(env, slept):
+    """A stray hermes item for the slot (left by an incomplete rollback) is reused, not duplicated."""
+    stray = env.vault.add_foreign(title="Fastmail key", value=SECRETS["OTHER"],
+                                  tags=("hermes", "MCP_FASTMAIL_API_KEY"))
+    env.vault.items[stray]["fields"].append({"id": "hermes_slot", "label": "hermes_slot", "type": "STRING",
+                                             "value": "MCP_FASTMAIL_API_KEY"})
+    reply = _move()
+    assert "error" not in reply, reply
+    assert reply["result"]["outcome"] == "moved"
+    assert "POST" not in [m for m, _ in env.vault.calls]
+    assert list(_hermes_items(env, "MCP_FASTMAIL_API_KEY")) == [stray]
+    assert env.vault.value(stray) == SECRETS["MCP_FASTMAIL_API_KEY"]
+    assert env.vault.value(stray, "previous_credential") is None
+    assert env.vault.items[stray]["title"] == "hermes_MCP_FASTMAIL_API_KEY"  # was "Fastmail key"
+    assert _mapping(env.home)["MCP_FASTMAIL_API_KEY"] == f"op://{VAULT_ID}/{stray}/credential"
+
+
+def test_set_reuses_a_stray_item_for_the_slot(env, slept):
+    stray = env.vault.add_foreign(title="Linear key", value=SECRETS["OTHER"], tags=("hermes", "LINEAR_API_KEY"))
+    env.vault.items[stray]["fields"].append({"id": "hermes_slot", "label": "hermes_slot", "type": "STRING",
+                                             "value": "LINEAR_API_KEY"})
+    reply = _set("LINEAR_API_KEY", SECRETS["NEW"])
+    assert "error" not in reply, reply
+    assert "POST" not in [m for m, _ in env.vault.calls]
+    assert _mapping(env.home)["LINEAR_API_KEY"] == f"op://{VAULT_ID}/{stray}/credential"
+    assert env.vault.value(stray) == SECRETS["NEW"]
+
+
+def test_move_retry_with_two_strays_reuses_one_and_creates_none(env, slept):
+    ids = []
+    for created_at in ("2026-12-09T00:49:25Z", "2026-12-09T00:58:17Z"):
+        stray = env.vault.add_foreign(title="Fastmail key", value=SECRETS["OTHER"],
+                                      tags=("hermes", "MCP_FASTMAIL_API_KEY"))
+        env.vault.items[stray]["fields"].append({"id": "hermes_slot", "label": "hermes_slot", "type": "STRING",
+                                                 "value": "MCP_FASTMAIL_API_KEY"})
+        env.vault.items[stray]["createdAt"] = created_at
+        ids.append(stray)
+    reply = _move()
+    assert "error" not in reply, reply
+    assert "POST" not in [m for m, _ in env.vault.calls]
+    assert len(_hermes_items(env, "MCP_FASTMAIL_API_KEY")) == 2
+    assert _mapping(env.home)["MCP_FASTMAIL_API_KEY"] == f"op://{VAULT_ID}/{ids[1]}/credential"

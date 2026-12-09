@@ -5,10 +5,15 @@ tagged ``hermes`` and carrying a ``hermes_slot`` text field (the slot id). Any o
 with :class:`NotHermesItem` before anything is sent. Creating is the only write that needs no
 existing item.
 
-Item shape: title = the slot's display name, tags ``hermes`` and the slot id, one concealed field
+Item shape: title ``hermes_<slot id>`` (e.g. ``hermes_YNAB_API_KEY``, so the vault shows whose item it
+is; ownership is still decided by the tag and field, never the title), tags ``hermes`` and the slot id, one concealed field
 ``credential``. Replacing a value moves the old one into a concealed ``previous_credential`` field
 on the same item: Connect exposes no item history, and "Restore previous key" (design, Risks)
 needs the previous value without the gateway holding it.
+
+A just-created item may not be readable or deletable through Connect for a moment (its local
+copy is filled by connect-sync), so the reads and deletes that follow a write retry briefly on
+``not_found`` and ``unreachable``.
 
 Values are passed through and never logged, cached or put in an error message.
 """
@@ -16,6 +21,7 @@ Values are passed through and never logged, cached or put in an error message.
 from __future__ import annotations
 
 import copy
+import time
 from typing import Any, Optional
 from urllib.parse import quote
 
@@ -25,6 +31,9 @@ HERMES_TAG = "hermes"
 FIELD = "credential"
 PREVIOUS_FIELD = "previous_credential"
 SLOT_FIELD = "hermes_slot"
+RETRY_DELAYS = (0.25, 0.5, 0.75, 1.0, 1.25, 1.25)  # seconds between attempts; 5 s in all
+_RETRY_KINDS = ("not_found", "unreachable")
+_sleep = time.sleep  # seam for tests
 
 
 class NotHermesItem(ConnectError):
@@ -32,6 +41,10 @@ class NotHermesItem(ConnectError):
 
     def __init__(self) -> None:
         super().__init__("not_hermes_item", "The 1Password item was not created by Hermes; it is left unchanged")
+
+
+def item_title(slot_id: str) -> str:
+    return f"hermes_{slot_id}"
 
 
 def is_hermes_item(item: Optional[dict]) -> bool:
@@ -101,11 +114,11 @@ class ItemWriter:
             raise NotHermesItem()
         return item
 
-    def create(self, slot_id: str, title: str, value: str) -> str:
+    def create(self, slot_id: str, value: str) -> str:
         """A new hermes item holding ``value``; returns its id."""
         body = {
             "vault": {"id": self.vault_id},
-            "title": title,
+            "title": item_title(slot_id),
             "category": "API_CREDENTIAL",
             "tags": [HERMES_TAG, slot_id],
             "fields": [_concealed(FIELD, value),
@@ -116,8 +129,10 @@ class ItemWriter:
             raise ConnectError("unreachable", "1Password Connect did not return the new item")
         return str(created["id"])
 
-    def _put_fields(self, item: dict, credential: str, previous: Optional[str]) -> None:
+    def _put_fields(self, item: dict, credential: str, previous: Optional[str], title: Optional[str] = None) -> None:
         updated = copy.deepcopy(item)
+        if title:
+            updated["title"] = title
         fields = [f for f in updated.get("fields") or []
                   if not (isinstance(f, dict) and {str(f.get("id") or ""), str(f.get("label") or "")} & {FIELD, PREVIOUS_FIELD})]
         fields.insert(0, _concealed(FIELD, credential))
@@ -131,6 +146,33 @@ class ItemWriter:
         item = self._owned(item_id)
         old = (_field(item, FIELD) or {}).get("value")
         self._put_fields(item, value, old if isinstance(old, str) and old else None)
+
+    def reuse(self, item_id: str, slot_id: str, value: str) -> None:
+        """Take over an unmapped hermes item for ``slot_id``: set ``value``, drop any previous value
+        and give it the ``hermes_<slot id>`` title (older items carry the display name)."""
+        self._put_fields(self._owned(item_id), value, None, title=item_title(slot_id))
+
+    def find_hermes_item(self, slot_id: str, *, exclude_ref: Optional[str] = None) -> Optional[str]:
+        """The id of a hermes item already made for ``slot_id`` (tags ``hermes`` and the slot id,
+        ``hermes_slot`` = the slot id), other than the item ``exclude_ref`` names; else None. Used so
+        a retried write reuses an item a failed one left behind instead of adding a duplicate. With
+        several, the newest (Connect's ``createdAt``) is chosen; the others are left alone."""
+        skip = parse_reference(exclude_ref)[1] if exclude_ref else None
+        rows = self._client.request("GET", self._items()) or []
+        candidates = []
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict) or not row.get("id"):
+                continue
+            tags = row.get("tags") if isinstance(row.get("tags"), list) else []
+            if HERMES_TAG not in tags or slot_id not in tags or skip in (row.get("id"), row.get("title")):
+                continue
+            candidates.append(row)
+        candidates.sort(key=lambda r: str(r.get("createdAt") or ""), reverse=True)
+        for row in candidates:
+            item = self.get(str(row["id"]))
+            if is_hermes_item(item) and (_field(item, SLOT_FIELD) or {}).get("value") == slot_id:
+                return str(row["id"])
+        return None
 
     def has_previous(self, item_id: str) -> bool:
         value = (_field(self._owned(item_id), PREVIOUS_FIELD) or {}).get("value")
@@ -148,6 +190,52 @@ class ItemWriter:
     def delete(self, item_id: str) -> None:
         self._owned(item_id)
         self._client.request("DELETE", self._item_path(item_id))
+
+    def delete_new(self, item_id: str) -> None:
+        """Delete a hermes item this write just created or reused, retrying while Connect does not
+        show it yet. Done only once a read after our DELETE finds it gone; a 404 before any DELETE
+        is taken as "not visible yet", never as "already deleted"."""
+        deleted = False
+        last: ConnectError = ConnectError("not_found", "The new 1Password item is not visible yet")
+        for delay in (0.0, *RETRY_DELAYS):
+            if delay:
+                _sleep(delay)
+            try:
+                item = self.get(item_id)
+                if item is None:
+                    if deleted:
+                        return
+                    last = ConnectError("not_found", "The new 1Password item is not visible yet")
+                    continue
+                if not is_hermes_item(item):
+                    raise NotHermesItem()
+                self._client.request("DELETE", self._item_path(item_id))
+                deleted = True
+                if self.get(item_id) is None:
+                    return
+                last = ConnectError("unreachable", "The 1Password item was still there after the delete")
+            except NotHermesItem:
+                raise
+            except ConnectError as exc:
+                if exc.kind not in _RETRY_KINDS:
+                    raise
+                last = exc
+        raise last
+
+    def read_after_write(self, item_id: str) -> str:
+        """:meth:`read`, retried briefly while Connect does not show the item (or its value) yet."""
+        for delay in (0.0, *RETRY_DELAYS):
+            if delay:
+                _sleep(delay)
+            try:
+                return self.read(item_id)
+            except NotHermesItem:
+                raise
+            except ConnectError as exc:
+                if exc.kind not in _RETRY_KINDS:
+                    raise
+                last = exc
+        raise last
 
     def read(self, item_id: str) -> str:
         """The item's current value (re-resolving after a write). Not restricted to hermes items:
