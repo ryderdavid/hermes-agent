@@ -45,6 +45,25 @@ CACHE_ENV_SUBDIRS = (
     ("GOMODCACHE", "go/mod"),
     ("GOCACHE", "go/build"),
     ("XDG_CACHE_HOME", "xdg"),
+    # Android tools keep settings and the debug keystore here. The real ~/.android is in the
+    # credential floor (it holds the owner's debug signing key), so a sandboxed build gets its own.
+    ("ANDROID_USER_HOME", "android"),
+)
+
+# Hermes-owned folders a confined shell may read (never write): installed skills, whose SKILL.md
+# tells the agent to open references/ and run scripts/, and the tool binaries Hermes puts on PATH
+# (ripgrep, node, python, ffmpeg). Neither holds secrets; skill text already reaches the agent
+# through skill_view. Everything else under HERMES_HOME stays denied.
+HERMES_READ_ONLY_SUBDIRS = ("skills", "tools", "node")
+
+# JDKs outside HOME, tried in order when the inherited JAVA_HOME is unset or unreadable inside the
+# sandbox: macOS ships only a /usr/bin/java stub, so Gradle fails with "Unable to locate a Java Runtime".
+JAVA_HOME_CANDIDATES = (
+    "/Applications/Android Studio.app/Contents/jbr/Contents/Home",
+    "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home",
+    "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home",
+    "/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home",
+    "/usr/lib/jvm/default-java",
 )
 
 _REPORTED_REFUSALS: set[tuple[str, str]] = set()
@@ -60,6 +79,40 @@ class ToolchainAccess:
     credential_floor: tuple[str, ...]
     cache_dir: Optional[str]
     env: tuple[tuple[str, str], ...]
+    # Hermes-owned read-only folders (HERMES_READ_ONLY_SUBDIRS), kept apart from configured roots.
+    hermes_read_only: tuple[str, ...] = ()
+
+
+def hermes_read_only_roots(hermes_real: str) -> tuple[str, ...]:
+    """Existing Hermes-owned folders a confined session may read (see HERMES_READ_ONLY_SUBDIRS)."""
+    out: list[str] = []
+    for sub in HERMES_READ_ONLY_SUBDIRS:
+        path = os.path.join(hermes_real, sub)
+        if os.path.isdir(path):
+            real = canonical_path(path)
+            # A link out of HERMES_HOME (skills -> ~/Code/x) would open its target: keep only real subfolders.
+            if real.startswith(hermes_real.rstrip(os.sep) + os.sep) and real not in out:
+                out.append(real)
+    return tuple(out)
+
+
+def _java_home(floor: Iterable[str], home_real: str, read_only: Iterable[str]) -> Optional[str]:
+    """A JAVA_HOME the sandbox can read: the inherited one if visible, else the first installed candidate."""
+    readable = tuple(read_only)
+
+    def visible(path: str) -> bool:
+        real = canonical_path(path)
+        if any(path_within_root(real, f) for f in floor):
+            return False
+        return not path_within_root(real, home_real) or any(path_within_root(real, r) for r in readable)
+
+    inherited = os.environ.get("JAVA_HOME", "")
+    if inherited and os.path.isfile(os.path.join(inherited, "bin", "java")) and visible(inherited):
+        return None  # already usable; leave it alone
+    for cand in JAVA_HOME_CANDIDATES:
+        if os.path.isfile(os.path.join(cand, "bin", "java")) and visible(cand):
+            return cand
+    return None
 
 
 def _with_profile(profile_home: Optional[str], fn):
@@ -209,4 +262,10 @@ def resolve_toolchain_access(
         _make_private_dirs(cache_dir)
         cache_dir = canonical_path(cache_dir)
     env = tuple((var, os.path.join(cache_dir, sub)) for var, sub in CACHE_ENV_SUBDIRS) if cache_dir else ()
-    return ToolchainAccess(tuple(read_only), tuple(links), tuple(refused), credential_floor, cache_dir, env)
+    java_home = _java_home(floor, home_real, read_only)
+    if java_home:
+        env = (*env, ("JAVA_HOME", java_home))
+    return ToolchainAccess(
+        tuple(read_only), tuple(links), tuple(refused), credential_floor, cache_dir, env,
+        hermes_read_only_roots(hermes_real),
+    )

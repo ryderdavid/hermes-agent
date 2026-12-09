@@ -967,7 +967,7 @@ def _clear_backend_probe_cache() -> None:
     _BACKEND_PROBE_CACHE.clear()
 
 
-def _local_host_hints() -> list[str]:
+def _local_host_hints(session_scratch: Optional[str] = None) -> list[str]:
     """Host OS / home / cwd block for a local terminal backend (tools run on this host)."""
     import platform
 
@@ -984,11 +984,19 @@ def _local_host_hints() -> list[str]:
         pass
     # The model reaches for the system temp dir by reflex (tmpfs on most Linux hosts, fills RAM);
     # naming Hermes' scratch dir here is what makes the TMPDIR export a habit rather than a hidden default.
-    try:
-        host_lines.append(f"Scratch directory: {get_scratch_dir()} (TMPDIR points here; write temporary files "
-                          "and probes there, never under the system temp dir; entries idle for 24h are pruned)")
-    except OSError:
-        pass
+    if session_scratch:
+        # A scoped session (project chat, Quick Chat) may not touch ~/.hermes, Hermes' own scratch
+        # included; its private session scratch is the one place the file tools and the confined
+        # shell both allow (hermes-agent-1hi).
+        host_lines.append(f"Scratch directory: {session_scratch} (this session's private scratch; TMPDIR points "
+                          "here in the terminal; write temporary files, probes and drafts there, not in the "
+                          "project unless they belong in it, and never under ~/.hermes, which is protected)")
+    else:
+        try:
+            host_lines.append(f"Scratch directory: {get_scratch_dir()} (TMPDIR points here; write temporary files "
+                              "and probes there, never under the system temp dir; entries idle for 24h are pruned)")
+        except OSError:
+            pass
     if not (sys.platform == "win32" and not is_wsl()):
         return ["\n".join(host_lines)]
     host_lines.append(
@@ -1076,13 +1084,13 @@ def _embedder_environment_hint() -> str:
         (_config_readonly("agent.environment_hint").get("agent", {}) or {}).get("environment_hint", "")).strip()
 
 
-def build_environment_hints() -> str:
+def build_environment_hints(session_scratch: Optional[str] = None) -> str:
     """Execution-environment block: local backends get host OS/home/cwd; remote/sandbox
     backends get ONLY the backend's own state (the agent's tools cannot touch the host).
     WSL and embedder hints are appended."""
     backend = (_tenv_read("TERMINAL_ENV") or "local").strip().lower()
     is_remote_backend = backend in _REMOTE_TERMINAL_BACKENDS or _plugin_backend_is_remote(backend)
-    hints = [_remote_backend_hint(backend)] if is_remote_backend else _local_host_hints()
+    hints = [_remote_backend_hint(backend)] if is_remote_backend else _local_host_hints(session_scratch)
     # A host-placed Bot Screen is only reachable from a local backend (a sandboxed terminal cannot
     # open windows on the gateway host), and a sandbox-placed one is the sandbox probe's business.
     if not is_remote_backend:
