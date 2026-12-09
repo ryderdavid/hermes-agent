@@ -152,11 +152,16 @@ def test_audit_reopens_when_the_file_is_removed_or_rotated_away(profile_home):
 
 
 def test_audit_follows_a_profile_change(profile_home, tmp_path, monkeypatch):
+    import hermes_cli.dashboard_auth.audit as audit_module
+
     audit_log(AuditEvent.LOGIN_START, i=1)
+    for _ in range(3):
+        audit_log(AuditEvent.WS_TICKET_MINTED, ip="100.70.101.118")
     other = tmp_path / "other"
     monkeypatch.setenv("HERMES_HOME", str(other))
     audit_log(AuditEvent.LOGIN_START, i=2)
-    assert [e["i"] for e in _lines(profile_home)] == [1]
+    audit_module.flush()
+    assert [e.get("i", e.get("count")) for e in _lines(profile_home)] == [1, None, 2]
     assert [e["i"] for e in _lines(other)] == [2]
 
 

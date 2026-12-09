@@ -475,6 +475,17 @@ def _reset_ws_peer_admission():
 
 
 @pytest.fixture(autouse=True)
+def _reset_dashboard_auth_burst_state():
+    """The ws-ticket throttle and the audit log's open handle and pending counts live for the
+    process: one test's tickets must not count against, or be written into, the next."""
+    yield
+    if (routes := sys.modules.get("hermes_cli.dashboard_auth.routes")) is not None:
+        routes._reset_ws_ticket_rate_limit()
+    if (audit := sys.modules.get("hermes_cli.dashboard_auth.audit")) is not None:
+        audit._reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
 def _neutralize_kanban_memory_guard(request, monkeypatch):
     """Pin the kanban dispatcher's memory guard to "no data" for every test.
 

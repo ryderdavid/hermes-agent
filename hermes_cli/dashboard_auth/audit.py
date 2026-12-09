@@ -76,15 +76,16 @@ _MAX_PENDING_BURSTS = 1024
 _fh: Optional[BinaryIO] = None
 _fh_path: Optional[Path] = None
 _fh_id: Optional[tuple[int, int]] = None  # (st_dev, st_ino) of the open file
-_pending: dict[tuple[str, str], _Burst] = {}
+_pending: dict[tuple[str, str, str], _Burst] = {}
 _flush_timer: Optional[threading.Timer] = None
 
 
 class _Burst:
-    __slots__ = ("count", "deadline", "entry", "first_ts", "last_ts")
+    __slots__ = ("count", "deadline", "entry", "first_ts", "last_ts", "path")
 
-    def __init__(self, entry: dict, deadline: float) -> None:
+    def __init__(self, entry: dict, deadline: float, path: Path) -> None:
         self.entry = entry  # the first event's line, without ``ts``
+        self.path = path  # the count line goes where the first line went
         self.deadline = deadline
         self.first_ts = ""
         self.last_ts = ""
@@ -160,9 +161,8 @@ def _handle_locked(path: Path) -> BinaryIO:
     return _fh
 
 
-def _write_locked(entry: dict) -> None:
+def _write_locked(entry: dict, path: Path) -> None:
     line_bytes = (json.dumps(entry, separators=(",", ":")) + "\n").encode("utf-8")
-    path = _resolve_log_path()
     _rotate_if_needed(path, len(line_bytes))
     try:
         _handle_locked(path).write(line_bytes)
@@ -178,7 +178,8 @@ def _flush_bursts_locked(now: Optional[float]) -> None:
         if burst.count:
             _write_locked({"ts": burst.last_ts, **burst.entry, "count": burst.count,
                            "coalesced_since": burst.first_ts,
-                           "coalesce_window_s": _COALESCE_WINDOWS.get(AuditEvent(burst.entry["event"]))})
+                           "coalesce_window_s": _COALESCE_WINDOWS.get(AuditEvent(burst.entry["event"]))},
+                          burst.path)
 
 
 def _schedule_flush_locked() -> None:
@@ -228,11 +229,12 @@ def audit_log(event: AuditEvent, **fields: Any) -> None:
         ts = _dt.datetime.now(_dt.UTC).isoformat()
         now = time.monotonic()
         window = _COALESCE_WINDOWS.get(event)
+        path = _resolve_log_path()
         with _write_lock:
             if _pending:
                 _flush_bursts_locked(now)
             if window:
-                key = (event.value, json.dumps(body, sort_keys=True, default=str))
+                key = (str(path), event.value, json.dumps(body, sort_keys=True, default=str))
                 burst = _pending.get(key)
                 if burst is not None:
                     if not burst.count:
@@ -242,8 +244,8 @@ def audit_log(event: AuditEvent, **fields: Any) -> None:
                     _schedule_flush_locked()
                     return
                 if len(_pending) < _MAX_PENDING_BURSTS:
-                    _pending[key] = _Burst(body, now + window)
-            _write_locked({"ts": ts, **body})
+                    _pending[key] = _Burst(body, now + window, path)
+            _write_locked({"ts": ts, **body}, path)
     except Exception as e:
         _log.warning("dashboard-auth audit log write failed: %s", e)
 
