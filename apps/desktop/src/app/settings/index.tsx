@@ -18,6 +18,7 @@ import {
   Info,
   Keyboard,
   KeyRound,
+  Lock,
   Network,
   RefreshCw,
   Search,
@@ -50,6 +51,7 @@ import { BILLING_VIEWS, BillingSettings, type BillingSubView } from './billing'
 import { deriveBillingView, useBillingState, useSubscriptionState } from './billing/use-billing-state'
 import { ConfigSettings } from './config-settings'
 import { SECTIONS } from './constants'
+import { GatewayKeysSettings } from './gateway-keys/gateway-keys-settings'
 import { GatewaySettings } from './gateway-settings'
 import { KeybindSettings } from './keybind-settings'
 import { KEYS_VIEWS, KeysSettings, type KeysView } from './keys-settings'
@@ -81,6 +83,8 @@ const SETTINGS_VIEWS: readonly SettingsViewId[] = [
   'connections',
   'keybinds',
   'keys',
+  // Settings › Keys: the gateway's credential slots (keys.* RPCs), not the .env editor above.
+  'gateway-keys',
   'vault',
   'notifications',
   'billing',
@@ -415,6 +419,13 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged }: Set
             onSelect: () => setActiveView('keys')
           },
           {
+            active: activeView === 'gateway-keys',
+            icon: Lock,
+            id: 'gateway-keys',
+            label: t.gatewayKeys.title,
+            onSelect: () => setActiveView('gateway-keys')
+          },
+          {
             active: activeView === 'sessions',
             icon: Archive,
             id: 'sessions',
@@ -583,6 +594,8 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged }: Set
     />
   ) : activeView === 'keys' ? (
     <KeysSettings view={keysView} />
+  ) : activeView === 'gateway-keys' ? (
+    <GatewayKeysSettings />
   ) : activeView === 'billing' ? (
     <BillingSettings />
   ) : activeView === 'web-access' ? (
