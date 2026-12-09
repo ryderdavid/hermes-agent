@@ -192,9 +192,14 @@ def build_macos_seatbelt_profile(
                 denied_subpaths.append(real)
 
     # Allow read-only access to common non-repo runtime toolchains under HOME if present
-    # (e.g. ~/.local/share/uv, ~/.pyenv, ~/.nvm, ~/.cargo/bin) without exposing ~/.hermes or ~/Code.
+    # (e.g. ~/.local/share/uv, ~/.pyenv, ~/.nvm, ~/.cargo/bin) without exposing ~/.hermes or ~/Code,
+    # and to the identity config git and Dolt need: git exits on an unreadable ~/.gitconfig and bd
+    # (embedded Dolt) won't open a board without ~/.dolt.
     runtime_ro: list[str] = []
-    for rel in (".local/share/uv", ".local/bin", ".cargo/bin", ".pyenv", ".nvm", ".venvs"):
+    for rel in (
+        ".local/share/uv", ".local/bin", ".cargo/bin", ".pyenv", ".nvm", ".venvs",
+        ".gitconfig", ".config/git", ".dolt",
+    ):
         cand = os.path.join(home_real, rel)
         if os.path.exists(cand):
             runtime_ro.append(canonical_path(cand))
