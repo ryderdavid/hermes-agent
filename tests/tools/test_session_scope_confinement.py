@@ -335,3 +335,41 @@ def test_macos_seatbelt_real_execution_permits_project_and_blocks_foreign(tmp_pa
     res_hermes = subprocess.run(argv_hermes, capture_output=True, text=True, check=False)
     assert res_hermes.returncode != 0
     assert "hermes-internal" not in res_hermes.stdout
+
+
+@pytest.mark.platforms("macos")
+def test_macos_seatbelt_lets_git_and_dolt_read_identity_config_but_not_write_it(tmp_path, monkeypatch):
+    # bd (embedded Dolt) refuses to open a board without ~/.dolt, and git exits on an unreadable
+    # ~/.gitconfig, so a confined shell needs both readable; the rest of HOME stays denied.
+    user_home = tmp_path / "home"
+    (user_home / ".dolt").mkdir(parents=True)
+    (user_home / ".dolt" / "config_global.json").write_text('{"user.name": "Dolt Person"}', encoding="utf-8")
+    (user_home / ".gitconfig").write_text("[user]\n\tname = Git Person\n", encoding="utf-8")
+    (user_home / ".ssh").mkdir()
+    (user_home / ".ssh" / "id_test").write_text("PRIVATE_KEY_DATA\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(user_home))
+    hermes = tmp_path / "hermes"
+    hermes.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(hermes))
+    project = user_home / "Code" / "proj"
+    project.mkdir(parents=True)
+    scope = SessionScope(
+        session_id="sess-cfg", mode="project", project_id="p_proj", project_name="proj",
+        allowed_roots=(canonical_path(project),), revision=1, profile_home=str(hermes),
+    )
+
+    def run(command: str) -> subprocess.CompletedProcess:
+        argv, _ = wrap_local_command_for_scope(f"cd {canonical_path(project)} && {command}", scope)
+        return subprocess.run(argv, capture_output=True, text=True, check=False, env={**os.environ, "HOME": str(user_home)})
+
+    dolt = run(f"cat {canonical_path(user_home / '.dolt' / 'config_global.json')}")
+    assert "Dolt Person" in dolt.stdout, dolt.stderr
+    git = run("git config --global user.name")
+    assert git.stdout.strip() == "Git Person", git.stderr
+
+    write = run(f"echo x > {canonical_path(user_home / '.dolt' / 'planted')}")
+    assert write.returncode != 0
+    assert not (user_home / ".dolt" / "planted").exists()
+    key = run(f"cat {canonical_path(user_home / '.ssh' / 'id_test')}")
+    assert key.returncode != 0
+    assert "PRIVATE_KEY_DATA" not in key.stdout
