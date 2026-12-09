@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Lets a confined session get an Android release APK signed with the owner's release key, after the owner approves, without the key, its location or its passwords ever reaching the session.
+Lets a confined session, or the owner in Terminal, get an Android release APK signed with the owner's release key, without the key, its location or its passwords ever reaching a session.
 
 ## ADDED Requirements
 
 ### Requirement: Signing is requested for an APK the session can reach
-A session SHALL request signing by naming one APK file. The file SHALL lie inside a folder the session may already write (its project roots or its session scratch) and SHALL resolve there after links are followed. The gateway SHALL refuse any other path without reading the file. The tool SHALL be offered only when at least one app is configured for signing.
+A session SHALL request signing by naming one APK file. The file SHALL lie inside a folder the session may already write (its project roots or its session scratch) and SHALL resolve there after links are followed. The gateway SHALL refuse any other path without reading the file. The tool SHALL be offered only on macOS and only when at least one app is configured for signing.
 
 #### Scenario: A project chat names the APK it just built
 - **WHEN** a hermes-compose project chat requests signing of `app/build/outputs/apk/release/app-release-unsigned.apk` inside its project
@@ -15,7 +15,7 @@ A session SHALL request signing by naming one APK file. The file SHALL lie insid
 
 #### Scenario: The path points outside the session's folders
 - **WHEN** a session names an APK under another project, under `~/.hermes`, or through a link that leaves its folders
-- **THEN** the request is refused with "path outside this session's folders" and nothing is read or signed
+- **THEN** the request is refused and nothing is read or signed
 
 #### Scenario: No app is configured
 - **WHEN** the Hermes config has no apps configured for signing
@@ -36,8 +36,8 @@ Before asking for approval the gateway SHALL read the APK's package name and ver
 - **WHEN** the version code equals the last signed version code
 - **THEN** the approval card and the result say it is a re-sign of an already signed version
 
-### Requirement: Every signing needs the owner's approval
-Each signing request SHALL go through the owner approval gate used for other risky actions, showing the package, version name and code, file size, the session, and whether it is a re-sign. Approval SHALL apply to that one request only; no "always allow" SHALL be offered. When no owner can answer (an unattended run, or no connected client), the request SHALL fail closed.
+### Requirement: Every signing from a session needs the owner's approval
+Each signing request from a session SHALL go through the owner approval gate, showing the package, version name and code, file size, and whether it is a re-sign. An approval SHALL cover only that APK file (by its SHA-256). The tool SHALL refuse, without signing, while approvals are switched off or bypassed for the session, and in any unattended run.
 
 #### Scenario: The owner approves
 - **WHEN** the owner approves the card
@@ -47,34 +47,48 @@ Each signing request SHALL go through the owner approval gate used for other ris
 - **WHEN** the owner denies, or the approval times out
 - **THEN** nothing is signed and the session is told the request was denied
 
-#### Scenario: A scheduled job asks for signing
-- **WHEN** a cron job or other unattended run requests signing
-- **THEN** the request is refused without signing
+#### Scenario: Approvals are off
+- **WHEN** a session in `/yolo`, with approvals switched off, or in a cron job requests signing
+- **THEN** the request is refused with "signing needs your approval, which is off for this session" and nothing is signed
 
-### Requirement: The signed APK is verified and returned to the session
-After signing, the gateway SHALL verify the signature and SHALL check that the signing certificate's SHA-256 digest equals the configured key's certificate digest. On success it SHALL write the signed APK next to the input as `<name>-signed.apk` (replacing a previous file of that name) and SHALL return the package, version name and code, output path, the APK's SHA-256 and the certificate's SHA-256. On any failure it SHALL leave no signed file behind.
+### Requirement: The owner can sign from Terminal
+The owner SHALL be able to sign an APK with a Terminal command that applies the same allow-list, version, signing, verification and ledger rules, without an approval card.
+
+#### Scenario: A hand-built release
+- **WHEN** Ryder runs `hermes apk sign app-release-unsigned.apk` for an allowed package at a new version
+- **THEN** `app-release-unsigned-signed.apk` is written next to it and the command prints its package, version and digests
+
+### Requirement: Signing keys are held outside repositories and Hermes home
+A configured keystore SHALL be refused if it lies under the Hermes home or is readable or writable by other users. Keystore and key passwords SHALL be read from the macOS Keychain at signing time and SHALL NOT be stored in Hermes config, the ledger or any file Hermes writes.
+
+#### Scenario: Keystore placed under the Hermes home
+- **WHEN** a key's keystore path is under `~/.hermes`
+- **THEN** signing with that key is refused with "signing key unavailable; check the Hermes signing config", and the gateway log names the reason
+
+#### Scenario: Passwords missing from Keychain
+- **WHEN** the Keychain has no entry for the key's service
+- **THEN** signing is refused with the same fixed reason and nothing is signed
+
+### Requirement: The signed APK is verified and returned
+After signing, the gateway SHALL verify the signature and check the certificate's SHA-256 digest against the key's configured digest, or the digest pinned at its first signing. On success it SHALL write `<name>-signed.apk` next to the input and return package, version, output path, APK SHA-256 and certificate SHA-256. On failure it SHALL leave no signed file behind.
 
 #### Scenario: Successful signing
 - **WHEN** signing and verification succeed
 - **THEN** `<name>-signed.apk` exists next to the input, and the result carries its SHA-256 and a certificate SHA-256 matching the configured key
 
 #### Scenario: Verification fails
-- **WHEN** the signed file does not verify, or its certificate differs from the configured one
-- **THEN** no signed file remains and the session receives "signature verification failed"
+- **WHEN** the signed file does not verify, or its certificate differs from the expected one
+- **THEN** no signed file remains and the result is "signature verification failed"
 
-### Requirement: Key material never reaches the session
-The keystore file, its path, the key alias and the passwords SHALL NOT appear in anything the session can see: tool results, error text, its terminal, its files, or session logs and transcripts. Failures SHALL be reported to the session as one of a fixed set of reasons. The keystore SHALL stay unreadable to confined sessions, as it is today.
+### Requirement: Key material never reaches a session
+The keystore file, its path, the key alias and the passwords SHALL NOT appear in anything a session can see: tool results, error text, its terminal, its files, or session logs and transcripts. Failures SHALL be reported to the session as one of a fixed set of reasons. The keystore SHALL stay unreadable to confined sessions.
 
 #### Scenario: The keystore password is wrong
-- **WHEN** signing fails because the configured password does not open the keystore
-- **THEN** the session receives "signing key unavailable; check the Hermes signing config", with no path, alias or password, and the detailed cause goes only to the gateway's own log without secret values
-
-#### Scenario: A chat tries to read the key directly
-- **WHEN** a confined session reads the configured `key.properties` or keystore with its file tools or terminal
-- **THEN** the read is refused as before this change
+- **WHEN** signing fails because the Keychain password does not open the keystore
+- **THEN** the session receives "signing key unavailable; check the Hermes signing config", with no path, alias or password, and the gateway's own log records the cause without secret values
 
 ### Requirement: Each signing is recorded
-The gateway SHALL record every completed signing in a ledger under the Hermes home: package, version name and code, input and output SHA-256, certificate SHA-256, session, and time. The ledger SHALL be the source of the last signed version code. It SHALL hold no key material. Refused and denied requests SHALL NOT change the last signed version.
+The gateway SHALL record every completed signing in a ledger under the Hermes home: package, version name and code, input and output SHA-256, certificate SHA-256, key name, origin (session or Terminal), and time. The ledger SHALL be the source of the last signed version code. It SHALL hold no key material. Refused and denied requests SHALL NOT change it.
 
 #### Scenario: Two signings of the same app
 - **WHEN** version code 9 and then version code 10 of an app are signed
