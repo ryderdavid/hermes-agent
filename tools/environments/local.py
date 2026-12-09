@@ -1156,6 +1156,35 @@ class LocalEnvironment(BaseEnvironment):
                 self.cwd, safe_cwd)
         self.cwd = safe_cwd
 
+    def _scope_ids(self, run_env: dict | None = None) -> dict:
+        env = run_env if run_env is not None else _make_run_env(self.env)
+        return dict(
+            task_id=getattr(self, "task_id", None) or env.get("HERMES_TASK_ID"),
+            session_id=env.get("HERMES_SESSION_ID"),
+        )
+
+    def _visible_cwd(self, cwd: str) -> str:
+        """*cwd*, or the project folder when the session's sandbox hides *cwd*. After an agent's
+        ``cd ~/.hermes/...`` the session's recorded cwd stays there, and every later command would
+        start in it and print ``getcwd: cannot access parent directories`` (hermes-agent-1hi)."""
+        try:
+            from tools.scope_broker import scoped_start_dir
+            start = scoped_start_dir(cwd, **self._scope_ids())
+        except Exception:
+            logger.debug("scoped start-dir check failed", exc_info=True)
+            return cwd
+        if start is None:
+            return cwd
+        logger.info("terminal cwd %r is hidden by the session sandbox; starting in %r", cwd, start)
+        return start
+
+    def _before_execute(self) -> None:
+        super()._before_execute()
+        self.cwd = self._visible_cwd(self.cwd)  # Popen's own start dir
+
+    def _wrap_command(self, command: str, cwd: str) -> str:
+        return super()._wrap_command(command, self._visible_cwd(cwd) if cwd else cwd)
+
     def _run_bash(self, cmd_string: str, *, login: bool = False, timeout: int = 120,
                   stdin_data: str | None = None) -> subprocess.Popen:
         bash = _find_bash()
@@ -1169,12 +1198,7 @@ class LocalEnvironment(BaseEnvironment):
         args = [bash, *(["-l"] if login else []), "-c", cmd_string]
         self._recover_cwd()
         from tools.scope_broker import confine_local_argv_if_scoped
-        _confined = confine_local_argv_if_scoped(
-            cmd_string,
-            shell=bash,
-            task_id=getattr(self, "task_id", None) or run_env.get("HERMES_TASK_ID"),
-            session_id=run_env.get("HERMES_SESSION_ID"),
-        )
+        _confined = confine_local_argv_if_scoped(cmd_string, shell=bash, **self._scope_ids(run_env))
         if _confined is not None:
             args = _confined
         # Not spawn_owned: an awaited command needs no spawn-ledger entry; own_process_groups below hands

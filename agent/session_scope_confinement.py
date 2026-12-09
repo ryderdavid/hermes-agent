@@ -207,7 +207,7 @@ def build_macos_seatbelt_profile(
             if real not in denied_subpaths:
                 denied_subpaths.append(real)
 
-    runtime_ro = list(access.read_only)
+    runtime_ro = [*access.read_only, *access.hermes_read_only]
 
     # Seatbelt applies LAST matching rule — deny broad trees first, then allow specific subpaths.
     lines = [
@@ -238,6 +238,19 @@ def build_macos_seatbelt_profile(
     return "\n".join(lines)
 
 
+def _scratch_env(scope: SessionScope) -> list[tuple[str, str]]:
+    """Temp-dir variables pointing at the session's private scratch (hermes-agent-1hi).
+
+    The inherited TMPDIR may be Hermes' own ``cache/scratch`` (denied inside the sandbox) or an OS
+    temp dir the prompt never names; the session scratch is the one place the prompt, the file
+    tools and the shell all agree on."""
+    scratch = scope.normalized_scratch()
+    if not scratch:
+        return []
+    from hermes_constants import SCRATCH_DIR_MARKER_ENV, SCRATCH_TMP_ENV_VARS
+    return [(var, scratch) for var in (*SCRATCH_TMP_ENV_VARS, SCRATCH_DIR_MARKER_ENV)]
+
+
 def wrap_local_command_for_scope(
     command: str,
     scope: SessionScope,
@@ -248,7 +261,8 @@ def wrap_local_command_for_scope(
     """Return ``(argv, mechanism)`` confining *command* on the local host, or raise fail-closed."""
     spec = verify_backend_confinement("local")
     access = _toolchain_access(scope, extra_denied_roots)
-    cache_env = [f"{var}={path}" for var, path in access.env]
+    env_pairs = [*access.env, *_scratch_env(scope)]
+    cache_env = [f"{var}={path}" for var, path in env_pairs]
     if spec.mechanism == "macos_seatbelt_sandbox_exec":
         profile = build_macos_seatbelt_profile(scope, extra_denied_roots=extra_denied_roots, access=access)
         return ["sandbox-exec", "-p", profile, "/usr/bin/env", *cache_env, shell, "-c", command], spec.mechanism
@@ -270,13 +284,13 @@ def wrap_local_command_for_scope(
             s = scope.normalized_scratch()
             assert s is not None
             argv.extend(["--bind", s, s])
-        for ro in access.read_only:
+        for ro in (*access.read_only, *access.hermes_read_only):
             argv.extend(["--ro-bind", ro, ro])
         for link, target in access.links:
             argv.extend(["--symlink", target, link])
         if access.cache_dir:
             argv.extend(["--bind", access.cache_dir, access.cache_dir])
-        for var, path in access.env:
+        for var, path in env_pairs:
             argv.extend(["--setenv", var, path])
         argv.extend(["--", shell, "-c", command])
         return argv, spec.mechanism

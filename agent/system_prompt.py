@@ -764,6 +764,23 @@ def _join_tier(parts: list[Optional[str]]) -> str:
     return "\n\n".join(p.strip() for p in parts if p and p.strip())
 
 
+
+def _session_scratch_for_prompt(agent) -> Optional[str]:
+    """The private scratch of the agent's scoped session, or None when it has no SessionScope
+    (plain CLI runs keep Hermes' cache/scratch). Scoped sessions may not write under ~/.hermes,
+    so the prompt must name the scratch they can use (hermes-agent-1hi)."""
+    session_id = getattr(agent, "session_id", None)
+    if not isinstance(session_id, str) or not session_id:
+        return None
+    try:
+        from agent.session_scope import get_task_scope, session_scratch_path
+        scope = get_task_scope(session_id=session_id)
+        return session_scratch_path(scope) if scope is not None else None
+    except Exception:
+        logger.debug("session scratch lookup failed (session=%s)", session_id, exc_info=True)
+        return None
+
+
 def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) -> dict[str, str]:
     """Assemble the system prompt as three ordered cache tiers: ``stable`` (identity,
     guidance and the coding brief), ``context`` (caller ``system_message``, project
@@ -794,7 +811,7 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
     # Coding posture: the operating brief stays in the stable prefix. The
     # environment block contains the current cwd/backend and belongs after
     # project context, not ahead of a large shared AGENTS.md block.
-    environment_hints = _pb.build_environment_hints()
+    environment_hints = _pb.build_environment_hints(_session_scratch_for_prompt(agent))
     coding_prefix_parts, coding_workspace_parts, coding_trailing_parts = _coding_parts(agent)
     stable_parts.extend(coding_prefix_parts)
     post_workspace_parts = _post_workspace_parts(agent)

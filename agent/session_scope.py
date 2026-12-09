@@ -147,6 +147,14 @@ def scratch_dir_for_session(session_id: str, profile_home: Optional[str] = None)
     return scratch_base_dir(profile_home) / _safe_component(session_id)
 
 
+def session_scratch_path(scope: SessionScope) -> str:
+    """The session's private scratch path, allocated or not: fixed per session id, so the system
+    prompt can name it before the first file or terminal use creates it (hermes-agent-1hi)."""
+    if scope.scratch_dir:
+        return canonical_path(scope.scratch_dir)
+    return canonical_path(scratch_dir_for_session(scope.session_id, scope.profile_home))
+
+
 def retained_artifacts_dir(session_id: str, profile_home: Optional[str] = None) -> Path:
     return _profile_home_path(profile_home) / "artifacts" / _safe_component(session_id)
 
