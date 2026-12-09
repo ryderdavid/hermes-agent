@@ -1023,8 +1023,8 @@ DEFAULT_CONFIG = {
         # Per-peer admission for /api/ws (tui_gateway/ws_admission.py): one client in a reconnect
         # loop must not use up the process's file descriptors (hermes-agent-7z9). Per client IP:
         # at most ``max_sockets`` open at once and ``max_accepts`` new ones per ``window_s``; past
-        # either, the upgrade is refused at once with close code 1013 (try again later), logged once
-        # per peer per window. Loopback and socketless peers (local workers, the Desktop, a reverse
+        # either, the upgrade is refused at once with close code 1013 (try again later); refusals
+        # are logged as one count line per window in which any occurred. Loopback and socketless peers (local workers, the Desktop, a reverse
         # proxy in front of the listener) use the ``loopback_`` limits. 0 disables that limit.
         "ws_peer_limits": {
             "max_sockets": 32,
