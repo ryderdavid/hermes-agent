@@ -374,6 +374,8 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   saveTextFileAs: request => ipcRenderer.invoke('hermes:saveTextFileAs', request),
   writeClipboard: text => ipcRenderer.invoke('hermes:writeClipboard', text),
   readClipboard: () => ipcRenderer.invoke('hermes:readClipboard'),
+  // Settings › Keys: a fresh Touch ID before keys.challenge (key-confirmation-ipc.ts); outcome only.
+  confirmKeyChange: reason => ipcRenderer.invoke('hermes:keys:confirm', reason),
   saveGatewayFile: payload => ipcRenderer.invoke('hermes:saveGatewayFile', payload),
   saveImageFromUrl: url => ipcRenderer.invoke('hermes:saveImageFromUrl', url),
   contextMenuEdit: command => ipcRenderer.invoke('hermes:context-menu:edit', command),

@@ -343,6 +343,8 @@ declare global {
       }) => Promise<{ canceled?: boolean; path?: string; saved: boolean }>
       writeClipboard: (text: string) => Promise<boolean>
       readClipboard: () => Promise<string>
+      /** Fresh macOS Touch ID for a Settings › Keys change; never a password fallback. */
+      confirmKeyChange?: (reason: string) => Promise<'cancelled' | 'confirmed' | 'unavailable'>
       saveGatewayFile?: (payload: {
         connectionId?: null | string
         path: string
