@@ -322,6 +322,19 @@ DEFAULT_CONFIG = {
         # HERMES_HOME/home; "real" = force real HOME; "profile" = force HERMES_HOME/home when it
         # exists (strict per-profile isolation).
         "home_mode": "auto",
+        # Confined (project-scoped) shells: read-only toolchain folders outside the project, and owner
+        # additions kept across upgrades. Only existing entries are granted; credentials, Hermes state
+        # and other projects are refused whatever is listed. Tool caches (Gradle, npm, pip, uv, Cargo,
+        # Go) go to a per-project folder under the OS cache dir (~/Library/Caches/hermes-sandbox).
+        "sandbox": {
+            "toolchain_roots": [
+                "~/.local/share/uv", "~/.local/bin", "~/.cargo/bin", "~/.pyenv", "~/.nvm", "~/.venvs",
+                "~/.gitconfig", "~/.config/git", "~/.dolt",
+                "~/Library/Android/sdk", "~/Android/Sdk", "$ANDROID_HOME", "$ANDROID_SDK_ROOT",
+                "~/Library/Java/JavaVirtualMachines", "~/.sdkman/candidates",
+            ],
+            "extra_toolchain_roots": [],
+        },
         # Extra files sourced in the login shell when building the per-session env snapshot — for
         # nvm/pyenv/asdf/PATH entries registered by files a bash login shell skips (~/.bashrc,
         # ~/.zshrc, ~/.zprofile). Supports ~ and ${VAR}; missing files skipped. When empty and the

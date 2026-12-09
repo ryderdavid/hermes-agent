@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 from hermes_constants import get_hermes_home
+from agent.session_scope_toolchains import ToolchainAccess, resolve_toolchain_access
 
 from agent.session_scope import (
     SCOPE_DECISIONS,
@@ -163,19 +164,32 @@ def _ancestor_literals(path: str) -> list[str]:
     return out
 
 
+def _toolchain_access(scope: SessionScope, extra_denied_roots: Iterable[str]) -> ToolchainAccess:
+    return resolve_toolchain_access(
+        scope,
+        home_real=canonical_path(str(Path.home())),
+        hermes_real=canonical_path(scope.profile_home or str(get_hermes_home())),
+        extra_denied_roots=tuple(extra_denied_roots),
+    )
+
+
 def build_macos_seatbelt_profile(
     scope: SessionScope,
     *,
     extra_denied_roots: Iterable[str] = (),
+    access: Optional[ToolchainAccess] = None,
 ) -> str:
     """Build a macOS Seatbelt (sandbox-exec) profile confining a child process to *scope*.
 
     Denies read/write under user home, ``HERMES_HOME``, and any configured discovery roots
-    (``extra_denied_roots``), then explicitly allows canonical authorized project roots,
-    the session's own private scratch, and minimal runtime metadata/temp paths.
+    (``extra_denied_roots``), then allows canonical authorized project roots, the session's own
+    private scratch and tool cache read-write, the declared toolchain roots read-only, and finally
+    re-denies the credential floor so no allow can open it.
     """
     home_real = canonical_path(str(Path.home()))
     hermes_real = canonical_path(scope.profile_home or str(get_hermes_home()))
+    if access is None:
+        access = _toolchain_access(scope, extra_denied_roots)
     allowed_rw: list[str] = []
     for root in scope.normalized_roots():
         if root not in allowed_rw:
@@ -183,6 +197,8 @@ def build_macos_seatbelt_profile(
     scratch_real = scope.normalized_scratch()
     if scratch_real and scratch_real not in allowed_rw:
         allowed_rw.append(scratch_real)
+    if access.cache_dir and access.cache_dir not in allowed_rw:
+        allowed_rw.append(access.cache_dir)
 
     denied_subpaths: list[str] = []
     for candidate in (home_real, hermes_real, *extra_denied_roots):
@@ -191,18 +207,7 @@ def build_macos_seatbelt_profile(
             if real not in denied_subpaths:
                 denied_subpaths.append(real)
 
-    # Allow read-only access to common non-repo runtime toolchains under HOME if present
-    # (e.g. ~/.local/share/uv, ~/.pyenv, ~/.nvm, ~/.cargo/bin) without exposing ~/.hermes or ~/Code,
-    # and to the identity config git and Dolt need: git exits on an unreadable ~/.gitconfig and bd
-    # (embedded Dolt) won't open a board without ~/.dolt.
-    runtime_ro: list[str] = []
-    for rel in (
-        ".local/share/uv", ".local/bin", ".cargo/bin", ".pyenv", ".nvm", ".venvs",
-        ".gitconfig", ".config/git", ".dolt",
-    ):
-        cand = os.path.join(home_real, rel)
-        if os.path.exists(cand):
-            runtime_ro.append(canonical_path(cand))
+    runtime_ro = list(access.read_only)
 
     # Seatbelt applies LAST matching rule — deny broad trees first, then allow specific subpaths.
     lines = [
@@ -216,6 +221,10 @@ def build_macos_seatbelt_profile(
     ancestors: set[str] = set()
     for a in (*allowed_rw, *runtime_ro):
         ancestors.update(_ancestor_literals(a))
+    # Each toolchain link and the directories above it (already real paths): Java's toRealPath
+    # stats every component of a path that goes through the link, not just the link.
+    for link, _target in access.links:
+        ancestors.update(str(p) for p in (Path(link), *Path(link).parents))
     for anc in sorted(ancestors):
         lines.append(f'(allow file-read-metadata (literal "{_sb_escape(anc)}"))')
 
@@ -223,6 +232,8 @@ def build_macos_seatbelt_profile(
         lines.append(f'(allow file-read* (subpath "{_sb_escape(ro)}"))')
     for rw in allowed_rw:
         lines.append(f'(allow file-read* file-write* (subpath "{_sb_escape(rw)}"))')
+    for floor in access.credential_floor:
+        lines.append(f'(deny file-read* file-write* (subpath "{_sb_escape(floor)}"))')
 
     return "\n".join(lines)
 
@@ -236,9 +247,11 @@ def wrap_local_command_for_scope(
 ) -> tuple[list[str], str]:
     """Return ``(argv, mechanism)`` confining *command* on the local host, or raise fail-closed."""
     spec = verify_backend_confinement("local")
+    access = _toolchain_access(scope, extra_denied_roots)
+    cache_env = [f"{var}={path}" for var, path in access.env]
     if spec.mechanism == "macos_seatbelt_sandbox_exec":
-        profile = build_macos_seatbelt_profile(scope, extra_denied_roots=extra_denied_roots)
-        return ["sandbox-exec", "-p", profile, shell, "-c", command], spec.mechanism
+        profile = build_macos_seatbelt_profile(scope, extra_denied_roots=extra_denied_roots, access=access)
+        return ["sandbox-exec", "-p", profile, "/usr/bin/env", *cache_env, shell, "-c", command], spec.mechanism
     if spec.mechanism == "linux_bubblewrap":
         argv = [
             "bwrap",
@@ -257,6 +270,14 @@ def wrap_local_command_for_scope(
             s = scope.normalized_scratch()
             assert s is not None
             argv.extend(["--bind", s, s])
+        for ro in access.read_only:
+            argv.extend(["--ro-bind", ro, ro])
+        for link, target in access.links:
+            argv.extend(["--symlink", target, link])
+        if access.cache_dir:
+            argv.extend(["--bind", access.cache_dir, access.cache_dir])
+        for var, path in access.env:
+            argv.extend(["--setenv", var, path])
         argv.extend(["--", shell, "-c", command])
         return argv, spec.mechanism
     raise ScopeUnconfinedBackendError(

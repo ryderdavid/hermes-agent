@@ -119,6 +119,7 @@ const sidebars: SidebarsConfig = {
             'user-guide/features/heartbeat',
             'user-guide/features/loops',
             'user-guide/features/code-execution',
+            'user-guide/features/terminal-sandbox',
             'user-guide/features/hooks',
             'user-guide/features/batch-processing',
           ],
