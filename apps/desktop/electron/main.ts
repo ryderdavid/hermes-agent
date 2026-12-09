@@ -328,6 +328,7 @@ import { linuxOzoneBackend, resolveHudWindowing } from './hud-windowing'
 import { INSTALL_STAMP, installShape } from './install-stamp'
 import type { InstallStamp } from './install-stamp'
 import { createKeepAwakeController } from './keep-awake-controller'
+import { registerKeyConfirmationIpc } from './key-confirmation-ipc'
 import { launchBuildIdentity } from './launch-build-identity'
 import { applyLaunchProfileOverride, parseLaunchProfile } from './launch-profile'
 import { fetchLinkTitle, resolveFaviconCached } from './link-metadata'
@@ -16186,6 +16187,9 @@ ipcMain.handle('hermes:selectPaths', async (_event, options: any = {}) => {
 
 // Clipboard text read/write for the renderer (clipboard-ipc.ts).
 registerClipboardTextIpc(ipcMain, clipboard)
+
+// Touch ID before a Settings › Keys change (key-confirmation-ipc.ts); unavailable off macOS.
+registerKeyConfirmationIpc(ipcMain, IS_MAC ? systemPreferences : null)
 
 // Save dialogs: the path picker (profile export) and /save's main-process write (save-text-file.ts).
 registerSaveDialogIpc(ipcMain, {
