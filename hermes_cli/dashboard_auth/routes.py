@@ -18,7 +18,9 @@ allowlists the public ones.
 """
 from __future__ import annotations
 
+import ipaddress
 import logging
+import math
 import threading
 import time
 from collections import OrderedDict, deque
@@ -570,11 +572,70 @@ async def api_auth_me(request: Request):
         "org_id": sess.org_id, "provider": sess.provider, "expires_at": sess.expires_at}
 
 
+# Ticket throttle: a process-local sliding window per client IP, like the password one above. A
+# phone in a reconnect loop once minted ~5,000 tickets a minute (each a request plus an audit line)
+# and helped run the dashboard out of file descriptors (hermes-agent-m82.13). A normal reconnect
+# needs a handful. Loopback (or no IP) gets more room: a local reverse proxy puts every client there.
+_WS_TICKET_RATE_MAX = 20
+_WS_TICKET_RATE_MAX_LOCAL = 200
+_WS_TICKET_RATE_WINDOW_SEC = 10.0
+_WS_TICKET_RATE_MAX_BUCKETS = 4096
+_ws_ticket_mints: OrderedDict[str, deque[float]] = OrderedDict()
+_ws_ticket_mints_lock = threading.Lock()
+
+
+def _is_local_ip(ip: str) -> bool:
+    if not ip:
+        return True
+    try:
+        return ipaddress.ip_address(ip.split("%", 1)[0]).is_loopback
+    except ValueError:
+        return True  # "testclient" and other non-IP peers are in-process
+
+
+def _ws_ticket_retry_after(ip: str) -> int:
+    """0 if ``ip`` may mint a ticket now (recorded), else whole seconds until it may."""
+    now = time.monotonic()
+    cutoff = now - _WS_TICKET_RATE_WINDOW_SEC
+    limit = _WS_TICKET_RATE_MAX_LOCAL if _is_local_ip(ip) else _WS_TICKET_RATE_MAX
+    with _ws_ticket_mints_lock:
+        key = ip or "_unknown_"
+        bucket = _ws_ticket_mints.get(key)
+        if bucket is None:
+            if len(_ws_ticket_mints) >= _WS_TICKET_RATE_MAX_BUCKETS:
+                for k in [k for k, b in _ws_ticket_mints.items() if not b or b[-1] < cutoff]:
+                    del _ws_ticket_mints[k]
+            while len(_ws_ticket_mints) >= _WS_TICKET_RATE_MAX_BUCKETS:
+                _ws_ticket_mints.popitem(last=False)
+            bucket = _ws_ticket_mints[key] = deque()
+        else:
+            _ws_ticket_mints.move_to_end(key)
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+        if len(bucket) >= limit:
+            return max(1, math.ceil(bucket[0] - cutoff))
+        bucket.append(now)
+        return 0
+
+
+def _reset_ws_ticket_rate_limit() -> None:
+    """Test-only: clear all ticket rate-limit buckets."""
+    with _ws_ticket_mints_lock:
+        _ws_ticket_mints.clear()
+
+
 @router.post("/api/auth/ws-ticket", name="auth_ws_ticket")
 async def api_auth_ws_ticket(request: Request):
     """Mint a 30s single-use ticket for a WS upgrade (browsers cannot set
-    ``Authorization`` on the upgrade); one ticket per WS."""
+    ``Authorization`` on the upgrade); one ticket per WS. Past the per-peer budget: 429 with
+    ``Retry-After``."""
     sess = _require_session(request)
+    retry_after = _ws_ticket_retry_after(_client_ip(request))
+    if retry_after:
+        _audit(request, AuditEvent.WS_TICKET_RATE_LIMITED, provider=sess.provider,
+               user_id=sess.user_id)
+        raise HTTPException(status_code=429, detail="Too many socket tickets. Try again shortly.",
+                            headers={"Retry-After": str(retry_after)})
     from hermes_cli.dashboard_auth.ws_tickets import TTL_SECONDS, mint_ticket
     # On the gateway's Webapp the ticket carries the login's sign-in binding, so the socket it opens
     # closes at sign-out (``hermes_cli.webapp_sign_in``).
