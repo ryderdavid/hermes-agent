@@ -2145,3 +2145,44 @@ def test_session_branch_stored_accepts_idempotency_key(server, monkeypatch):
     assert second["result"]["session_id"] == first_sid
     assert len(server._sessions) == 1
     assert persisted == ["branch-stored-retry-abc"]  # the retry made no second scope row
+
+
+def test_sync_session_key_after_compress_rebinds_project_scope(server, monkeypatch, tmp_path):
+    """A live chat keeps its project scope across a compression rotation (hermes-agent-4p5)."""
+    from agent.session_scope import clear_session_scope, get_task_scope
+    from hermes_state import SessionDB
+
+    db = SessionDB(db_path=tmp_path / "state.db")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    db.create_session("session-old", source="tui")
+    db.create_or_get_session_scope(
+        "session-old", mode="project", project_id="p_repo", project_name="repo",
+        allowed_roots=[str(repo)], creation_mode="project",
+    )
+    db.publish_compression_child(
+        parent_session_id="session-old", child_session_id="session-new", source="tui",
+        messages=[{"role": "user", "content": "summary"}], require_compression_lease=False,
+    )
+    session = {
+        "agent": types.SimpleNamespace(session_id="session-new", _session_db=db),
+        "session_key": "session-old",
+    }
+    fake_approval = types.SimpleNamespace(
+        register_gateway_notify=lambda *_a, **_k: None,
+        unregister_gateway_notify=lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(server, "_restart_slash_worker", lambda *_a, **_k: None)
+    monkeypatch.setattr(server, "_transfer_active_session_slot", lambda *_a, **_k: True)
+    try:
+        with patch.dict(sys.modules, {"tools.approval": fake_approval}):
+            server._sync_session_key_after_compress("ui-scope", session)
+        bound = get_task_scope(task_id="ui-scope")
+        assert bound is not None
+        assert bound.session_id == "session-new"
+        assert bound.mode == "project"
+        assert bound.project_id == "p_repo"
+        assert session["scope"]["project_id"] == "p_repo"
+    finally:
+        clear_session_scope("session-new")
+        db.close()
