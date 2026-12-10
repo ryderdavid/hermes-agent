@@ -74,6 +74,22 @@ run. The notification says what changed and which bead it was.
   - Gateway: merges into `local/epic-runner` and runs the live-deploy script for that commit.
 - **Abandon** drops a build you do not want. It stays in History.
 
+## More than one fix at a time
+
+Two requests for the same repository are worked one after the other; the second shows
+"Waiting for another run on this repository". Each still gets its own bead, branch and dev build.
+
+- **The newest dev build carries every fix that is waiting on dev**, not only its own. Installing
+  it never takes an earlier, still unpromoted fix away. Its notes end with "Also in this dev
+  build: …".
+- **Each fix is still promoted alone.** Promote moves that one fix to main; the others it shared
+  a dev build with stay on dev until you promote them.
+- **A fix that does not merge with the new one is left out** of that dev build and named in its
+  notes ("Not in this dev build"). The same happens when the fixes merge but do not build together.
+- **Abandoning a fix takes it out of dev.** If the current dev build carried it, Hermes rebuilds
+  dev without it and notifies you again. If it was the only fix on dev, the dev build stays as it
+  is until the next one.
+
 ## Roll back
 
 One step, from the notification, the chip or the Channels rows on the Improvements page.

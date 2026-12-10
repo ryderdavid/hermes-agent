@@ -43,6 +43,10 @@ class SelfBuildBuild(Result):
     apk: SelfBuildApk | None
     # Set for a gateway dev build: where the dev instance answers.
     gateway: SelfBuildGateway | None
+    # Dev builds only: the other fixes waiting on dev that this build also carries, and the ones
+    # it could not carry because they do not merge with it. Each is {bead_id, title}.
+    includes: list[dict] = []
+    left_out: list[dict] = []
 
 
 class SelfBuildOrigin(Result):

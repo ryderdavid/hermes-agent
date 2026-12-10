@@ -84,6 +84,12 @@ Clients may also start a run without a tag: `selfbuild.start`.
 For `target: "gateway"`, `apk` is null and `gateway` is
 `{"url": "https://host:9121", "api_port": 8652, "healthy": true}`.
 
+Dev builds also carry `includes` and `left_out`, each a list of `{"bead_id", "title"}`: the other
+fixes waiting on dev that this build was assembled with, and the ones that did not merge or build
+with it. Both default to `[]` and are absent on builds made before 2026-12-10. `commit` and `tag`
+name the assembled commit; the run's own fix stays on `selfbuild/<bead>` and is what promote
+merges. A dev build made again for the same attempt is tagged `dev/<bead>-<attempt>.<build number>`.
+
 `error`: `{"phase": "checking", "summary": "2 unit tests failed", "log_tail": "..."}`.
 `question`: `{"text": "Is this about the app or the gateway?", "options": [{"id": "app", "label": "The app"}, {"id": "gateway", "label": "The gateway"}]}`.
 `actions`: what the server will accept now, any of `answer`, `abandon`, `retry`,

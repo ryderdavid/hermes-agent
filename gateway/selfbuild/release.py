@@ -172,8 +172,11 @@ def _release_app(job: Job, worktree: Path, tip: str, *, notes: str) -> dict:
 
 def _merge_dev(job: Job, worktree: Path, run: dict) -> str:
     bead = run["bead_id"]
+    # The run's own commit: the dev build's tag can carry other fixes that wait on dev (publish.py,
+    # the dev train), and promoting one fix must not promote the others.
     _git(worktree, "merge", "--no-ff", "-m", f"Merge selfbuild/{bead}: {run['title']} ({bead})",
-         run["build"]["tag"], what="The dev build no longer merges into the release branch cleanly")
+         run.get("_commit") or run["build"]["tag"],
+         what="The fix no longer merges into the release branch cleanly")
     return git(worktree, "rev-parse", "HEAD")
 
 
