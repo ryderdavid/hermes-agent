@@ -60,3 +60,53 @@ async def get_gemini_usage(profile: Optional[str] = None):
     from hermes_cli.gemini_routes import usage_payload
     with http_failure("GET /api/gemini/usage failed", 500, detail="Failed to read the Gemini API usage"):
         return await _scoped(profile, usage_payload)
+
+
+# ── Google AI Ultra plan sign-in: the mirror of gemini.ultra.* (hermes_cli/google_ai_ultra.py) ──
+
+def _ultra_http_error(exc) -> HTTPException:
+    status = {"invalid_callback_url": 400, "state_mismatch": 400, "no_session": 409, "expired": 409,
+              "off": 403, "not_installed": 404}.get(exc.code, 502)
+    return HTTPException(status_code=status, detail={"reason": exc.code, "message": str(exc)})
+
+
+async def _ultra(profile: Optional[str], fn, what: str):
+    from hermes_cli.google_ai_ultra import UltraRouteError
+    try:
+        return await _scoped(profile, fn)
+    except UltraRouteError as exc:
+        raise _ultra_http_error(exc) from None
+    except Exception as exc:  # health: allow BLE001 -- RPC boundary: answer with the error class, never a message that could quote a token
+        _log.warning("%s failed (%s)", what, type(exc).__name__)
+        raise HTTPException(status_code=500, detail=f"{what} failed") from None
+
+
+@router.post("/api/gemini/ultra/signin/start")
+async def start_gemini_ultra_signin(profile: Optional[str] = None):
+    from hermes_cli.google_ai_ultra import signin_start
+    return await _ultra(profile, signin_start, "POST /api/gemini/ultra/signin/start")
+
+
+@router.post("/api/gemini/ultra/signin/complete")
+async def complete_gemini_ultra_signin(body: dict[str, Any] = Body(...), profile: Optional[str] = None):
+    from hermes_cli.gemini_routes import routes_payload
+    from hermes_cli.google_ai_ultra import signin_complete
+
+    def _complete():
+        signin_complete(body.get("callback_url"))
+        return routes_payload()
+    return await _ultra(profile, _complete, "POST /api/gemini/ultra/signin/complete")
+
+
+@router.post("/api/gemini/ultra/signout")
+async def gemini_ultra_signout(body: dict[str, Any] = Body(default={}), profile: Optional[str] = None):
+    from hermes_cli.gemini_routes import routes_payload
+    from hermes_cli.google_ai_ultra import signout
+    revoke = (body or {}).get("revoke", False)
+    if not isinstance(revoke, bool):
+        raise HTTPException(status_code=400, detail="revoke must be true or false")
+
+    def _signout():
+        signout(revoke)
+        return routes_payload()
+    return await _ultra(profile, _signout, "POST /api/gemini/ultra/signout")

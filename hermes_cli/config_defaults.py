@@ -23,7 +23,7 @@ DEFAULT_CONFIG = {
     # providers.gemini (route B, the metered Gemini API) has its defaults in agent/gemini_route.py, not
     # here: enabled false, key_ref (a 1Password op:// reference, never the key), default_model
     # gemini-4-neon, budget {monthly_usd: 40, at_limit: stop, fallback_model: antigravity/gemini-4-neon}.
-    "providers": {},
+    "providers": {}, "google_ai_ultra": {"enabled": False},  # Ultra plan: off until the owner decides (openspec google-ai-ultra)
     "fallback_providers": [],
     # min_switch_reset_seconds: opt-in (0 = off). When a rate-limited primary declares a reset
     # sooner than this many seconds, stay on it (the retry backoff rides out the window) instead

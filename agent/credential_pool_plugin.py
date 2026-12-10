@@ -36,13 +36,28 @@ logger = logging.getLogger(__name__)
 _EXPIRY_SKEW_MS = 120_000
 
 
+def _expiry_skew_ms(provider: str) -> int:
+    """The provider profile's ``proactive_refresh_margin_seconds`` in ms, else the pool default."""
+    try:
+        from providers import get_provider_profile
+
+        profile = get_provider_profile(provider)
+        margin = getattr(profile, "proactive_refresh_margin_seconds", None)
+        if margin is not None and int(margin) > 0:
+            return int(margin) * 1000
+    except (AttributeError, ImportError, TypeError, ValueError):
+        logger.debug("Using default expiry skew for provider %s", provider, exc_info=True)
+    return _EXPIRY_SKEW_MS
+
+
 def plugin_row_is_expiring(entry: PooledCredential) -> bool:
     """An expiry-stamped OAuth row (a plugin's, or Anthropic's) is due within the skew of ``expires_at_ms``.
 
     The token endpoint's ``expires_in`` is the only clock: many providers issue opaque bearers (Google's
     ``ya29.*``) with no JWT ``exp`` to decode, so without this a long session sends the dead bearer.
     """
-    return entry.expires_at_ms is not None and int(entry.expires_at_ms) <= int(time.time() * 1000) + _EXPIRY_SKEW_MS
+    return entry.expires_at_ms is not None and int(entry.expires_at_ms) <= int(time.time() * 1000) + _expiry_skew_ms(
+        entry.provider)
 
 
 def apply_plugin_refresh_result(entry: PooledCredential, result: Any) -> PooledCredential:

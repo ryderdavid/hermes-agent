@@ -222,7 +222,9 @@ def routes_payload(cfg: Optional[dict] = None) -> dict[str, Any]:
     if cfg is None:
         from hermes_cli.config import load_config
         cfg = load_config() or {}
-    return {"antigravity": _antigravity_section(cfg), "gemini_api": _gemini_section(cfg)}
+    from hermes_cli.google_ai_ultra import route_section
+    return {"antigravity": _antigravity_section(cfg), "gemini_api": _gemini_section(cfg),
+            "google_ai_ultra": route_section(cfg)}
 
 
 def usage_payload() -> dict[str, Any]:

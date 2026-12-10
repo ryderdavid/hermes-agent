@@ -1121,6 +1121,19 @@ def _raise_for_credentialless_bare_custom(requested_provider: str, runtime: dict
     )
 
 
+def _raise_if_subscription_route_not_ready(provider: str, requested_provider: str) -> None:
+    """A subscription route the user named (a profile with ``subscription_not_ready``, e.g. the
+    Google AI Ultra plan) that reached the end of the ladder has no usable sign-in. Refuse, so its
+    model ids are never sent to the OpenRouter fallback under the route's name."""
+    if requested_provider == "auto":
+        return
+    from providers import get_provider_profile
+    not_ready = getattr(get_provider_profile(provider), "subscription_not_ready", None)
+    message = not_ready() if callable(not_ready) else None
+    if message:
+        raise AuthError(message, provider=provider, code="subscription_route_not_ready", relogin_required=False)
+
+
 def _ladder_rungs(requested_provider, explicit_api_key, explicit_base_url, target_model):
     """Ladder rungs 2-8, yielded lazily so each is evaluated only when the previous one returned
     nothing; the last rung (OpenRouter / bare-custom fallback) always yields a runtime."""
@@ -1160,6 +1173,7 @@ def _ladder_rungs(requested_provider, explicit_api_key, explicit_base_url, targe
     pconfig = PROVIDER_REGISTRY.get(provider)
     if pconfig and pconfig.auth_type == "api_key":
         yield _api_key_provider_runtime(provider, pconfig, requested_provider, model_cfg, target_model)
+    _raise_if_subscription_route_not_ready(provider, requested_provider)
     fallback = _openrouter_fallback(requested_provider, explicit_api_key, explicit_base_url)
     if swallowed_auth_error is not None and not fallback.get("api_key"):
         fallback["auth_error"] = swallowed_auth_error
