@@ -697,4 +697,7 @@ def get_service(home: Optional[Path] = None) -> SelfBuildService:
         service = _services.get(home)
         if service is None:
             service = _services[home] = SelfBuildService(home / "selfbuild", home=home, db=_default_db)
+            # The owner's devices hear about a run that needs them (gateway/push; off unless set up).
+            from gateway.push.service import get_push
+            service.add_listener(get_push(home).run_changed)
         return service
