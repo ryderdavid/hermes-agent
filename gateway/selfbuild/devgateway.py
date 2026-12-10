@@ -222,6 +222,13 @@ class DevGateway:
         # The dev instance must never start self-build runs of its own.
         self._must([sys.executable, "-m", "hermes_cli.main", "-p", profile, "config", "set",
                     "selfbuild.enabled", "false"], None, "Turning self-build off in the dev profile")
+        # A cloned profile carries the live API server's port in its config, and config wins over
+        # the launcher's env: pin the dev instance to its own port so it never asks for live's.
+        for key, value in (("platforms.api_server.enabled", "true"),
+                           ("platforms.api_server.extra.port", str(int(self.cfg["api_port"]))),
+                           ("platforms.api_server.extra.host", str(self.cfg["bind"]))):
+            self._must([sys.executable, "-m", "hermes_cli.main", "-p", profile, "config", "set", key, value],
+                       None, f"Setting {key} in the dev profile")
         credentials = self.state_dir / "credentials"
         credentials.mkdir(mode=0o700, parents=True, exist_ok=True)
         (self.state_dir / "logs").mkdir(mode=0o700, exist_ok=True)

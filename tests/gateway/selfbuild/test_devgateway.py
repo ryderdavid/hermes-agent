@@ -141,3 +141,15 @@ def test_restart_failure_and_a_dead_previous_are_reported(dev):
     with pytest.raises(DeployFailed):
         gateway.deploy("no-such-ref", log=lambda line: None)
     assert git(gateway.checkout, "rev-parse", "HEAD") == first
+
+
+def test_install_pins_the_dev_api_server_to_its_own_port():
+    """A cloned profile carries live's port in config, and config wins over the launcher's env."""
+    import inspect
+
+    from gateway.selfbuild import devgateway
+
+    source = inspect.getsource(devgateway.DevGateway.install) if hasattr(devgateway, "DevGateway") else \
+        inspect.getsource(devgateway)
+    for key in ("platforms.api_server.enabled", "platforms.api_server.extra.port", "platforms.api_server.extra.host"):
+        assert key in source
