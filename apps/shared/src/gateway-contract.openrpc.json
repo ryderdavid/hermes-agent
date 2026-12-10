@@ -45022,6 +45022,11 @@
           },
           "channels": {
             "$ref": "#/components/schemas/SelfBuildChannels"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
           }
         },
         "required": [

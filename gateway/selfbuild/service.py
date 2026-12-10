@@ -187,7 +187,8 @@ class SelfBuildService:
         channels = self.store.channels()
         runs = [run for run in self.store.list_runs() if include_closed or run["state"] not in CLOSED]
         limit = max(1, min(int(limit or 50), 200))
-        return {"runs": [self.view(run, channels) for run in runs[:limit]], "channels": channels}
+        return {"runs": [self.view(run, channels) for run in runs[:limit]], "channels": channels,
+                "enabled": bool(self.enabled())}
 
     def get(self, run_id: str) -> dict:
         return self.view(self.store.get_run(run_id))

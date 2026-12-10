@@ -29,7 +29,7 @@ def client(world, monkeypatch):
 
 
 def test_runs_are_the_same_body_as_the_rpc_list(world, client):
-    assert client.get("/api/selfbuild/runs").json() == {"runs": [], "channels": world.service.store.channels()}
+    assert client.get("/api/selfbuild/runs").json() == {"runs": [], "channels": world.service.store.channels(), "enabled": True}
     world.plan(FIX)
     world.service.start("@Hermes app: one")
     world.plan({"write": {"bad.txt": "x"}, "summary": "- a"}, {"summary": "- b"})

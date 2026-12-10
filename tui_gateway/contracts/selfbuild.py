@@ -138,6 +138,8 @@ class SelfBuildListResult(Result):
     # Newest first.
     runs: list[SelfBuildRun]
     channels: SelfBuildChannels
+    # False when selfbuild.enabled is off: runs are still listed, tags are ordinary text.
+    enabled: bool = True
 
 
 class SelfBuildRunResult(Result):

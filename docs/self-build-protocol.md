@@ -104,7 +104,7 @@ For `target: "gateway"`, `apk` is null and `gateway` is
 
 | method | params | result |
 | --- | --- | --- |
-| `selfbuild.list` | `{limit?: 50, include_closed?: true}` | `{runs: [run], channels}` newest first |
+| `selfbuild.list` | `{limit?: 50, include_closed?: true}` | `{runs: [run], channels, enabled}` newest first; `enabled` is the feature switch |
 | `selfbuild.get` | `{id}` | `{run}` |
 | `selfbuild.start` | `{text, session_id?, target?}` | `{run}` |
 | `selfbuild.answer` | `{id, option_id?, text?}` | `{run}` |
@@ -172,7 +172,8 @@ These narrow or extend the sections above; clients should read them as part of t
   nothing to roll back, feature turned off), with a sentence for the owner in `message`;
   `5080` internal failure; `4000` invalid params (the existing contract check).
 - **Feature switch.** With `selfbuild.enabled` false (the default) a tagged message is an
-  ordinary message, `selfbuild.start` answers `5081`, and the read methods still work.
+  ordinary message, `selfbuild.start` answers `5081`, and the read methods still work;
+  `selfbuild.list` and the REST list carry `enabled: false`.
 - **Answering in chat.** While a run from a session is in `needs_input`, a tagged reply
   in that session answers it: `@Hermes app` / `@Hermes gateway` for the target question,
   any tagged text for "What should I fix or build?".

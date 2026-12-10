@@ -4220,6 +4220,7 @@ export interface SelfBuildListParams {
 export interface SelfBuildListResult {
   runs: SelfBuildRun[]
   channels: SelfBuildChannels
+  enabled?: boolean
 }
 export interface SelfBuildRun {
   id: string

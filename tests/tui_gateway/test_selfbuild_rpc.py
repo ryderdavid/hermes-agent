@@ -45,7 +45,7 @@ def test_every_method_of_the_protocol_is_registered_with_a_contract():
 
 def test_a_run_from_start_to_promote_matches_the_contract_at_every_step(world, service):
     world.plan(FIX)
-    assert _ok("selfbuild.list", {}) == {"runs": [], "channels": service.store.channels()}
+    assert _ok("selfbuild.list", {}) == {"runs": [], "channels": service.store.channels(), "enabled": True}
 
     asked = _ok("selfbuild.start", {"text": "fix this issue I found"})["run"]
     assert asked["state"] == "needs_input" and asked["actions"] == ["answer", "abandon"]
