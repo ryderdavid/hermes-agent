@@ -447,6 +447,18 @@ class SessionCompressionMixin:
             conn, parent, parent_session_id=parent_session_id, child_session_id=child_session_id,
             source=source, model=model, model_config=model_config, system_prompt=system_prompt,
             cwd=cwd, profile_name=profile_name)
+        # The child is the same conversation: it keeps the parent's project scope (mode, project, roots,
+        # scratch, revision). Without a row, resolve_session_scope synthesizes legacy unscoped state, so
+        # tools are denied mid-chat and the chat leaves its project (hermes-agent-4p5). The draft
+        # idempotency key stays with the parent (it is unique). A legacy parent with no row stays legacy.
+        conn.execute(
+            """INSERT OR IGNORE INTO session_scopes (
+                   session_id, mode, project_id, project_name, allowed_roots_json, scratch_dir,
+                   revision, creation_mode, legacy_ambiguous, idempotency_key, updated_at)
+               SELECT ?, mode, project_id, project_name, allowed_roots_json, scratch_dir,
+                      revision, creation_mode, legacy_ambiguous, NULL, ?
+               FROM session_scopes WHERE session_id = ?""",
+            (child_session_id, time.time(), parent_session_id))
         # Carried handoff tail rows arrive without a timestamp and would otherwise be stamped
         # `now`, breaking their _display_dedupe_key identity with the parent's durable originals
         # and duplicating them in the lineage display read (#59661).

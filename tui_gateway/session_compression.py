@@ -329,6 +329,7 @@ def _sync_session_key_after_compress(
         )
     # Even if the approval module fails to import, anchor session_key on the continuation id.
     session["session_key"] = new_session_id
+    _rebind_scope_after_compress(sid, session, agent, new_session_id)
     with contextlib.suppress(Exception):
         from tools import approval
         with contextlib.suppress(Exception):
@@ -345,6 +346,18 @@ def _sync_session_key_after_compress(
     if restart_slash_worker:
         with contextlib.suppress(Exception):
             _restart_slash_worker(sid, session)
+
+
+def _rebind_scope_after_compress(sid: str, session: dict, agent, new_session_id: str) -> None:
+    """Re-point the live scope binding at the continuation (hermes-agent-4p5). publish_compression_child
+    copies the parent's scope row to the child; binding it here keeps the running chat's tools, cwd and
+    project membership on the same project instead of a later lookup synthesizing legacy unscoped state.
+    Only a durable row is bound: a legacy chat with no row keeps today's behaviour."""
+    with contextlib.suppress(Exception):
+        db = getattr(agent, "_session_db", None) or _get_db()
+        scope_row = db.get_session_scope(new_session_id) if db is not None else None
+        if scope_row is not None:
+            _bind_live_session_scope(sid, session, scope_row)
 
 
 def register(server) -> None:
