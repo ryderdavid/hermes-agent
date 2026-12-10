@@ -382,6 +382,30 @@ def _resumable_stored_cwd(cwd, profile_home) -> str:
     return cwd
 
 
+def _scoped_resume_cwd(db, session_key: str, stored_cwd: str) -> str:
+    """The cwd a resume adopts for a session bound to a project (hermes-agent-yqk): its stored cwd when that lies
+    inside the project's approved roots, else the project's primary root. A chat minted and then reopened before
+    its first prompt has no stored cwd, and the profile default (the Hermes home) is outside every project, so the
+    sandbox refused even the shell's getcwd. Unbound sessions and scopes without roots keep ``stored_cwd``."""
+    try:
+        scope = db.get_session_scope(session_key) if db is not None and session_key else None
+    except Exception:
+        return stored_cwd
+    if not scope or scope.get("mode") != "project":
+        return stored_cwd
+    roots = [str(r) for r in scope.get("allowed_roots") or [] if r]
+    if not roots:
+        return stored_cwd
+    if stored_cwd:
+        from agent.session_scope import canonical_path
+        here = canonical_path(stored_cwd)
+        for root in roots:
+            base = canonical_path(root)
+            if here == base or here.startswith(base.rstrip(os.sep) + os.sep):
+                return stored_cwd
+    return roots[0]
+
+
 def _heal_dead_cwd(cwd: str) -> str:
     """Resolve a session cwd inside a now-deleted directory (e.g. a removed linked worktree, which probes to no branch
     while the sidebar folds it to the main lane): walk up to the first existing ancestor and take its common git root.

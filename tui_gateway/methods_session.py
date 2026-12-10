@@ -1071,7 +1071,8 @@ def _(rid, params: dict) -> dict:
         _resume_follow_tip(ctx)
         if (resp := _resume_guard(ctx)) is not None:
             return resp
-        ctx.profile_resume_cwd = (_resumable_stored_cwd(_str_param(ctx.found, "cwd"), ctx.profile_home)
+        ctx.profile_resume_cwd = (_scoped_resume_cwd(
+            ctx.db, ctx.target, _resumable_stored_cwd(_str_param(ctx.found, "cwd"), ctx.profile_home))
                                   or _profile_default_cwd(ctx.profile_home))
         with _session_resume_lock:  # fast path: reuse a session live IN THIS PROFILE, never another's
             live = _find_live_session_by_key(ctx.target, ctx.profile_home)

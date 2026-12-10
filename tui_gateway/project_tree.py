@@ -429,8 +429,18 @@ def build_tree(
     folder_index = _FolderIndex(active_projects)
     by_project: dict[str, list[dict]] = {}  # explicit project id -> owned rows
     unowned: list[dict] = []
+    by_id = {p["id"]: p for p in active_projects}
     for session in sessions:
+        # A chat bound to a project belongs to it whatever its cwd (hermes-agent-yqk): the binding is the
+        # user's choice; a cwd lost to a reconnect or a scratch fallback must not drop it from the list.
+        bound = by_id.get(session.get("scope_project_id") or "")
         owner = _project_for_session(session, folder_index, resolve)
+        if bound is not None and owner is not bound:
+            # Its cwd is missing or outside the project: file it under the project's primary folder (where a
+            # resume now starts it) instead of a stray lane, or no lane at all for an empty cwd.
+            owner = bound
+            if bound.get("primary_path"):
+                session = {**session, "cwd": bound["primary_path"], "git_repo_root": "", "git_branch": ""}
         (by_project.setdefault(owner["id"], []) if owner else unowned).append(session)
 
     scoped_ids: list[str] = []

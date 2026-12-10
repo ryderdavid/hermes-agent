@@ -389,6 +389,13 @@ def _build_project_tree(
     _DIR_EXISTS_CACHE.clear()
     sessions, projects, discovered, active_id = _project_tree_inputs(
         db, session_limit, include_discovered=include_discovered)
+    try:
+        bound = db.project_scope_ids()
+    except Exception:
+        logger.debug("project scope lookup failed; grouping by cwd only", exc_info=True)
+        bound = {}
+    if bound:
+        sessions = [{**s, "scope_project_id": bound[s["id"]]} if s.get("id") in bound else s for s in sessions]
     # build_tree also resolves declared project folders and discovered roots — warm them too.
     git_probe.warm_roots(
         [str(f.get("path") or "") for p in projects for f in (p.get("folders") or [])]

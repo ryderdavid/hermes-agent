@@ -112,6 +112,16 @@ class SessionScopeMixin:
         with self._read_ctx() as conn:
             return _read_scope_on_conn(conn, session_id)
 
+    def project_scope_ids(self) -> dict[str, str]:
+        """``session_id -> project_id`` for every session bound to a project (hermes-agent-yqk).
+        The project tree uses it so a bound chat lands in its project whatever its cwd."""
+        with self._read_ctx() as conn:
+            rows = conn.execute(
+                "SELECT session_id, project_id FROM session_scopes"
+                " WHERE mode = 'project' AND project_id IS NOT NULL AND project_id != ''"
+            ).fetchall()
+        return {str(r[0]): str(r[1]) for r in rows}
+
     def get_session_scope_by_idempotency(self, idempotency_key: str) -> Optional[dict[str, Any]]:
         key = (idempotency_key or "").strip()
         if not key:
