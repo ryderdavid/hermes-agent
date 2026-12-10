@@ -274,6 +274,10 @@ def build_model_options_payload(
     from agent.antigravity_route import with_inventory_row
     payload["providers"] = with_inventory_row(payload["providers"], ctx.current_provider, ctx.current_model,
                                               refresh=refresh)
+    # Google AI Ultra plan (hermes_cli/google_ai_ultra.py): its row with labels and per-model thinking
+    # levels once the owner turned the route on; nothing while it is off.
+    from hermes_cli.google_ai_ultra import with_inventory_row as with_ultra_row
+    payload["providers"] = with_ultra_row(payload["providers"], ctx.current_provider)
     if not refresh:
         _prewarm_pricing_async(payload["providers"], current_provider=ctx.current_provider,
                                current_base_url=ctx.current_base_url)

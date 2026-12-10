@@ -479,6 +479,10 @@ class ModelCapabilities(Result):
     daybreak: bool = False
     reasoning: bool
     can_disable_reasoning: bool | None = None
+    # Route-declared levels (the Antigravity and Google AI Ultra plan rows): exactly the levels this
+    # model takes, weakest first, and the one sent when none is chosen. Absent on catalog-derived rows.
+    supported_efforts: list[str] | None = None
+    default_effort: str | None = None
 
 
 class ProviderLimit(Result):

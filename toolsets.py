@@ -35,6 +35,8 @@ _HERMES_CORE_TOOLS = [
     "computer_use",
     # Owner-approved APK signing; offered only when apk_signing is configured (check_fn).
     "sign_apk",
+    # Read-only search and read of the owner's wiki; offered only when assist.capture.wiki_path is set (check_fn).
+    "wiki_search", "wiki_read",
     # Service-gated connector account status and authorization links.
     "manage_connections",
 ]
@@ -132,6 +134,7 @@ TOOLSETS = {
     "tts": _ts("Text-to-speech: convert text to audio with Edge TTS (free), ElevenLabs, OpenAI, or xAI", ["text_to_speech"]),
     "todo": _ts("Task planning and tracking for multi-step work", ["todo_list"]),
     "apk_signing": _ts("Sign Android release APKs with the owner's key after owner approval", ["sign_apk"]),
+    "wiki": _ts("Search and read the owner's wiki (read-only)", ["wiki_search", "wiki_read"]),
     "memory": _ts("Persistent memory across sessions (personal notes + user profile)", ["memory"]),
     "context_engine": _ts("Runtime tools exposed by the active context engine"),
     "session_search": _ts("Search and recall past conversations with summarization", ["session_search"]),

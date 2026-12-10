@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- assist-service: two auxiliary task defaults (assist_judge, assist_write); this is the pure-data defaults module, so new settings can only add lines here
 """Default configuration data for Hermes Agent: DEFAULT_CONFIG and OPTIONAL_ENV_VARS.
 
 Pure-data leaf module — must not import from hermes_cli.config. Comments are the user-facing
@@ -23,7 +24,7 @@ DEFAULT_CONFIG = {
     # providers.gemini (route B, the metered Gemini API) has its defaults in agent/gemini_route.py, not
     # here: enabled false, key_ref (a 1Password op:// reference, never the key), default_model
     # gemini-4-neon, budget {monthly_usd: 40, at_limit: stop, fallback_model: antigravity/gemini-4-neon}.
-    "providers": {},
+    "providers": {}, "google_ai_ultra": {"enabled": False},  # Ultra plan: off until the owner decides (openspec google-ai-ultra)
     "fallback_providers": [],
     # min_switch_reset_seconds: opt-in (0 = off). When a rate-limited primary declares a reset
     # sooner than this many seconds, stay on it (the retry backoff rides out the window) instead
@@ -797,6 +798,10 @@ DEFAULT_CONFIG = {
         "profile_describer": _aux(60),   # 1-2 sentence profile blurb; short, cheap
         "goal_judge": _aux(60),          # /goal satisfaction + contract drafting; JSON calls
         "group_router": _aux(20),        # Group Chat routing "auto": who answers; fast/cheap model OK
+        # Assist service (openspec assist-service). On "auto" these use a subscription model the service
+        # picks (hermes_cli/assist/models.py), not the main model. Judge: triage; write: summaries, capture.
+        "assist_judge": {**_aux(3), "reasoning_effort": "none"},
+        "assist_write": {**_aux(20), "reasoning_effort": "low"},
         # Curator skill-usage review can take minutes on reasoning models (umbrellas over hundreds
         # of skills); route cheaper via `hermes model` → auxiliary → Curator.
         "curator": _aux(600),
