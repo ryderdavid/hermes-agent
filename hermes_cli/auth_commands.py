@@ -729,6 +729,48 @@ def auth_logout_command(args) -> None:
     auth_mod.logout_command(SimpleNamespace(provider=raw_provider))
 
 
+def _profile_disconnect_account(provider: str, sub: str | None) -> bool:
+    """Run the provider profile's ``disconnect_account(mode="disconnect", sub=...)`` so a plugin
+    implements disconnect once. False = the profile declares none."""
+    from providers import get_provider_profile
+
+    profile = get_provider_profile(provider) if provider else None
+    disconnect_fn = getattr(profile, "disconnect_account", None)
+    if not callable(disconnect_fn):
+        return False
+    target_sub = str(sub or "").strip() or None
+    try:
+        outcome: dict[str, Any] = dict(disconnect_fn(mode="disconnect", sub=target_sub) or {})
+    except SystemExit:
+        raise
+    except Exception as exc:
+        raise SystemExit(f"{provider} disconnect failed: {type(exc).__name__}: {exc}") from exc
+    from hermes_cli.auth_plugin_providers import disconnect_refusal
+
+    if refused := disconnect_refusal(outcome, provider):
+        raise SystemExit(f"{refused[1]} Nothing was disconnected.")
+    revoked = outcome.get("revoked")
+    suffix = "" if revoked is None else (" (remote access revoked)" if revoked else " (remote revocation not confirmed)")
+    print(f"Disconnected {provider}{suffix}.")
+    return True
+
+
+def auth_disconnect_command(args) -> None:
+    """``hermes auth disconnect <provider> [--sub SUB]``: revoke remote grant + wipe local credentials."""
+    raw_provider = getattr(args, "provider", None)
+    provider = _normalize_provider(raw_provider or "")
+    if dispatch_plugin_auth("disconnect", args, provider):
+        return
+    if _profile_disconnect_account(provider, getattr(args, "sub", None)):
+        return
+    if moved := _moved_auth_hint("disconnect", provider):
+        raise SystemExit(moved)
+    raise SystemExit(
+        f"Provider '{provider or raw_provider}' does not support remote account disconnection via "
+        f"`hermes auth disconnect`. Use `hermes auth logout {provider or raw_provider}` instead."
+    )
+
+
 def _print_bedrock_status() -> None:
     """Show AWS Bedrock credential status (not in the pool — uses boto3 chain)."""
     try:
@@ -916,7 +958,7 @@ def auth_upgrade_command(args) -> None:
 _AUTH_ACTIONS = {
     "add": auth_add_command, "list": auth_list_command, "remove": auth_remove_command,
     "reset": auth_reset_command, "priority": auth_priority_command, "refresh": auth_refresh_command, "status": auth_status_command,
-    "logout": auth_logout_command, "upgrade": auth_upgrade_command}
+    "logout": auth_logout_command, "disconnect": auth_disconnect_command, "upgrade": auth_upgrade_command}
 
 
 def auth_command(args) -> None:

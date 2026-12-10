@@ -87,9 +87,59 @@ class GeminiApiRouteState(Result):
     budget: GeminiBudgetState | None = None
 
 
+class GoogleAiUltraModel(Result):
+    """One model of the plan with its own ``thinkingLevel`` values (weakest first) and default."""
+
+    id: str
+    label: str
+    thinking_levels: list[str]
+    default_level: str
+
+
+class GoogleAiUltraRouteState(Result):
+    """Google AI Ultra plan (subscription; provider ``google-ai-ultra``). ``unavailable_reason`` is
+    ``off`` until the owner sets ``google_ai_ultra.enabled`` (nothing is contacted and no stored
+    sign-in is read while off), ``not_installed`` when the provider is absent, else null.
+    ``expires_at`` is when the sign-in itself lapses. ``paused_until`` / ``pause_reason`` are set
+    while the monthly allowance is used up and Google said when it resets. Never a token or key."""
+
+    labels: list[str]
+    installed: bool
+    signed_in: bool
+    email: str | None = None
+    expires_at: str | None = None
+    default_model: str
+    models: list[GoogleAiUltraModel]
+    paused_until: str | None = None
+    pause_reason: str | None = None
+    pilot_ends: str
+    unavailable_reason: str | None = None
+
+
 class GeminiRoutesResult(Result):
     antigravity: AntigravityRouteState
     gemini_api: GeminiApiRouteState
+    google_ai_ultra: GoogleAiUltraRouteState
+
+
+class GeminiUltraSigninStartResult(Result):
+    """Open ``auth_url`` in a browser. The gateway host listens on ``127.0.0.1:port``; a browser on
+    another device is redirected to its own ``127.0.0.1:port``, and the caller forwards that URL to
+    ``gemini.ultra.signin.complete``. ``state`` is the value the callback must carry."""
+
+    auth_url: str
+    port: int
+    state: str
+
+
+class GeminiUltraSigninCompleteParams(ProfileParams):
+    callback_url: str
+
+
+class GeminiUltraSignoutParams(ProfileParams):
+    """``revoke``: also revoke Hermes' access at Google before removing the local sign-in."""
+
+    revoke: bool = False
 
 
 class GeminiFallbackModel(Params):
@@ -168,3 +218,9 @@ method("gemini.key.test", params=ProfileParams, result=GeminiKeyTestResult,
        doc="Read the key through 1Password Connect and make one free call (list models); the key is never returned.")
 method("gemini.usage.get", params=ProfileParams, result=GeminiUsageResult,
        doc="This month's Gemini API ledger totals, by day and by session (Hermes' estimate).")
+method("gemini.ultra.signin.start", params=ProfileParams, result=GeminiUltraSigninStartResult,
+       doc="Begin the Google AI Ultra plan sign-in on the gateway host (PKCE loopback, no browser opened); a second start cancels the first.")
+method("gemini.ultra.signin.complete", params=GeminiUltraSigninCompleteParams, result=GeminiRoutesResult,
+       doc="Finish the sign-in with the callback URL the browser was redirected to; state is verified.")
+method("gemini.ultra.signout", params=GeminiUltraSignoutParams, result=GeminiRoutesResult,
+       doc="Remove the Google AI Ultra plan sign-in on this install; revoke also revokes access at Google.")

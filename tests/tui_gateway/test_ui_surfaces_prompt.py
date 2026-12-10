@@ -113,7 +113,8 @@ def test_the_sections_say_what_they_must_and_stay_short():
     both = {'ui_render', 'canvas_edit'}
     assert prompt_section(["canvas_edit", "ui_ask", "ui_render"]) == (
         f"{cards}\n\n{escalation_guidance(both)}{honesty}{diagram_guidance(both)}\n\n{CANVAS_GUIDANCE}")
-    assert len(SURFACES_GUIDANCE.encode("utf-8")) < 1536 and len(CANVAS_GUIDANCE.encode("utf-8")) < 1024
+    # 2048: the missing-data and card-action rules (openspec assist-service) joined the section.
+    assert len(SURFACES_GUIDANCE.encode("utf-8")) < 2048 and len(CANVAS_GUIDANCE.encode("utf-8")) < 1024
 
     for phrase in ("Text stays the default", "at least one sentence of text", "ui_render draws a card and returns",
                    "only when you cannot continue without the answer", "Reuse a card's name",

@@ -82,7 +82,8 @@ def test_section_order_and_size():
     assert [PROMPT.index(text) for text in order] == sorted(PROMPT.index(text) for text in order)
     assert len(REPLY_FORM_GUIDANCE.encode()) < 1200
     ladder = PROMPT[PROMPT.index("## How far to go"):PROMPT.index("## Honest numbers")]
-    assert len(ladder.encode()) < 1400 and len(DIRECT_JSON_GUIDANCE.encode()) < 1024
+    # 1800: the proactive line and the card budget (openspec assist-service) joined the default ladder.
+    assert len(ladder.encode()) < 1800 and len(DIRECT_JSON_GUIDANCE.encode()) < 1024
 
 
 # --- 3.3 payload form per provider ---------------------------------------------------------------------

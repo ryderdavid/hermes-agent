@@ -928,6 +928,8 @@ def _admit_prompt_submit(rid, params: dict, client_send_id: str | None = None) -
     session["voice_live_context"] = (
         voice_context[:6000] if session["client_surface"] == "voice-live" and isinstance(voice_context, str) else "")
     session["voice_turn"] = params.get("voice_turn") is True
+    from tui_gateway.assist_turn import requested_route
+    session["assist_route"] = requested_route(params)  # one turn on the quick model / a delegate note
     has_truncation = any(params.get(k) is not None for k in _TRUNCATION_PARAMS)
     if has_truncation and isinstance(text, str):
         # A rewind replays what the transcript shows: re-expand a skill invocation or
