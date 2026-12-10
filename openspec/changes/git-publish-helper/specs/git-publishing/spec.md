@@ -36,8 +36,8 @@ The remote SHALL be an HTTPS address on an allow-listed host whose owner is allo
 - **WHEN** the remote address embeds a user name or token, uses SSH, or is a local path
 - **THEN** the request is refused with "remote is not an allowed repository"
 
-### Requirement: Publishing never destroys or rewrites
-A push SHALL contain only branches (`refs/heads/*`) and tags (`refs/tags/*`) that exist locally. A branch update SHALL be a fast-forward of the remote branch, or a new branch. A tag SHALL be new on the remote, or already point at the same object. Deletions, forced updates, moving an existing remote tag, and any other ref namespace SHALL be refused. A release SHALL be created only for a tag that already exists on the remote with the same commit as locally, and SHALL be refused when a release for that tag already exists. No tool SHALL edit or delete a release, tag or branch.
+### Requirement: Pushes never destroy or rewrite
+A push SHALL contain only branches (`refs/heads/*`) and tags (`refs/tags/*`) that exist locally. A branch update SHALL be a fast-forward of the remote branch, or a new branch. A tag SHALL be new on the remote, or already point at the same object. Deletions, forced updates, moving an existing remote tag, and any other ref namespace SHALL be refused.
 
 #### Scenario: A new branch with its tags
 - **WHEN** the chat pushes `feat/header-refinements` (new on the remote) and tags `v3.0.0-compose.13` to `.15` (new on the remote)
@@ -51,9 +51,16 @@ A push SHALL contain only branches (`refs/heads/*`) and tags (`refs/tags/*`) tha
 - **WHEN** a tag exists on the remote pointing at a different object than the local tag
 - **THEN** the request is refused with "tag already exists on the remote with different contents"
 
+### Requirement: Releases are only created, for tags already pushed
+A release SHALL be created only for a tag that already exists on the remote with the same commit as locally, and SHALL be refused when a release for that tag already exists. No tool SHALL edit or delete a release, tag or branch.
+
 #### Scenario: A release for a tag not yet pushed
 - **WHEN** the chat asks for a release for `v3.0.0-compose.15` and the tag is not on the remote
 - **THEN** the request is refused with "tag is not on the remote yet; push it first"
+
+#### Scenario: A release that already exists
+- **WHEN** GitHub already has a release for the tag
+- **THEN** the request is refused with "a release for this tag already exists" and the existing release is unchanged
 
 ### Requirement: The project's own git settings and hooks are not trusted
 The session can write its repository's configuration and hooks, so the gateway SHALL NOT run any git hook, credential helper, filter, address rewrite, SSH command or other program named by the project's repository configuration when it publishes. The commits pushed SHALL be exactly the objects reachable from the requested local refs at the time of approval.
@@ -67,7 +74,7 @@ The session can write its repository's configuration and hooks, so the gateway S
 - **THEN** the commits pushed are the ones shown on the approval card, not the moved ones
 
 ### Requirement: Every publish from a session needs the owner's approval
-Each push and each release SHALL go through the owner approval gate. A push card SHALL show the repository, the remote address, and for each ref its remote commit (or "new") and local commit with the number of new commits. A release card SHALL show the remote repository, tag and commit, title, whether it is a draft or pre-release, and each asset's file name, size and SHA-256. An approval SHALL cover only the request shown; standing "always" or "session" grants SHALL NOT apply to publishing. The tools SHALL refuse, without publishing, while approvals are switched off or bypassed for the session, and in any unattended run.
+Each push and each release SHALL go through the owner approval gate. An approval SHALL cover only the request shown; standing "always" or "session" grants SHALL NOT apply to publishing. The tools SHALL refuse, without publishing, while approvals are switched off or bypassed for the session, and in any unattended run.
 
 #### Scenario: The owner approves a push
 - **WHEN** the owner approves the card
@@ -81,6 +88,21 @@ Each push and each release SHALL go through the owner approval gate. A push card
 - **WHEN** the session is in `/yolo`, approvals are off, or the turn is a cron or other unattended run
 - **THEN** the tool refuses with "publishing needs your approval, which is off for this session" and does not ask
 
+#### Scenario: An earlier "always" answer
+- **WHEN** the owner answered "always" to an earlier publish card
+- **THEN** the next publish request still shows its own card
+
+### Requirement: Approval cards show exactly what will be published
+A push card SHALL show the repository, the remote address, and for each ref its remote commit (or "new") and local commit with the number of new commits. A release card SHALL show the remote repository, tag and commit, title, whether it is a draft or pre-release, and each asset's file name, size and SHA-256.
+
+#### Scenario: Pushing compose.13 to .15
+- **WHEN** the chat asks to push a new branch and three new tags
+- **THEN** the card lists the branch as "new" with its local commit, and each tag as "new" with its commit
+
+#### Scenario: Creating a release with an APK
+- **WHEN** the chat asks for a release with one APK asset
+- **THEN** the card shows the tag, its commit, the title, and the APK's name, size and SHA-256
+
 ### Requirement: Release notes and assets come from the session's folders
 A release's notes file and every asset SHALL be files inside the session's project roots or scratch, resolved after links are followed. The gateway SHALL copy them into a folder it owns before showing the approval card and SHALL upload those copies, so the files cannot be swapped between approval and upload. Assets SHALL have unique file names.
 
@@ -92,8 +114,15 @@ A release's notes file and every asset SHALL be files inside the session's proje
 - **WHEN** an asset or notes path lies outside the session's project and scratch
 - **THEN** the request is refused with "file is outside this project" and nothing is uploaded
 
-### Requirement: Results carry outcomes, never logins
-A successful push SHALL return the remote repository and, for each ref, its old and new commit. A successful release SHALL return its web address, tag and the uploaded asset names and SHA-256 digests. Failures SHALL use a fixed set of reasons. Tokens, passwords, credential-helper output and authenticated addresses SHALL NOT appear in tool results, error text, the chat's terminal or files, or any log; git and `gh` output SHALL be scrubbed of them before it is logged at gateway level, and SHALL NOT be returned to the chat.
+### Requirement: Results report what was published
+A successful push SHALL return the remote repository and, for each ref, its old and new commit. A successful release SHALL return its web address, tag and the uploaded asset names and SHA-256 digests. Failures SHALL use a fixed set of reasons.
+
+#### Scenario: A successful push
+- **WHEN** the approved push lands
+- **THEN** the result lists each ref with its old commit (or "new") and new commit
+
+### Requirement: Logins never reach the session or the logs
+Tokens, passwords, credential-helper output and authenticated addresses SHALL NOT appear in tool results, error text, the chat's terminal or files, or any log. Git and `gh` output SHALL be scrubbed of them before it is logged at gateway level, and SHALL NOT be returned to the chat.
 
 #### Scenario: GitHub rejects the login
 - **WHEN** the owner's stored login is missing or expired
