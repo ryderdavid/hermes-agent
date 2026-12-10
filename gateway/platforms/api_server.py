@@ -3052,11 +3052,11 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         for the runs this session started, so it is answered here, before any turn is admitted, as
         ``slash.exec`` answers it in an app chat. A peer's labelled turn may read, not control."""
         from gateway.epic_run_chat import epic_command_args, handle_session_epic_command
+        args, owner = (self.gateway_runner, ctx["session_id"], ctx["user_message"]), ctx["run_kwargs"].get("turn_author") is None
         if epic_command_args(ctx["user_message"]) is None:
-            return None
-        return await handle_session_epic_command(
-            self.gateway_runner, ctx["session_id"], ctx["user_message"],
-            may_control=ctx["run_kwargs"].get("turn_author") is None)
+            from gateway.selfbuild.chat import session_reply  # an @Hermes request is filed, not run as a turn
+            return await session_reply(*args, may_start=owner)
+        return await handle_session_epic_command(*args, may_control=owner)
 
     async def _stream_session_epic_reply(self, request: web.Request, ctx: dict[str, Any], reply: str) -> web.StreamResponse:
         """``_session_epic_reply``'s answer as the stream route's events: one run with one message."""

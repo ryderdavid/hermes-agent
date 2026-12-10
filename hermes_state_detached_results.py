@@ -44,6 +44,13 @@ class SessionDetachedResultsMixin:
             session_id, content, None, {**metadata, "epic_run_message": message_id},
             "json_extract(m.display_metadata, '$.epic_run_message') = ?", (message_id,), role="assistant")
 
+    def append_selfbuild_message(self, session_id: str, message_id: str, content: str, *, role: str = "assistant") -> int:
+        """Record a self-build row (the tagged request, its acknowledgement, a build notice) once, keyed by its
+        stable message id (stored as ``selfbuild_message``). Written between turns: a live turn refuses it."""
+        return self._append_detached_result(
+            session_id, content, None, {"selfbuild_message": message_id},
+            "json_extract(m.display_metadata, '$.selfbuild_message') = ?", (message_id,), role=role)
+
     def _append_detached_result(self, session_id: str, content: str, display_kind: Optional[str],
                                 metadata: dict[str, Any], match_sql: str, params: tuple, *, role: str = "user") -> int:
         """Record a result that arrived between turns as one *role* row (a user row unless said), including replay

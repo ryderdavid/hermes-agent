@@ -21,6 +21,7 @@ from . import (
     projects_pets,
     prompt_voice,
     scope,
+    selfbuild,
     server_requests,
     sessions,
     tools_commands,

@@ -778,6 +778,8 @@ class AuthorityConnection:
         # The interactive WS is the one surface a restart's after-turn wait admits (#139041).
         receipt = await self.authority.submit(self.actor, self.submission(ref, params),
                                               queue_while_restarting=self._operator is True)
+        from gateway.selfbuild.chat import prefile  # an @Hermes request is filed now, even behind a busy turn
+        prefile(self.authority, ref.session_id, params.get('text'), receipt.admission_id)
         return asdict(receipt)
 
     def _voice_stop_key(self, ref, params):

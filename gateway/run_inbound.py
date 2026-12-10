@@ -1180,7 +1180,11 @@ class GatewayInboundMixin(GatewayInboundHooksMixin, GatewayInboundTranscriptionM
     ) -> Optional[str]:
         """Replies owned by in-flight work: pending /update prompt, clarify, slash-confirm.
         Only events that may control the gateway (``allow_gateway_control``) can answer them, never
-        an admitted turn: it was offered here before its commit, or a slash command queued it."""
+        an admitted turn: it was offered here before its commit, or a slash command queued it.
+        The ``@Hermes`` self-build tag comes before all of them and is taken from an admitted turn too."""
+        from gateway.selfbuild.chat import intercept as _selfbuild_intercept
+        if (_filed := await _selfbuild_intercept(self, event, source)) is not None:
+            return _filed
         from gateway.session_ingress import executing_admission
         if not event.allow_gateway_control or getattr(event, "_fifo_only", False) or executing_admission.get():
             return None

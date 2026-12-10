@@ -4212,6 +4212,123 @@ export interface ScopeDecisionRespondResult {
   scope?: SessionScopeInfo | null
   transcript_event?: Record<string, unknown> | null
 }
+export interface SelfBuildListParams {
+  profile?: string | null
+  limit?: number
+  include_closed?: boolean
+}
+export interface SelfBuildListResult {
+  runs: SelfBuildRun[]
+  channels: SelfBuildChannels
+  enabled?: boolean
+}
+export interface SelfBuildRun {
+  id: string
+  created_at: number
+  updated_at: number
+  state: 'filing' | 'needs_input' | 'working' | 'checking' | 'building' | 'ready' | 'promoting' | 'promoted' | 'failed' | 'abandoned' | 'rolled_back'
+  target: 'app' | 'gateway' | null
+  kind: 'bug' | 'feature' | 'idea'
+  title: string
+  request: string
+  bead_id: string | null
+  origin: SelfBuildOrigin
+  phase_text: string
+  attempt: number
+  build: SelfBuildBuild | null
+  error: SelfBuildError | null
+  question: SelfBuildQuestion | null
+  actions: ('answer' | 'abandon' | 'retry' | 'promote' | 'rollback')[]
+}
+export interface SelfBuildOrigin {
+  session_id: string | null
+  session_title: string | null
+  platform: string | null
+  project_name: string | null
+}
+export interface SelfBuildBuild {
+  id: string
+  target: 'app' | 'gateway'
+  channel: 'dev' | 'stable'
+  version: string
+  tag: string
+  commit: string
+  notes: string
+  created_at: number
+  apk: SelfBuildApk | null
+  gateway: SelfBuildGateway | null
+}
+export interface SelfBuildApk {
+  sha256: string
+  size: number
+  package: string
+}
+export interface SelfBuildGateway {
+  url: string
+  api_port: number
+  healthy: boolean
+}
+export interface SelfBuildError {
+  phase: string
+  summary: string
+  log_tail: string
+}
+export interface SelfBuildQuestion {
+  text: string
+  options: SelfBuildOption[]
+}
+export interface SelfBuildOption {
+  id: string
+  label: string
+}
+export interface SelfBuildChannels {
+  app: SelfBuildChannel
+  gateway: SelfBuildChannel
+}
+export interface SelfBuildChannel {
+  dev: SelfBuildSlot
+  stable: SelfBuildSlot
+}
+export interface SelfBuildSlot {
+  current: SelfBuildBuild | null
+  previous: SelfBuildBuild | null
+}
+export interface SelfBuildIdParams {
+  profile?: string | null
+  id: string
+}
+export interface SelfBuildRunResult {
+  run: SelfBuildRun
+}
+export interface SelfBuildStartParams {
+  profile?: string | null
+  text: string
+  session_id?: string | null
+  target?: 'app' | 'gateway' | null
+}
+export interface SelfBuildAnswerParams {
+  profile?: string | null
+  id: string
+  option_id?: string | null
+  text?: string | null
+}
+export interface SelfBuildRollbackParams {
+  profile?: string | null
+  target: 'app' | 'gateway'
+  channel: 'dev' | 'stable'
+}
+export interface SelfBuildRollbackResult {
+  channels: SelfBuildChannels
+  run?: SelfBuildRun | null
+}
+export interface SelfBuildLogParams {
+  profile?: string | null
+  id: string
+  tail?: number
+}
+export interface SelfBuildLogResult {
+  text: string
+}
 export interface SessionCreateParams {
   profile?: string | null
   cols?: number | null
@@ -7697,6 +7814,10 @@ export interface SurfaceStreamAbortPayload {
   revision: number
   reason: string
 }
+export interface SelfBuildRunPayload {
+  run: SelfBuildRun
+  channels: SelfBuildChannels
+}
 export interface CanvasFactsPayload {
   surface_id: string
   facts: Record<string, unknown>
@@ -8160,6 +8281,24 @@ export interface RpcMethods {
   'scope.decision.respond': { params: ScopeDecisionRespondParams; result: ScopeDecisionRespondResult }
   /** Read the canonical project scope, revision, and open consent requests for a session. */
   'scope.get': { params: ScopeGetParams; result: ScopeGetResult }
+  /** Stop a run; its branch is kept. Owner only. */
+  'selfbuild.abandon': { params: SelfBuildIdParams; result: SelfBuildRunResult }
+  /** Answer the question of a run in needs_input. Owner only. */
+  'selfbuild.answer': { params: SelfBuildAnswerParams; result: SelfBuildRunResult }
+  /** One self-build run. */
+  'selfbuild.get': { params: SelfBuildIdParams; result: SelfBuildRunResult }
+  /** Self-build runs, newest first, and the build channels. */
+  'selfbuild.list': { params: SelfBuildListParams; result: SelfBuildListResult }
+  /** The tail of a run's log. */
+  'selfbuild.log': { params: SelfBuildLogParams; result: SelfBuildLogResult }
+  /** Promote a ready dev build to the main channel; answers with the run in promoting. Owner only. */
+  'selfbuild.promote': { params: SelfBuildIdParams; result: SelfBuildRunResult }
+  /** A new attempt of a failed or abandoned run on the same bead. Owner only. */
+  'selfbuild.retry': { params: SelfBuildIdParams; result: SelfBuildRunResult }
+  /** Return a channel to its previous build. Owner only. */
+  'selfbuild.rollback': { params: SelfBuildRollbackParams; result: SelfBuildRollbackResult }
+  /** Start a self-build run without a tag. Owner only. */
+  'selfbuild.start': { params: SelfBuildStartParams; result: SelfBuildRunResult }
   /** Attach the frontend to a live session without closing the previously focused one. */
   'session.activate': { params: SessionActivateParams; result: SessionActivateResult }
   /** Live sessions in this process, insertion order (not a DB browser). */
@@ -8594,6 +8733,15 @@ export const RPC_METHODS = [
   'rollback.restore',
   'scope.decision.respond',
   'scope.get',
+  'selfbuild.abandon',
+  'selfbuild.answer',
+  'selfbuild.get',
+  'selfbuild.list',
+  'selfbuild.log',
+  'selfbuild.promote',
+  'selfbuild.retry',
+  'selfbuild.rollback',
+  'selfbuild.start',
   'session.activate',
   'session.active_list',
   'session.archive',
@@ -9021,6 +9169,8 @@ export interface BackendGatewayEventMap {
   'request.cancel': RequestCancelPayload
   /** Background review of the last turn finished. */
   'review.summary': ReviewSummaryPayload
+  /** A run changed state or phase. Sent to every connected client of the owner; session_id on the envelope is the origin session, or absent. */
+  'selfbuild.run': SelfBuildRunPayload
   /** Persisted goal / loop / heartbeat state changed. */
   'session.control.update': SessionControlUpdatePayload
   /** Live session settings snapshot (``server._session_info``); also the ``info`` of create/resume/activate. */
@@ -9164,6 +9314,7 @@ export const GATEWAY_EVENT_TYPES = [
   'reasoning.delta',
   'request.cancel',
   'review.summary',
+  'selfbuild.run',
   'session.control.update',
   'session.info',
   'session.reclaimed',

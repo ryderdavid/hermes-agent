@@ -808,6 +808,7 @@ from hermes_cli.web_routers import (
     webapp as _webapp_routes,
     shared_metrics as _shared_metrics_routes,
     delegation as _delegation_routes,
+    selfbuild as _selfbuild_routes,
     webapp_access as _webapp_access_routes,
     ui_preferences as _ui_preferences_routes,
     gateway_connections as _gateway_connections_routes,
@@ -860,6 +861,7 @@ app.include_router(_webapp_routes.router)
 app.include_router(_webapp_relay_proxy_routes.router)
 app.include_router(_shared_metrics_routes.router)
 app.include_router(_delegation_routes.router)
+app.include_router(_selfbuild_routes.router)
 app.include_router(_webapp_access_routes.router, dependencies=[_Depends(_route_on("web_access"))])
 app.include_router(_ui_preferences_routes.router, dependencies=[_Depends(_route_on("ui_preferences"))])
 app.include_router(_gateway_connections_routes.router, dependencies=[_Depends(_route_on("gateway_connections"))])

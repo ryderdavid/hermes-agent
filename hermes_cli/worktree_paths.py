@@ -70,6 +70,8 @@ def owned_elsewhere(name: str) -> Optional[str]:
         return "kanban task tree (owned by kanban gc)"
     if RUN_CHECKOUT_RE.match(name):
         return "epic-run checkout (owned by the run's closeout)"
+    if name == "dev-channel" or name.startswith(("sb-", "sb-promote-", "sb-rollback-")):
+        return "self-build tree (owned by gateway/selfbuild)"
     return None
 
 
