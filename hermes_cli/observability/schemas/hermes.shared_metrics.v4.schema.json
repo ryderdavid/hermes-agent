@@ -3621,6 +3621,7 @@
           "properties": {
             "toolset": {
               "enum": [
+                "apk_signing",
                 "bot_room",
                 "browser",
                 "catalog",
@@ -3684,6 +3685,7 @@
                 "tts",
                 "ui_ask_only",
                 "ui_canvas",
+                "ui_mock",
                 "ui_render_only",
                 "ui_surfaces",
                 "video",
@@ -4686,6 +4688,8 @@
                 "manage_connections",
                 "memory",
                 "message_parent",
+                "mock_edit",
+                "mock_render",
                 "patch",
                 "process_manage",
                 "react_to_message",
@@ -4698,6 +4702,7 @@
                 "setup_beat",
                 "setup_choose",
                 "show_tip",
+                "sign_apk",
                 "skill_manage",
                 "skill_view",
                 "skills_list",
