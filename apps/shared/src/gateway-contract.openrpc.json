@@ -3535,6 +3535,168 @@
       }
     },
     {
+      "name": "selfbuild.abandon",
+      "summary": "Stop a run; its branch is kept. Owner only.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/SelfBuildIdParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SelfBuildRunResult"
+        }
+      }
+    },
+    {
+      "name": "selfbuild.answer",
+      "summary": "Answer the question of a run in needs_input. Owner only.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/SelfBuildAnswerParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SelfBuildRunResult"
+        }
+      }
+    },
+    {
+      "name": "selfbuild.get",
+      "summary": "One self-build run.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/SelfBuildIdParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SelfBuildRunResult"
+        }
+      }
+    },
+    {
+      "name": "selfbuild.list",
+      "summary": "Self-build runs, newest first, and the build channels.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/SelfBuildListParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SelfBuildListResult"
+        }
+      }
+    },
+    {
+      "name": "selfbuild.log",
+      "summary": "The tail of a run's log.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/SelfBuildLogParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SelfBuildLogResult"
+        }
+      }
+    },
+    {
+      "name": "selfbuild.promote",
+      "summary": "Promote a ready dev build to the main channel; answers with the run in promoting. Owner only.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/SelfBuildIdParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SelfBuildRunResult"
+        }
+      }
+    },
+    {
+      "name": "selfbuild.retry",
+      "summary": "A new attempt of a failed or abandoned run on the same bead. Owner only.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/SelfBuildIdParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SelfBuildRunResult"
+        }
+      }
+    },
+    {
+      "name": "selfbuild.rollback",
+      "summary": "Return a channel to its previous build. Owner only.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/SelfBuildRollbackParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SelfBuildRollbackResult"
+        }
+      }
+    },
+    {
+      "name": "selfbuild.start",
+      "summary": "Start a self-build run without a tag. Owner only.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/SelfBuildStartParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SelfBuildRunResult"
+        }
+      }
+    },
+    {
       "name": "session.activate",
       "summary": "Attach the frontend to a live session without closing the previously focused one.",
       "params": [
@@ -42432,6 +42594,803 @@
         "title": "SeedMessage",
         "type": "object"
       },
+      "SelfBuildAnswerParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "option_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Option Id"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Text"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SelfBuildAnswerParams",
+        "type": "object"
+      },
+      "SelfBuildApk": {
+        "additionalProperties": false,
+        "properties": {
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "package": {
+            "title": "Package",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha256",
+          "size",
+          "package"
+        ],
+        "title": "SelfBuildApk",
+        "type": "object"
+      },
+      "SelfBuildBuild": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "target": {
+            "enum": [
+              "app",
+              "gateway"
+            ],
+            "title": "Target",
+            "type": "string"
+          },
+          "channel": {
+            "enum": [
+              "dev",
+              "stable"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "tag": {
+            "title": "Tag",
+            "type": "string"
+          },
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "number"
+          },
+          "apk": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelfBuildApk"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gateway": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelfBuildGateway"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "target",
+          "channel",
+          "version",
+          "tag",
+          "commit",
+          "notes",
+          "created_at",
+          "apk",
+          "gateway"
+        ],
+        "title": "SelfBuildBuild",
+        "type": "object"
+      },
+      "SelfBuildChannel": {
+        "additionalProperties": false,
+        "properties": {
+          "dev": {
+            "$ref": "#/components/schemas/SelfBuildSlot"
+          },
+          "stable": {
+            "$ref": "#/components/schemas/SelfBuildSlot"
+          }
+        },
+        "required": [
+          "dev",
+          "stable"
+        ],
+        "title": "SelfBuildChannel",
+        "type": "object"
+      },
+      "SelfBuildChannels": {
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "$ref": "#/components/schemas/SelfBuildChannel"
+          },
+          "gateway": {
+            "$ref": "#/components/schemas/SelfBuildChannel"
+          }
+        },
+        "required": [
+          "app",
+          "gateway"
+        ],
+        "title": "SelfBuildChannels",
+        "type": "object"
+      },
+      "SelfBuildError": {
+        "additionalProperties": false,
+        "properties": {
+          "phase": {
+            "title": "Phase",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "log_tail": {
+            "title": "Log Tail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "phase",
+          "summary",
+          "log_tail"
+        ],
+        "title": "SelfBuildError",
+        "type": "object"
+      },
+      "SelfBuildGateway": {
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "api_port": {
+            "title": "Api Port",
+            "type": "integer"
+          },
+          "healthy": {
+            "title": "Healthy",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "url",
+          "api_port",
+          "healthy"
+        ],
+        "title": "SelfBuildGateway",
+        "type": "object"
+      },
+      "SelfBuildIdParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SelfBuildIdParams",
+        "type": "object"
+      },
+      "SelfBuildListParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "include_closed": {
+            "default": true,
+            "title": "Include Closed",
+            "type": "boolean"
+          }
+        },
+        "title": "SelfBuildListParams",
+        "type": "object"
+      },
+      "SelfBuildListResult": {
+        "additionalProperties": false,
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/SelfBuildRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "channels": {
+            "$ref": "#/components/schemas/SelfBuildChannels"
+          }
+        },
+        "required": [
+          "runs",
+          "channels"
+        ],
+        "title": "SelfBuildListResult",
+        "type": "object"
+      },
+      "SelfBuildLogParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "tail": {
+            "default": 200,
+            "maximum": 2000,
+            "minimum": 1,
+            "title": "Tail",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SelfBuildLogParams",
+        "type": "object"
+      },
+      "SelfBuildLogResult": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "SelfBuildLogResult",
+        "type": "object"
+      },
+      "SelfBuildOption": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "SelfBuildOption",
+        "type": "object"
+      },
+      "SelfBuildOrigin": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "session_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Title"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Name"
+          }
+        },
+        "required": [
+          "session_id",
+          "session_title",
+          "platform",
+          "project_name"
+        ],
+        "title": "SelfBuildOrigin",
+        "type": "object"
+      },
+      "SelfBuildQuestion": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/SelfBuildOption"
+            },
+            "title": "Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "text",
+          "options"
+        ],
+        "title": "SelfBuildQuestion",
+        "type": "object"
+      },
+      "SelfBuildRollbackParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "target": {
+            "enum": [
+              "app",
+              "gateway"
+            ],
+            "title": "Target",
+            "type": "string"
+          },
+          "channel": {
+            "enum": [
+              "dev",
+              "stable"
+            ],
+            "title": "Channel",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "channel"
+        ],
+        "title": "SelfBuildRollbackParams",
+        "type": "object"
+      },
+      "SelfBuildRollbackResult": {
+        "additionalProperties": false,
+        "properties": {
+          "channels": {
+            "$ref": "#/components/schemas/SelfBuildChannels"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelfBuildRun"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "channels"
+        ],
+        "title": "SelfBuildRollbackResult",
+        "type": "object"
+      },
+      "SelfBuildRun": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "number"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "number"
+          },
+          "state": {
+            "enum": [
+              "filing",
+              "needs_input",
+              "working",
+              "checking",
+              "building",
+              "ready",
+              "promoting",
+              "promoted",
+              "failed",
+              "abandoned",
+              "rolled_back"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "enum": [
+                  "app",
+                  "gateway"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "kind": {
+            "enum": [
+              "bug",
+              "feature",
+              "idea"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "request": {
+            "title": "Request",
+            "type": "string"
+          },
+          "bead_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bead Id"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/SelfBuildOrigin"
+          },
+          "phase_text": {
+            "title": "Phase Text",
+            "type": "string"
+          },
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "build": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelfBuildBuild"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelfBuildError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelfBuildQuestion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actions": {
+            "items": {
+              "enum": [
+                "answer",
+                "abandon",
+                "retry",
+                "promote",
+                "rollback"
+              ],
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "updated_at",
+          "state",
+          "target",
+          "kind",
+          "title",
+          "request",
+          "bead_id",
+          "origin",
+          "phase_text",
+          "attempt",
+          "build",
+          "error",
+          "question",
+          "actions"
+        ],
+        "title": "SelfBuildRun",
+        "type": "object"
+      },
+      "SelfBuildRunPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/SelfBuildRun"
+          },
+          "channels": {
+            "$ref": "#/components/schemas/SelfBuildChannels"
+          }
+        },
+        "required": [
+          "run",
+          "channels"
+        ],
+        "title": "SelfBuildRunPayload",
+        "type": "object"
+      },
+      "SelfBuildRunResult": {
+        "additionalProperties": false,
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/SelfBuildRun"
+          }
+        },
+        "required": [
+          "run"
+        ],
+        "title": "SelfBuildRunResult",
+        "type": "object"
+      },
+      "SelfBuildSlot": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelfBuildBuild"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelfBuildBuild"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "current",
+          "previous"
+        ],
+        "title": "SelfBuildSlot",
+        "type": "object"
+      },
+      "SelfBuildStartParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "text": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Session Id"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "enum": [
+                  "app",
+                  "gateway"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "SelfBuildStartParams",
+        "type": "object"
+      },
       "SessionActivateParams": {
         "additionalProperties": false,
         "properties": {
@@ -60405,6 +61364,18 @@
           "name": "payload",
           "schema": {
             "$ref": "#/components/schemas/ReviewSummaryPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "selfbuild.run",
+      "summary": "A run changed state or phase. Sent to every connected client of the owner; session_id on the envelope is the origin session, or absent.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/SelfBuildRunPayload"
           }
         }
       ]
