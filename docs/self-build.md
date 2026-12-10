@@ -107,6 +107,50 @@ One step, from the notification, the chip or the Channels rows on the Improvemen
 From a terminal: `hermes selfbuild list` shows the runs and channels;
 `hermes selfbuild dev-gateway status` shows the dev instance.
 
+## Notifications
+
+With the app closed, Hermes checks for news about every 15 minutes. Android decides the
+exact moment, so it can be later. To hear at once, pick a way in the app under
+**Settings, Notifications, Deliver updates**:
+
+| Choice | How it works | Cost |
+|---|---|---|
+| **Off** | Only the 15-minute check | News can be late |
+| **Stay connected** | The app keeps its connection to the gateway open while closed. The gateway's own event arrives on it | A quiet ongoing notification, and a little battery. No Google code |
+| **Firebase** | The gateway asks Google to wake the app. The app then reads the news from the gateway | Needs a Firebase project (below). Google learns that something changed, not what |
+
+The 15-minute check keeps running in every mode, and nothing is told twice.
+
+**Stay connected** is in every build. It comes back by itself after the phone restarts.
+It follows the server the app used last. A server reached only through the API server
+(no desktop gateway connection) has nothing to keep open; the row says so.
+
+**Firebase** is an optional extension. It is shown only when the app was built with it and
+the gateway is set up to send. To add it:
+
+1. In the [Firebase console](https://console.firebase.google.com) create a project.
+2. Add two Android apps to it, one per package name:
+   `com.ryderdavid.hermes_you.compose` (main) and
+   `com.ryderdavid.hermes_you.compose.dev` (dev).
+3. Download `google-services.json` (it lists both apps) and put it at
+   `app/google-services.json` in the app repository. It is gitignored; do not commit it.
+   The next build includes the Firebase module. Without the file a build has no Firebase
+   code at all.
+4. In the console, under Project settings, Service accounts, generate a private key.
+   Give the file to the gateway in `config.yaml`:
+
+   ```yaml
+   push:
+     fcm:
+       service_account: ~/.hermes/secrets/firebase-service-account.json
+   ```
+
+5. Restart the gateway, install the new build, and choose **Firebase** in the app.
+
+The app's project and the gateway's must be the same one; the gateway refuses another.
+Turning Firebase off removes the phone from the gateway and deletes its token.
+The wire contract is `docs/push-protocol.md`.
+
 ## Settings
 
 All under `selfbuild` in `config.yaml`; defaults are in `gateway/selfbuild/settings.py`.
