@@ -24,7 +24,7 @@ from typing import Any, Callable, Optional
 
 from gateway.selfbuild import intake, release, router
 from gateway.selfbuild.beads import Beads, BeadsError
-from gateway.selfbuild.pipeline import SCRATCH, Job, repo_lock, work
+from gateway.selfbuild.pipeline import SCRATCH, Job, ensure_worktree, repo_lock, work
 from gateway.selfbuild.proc import Cancelled, Proc, StepFailed, git, tail
 from gateway.selfbuild.publish import PUBLISHERS
 from gateway.selfbuild.settings import TARGETS, Settings, load_settings
@@ -380,9 +380,51 @@ class SelfBuildService:
                     text="Waiting for another run on this repository")):
                 worktree, sha, notes = work(job)
                 build = PUBLISHERS[target](job, worktree, sha, notes)
-            self._set_phase(run_id, "ready", "Dev build ready", build=build, error=None, _commit=sha)
+            self._set_phase(run_id, "ready", "Dev build ready", build=build, error=None, _commit=sha, _notes=notes)
             self._beads.note(repo, run["bead_id"],
                              f"Dev build {build['version']} published as {build['tag']} (self-build run {run_id}).")
+            self._notice(run_id, "ready")
+        self._threaded(run_id, settings, body)
+
+    def _dev_carrier(self, target: str, without: dict) -> Optional[str]:
+        """The run whose dev build must be made again once *without* (a fix that was ready) is
+        dropped: the owner of the current dev build when that build carries the dropped fix, or
+        the newest fix still waiting when the dropped fix's own build is the current one."""
+        current = (self.store.channels().get(target) or {}).get("dev", {}).get("current") or {}
+        waiting = [r for r in self.store.list_runs()
+                   if r.get("target") == target and r.get("state") == "ready" and r["id"] != without["id"]
+                   and r.get("_commit")]
+        if not waiting:
+            return None
+        if current.get("id") == (without.get("build") or {}).get("id"):
+            return max(waiting, key=lambda r: (r.get("build") or {}).get("created_at") or 0)["id"]
+        carried = {ref.get("bead_id") for ref in current.get("includes") or []}
+        if without.get("bead_id") in carried:
+            owner = [r for r in waiting if (r.get("build") or {}).get("id") == current.get("id")]
+            return owner[0]["id"] if owner else None
+        return None
+
+    def _rebuild_dev(self, run_id: str, settings: Settings) -> None:
+        """Make a ready run's dev build again from what waits on dev now. A failure keeps the
+        build it had: the run is still ready, and the log says why."""
+        def body(job: Job) -> None:
+            run = job.run()
+            target = run["target"]
+            with repo_lock(settings.repo_path(target), job.cancel, lambda: None):
+                run = job.run()
+                if run["state"] != "ready" or not run.get("_commit"):
+                    return
+                previous = run["build"]
+                job.log("rebuilding the dev build: a fix it carried was dropped")
+                try:
+                    worktree = ensure_worktree(job)
+                    build = PUBLISHERS[target](job, worktree, run["_commit"],
+                                               run.get("_notes") or previous["notes"])
+                except StepFailed as failure:
+                    job.log(f"the rebuild failed ({failure.summary}); the previous dev build stays\n{failure.log_tail}")
+                    self._set_phase(run_id, "ready", "Dev build ready", build=previous, error=None)
+                    return
+            self._set_phase(run_id, "ready", "Dev build ready", build=build, error=None)
             self._notice(run_id, "ready")
         self._threaded(run_id, settings, body)
 
@@ -439,6 +481,11 @@ class SelfBuildService:
         if run.get("bead_id") and run.get("target") in TARGETS:
             self._beads.note(settings.repo_path(run["target"]), run["bead_id"],
                              f"Self-build run {run_id} was abandoned by the owner.")
+        if run["state"] == "ready" and run.get("target") in TARGETS:
+            # Dev must not keep carrying a fix the owner dropped.
+            carrier = self._dev_carrier(run["target"], run)
+            if carrier is not None:
+                self._spawn(self._rebuild_dev, carrier, settings)
         return self.get(run_id)
 
     def retry(self, run_id: str) -> dict:
