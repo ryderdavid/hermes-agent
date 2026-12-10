@@ -34,6 +34,38 @@ def _selfbuild_answer(rid, call):
         return _err(rid, _E_SELFBUILD, "The self-build request failed")
 
 
+def _selfbuild_tagged_submit(rid, session, text):
+    """``prompt.submit`` of a leading ``@Hermes`` tag on this socket (app, dashboard, TUI): file the
+    run and answer the submit without a turn, or ``None`` for an ordinary message. The session is
+    not interrupted when it is busy. Never raises: a failure lets the message go on as usual."""
+    from gateway.selfbuild.tag import parse_tag
+    if not isinstance(text, str) or parse_tag(text) is None:
+        return None
+    try:
+        from gateway.selfbuild.chat import handle_tagged, service_for
+        service = service_for()
+        if not service.enabled():
+            return None
+        stored = str(session.get("session_key") or "") or None
+        db, client = _get_db(), {"surface": str(session.get("client_surface") or "")}
+    except Exception:
+        logger.warning("selfbuild: the tag could not be handled; the message goes on as a normal one",
+                       exc_info=True)
+        return None
+
+    def file_run() -> None:
+        # Filing reads the chat, may ask a small model which repository, and creates the bead:
+        # seconds, so off the socket's thread. The run's own events carry the outcome.
+        try:
+            handle_tagged(service, db, text, session_id=stored, client=client)
+        except Exception:
+            logger.exception("selfbuild: filing a tagged message failed")
+
+    from agent.memory_provider import spawn_context_thread
+    spawn_context_thread(file_run, name="selfbuild-submit").start()
+    return _ok(rid, {"status": "selfbuild", "selfbuild": True})
+
+
 def _selfbuild_run_method(name: str):
     """A method that takes ``{id}`` and answers ``{run}`` from the service method *name*."""
     def handler(rid, params: dict) -> dict:

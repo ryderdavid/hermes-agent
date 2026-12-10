@@ -899,6 +899,9 @@ def _admit_prompt_submit(rid, params: dict, client_send_id: str | None = None) -
     session, err = _sess_nowait_scoped(params, rid)
     if err:
         return err
+    # A leading @Hermes files a self-build run: no turn (methods_selfbuild, bound onto the server).
+    if display_kind is None and (tagged := _selfbuild_tagged_submit(rid, session, text)) is not None:
+        return tagged
     from tools.bot_relay import DeliveryAuthor
 
     # Only the relay handler can build a DeliveryAuthor. A dict here is a client claiming a sender.

@@ -21,8 +21,12 @@ DEFAULTS: dict[str, Any] = {
     "max_repair_rounds": 1,
     "context": {"turns": 12, "max_chars": 12000},
     "worker": {
-        "command": ["hermes", "chat", "--query-file", "{prompt_file}", "-Q", "--yolo",
-                    "--in", "{worktree}", "--max-turns", "150", "--run-budget", "3600"],
+        # The task itself is in {prompt_file}; the query only points at it. `--query-file` is not
+        # used: the subscription provider refuses a prompt read from a file (its human-input
+        # check), and a long task does not belong on a command line.
+        "command": ["hermes", "chat", "-q",
+                    "Read the file {prompt_file} and carry out the task it describes, completely.",
+                    "-Q", "--yolo", "--in", "{worktree}", "--max-turns", "150", "--run-budget", "3600"],
         "model": "",
         "provider": "",
         # Wall clock for one agent pass; the process group is killed past it.

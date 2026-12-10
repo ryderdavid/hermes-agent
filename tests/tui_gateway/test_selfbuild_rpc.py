@@ -103,3 +103,42 @@ def test_no_model_tool_reaches_the_owner_actions():
     from tools.registry import registry
     names = [name.lower() for name in registry.get_all_tool_names()]
     assert not [name for name in names if "selfbuild" in name or "self_build" in name]
+
+
+# ── prompt.submit on the app / dashboard socket ──────────────────────────────────────────────
+
+def _wait_for_run(service, tries=200):
+    import time
+    for _ in range(tries):
+        runs = service.list()["runs"]
+        if runs and runs[0]["state"] not in ("filing",):
+            return runs[0]
+        time.sleep(0.05)
+    raise AssertionError("the tagged message filed no run")
+
+
+def test_a_tagged_submit_files_a_run_and_starts_no_turn(world, service):
+    world.plan(FIX)
+    session = {"session_key": "", "client_surface": "app"}
+    resp = server._selfbuild_tagged_submit(7, session, "@Hermes app: the picker flickers")
+    assert resp["result"] == {"status": "selfbuild", "selfbuild": True}
+    run = _wait_for_run(service)
+    assert run["request"] == "@Hermes app: the picker flickers" and run["target"] == "app"
+
+
+@pytest.mark.parametrize("text", ["the picker flickers", "tell @Hermes later", "```\n@Hermes fix\n```", None])
+def test_an_ordinary_submit_is_left_alone(world, service, text):
+    assert server._selfbuild_tagged_submit(7, {}, text) is None
+    assert service.list()["runs"] == []
+
+
+def test_a_tagged_submit_is_ordinary_text_when_the_feature_is_off(world, service, monkeypatch):
+    monkeypatch.setattr(service, "enabled", lambda: False)
+    assert server._selfbuild_tagged_submit(7, {}, "@Hermes fix this") is None
+
+
+def test_the_submit_handler_calls_the_tag_hook_before_any_turn():
+    import inspect
+    from tui_gateway import methods_prompt
+    source = inspect.getsource(methods_prompt._admit_prompt_submit)
+    assert source.index("_selfbuild_tagged_submit") < source.index("_ensure_active_session_slot")
