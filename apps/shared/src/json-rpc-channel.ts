@@ -158,6 +158,12 @@ export interface JsonRpcRequestChannelOptions {
    * The backend offers the welcome trial and first-run onboarding only to that client.
    */
   desktopLocal?: () => boolean
+  /**
+   * Read at each `gateway.ready`: the `surfaces` this client draws or hosts (`client.capabilities.surfaces`,
+   * docs/ui-surfaces.md §1), or null for none. Sent in a call of its own, so a backend that refuses the key
+   * keeps `server_requests`.
+   */
+  surfaces?: () => Record<string, unknown> | null
 }
 
 export type HeartbeatLiveness = 'any-inbound' | 'response'
@@ -234,6 +240,7 @@ export class JsonRpcRequestChannel {
     this.options = {
       createRequestId: options.createRequestId ?? ((nextId: number) => `${options.requestIdPrefix ?? 'r'}${nextId}`),
       desktopLocal: options.desktopLocal ?? (() => false),
+      surfaces: options.surfaces ?? (() => null),
       heartbeatDeadlineMs: options.heartbeatDeadlineMs ?? DEFAULT_HEARTBEAT_DEADLINE_MS,
       heartbeatIntervalMs: options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
       heartbeatLiveness: options.heartbeatLiveness ?? 'response',
@@ -573,6 +580,12 @@ export class JsonRpcRequestChannel {
         }
       })
       .catch(() => undefined)
+
+    const surfaces = this.options.surfaces()
+
+    if (surfaces) {
+      this.request('client.capabilities', { surfaces }).catch(() => undefined)
+    }
   }
 
   /**

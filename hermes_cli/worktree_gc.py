@@ -10,21 +10,21 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
-import re
 import shutil
 import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
+from hermes_cli.worktree_paths import worktrees_dir
 
 logger = logging.getLogger(__name__)
 
 # Branches never considered for deletion, in any mode.
 _PROTECTED_BRANCHES = {"main", "master", "develop", "dev", "trunk"}
 
-# Trees owned by another lifecycle (kanban dispatcher gc) — never touched.
-_KANBAN_RE = re.compile(r"^t_[0-9a-f]+$")
+# Trees owned by another lifecycle (kanban dispatcher gc, an epic run's closeout) — never touched:
+# hermes_cli.worktree_paths.owned_elsewhere.
 
 # Bounded cherry probe: a branch this far ahead of upstream is a stale-base
 # lane, not merged scratch; checking it is expensive and it stays preserved.
@@ -139,8 +139,9 @@ def _archive_untracked(tree: Path, untracked: list[str]) -> Optional[Path]:
 def _classify_tree(_ops, repo_root: str, entry: Path, merge_cache, remote_heads) -> tuple[str, str, list[str]]:
     """Return (verdict, reason, untracked) for one tree under ``.worktrees/``."""
     path = str(entry)
-    if _KANBAN_RE.match(entry.name):
-        return "keep", "kanban task tree (owned by kanban gc)", []
+    from hermes_cli.worktree_paths import owned_elsewhere
+    if (owner := owned_elsewhere(entry.name)) is not None:
+        return "keep", owner, []
     if _ops._worktree_lock_is_live(repo_root, path, timeout=5) == "live":
         return "keep", "in use by a running hermes session", []
     tracked_dirty, untracked = _dirty_split(path)
@@ -183,7 +184,7 @@ def audit_external_trees(repo_root: str) -> list[ExternalTreeRecord]:
     if result.returncode != 0:
         return []
 
-    managed_root = os.path.realpath(str(Path(repo_root) / ".worktrees"))
+    managed_root = os.path.realpath(str(worktrees_dir(repo_root)))
     main_root = os.path.realpath(repo_root)
 
     records: list[ExternalTreeRecord] = []
@@ -252,8 +253,8 @@ def audit_worktrees(repo_root: str, *, with_sizes: bool = True,
     ("too recent"). It never widens eligibility — age alone can't doom a tree carrying unmerged work.
     """
     from hermes_cli import worktree_ops as _ops
-    worktrees_dir = Path(repo_root) / ".worktrees"
-    if not worktrees_dir.exists():
+    wt_dir = worktrees_dir(repo_root)
+    if not wt_dir.exists():
         return []
 
     if _ops._repo_is_shallow(repo_root):
@@ -266,7 +267,7 @@ def audit_worktrees(repo_root: str, *, with_sizes: bool = True,
 
     now = time.time()
     records: list[TreeRecord] = []
-    for entry in sorted(worktrees_dir.iterdir()):
+    for entry in sorted(wt_dir.iterdir()):
         if not entry.is_dir():
             continue
         try:
@@ -430,13 +431,13 @@ def worktrees_summary(repo_root: str, *, size_below_count: Optional[int] = None)
     """(tree_count, total_size_mb) for the escalation notice; size is best-effort with a timeout,
     and skipped (None) once the count reaches *size_below_count*: sizing walks every file of every
     tree, node_modules included."""
-    worktrees_dir = Path(repo_root) / ".worktrees"
-    if not worktrees_dir.exists():
+    wt_dir = worktrees_dir(repo_root)
+    if not wt_dir.exists():
         return 0, None
     try:
-        count = sum(1 for e in worktrees_dir.iterdir() if e.is_dir())
+        count = sum(1 for e in wt_dir.iterdir() if e.is_dir())
     except Exception:
         return 0, None
     if size_below_count is not None and count >= size_below_count:
         return count, None
-    return count, _tree_size_mb(worktrees_dir, timeout=20)
+    return count, _tree_size_mb(wt_dir, timeout=20)

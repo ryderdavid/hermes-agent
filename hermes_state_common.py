@@ -13,6 +13,7 @@ from typing import Any
 from hermes_cli.timefmt import EPOCH_MAX, EPOCH_MIN
 from hermes_state_keys import CRON_PRINCIPAL_ID
 from hermes_state_pidns import persistent_record_pidns_checkable, pid_namespace_id
+from agent.referent_context import strip_referent_context, strip_truncated_referent_context
 from agent.skill_commands import AUTO_LOAD_SCAFFOLD_SQL_LIKE, SKILL_EXCERPT_JOINT, SKILL_SCAFFOLD_SQL_LIKE, describe_skill_invocation
 from agent.context_compressor import (LEGACY_SUMMARY_PREFIX, SUMMARY_PREFIX, _MERGED_PRIOR_CONTEXT_HEADER,
     _MERGED_SUMMARY_DELIMITER, _SUMMARY_END_MARKER)
@@ -148,12 +149,18 @@ _PREVIEW_RAW_SELECT = (
     f" THEN SUBSTR({_PREVIEW_CONTENT_SQL}, 1, {_PREVIEW_SCAFFOLD_WINDOW}) || '{SKILL_EXCERPT_JOINT}'"
     f" || SUBSTR({_PREVIEW_CONTENT_SQL}, -{_PREVIEW_SCAFFOLD_WINDOW})"
     f" WHEN {_PREVIEW_SCAFFOLDED_SQL} THEN SUBSTR({_PREVIEW_CONTENT_SQL}, 1, {_PREVIEW_SCAFFOLD_WINDOW * 2})"
-    f" ELSE SUBSTR({_PREVIEW_CONTENT_SQL}, 1, {_PREVIEW_HEAD_CHARS}) END")
+    # Plain rows keep their line breaks: _shape_preview flattens them after removing the app's trailing
+    # "[viewing …]" block, which is only recognisable by its line structure.
+    f" ELSE SUBSTR(m.content, 1, {_PREVIEW_HEAD_CHARS}) END")
 
 
 def _shape_preview(raw: Any) -> str:
     """Turn a ``_preview_raw`` column into the short preview callers show."""
-    text = str(raw or "").strip()
+    text = str(raw or "")
+    # The app's trailing "[viewing artifact]" block is model context: show the owner's exact words. A raw
+    # head at the SQL cut may hold only the start of the block.
+    text = (strip_truncated_referent_context(text) if len(text) >= _PREVIEW_HEAD_CHARS
+            else strip_referent_context(text)).strip()
     if not text:
         return ""
     text = text.replace("\n", " ").replace("\r", " ")
@@ -292,7 +299,7 @@ def _sql_session_last_active_by_id(session_id_expr: str) -> str:
 # executescript(SCHEMA_SQL) + _reconcile_columns() every writable open already runs (additive,
 # idempotent). The bump only records that the declared shape changed; a new table or column needs no bump.
 # v33: data-only — re-tag delegate subagent rows that lost ``_delegate_from`` (see _run_data_migrations).
-SCHEMA_VERSION = 33
+SCHEMA_VERSION = 34
 
 # Auto-maintenance VACUUMs only above this freelist fraction; below it a rewrite costs more I/O than it returns.
 # Auto-maintenance only VACUUMs when at least this fraction of the database file is reclaimable (``PRAGMA
@@ -753,6 +760,20 @@ CREATE TABLE IF NOT EXISTS async_delegations (
     origin_session_id TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS session_scopes (
+    session_id TEXT PRIMARY KEY,
+    mode TEXT NOT NULL DEFAULT 'unscoped',
+    project_id TEXT,
+    project_name TEXT,
+    allowed_roots_json TEXT NOT NULL DEFAULT '[]',
+    scratch_dir TEXT,
+    revision INTEGER NOT NULL DEFAULT 1,
+    creation_mode TEXT NOT NULL DEFAULT 'standard',
+    legacy_ambiguous INTEGER NOT NULL DEFAULT 0,
+    idempotency_key TEXT,
+    updated_at REAL NOT NULL DEFAULT 0
+);
+
 CREATE INDEX IF NOT EXISTS idx_sessions_source ON sessions(source);
 CREATE INDEX IF NOT EXISTS idx_sessions_source_id ON sessions(source, id);
 CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_session_id);
@@ -773,6 +794,9 @@ CREATE INDEX IF NOT EXISTS idx_session_model_usage_session ON session_model_usag
 CREATE INDEX IF NOT EXISTS idx_session_model_usage_model ON session_model_usage(model);
 CREATE INDEX IF NOT EXISTS idx_async_delegations_delivery
     ON async_delegations(delivery_state, completed_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_session_scopes_idempotency
+    ON session_scopes(idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
 """
 
 # Indexes on later-added columns must run AFTER _reconcile_columns(), or executescript fails on legacy DBs.

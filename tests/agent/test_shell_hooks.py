@@ -794,3 +794,29 @@ def test_real_tool_hooks_receive_only_the_owning_workers_identity(tmp_path, monk
             payload = json.loads(capture.read_text())
             assert payload["hook_event_name"] == "post_tool_call"
             assert payload["extra"]["kanban_task_id"] == expected
+
+
+# ── terminal_cwd (OpenSpec change spec-linked-bead-closes) ──────────────────
+
+class TestTerminalCwd:
+    def test_workdir_argument_wins(self):
+        payload = json.loads(shell_hooks._serialize_payload("pre_tool_call", {
+            "tool_name": "terminal", "args": {"command": "bd close x-1", "workdir": "/repo/app"}, "task_id": "t1"}))
+        assert payload["extra"]["terminal_cwd"] == "/repo/app"
+
+    def test_the_sessions_last_cd_is_used_without_workdir(self):
+        from tools import terminal_tool
+        terminal_tool.record_session_cwd("spec-hook-session", "/repo/after-cd")
+        try:
+            payload = json.loads(shell_hooks._serialize_payload("pre_tool_call", {
+                "tool_name": "terminal", "args": {"command": "bd close x-1"}, "task_id": "spec-hook-session"}))
+            assert payload["extra"]["terminal_cwd"] == "/repo/after-cd"
+        finally:
+            terminal_tool.clear_session_cwd("spec-hook-session")
+
+    def test_no_record_gives_null_and_other_tools_get_no_field(self):
+        payload = json.loads(shell_hooks._serialize_payload("pre_tool_call", {
+            "tool_name": "terminal", "args": {"command": "ls"}, "task_id": "never-recorded-session"}))
+        assert payload["extra"]["terminal_cwd"] is None
+        other = json.loads(shell_hooks._serialize_payload("pre_tool_call", {"tool_name": "read_file", "args": {}}))
+        assert "terminal_cwd" not in other["extra"]

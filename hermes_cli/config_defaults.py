@@ -1,10 +1,11 @@
+# health: allow FILE_LINES -- assist-service: two auxiliary task defaults (assist_judge, assist_write); this is the pure-data defaults module, so new settings can only add lines here
 """Default configuration data for Hermes Agent: DEFAULT_CONFIG and OPTIONAL_ENV_VARS.
 
 Pure-data leaf module — must not import from hermes_cli.config. Comments are the user-facing
 docs of config.yaml.
 """
 
-from hermes_cli.config_defaults_auxiliary import _aux
+from hermes_cli.config_defaults_auxiliary import _ACTIVITY_SUMMARY, _aux
 
 #: Image every container terminal backend (docker/modal/daytona, the singularity plugin) uses unless the
 #: user pins one. LEGACY_SANDBOX_IMAGES are the plain defaults that preceded the desktop stack
@@ -20,7 +21,10 @@ LEGACY_VERCEL_RUNTIME = "node24"  # the seeded pre-49 default, never a user choi
 
 DEFAULT_CONFIG = {
     "model": "",
-    "providers": {},
+    # providers.gemini (route B, the metered Gemini API) has its defaults in agent/gemini_route.py, not
+    # here: enabled false, key_ref (a 1Password op:// reference, never the key), default_model
+    # gemini-4-neon, budget {monthly_usd: 40, at_limit: stop, fallback_model: antigravity/gemini-4-neon}.
+    "providers": {}, "google_ai_ultra": {"enabled": False},  # Ultra plan: off until the owner decides (openspec google-ai-ultra)
     "fallback_providers": [],
     # min_switch_reset_seconds: opt-in (0 = off). When a rate-limited primary declares a reset
     # sooner than this many seconds, stay on it (the retry backoff rides out the window) instead
@@ -319,6 +323,19 @@ DEFAULT_CONFIG = {
         # HERMES_HOME/home; "real" = force real HOME; "profile" = force HERMES_HOME/home when it
         # exists (strict per-profile isolation).
         "home_mode": "auto",
+        # Confined (project-scoped) shells: read-only toolchain folders outside the project, and owner
+        # additions kept across upgrades. Only existing entries are granted; credentials, Hermes state
+        # and other projects are refused whatever is listed. Tool caches (Gradle, npm, pip, uv, Cargo,
+        # Go) go to a per-project folder under the OS cache dir (~/Library/Caches/hermes-sandbox).
+        "sandbox": {
+            "toolchain_roots": [
+                "~/.local/share/uv", "~/.local/bin", "~/.cargo/bin", "~/.pyenv", "~/.nvm", "~/.venvs",
+                "~/.gitconfig", "~/.config/git", "~/.dolt",
+                "~/Library/Android/sdk", "~/Android/Sdk", "$ANDROID_HOME", "$ANDROID_SDK_ROOT",
+                "~/Library/Java/JavaVirtualMachines", "~/.sdkman/candidates",
+            ],
+            "extra_toolchain_roots": [],
+        },
         # Extra files sourced in the login shell when building the per-session env snapshot — for
         # nvm/pyenv/asdf/PATH entries registered by files a bash login shell skips (~/.bashrc,
         # ~/.zshrc, ~/.zprofile). Supports ~ and ${VAR}; missing files skipped. When empty and the
@@ -478,6 +495,9 @@ DEFAULT_CONFIG = {
         # removed first. Live, young and Kanban trees are never counted or touched. 0 = off.
         "max_total_gb": 0,
         "install_state_retention_days": 14,  # installs/<key> of a missing checkout, unused this long, goes; 0 = never
+        # The terminal tool refuses `git worktree add|move` outside <repo>/.worktrees/ (OpenSpec
+        # in-repo-worktrees; hermes_cli/worktree_guard.py). false = let agents put worktrees anywhere.
+        "guard_shell_commands": True,
     },
     # Filesystem checkpoints: snapshot the working directory once per turn (on the first
     # write_file/patch call); restore with /rollback. Opt-in via `hermes chat --checkpoints` or
@@ -769,7 +789,7 @@ DEFAULT_CONFIG = {
             "reasoning_effort": "",
             "language": "",
         },
-        "memory_query_rewrite": _aux(8, reasoning_effort=False),
+        "activity_summary": _ACTIVITY_SUMMARY, "memory_query_rewrite": _aux(8, reasoning_effort=False),
         "tts_audio_tags": _aux(30),
         "voice_chat": {**_aux(120), "reasoning_effort": "none"},  # agent/voice_turn_route.py; off = lowest valid
         # Kanban: triage_specifier expands a Triage one-liner into a spec; kanban_decomposer a JSON graph.
@@ -778,6 +798,10 @@ DEFAULT_CONFIG = {
         "profile_describer": _aux(60),   # 1-2 sentence profile blurb; short, cheap
         "goal_judge": _aux(60),          # /goal satisfaction + contract drafting; JSON calls
         "group_router": _aux(20),        # Group Chat routing "auto": who answers; fast/cheap model OK
+        # Assist service (openspec assist-service). On "auto" these use a subscription model the service
+        # picks (hermes_cli/assist/models.py), not the main model. Judge: triage; write: summaries, capture.
+        "assist_judge": {**_aux(3), "reasoning_effort": "none"},
+        "assist_write": {**_aux(20), "reasoning_effort": "low"},
         # Curator skill-usage review can take minutes on reasoning models (umbrellas over hundreds
         # of skills); route cheaper via `hermes model` → auxiliary → Curator.
         "curator": _aux(600),
@@ -1001,6 +1025,19 @@ DEFAULT_CONFIG = {
         # protocol ping so an event-loop stall never kills a healthy local connection.
         "ws_ping_interval": 20.0,
         "ws_ping_timeout": 20.0,
+        # Per-peer admission for /api/ws (tui_gateway/ws_admission.py): one client in a reconnect
+        # loop must not use up the process's file descriptors (hermes-agent-7z9). Per client IP:
+        # at most ``max_sockets`` open at once and ``max_accepts`` new ones per ``window_s``; past
+        # either, the upgrade is refused at once with close code 1013 (try again later); refusals
+        # are logged as one count line per window in which any occurred. Loopback and socketless peers (local workers, the Desktop, a reverse
+        # proxy in front of the listener) use the ``loopback_`` limits. 0 disables that limit.
+        "ws_peer_limits": {
+            "max_sockets": 32,
+            "max_accepts": 20,
+            "window_s": 10.0,
+            "loopback_max_sockets": 512,
+            "loopback_max_accepts": 600,
+        },
         # Grace (seconds) before a WS-orphaned gateway session is interrupted/reaped after its
         # client disconnects. 0 = park forever. Env: HERMES_TUI_WS_ORPHAN_REAP_GRACE_S.
         "ws_orphan_reap_grace_s": 20.0,
@@ -1884,6 +1921,54 @@ DEFAULT_CONFIG = {
         # Auto-block after this many consecutive non-success attempts (spawn_failed, timed_out,
         # crashed) for the same task/profile. Reassignment resets the streak.
         "failure_limit": 2,
+        # Explicit per-card budget carried in every card's policy (hermes_cli/kanban_budget.py).
+        # A card's own --goal-max-turns / --max-runtime wins. Placeholders, to be tuned from
+        # epic-run acceptance data; keep in sync with the DEFAULT_* constants there.
+        "card_max_turns": 20,
+        "card_max_runtime_seconds": 2 * 60 * 60,
+        # Epic runs park an issue at this wall-clock time since its first attempt, across retries,
+        # or after this many charged attempts in a row with no newly passing check or newly
+        # reproduced failure. Confirmed restarts are free and never count.
+        "issue_elapsed_cap_seconds": 8 * 60 * 60,
+        "max_attempts_without_progress": 2,
+        # Where epic-run worker containers run (hermes_cli/kanban_run_worker_sandbox.py). Empty =
+        # the environment's Docker, the profile's sandbox image, and the board's folder for run
+        # checkouts, snapshots and attempt folders. `hermes kanban run-worker setup` creates the
+        # Colima profile from vm_mounts ([{path, writable}]) and builds the image.
+        "run_worker": {
+            "docker_host": "",
+            "docker_context": "",
+            "colima_profile": "",
+            "image": "",
+            "run_artifacts_root": "",
+            "vm_mounts": [],
+            "vm_cpus": None,
+            "vm_memory_gib": None,
+            "vm_disk_gib": None,
+            # Model calls (tool rounds) one run-card attempt may make before it stops, charged like a
+            # timeout. Independent of agent.max_turns; a route's own `max_iterations` wins. Frozen with
+            # the attempt. Keep in sync with DEFAULT_RUN_WORKER_MAX_ITERATIONS (kanban_budget.py).
+            "max_iterations": 100,
+        },
+        # Epic-run worker routes: the allowlist of approved subscription and local routes, keyed by
+        # a route name (hermes_cli/kanban_epic_routes.py documents an entry). Empty = no route is
+        # offered at kickoff. A route also needs a passing qualification record. An entry's optional
+        # `context_length` caps its worker's window (Ollama num_ctx, LM Studio load, compression);
+        # a local http(s) route defaults to 65536 and a hosted one is uncapped unless it sets one.
+        # Changing it withdraws the route until requalified. Ollama ignores num_ctx on /v1, so an
+        # Ollama route's plan model must load at the cap by itself: a variant made with
+        # `PARAMETER num_ctx <cap>` (e.g. ornith:9b-ctx64k), or OLLAMA_CONTEXT_LENGTH on the server;
+        # qualification loads it once and refuses any other window (hermes-agent-dkt.70). An entry's
+        # optional `max_iterations` overrides run_worker.max_iterations for that route's workers.
+        "run_routes": {},
+        # Prefix of the branch each epic run owns and integrates onto, `<prefix><run id>`, created at
+        # confirmation from the base SHA (hermes_cli/kanban_run_branches.py). Publication publishes
+        # from it to the fork branch, which the run itself never moves.
+        "run_integration_prefix": "epic/",
+        # Staging targets an epic run may deploy to, keyed by the name a run's terms give
+        # (gateway/epic_run_adapters.py documents an entry: path, deploy/revision/health/smoke
+        # commands, fetch). Empty = a granted deploy fails and the run asks.
+        "run_staging_targets": {},
         # Worker stdout/stderr log rotation at spawn time (2 MiB + one backup). Raise to keep more
         # early failure evidence from long-running workers.
         "worker_log_rotate_bytes": 2 * 1024 * 1024,
@@ -2484,6 +2569,10 @@ DEFAULT_CONFIG = {
             "cache_ttl_seconds": 300,
             # Overwrite existing env vars so rotation takes effect; False lets .env win.
             "override_existing": True,
+            # Owner-only file holding a 1Password Connect token. Set = resolve env refs through
+            # Connect at connect_host instead of op (no op CLI, nothing cached). Empty = op CLI.
+            "connect_token_file": "",
+            "connect_host": "http://127.0.0.1:8083",
         },
     },
     # Paste collapse thresholds (TUI + CLI); 0 disables each. threshold: bracketed pastes with this

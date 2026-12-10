@@ -1077,6 +1077,8 @@ def _run_approval_gate(
 
     approval_callback, is_cli, is_gateway, is_ask = _presence(approval_callback)
     if not is_cli and not is_gateway and not is_ask:
+        if _run_worker_unattended():
+            return _run_worker_capability_block(display_target, description, pattern_key)
         log_args = (autoapprove_log_prefix, pattern_key, description)
         # Every unattended context resolves instantly — never a pending approval nobody can answer.
         deny_messages = {
@@ -1148,6 +1150,34 @@ def _user_deny_block(command: str) -> dict | None:
     return _user_deny_block_result(deny_pattern)
 
 
+def _run_worker_floor(command: str) -> dict | None:
+    """Epic-run workers' fixed hard denies (beads-epic-runner Durability Decision 5): pushing,
+    force operations, ``reset --hard``, ``clean -f``, branch deletion, deploying, credential stores
+    and the goal's never list. Evaluated first, so neither the container fast path nor yolo,
+    ``mode: off`` or an allowlist entry reaches past them. ``None`` for every other process."""
+    from tools.run_worker_policy import command_fixed_deny
+    message = command_fixed_deny(command)
+    if message is None:
+        return None
+    return _blocked(message, pattern_key="run_worker_fixed_deny", description="epic-run worker fixed deny")
+
+
+def _run_worker_capability_block(target: str, description: str, pattern_key: str) -> dict:
+    """A run worker needs approval and nobody is attached: the runtime blocks the card with kind
+    ``capability`` naming *target* (goal mode included), and the action is refused."""
+    from tools.run_worker_policy import capability_block_message, record_capability_block
+    blocked = record_capability_block(target, description)
+    result = _blocked(capability_block_message(target, description, blocked),
+                      pattern_key=pattern_key, description=description)
+    result["capability_block"] = blocked
+    return result
+
+
+def _run_worker_unattended() -> bool:
+    from tools.run_worker_policy import run_worker_active
+    return run_worker_active()
+
+
 def _floor_block(command: str, *, sudo_guard: bool = False) -> dict | None:
     """Unconditional floors, BEFORE yolo / mode=off / cron approve-mode so no
     session-level setting can bypass them: hardline catastrophic commands,
@@ -1180,6 +1210,9 @@ def check_dangerous_command(command: str, env_type: str,
     """Detect a dangerous command and handle approval (pattern layer only). ``has_host_access``:
     a Docker sandbox that bind-mounts host paths must not skip approval.
     Returns ``{"approved": True/False, "message": str or None, ...}``."""
+    run_worker_block = _run_worker_floor(command)
+    if run_worker_block is not None:
+        return run_worker_block
     if _should_skip_container_guards(env_type, has_host_access=has_host_access):
         return _user_deny_block(command) or _approved()
     blocked = _floor_block(command)
@@ -1241,6 +1274,9 @@ def check_all_command_guards(command: str, env_type: str,
     """Run all pre-exec security checks and return a single approval decision. Plugins that
     want to veto or escalate a command do it from ``pre_tool_call``.
     ``has_host_access``: a Docker sandbox with bind-mounted host paths takes the normal flow."""
+    run_worker_block = _run_worker_floor(command)
+    if run_worker_block is not None:
+        return run_worker_block
     if _should_skip_container_guards(env_type, has_host_access=has_host_access):
         return _user_deny_block(command) or _approved()
 
@@ -1263,6 +1299,13 @@ def check_all_command_guards(command: str, env_type: str,
     # Outside CLI/gateway/ask flows we never block on approvals: each
     # unattended context applies its configured deny/approve mode, else allow.
     if not is_cli and not is_gateway and not is_ask:
+        if _run_worker_unattended():
+            # Epic-run workers: no approve mode applies; the runtime blocks the card instead.
+            pending = _unapproved_findings(command, _is_permanently_approved)
+            if pending is None:
+                return _approved()
+            keys, description = pending
+            return _run_worker_capability_block(command, description, keys[0])
         for ctx in _unattended_contexts():
             result = _unattended_deny(command, ctx)
             if result is not None:

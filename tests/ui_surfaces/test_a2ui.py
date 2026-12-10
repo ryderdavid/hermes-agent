@@ -19,16 +19,19 @@ def test_a_valid_call_compiles_to_the_golden_payload(name):
     fixture = load(f"render/{name}")
     args = fixture["tool_args"]
 
-    compiled = a2ui.compile_surface(args["a2ui"], surface_id=fixture["surface_id"],
+    catalog = fixture["envelope"]["catalog_id"]
+    compiled = a2ui.compile_surface(args["a2ui"], surface_id=fixture["surface_id"], catalog_id=catalog,
                                     data=json.loads(args["data"]) if "data" in args else None)
 
     assert compiled.payload == fixture["envelope"]["payload"]
     assert list(compiled.actions) == fixture["expect"]["actions"] == fixture["envelope"]["actions"]
-    assert compiled.catalog_id == fixture["envelope"]["catalog_id"] == a2ui.HERMES_CATALOG_ID
+    # Fixtures from before catalog 1.1 stay version 1 payloads; the ``_v1_1`` files are version 1.1.
+    assert compiled.catalog_id == catalog == (a2ui.HERMES_CATALOG_ID if name.endswith("_v1_1.json")
+                                              else a2ui.HERMES_V1_CATALOG_ID)
     for message in compiled.messages:
         (body,) = (value for key, value in message.items() if key != "version")
         assert message["version"] == "1.0" and body["surfaceId"] == fixture["surface_id"]
-    assert compiled.messages[0]["createSurface"]["catalogId"] == a2ui.HERMES_CATALOG_ID
+    assert compiled.messages[0]["createSurface"]["catalogId"] == catalog
 
 
 @pytest.mark.parametrize("name", INVALID)
@@ -38,7 +41,8 @@ def test_a_refused_call_names_its_rule_and_explains_itself(name):
 
     with pytest.raises((a2ui.A2uiError, RenderRefused)) as refused:
         _name, _title, _fallback, data = _checked_arguments(args)
-        a2ui.compile_surface(args["a2ui"], surface_id="s_0badc0ffee00", data=data, max_payload_bytes=fixture.get(
+        a2ui.compile_surface(args["a2ui"], surface_id="s_0badc0ffee00", data=data, catalog_id=fixture["catalog_id"],
+                             max_payload_bytes=fixture.get(
             "viewer_max_payload_bytes", ViewerSupport(True).max_payload_bytes))
 
     assert refused.value.code == expect["reason"]

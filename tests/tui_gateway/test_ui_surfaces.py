@@ -13,16 +13,19 @@ from types import SimpleNamespace
 import pytest
 
 from hermes_state import SessionDB
-from tests.ui_surfaces.conftest import load
+from tests.ui_surfaces.conftest import honest, load
 from tui_gateway import server
 from ui_surfaces import a2ui, actions, limits
 from ui_surfaces.store import SurfaceStore
 
-HERMES = a2ui.HERMES_CATALOG_ID
+# The golden envelopes replayed here are catalog version 1 payloads, so this viewer draws version 1 (as the
+# app did before catalog 1.1); test_ui_surfaces_catalog_versions.py covers version 1.1 viewers.
+HERMES = a2ui.HERMES_V1_CATALOG_ID
 SURFACES = {"schema": 1, "renderers": {"a2ui": {"versions": ["1.0"], "catalogs": [HERMES]}},
             "max_payload_bytes": 262144}
-CARD = load("render/valid_follow_up_card.json")["tool_args"]
-METRIC = load("render/valid_metric_card.json")["tool_args"]
+
+CARD = honest(load("render/valid_follow_up_card.json")["tool_args"])
+METRIC = honest(load("render/valid_metric_card.json")["tool_args"])
 
 
 class _Transport:
@@ -145,7 +148,7 @@ def test_the_toolset_is_folded_in_only_for_a_session_with_a_viewer_that_advertis
     # draws surfaces (this one advertised no canvas renderer), and stays None where none does.
     from toolsets import spelled_unrestricted
     assert server._surface_session_toolsets("ui-1", None, None) == ([*spelled_unrestricted(), "ui_surfaces"], None)
-    assert server._surface_session_toolsets("ui-2", None, ["x"]) == (None, ["x", "ui_surfaces", "ui_canvas"])
+    assert server._surface_session_toolsets("ui-2", None, ["x"]) == (None, ["x", "ui_surfaces", "ui_canvas", "ui_mock"])
     # A selection that names it without a capable viewer loses it.
     assert server._surface_session_toolsets("ui-2", ["file", "ui_surfaces"], None) == (["file"], None)
 
@@ -180,7 +183,8 @@ def test_the_tool_is_in_the_agents_tool_list_exactly_when_the_toolset_is(gw):
     assert "ui_render" in with_surfaces and "ui_render" not in without and "ui_render" not in narrowed
     from toolsets import _HERMES_CORE_TOOLS, TOOLSETS
     assert "ui_render" not in _HERMES_CORE_TOOLS
-    assert [name for name, spec in TOOLSETS.items() if "ui_render" in spec["tools"]] == ["ui_surfaces"]
+    # ``ui_render_only`` lets delegation subtract the one tool from the bundle (1efd7634d9); viewer-negotiated too.
+    assert [name for name, spec in TOOLSETS.items() if "ui_render" in spec["tools"]] == ["ui_surfaces", "ui_render_only"]
     from tools.tool_search import is_deferrable_tool_name
     assert not is_deferrable_tool_name("ui_render")  # once offered it is a direct tool, never behind tool_search
 
@@ -193,7 +197,7 @@ def test_a_tool_refresh_keeps_the_build_time_decision(gw):
     assert server._carry_surface_toolset(built_with, ["file", "web"], None) == (["file", "web", "ui_surfaces"], None)
     gw.advertise()  # a viewer that attaches later does not change a built agent's tools
     assert server._carry_surface_toolset(built_without, ["file", "web"], None) == (["file", "web"], None)
-    assert server._carry_surface_toolset(unrestricted_without, None, []) == (None, ["ui_surfaces", "ui_canvas"])
+    assert server._carry_surface_toolset(unrestricted_without, None, []) == (None, ["ui_surfaces", "ui_canvas", "ui_mock"])
 
 
 # ── ui_render ───────────────────────────────────────────────────────────────
@@ -364,6 +368,21 @@ def test_get_returns_the_whole_surface_and_list_the_summaries(gw):
     assert gw.call("ui.surface.list", session_id="ui-2")["result"] == {"surfaces": [], "open_asks": []}
 
 
+def test_the_snapshot_and_a_get_carry_the_size_hint_and_a_list_row_does_not(gw):
+    gw.advertise()
+    metric = gw.render(METRIC, tool_call_id="call_2")
+    hint = load("render/valid_metric_card.json")["envelope"]["size_hint"]
+
+    (event, _sid, payload), = gw.emitted
+    got = gw.call("ui.surface.get", surface_id=metric["surface_id"])["result"]["surface"]
+    listed, = gw.call("ui.surface.list")["result"]["surfaces"]
+
+    assert event == "ui.surface.snapshot" and payload["surface"]["size_hint"] == hint == got["size_hint"]
+    assert hint["blocks"] == [{"kind": "text", "lines": 3}, {"kind": "rows", "count": 3}]
+    assert "size_hint" not in listed
+    server._contracts.check_payload(event, payload)
+
+
 def test_a_surface_survives_the_gateway_restarting(gw, monkeypatch):
     gw.advertise()
     card = gw.render()
@@ -450,7 +469,8 @@ def test_surface_events_are_ordinary_async_events_and_no_turn_recovery_page_exis
     assert not [name for name in server._methods if name.startswith("turn.")]
     from tui_gateway.contracts.registry import EVENTS
     assert {name for name in EVENTS if name.startswith("ui.surface.")} == {
-        "ui.surface.snapshot", "ui.surface.patch", "ui.surface.status", "ui.surface.removed"}
+        "ui.surface.snapshot", "ui.surface.patch", "ui.surface.status", "ui.surface.removed",
+        "ui.surface.stream", "ui.surface.stream_abort"}  # the last two only to clients that advertised streaming
 
 
 # ── actions ─────────────────────────────────────────────────────────────────

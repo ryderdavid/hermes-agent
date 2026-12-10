@@ -15,6 +15,8 @@ def build_kanban_policy(connection, params, config):
     from hermes_cli import kanban_db as kb
     from hermes_cli.profiles import resolve_profile_env
     from gateway.session_policy import build_policy
+    from hermes_cli import kanban_run_worker as run_worker
+    from hermes_cli.kanban_run_worker_sandbox import SandboxConfigError
     authority, actor = connection.authority, connection.actor
     if not connection.native_owner or 'session:create' not in actor.capabilities:
         raise RuntimeStoreError('permission_denied')
@@ -46,6 +48,19 @@ def build_kanban_policy(connection, params, config):
             if kb._retry_status_for_run(conn, task.id, task.current_run_id) == 'review':
                 # Same rule as the dispatcher's review lane: the reviewer always loads sdlc-review.
                 skills = list(dict.fromkeys([*skills, 'sdlc-review']))
+            # Epic-run cards run behind the run-worker boundary (beads-epic-runner Decision 15);
+            # ordinary cards are unchanged. Recorded once, before the worker starts.
+            boundary = None
+            if run_worker.run_card(conn, task.id) is not None:
+                from hermes_cli.kanban_epic_snapshot import board_root_for_db
+                from hermes_cli.kanban_run_worker_sandbox import artifacts_root, load_sandbox
+                # The attempt folder lives under the run artifacts root (kanban.run_worker).
+                root = artifacts_root(load_sandbox(config), board_root_for_db(path))
+                boundary = run_worker.prepare_boundary(
+                    conn, board_root=root, task_id=task.id,
+                    attempt=task.current_run_id, checkout=task.workspace_path, image='')
+    except (run_worker.RunWorkerError, SandboxConfigError) as exc:
+        raise RuntimeStoreError('invalid_kanban_claim', detail=str(exc)) from exc
     except (ValueError, OSError, sqlite3.Error) as exc:
         raise RuntimeStoreError('invalid_kanban_claim') from exc
     cwd = task.workspace_path
@@ -63,10 +78,37 @@ def build_kanban_policy(connection, params, config):
         skills=skills, goal_mode=task.goal_mode, goal_max_turns=task.goal_max_turns,
         goal_text='\n\n'.join(p for p in (task.title, task.body) if p), context=context,
         max_runtime_seconds=task.max_runtime_seconds, accept_hooks=True)
+    # Explicit limits (beads-epic-runner Decision 4): the card's override, else ``kanban.*`` config,
+    # else the placeholder defaults. The raw card fields above stay as they were for ordinary cards.
+    from hermes_cli.kanban_budget import card_limits
+    kanban_config = config.get('kanban') if isinstance(config, dict) else None
+    context['limits'] = card_limits(kanban_config, card_max_turns=task.goal_max_turns,
+                                    card_max_runtime_seconds=task.max_runtime_seconds).as_dict()
     context['db'] = str(path)
+    toolsets = tuple(sorted(set(policy.toolsets) | {'kanban'}))
+    if boundary is not None:
+        # Run cards write to the board only through the run handoff: no kanban toolset.
+        base = json.loads(policy.terminal_json or '{}')
+        boundary = run_worker.with_sandbox(boundary, config, base)
+        policy = run_worker.apply_to_policy(policy, boundary)
+        toolsets = policy.toolsets
+        context['run_worker'] = boundary.as_dict()
+        # The route's context cap (kanban.run_routes.<route>.context_length, or the local-route
+        # default), frozen with the attempt like its model; bind_worker_context applies it.
+        from hermes_cli.kanban_epic_routes import route_context
+        capped = route_context(kanban_config, task.provider_override, task.model_override)
+        if capped is not None:
+            context['route_context'] = capped
+        # The attempt's model-call cap (hermes-agent-dkt.76), frozen the same way: run cards are not
+        # goal cards, so ``card_max_turns`` never applies, and the profile's chat ``agent.max_turns``
+        # (unlimited by default) must not bound an unattended worker. worker_max_iterations applies it.
+        from hermes_cli.kanban_budget import run_worker_max_iterations
+        from hermes_cli.kanban_epic_routes import route_max_iterations
+        context['max_iterations'] = run_worker_max_iterations(
+            kanban_config, route_max_iterations=route_max_iterations(kanban_config, task.provider_override))
     request = json.loads(policy.request_json)
     request.update(source='kanban', board=board, task_id=task.id, run_id=task.current_run_id)
-    return replace(policy, source='kanban', platform='cli', toolsets=tuple(sorted(set(policy.toolsets) | {'kanban'})),
+    return replace(policy, source='kanban', platform='cli', toolsets=toolsets,
                    request_json=json.dumps(request, sort_keys=True), kanban_json=json.dumps(context)), private
 
 
@@ -170,6 +212,12 @@ def bind_worker_context(frame):
             env[key] = value
     if context['goal_mode']:
         env['HERMES_KANBAN_GOAL_MODE'] = '1'
+    if context.get('run_worker'):
+        from hermes_cli.kanban_run_worker import RunWorkerBoundary, worker_env
+        env.update(worker_env(RunWorkerBoundary.from_dict(context['run_worker'])))
+    # The attempt's route cap, if any, before the agent is built (agent/route_context_cap.py).
+    from agent.route_context_cap import bind_route_context
+    bind_route_context(context.get('route_context'))
     from hermes_cli.kanban_db_dispatch import _worker_terminal_timeout_env
     for key in ('TERMINAL_TIMEOUT', 'TERMINAL_MAX_FOREGROUND_TIMEOUT'):
         value = _worker_terminal_timeout_env(context['max_runtime_seconds'], os.environ.get(key))
@@ -200,6 +248,14 @@ def bind_worker_context(frame):
     _watch_submitter(Path(context['db']), context['run_id'])
     os.environ.update(env)
     os.chdir(context['workspace'])
+
+
+def worker_max_iterations(frame, default):
+    """The ``max_iterations`` a managed worker builds its agent with: a run card's frozen cap, else
+    ``default`` (the session's ``agent.max_turns``), so ordinary cards and chats are unchanged."""
+    context = json.loads((frame.get('policy') or {}).get('kanban_json') or 'null')
+    cap = context.get('max_iterations') if isinstance(context, dict) and context.get('run_worker') else None
+    return cap if isinstance(cap, int) and not isinstance(cap, bool) and cap > 0 else default
 
 
 _TURNS_DONE = threading.Event()
@@ -275,17 +331,33 @@ def _run_worker_turns(agent, frame, history):
                                           **({'task_id': task_id} if task_id else {}),
                                           **({'turn_author': author} if author is not None else {}))
     from hermes_cli.turn_exit import credential_failure_flags, turn_exit_code
-    code, last_output = 1, ''
+    from hermes_cli import kanban_provider_outages as outages
+    code, last_output, provider_error = 1, '', None
+    _install_test_fault(agent, frame, context)
     try:
         result = _run_task_turns(agent, frame, history, context)
         code = turn_exit_code(result, kanban_worker=True)
         last_output = str(result.get('final_response') or '')[-500:] if isinstance(result, dict) else ''
+        provider_error = outages.recognise_result(result)
         return result
     except Exception as exc:
         code = turn_exit_code(None, kanban_worker=True, **credential_failure_flags(exc))
+        provider_error = outages.recognise_exception(exc, provider=getattr(agent, 'provider', '') or '',
+                                                     model=getattr(agent, 'model', '') or '')
         raise
     finally:
-        _record_worker_result(context, code, last_output)
+        _record_worker_result(context, code, last_output, provider_error)
+
+
+def _install_test_fault(agent, frame, context):
+    """A test-only provider fault the worker's profile explicitly asked for (live acceptance of a
+    provider outage, ``hermes_cli.kanban_route_test_fault``). Never fails the worker."""
+    try:
+        from hermes_cli.kanban_route_test_fault import install_for_worker
+        install_for_worker(agent, frame, context)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception('kanban test fault: not installed')
 
 
 def record_start_failure(frame, exc):
@@ -295,10 +367,14 @@ def record_start_failure(frame, exc):
     if context is None:
         return
     from hermes_cli.turn_exit import credential_failure_flags, turn_exit_code
-    _record_worker_result(context, turn_exit_code(None, kanban_worker=True, **credential_failure_flags(exc)), '')
+    from hermes_cli.kanban_provider_outages import recognise_exception
+    policy = frame['policy']
+    _record_worker_result(context, turn_exit_code(None, kanban_worker=True, **credential_failure_flags(exc)), '',
+                          recognise_exception(exc, provider=policy.get('provider') or '',
+                                              model=policy.get('model') or ''))
 
 
-def _record_worker_result(context, code, last_output):
+def _record_worker_result(context, code, last_output, provider_error=None):
     _TURNS_DONE.set()
     import os
     from hermes_cli.kanban_db_connect import connect_closing
@@ -310,6 +386,17 @@ def _record_worker_result(context, code, last_output):
             kb._append_event(conn, context['task_id'], 'worker_result',
                 {'pid': os.getpid(), 'claim_lock': context['claim_lock'], 'exit_code': code,
                  'last_output': last_output}, run_id=context['run_id'])
+            if provider_error is not None:
+                # A run card's provider error, read by the attempt end (beads-epic-runner Decision 15):
+                # a recognised quota, sign-in or vendor error is a free outage that holds its route;
+                # anything else holds only this attempt. An ordinary card records nothing.
+                from hermes_cli.kanban_provider_outages import record_attempt_error
+                try:  # a savepoint: the exit code above is kept whatever happens here
+                    with kb.write_txn(conn, allow_nested=True):
+                        record_attempt_error(conn, context['task_id'], context['run_id'], provider_error)
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).exception('kanban provider error record failed')
 
 
 def record_worker_loss(policy, reason, *, pid=None, bound=False):
@@ -398,8 +485,10 @@ def _run_task_turns(agent, frame, history, context):
     # Same in-place retry as the one-shot CLI worker (agent/kanban_turn_recovery.py), but the
     # carrier is this frame's bound claim, never the owner process's environment.
     from agent.kanban_turn_recovery import recover_failed_kanban_turns
+    from hermes_cli.kanban_run_cards import is_run_card
+    run_card = is_run_card(context['task_id'], db_path=context.get('db'))
     recover_failed_kanban_turns(recover, lambda: result, task_id=context['task_id'],
-                                claim_check=lambda: _bound_claim_is_live(context))
+                                claim_check=lambda: _bound_claim_is_live(context), run_card=run_card)
     from hermes_cli.turn_exit import turn_exit_code
     # Only a settled turn may continue the goal loop: an exhausted or denied recovery reaches
     # the honest exit path without re-entering the model under an unprovable claim.
@@ -420,6 +509,7 @@ def _run_task_turns(agent, frame, history, context):
                                         turn_author=KANBAN_TURN_AUTHOR)
         return result.get('final_response', '')
     run_kanban_goal_loop(task_id=context['task_id'], goal_text=context['goal_text'], run_turn=turn,
-        task_status_fn=status, block_fn=block, max_turns=context['goal_max_turns'] or DEFAULT_MAX_TURNS,
-        first_response=result.get('final_response', ''))
+        task_status_fn=status, block_fn=block,
+        max_turns=(context.get('limits') or {}).get('max_turns') or context['goal_max_turns'] or DEFAULT_MAX_TURNS,
+        first_response=result.get('final_response', ''), run_card=run_card)
     return result

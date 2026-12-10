@@ -1,0 +1,5 @@
+@import url("data:image/png;base64,AAAA");
+.guide-card {
+  padding: var(--pk-space-3);
+  border-radius: var(--pk-radius-md);
+}

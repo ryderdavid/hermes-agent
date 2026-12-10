@@ -20,7 +20,9 @@ from ui_surfaces import a2ui
 from ui_surfaces.store import SurfaceStore
 
 CARD = load("render/valid_follow_up_card.json")["tool_args"]
-SURFACES = {"schema": 1, "renderers": {"a2ui": {"versions": ["1.0"], "catalogs": [a2ui.HERMES_CATALOG_ID]}}}
+# The fixtures replayed here are catalog version 1 payloads, so this viewer draws version 1 (as the app did
+# before catalog 1.1); test_ui_surfaces_catalog_versions.py covers version 1.1 viewers.
+SURFACES = {"schema": 1, "renderers": {"a2ui": {"versions": ["1.0"], "catalogs": [a2ui.HERMES_V1_CATALOG_ID]}}}
 
 
 class _Phone:

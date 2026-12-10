@@ -349,6 +349,13 @@ class GatewaySlashCommandsMixin(
         runnable_str = ", ".join(f"/{c}" for c in runnable) if runnable else t("gateway.shared.none_marker")
         return head + t("gateway.whoami.tier_user", commands=runnable_str)
 
+    async def _handle_epic_command(self, event: MessageEvent) -> str:
+        """Handle /epic: status, pause, resume and answers for the epic run this chat started
+        (hermes-agent-dkt.26; ``gateway/epic_run_chat.py``). Allowed while an agent runs: it reads
+        and writes the board only, never agent state."""
+        from gateway.epic_run_chat import handle_epic_command
+        return await handle_epic_command(self, event)
+
     async def _handle_kanban_command(self, event: MessageEvent) -> str:
         """Handle /kanban — delegate to the shared kanban CLI (DB work in a thread pool). Allowed
         while an agent runs: the board is profile-agnostic and never touches agent state."""

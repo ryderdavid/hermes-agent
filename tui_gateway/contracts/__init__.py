@@ -2,6 +2,7 @@
 module is listed here so the generator and the runtime see the same catalog."""
 
 from . import (
+    assist,
     billing_delegation_pets,
     common,
     config_free_tier_control,
@@ -9,18 +10,25 @@ from . import (
     connectors_operation,
     display,
     events,
+    gemini,
     groups_bot_relay,
     i18n,
+    keys,
     liveness,
     machine,
     profiles_vault_complete_foreign_subagents,
+    project_board,
     projects_pets,
     prompt_voice,
+    scope,
+    selfbuild,
     server_requests,
     sessions,
     tools_commands,
     tools_mcp_plugins,
     ui_canvas,
+    ui_mcp_apps,
+    ui_mock,
     ui_surfaces,
 )
 from . import canonical

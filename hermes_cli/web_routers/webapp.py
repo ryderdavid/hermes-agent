@@ -204,9 +204,21 @@ def mint_socket_ticket(identity: dict, socket: str, *, session_token: str | None
 
 def _socket_ticket_response(request: Request, identity: dict, socket: str, session_token: str | None,
                             profile_home: str | None = None) -> JSONResponse:
+    """The minted ticket, or past the peer's budget (shared with ``/api/auth/ws-ticket``,
+    ``dashboard_auth.ticket_rate_limit``) 429 with ``Retry-After`` and a coalesced audit line."""
+    from hermes_cli.dashboard_auth import ticket_rate_limit
+    from hermes_cli.dashboard_auth.audit import AuditEvent, audit_log
+    from hermes_cli.dashboard_auth.request_utils import client_ip
     from hermes_cli.dashboard_auth.ws_tickets import TTL_SECONDS
     from hermes_cli.webapp_sign_in import sign_in_of
 
+    ip = client_ip(request)
+    retry_after = ticket_rate_limit.retry_after(ip)
+    if retry_after:
+        audit_log(AuditEvent.WS_TICKET_RATE_LIMITED, provider=identity["provider"],
+                  user_id=identity["user_id"], socket=socket, ip=ip)
+        raise HTTPException(status_code=429, detail="Too many socket tickets. Try again shortly.",
+                            headers={"Retry-After": str(retry_after)})
     ticket = mint_socket_ticket(identity, socket, session_token=session_token, sign_in=sign_in_of(request),
                                 profile_home=profile_home)
     return JSONResponse({"ticket": ticket, "ttl_seconds": TTL_SECONDS}, headers={"Cache-Control": "no-store"})

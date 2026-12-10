@@ -140,6 +140,11 @@ def reset_current_observability_context(tokens: _Tokens) -> None:
     _approval_turn_id.reset(turn_token)
 
 
+def get_current_turn_id() -> str:
+    """The agent turn of the tool call in progress (``""`` outside one or for direct callers)."""
+    return _approval_turn_id.get() or ""
+
+
 def get_current_session_key(default: str = "default") -> str:
     """Return the active session key: approval contextvar → session_context → os.environ."""
     if session_key := _approval_session_key.get():

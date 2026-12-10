@@ -1,0 +1,171 @@
+{
+  "description": "Propose a run of a Beads epic for the person to confirm. Use it when the person asks to implement (run, build) an epic, e.g. \"implement epic X and deploy it to staging\". Reads the epic's open child issues from Beads and the fork branch, and returns the proposal in plain words (`text`) with its `digest`: repository, fork branch, staging, deploy grant, worker route, each required issue with its criteria and probes, the expected width and why, and the unresolved choices. Call it first with what you know; then fill what it reports missing (a probe per criterion, routes, scopes, the OpenSpec change folder) by calling it again with `revise` set to the last digest. Show `text` to the person as it is and stop: wait for their yes before calling epic_run_confirm. Calling this again replaces the earlier proposal, which then needs a new yes.",
+  "name": "epic_run_propose",
+  "parameters": {
+    "properties": {
+      "change_dir": {
+        "description": "The OpenSpec change folder (relative to the repository, or absolute) frozen as the run's snapshot.",
+        "type": "string"
+      },
+      "criteria": {
+        "additionalProperties": {
+          "items": {
+            "properties": {
+              "criterion": {
+                "type": "string"
+              },
+              "probe": {
+                "properties": {
+                  "check": {
+                    "description": "What the probe checks.",
+                    "type": "string"
+                  },
+                  "command": {
+                    "description": "The command to run, when there is one.",
+                    "type": "string"
+                  },
+                  "expected": {
+                    "description": "The expected result.",
+                    "type": "string"
+                  },
+                  "observer": {
+                    "description": "For an observation: who makes it (default owner).",
+                    "type": "string"
+                  },
+                  "where": {
+                    "enum": [
+                      "checkout",
+                      "staging",
+                      "observation"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "check",
+                  "expected",
+                  "where"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "criterion"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "description": "Issue ID -> its acceptance criteria, each with a probe. Without an entry, the issue's Beads criteria are used, with no probe.",
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "default_route": {
+        "description": "Worker provider and model for every issue.",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model"
+        ],
+        "type": "object"
+      },
+      "deploy_grant": {
+        "description": "True only when the person asked for a staging deploy.",
+        "type": "boolean"
+      },
+      "epic_id": {
+        "description": "The Beads epic, e.g. bd-12.",
+        "type": "string"
+      },
+      "fork_branch": {
+        "description": "Branch the run integrates into. Default: the repository's current branch.",
+        "type": "string"
+      },
+      "questions": {
+        "description": "Choices you could not resolve, for the person.",
+        "items": {
+          "properties": {
+            "blocking": {
+              "type": "boolean"
+            },
+            "question": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "question"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "repo_path": {
+        "description": "Local path of the repository that holds the epic's Beads issues. Default: this chat's working directory.",
+        "type": "string"
+      },
+      "required": {
+        "description": "Only these open child issues (default: all of them).",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "revise": {
+        "description": "Digest of this chat's latest proposal to start from; the fields given here replace its values.",
+        "type": "string"
+      },
+      "route_overrides": {
+        "additionalProperties": {
+          "properties": {
+            "model": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "provider",
+            "model"
+          ],
+          "type": "object"
+        },
+        "description": "Issue ID -> route, for issues that use another route.",
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "scopes": {
+        "additionalProperties": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "description": "Issue ID -> repository paths it may change.",
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "staging_target": {
+        "description": "The named staging target.",
+        "type": "string"
+      },
+      "width_limit": {
+        "description": "Most issues running at once.",
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
+    "required": [],
+    "type": "object"
+  }
+}

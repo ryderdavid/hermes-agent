@@ -1,0 +1,9 @@
+name: google-ai-ultra-provider
+kind: model-provider
+version: 1.0.2+fork.1
+description: Google AI Ultra plan (sign in with Google; vendored from the official google plugin, off by default)
+author: Nous Research (vendored and gated by this fork; see NOTICE)
+# Upstream's manifest says `requires_hermes: ">=0.23.6"`; this fork reports 0.23.0. The line is left
+# out on purpose rather than satisfied by changing the core version: bundled provider plugins are not
+# version-gated, and the capabilities upstream needs from 0.23.6 were backported one by one. They are
+# listed in NOTICE ("Core capabilities this plugin needs") and in openspec/changes/google-ai-ultra/design.md.

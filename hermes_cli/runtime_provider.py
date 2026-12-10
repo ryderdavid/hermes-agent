@@ -1001,6 +1001,11 @@ def _resolve_requested_shortcuts(requested_provider, explicit_api_key, explicit_
                                               target_model=target_model)
     if requested_provider in _VERTEX_NAMES:
         return _resolve_vertex_runtime(requested_provider)
+    from agent.antigravity_route import antigravity_runtime, is_antigravity_provider
+    if is_antigravity_provider(requested_provider):
+        # Route A (gemini-chat-routes GR1/GR12): agy owns its sign-in, so there is no credential to find and no
+        # rung below may run (they end on OpenRouter's key). Never raises AuthError: no fallback chain walks.
+        return antigravity_runtime(requested_provider)
     return None
 
 
@@ -1062,6 +1067,10 @@ def resolve_runtime_provider(*, requested: Optional[str] = None, explicit_api_ke
     requested_provider = resolve_requested_provider(requested)
     from hermes_cli.left_core_migration import recover_for_provider
     recover_for_provider(requested_provider)  # a provider whose plugin left core: install it before resolving
+    from agent import gemini_route
+    if gemini_route.is_gemini_provider(requested_provider):
+        # Route B: off unless the owner turned it on; its key is a 1Password reference (GR13, GR14).
+        gemini_route.require_available()
     _raise_if_provider_disabled(requested_provider)
     # Same alias expansion the auxiliary client applies, so ``provider: openai`` means one thing on
     # every path (background review, curator, MoA slots, delegation) instead of "Unknown provider".
@@ -1071,6 +1080,10 @@ def resolve_runtime_provider(*, requested: Optional[str] = None, explicit_api_ke
     requested_provider, explicit_base_url = expand_direct_api_alias(requested_provider, explicit_base_url)
     _raise_if_local_alias_missing_endpoint(requested_provider, explicit_base_url)
     runtime = next(r for r in _ladder_rungs(requested_provider, explicit_api_key, explicit_base_url, target_model) if r)
+    if gemini_route.is_gemini_provider(runtime.get("provider")):
+        # Any rung that landed on gemini ("auto", a pool entry): same gate, and never an env, pool or
+        # explicit key — the runtime carries the placeholder the metered client swaps at send time.
+        runtime = gemini_route.gate_runtime(runtime)
     _raise_for_credentialless_bare_custom(requested_provider, runtime)
     # model.openai_runtime is applied ONCE, after the ladder: every rung (pool, OAuth store,
     # explicit --api-key/--base-url, env key) hardcodes the wire api_mode for openai/openai-codex,
@@ -1106,6 +1119,19 @@ def _raise_for_credentialless_bare_custom(requested_provider: str, runtime: dict
         provider=requested_provider,
         code="missing_api_key",
     )
+
+
+def _raise_if_subscription_route_not_ready(provider: str, requested_provider: str) -> None:
+    """A subscription route the user named (a profile with ``subscription_not_ready``, e.g. the
+    Google AI Ultra plan) that reached the end of the ladder has no usable sign-in. Refuse, so its
+    model ids are never sent to the OpenRouter fallback under the route's name."""
+    if requested_provider == "auto":
+        return
+    from providers import get_provider_profile
+    not_ready = getattr(get_provider_profile(provider), "subscription_not_ready", None)
+    message = not_ready() if callable(not_ready) else None
+    if message:
+        raise AuthError(message, provider=provider, code="subscription_route_not_ready", relogin_required=False)
 
 
 def _ladder_rungs(requested_provider, explicit_api_key, explicit_base_url, target_model):
@@ -1147,6 +1173,7 @@ def _ladder_rungs(requested_provider, explicit_api_key, explicit_base_url, targe
     pconfig = PROVIDER_REGISTRY.get(provider)
     if pconfig and pconfig.auth_type == "api_key":
         yield _api_key_provider_runtime(provider, pconfig, requested_provider, model_cfg, target_model)
+    _raise_if_subscription_route_not_ready(provider, requested_provider)
     fallback = _openrouter_fallback(requested_provider, explicit_api_key, explicit_base_url)
     if swallowed_auth_error is not None and not fallback.get("api_key"):
         fallback["auth_error"] = swallowed_auth_error

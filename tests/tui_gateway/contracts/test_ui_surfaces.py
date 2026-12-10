@@ -2,10 +2,14 @@
 the widened ``client.capabilities``, the capability keys, the three RPCs and the four events."""
 
 import pytest
+from pydantic import ConfigDict
 
+from tests.ui_surfaces.conftest import load
 from tui_gateway import server
+from tui_gateway.contracts.base import JsonValue
 from tui_gateway.contracts.common import SessionLiveInfo
 from tui_gateway.contracts.registry import EVENTS, METHODS, ContractViolation, check_payload, check_result, validate_params
+from tui_gateway.contracts.ui_surfaces import SurfaceSummary
 from ui_surfaces import a2ui, limits
 from ui_surfaces.envelope import Surface
 
@@ -39,12 +43,14 @@ def test_session_info_carries_the_surface_keys_and_validates():
     assert SessionLiveInfo.model_validate(info).capabilities == info["capabilities"]
     assert tuple(server.SURFACE_CAPABILITIES) == (
         "ui.surfaces", "ui.a2ui", "ui.ask", "ui.canvas", "ui.canvas.create", "ui.canvas.actions",
-        "ui.canvas.selection", "ui.canvas.patch_meta")
+        "ui.canvas.selection", "ui.canvas.patch_meta", "ui.mock", "ui.mock.comment_frame", "ui.vega_lite",
+        "ui.mcp_apps")
     # A capability is advertised only with what it names registered on this gateway.
     assert all(name in METHODS and name in server._methods
                for name in ("ui.surface.get", "ui.surface.list", "ui.surface.action"))
     from toolsets import TOOLSETS
-    assert TOOLSETS["ui_surfaces"]["tools"] == ["ui_render", "ui_ask"]
+    # design_artifact_export rides the same negotiation, gated again by design_artifacts.enabled.
+    assert TOOLSETS["ui_surfaces"]["tools"] == ["ui_render", "ui_ask", "design_artifact_export"]
 
 
 def test_the_envelope_a_store_produces_matches_its_contract():
@@ -61,6 +67,34 @@ def test_the_envelope_a_store_produces_matches_its_contract():
         check_result(METHODS["ui.surface.get"], {"surface": {**whole, "status": "sleeping"}})
     with pytest.raises(ContractViolation):
         check_result(METHODS["ui.surface.get"], {"surface": {**whole, "session_id": "ui-1"}})
+
+
+class _OlderClientEnvelope(SurfaceSummary):
+    """The envelope as a client written before ``size_hint`` reads it: the old fields, unknown keys ignored."""
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+    payload: JsonValue
+
+
+def test_size_hint_is_optional_on_the_wire_and_an_older_client_ignores_it():
+    hinted = load("render/valid_metric_card.json")["envelope"]
+    bare = {key: value for key, value in hinted.items() if key != "size_hint"}
+
+    assert hinted["size_hint"]["blocks"]
+    for envelope in (hinted, bare):  # optional both ways: an older gateway sends none
+        check_result(METHODS["ui.surface.get"], {"surface": envelope})
+        check_payload("ui.surface.snapshot", {"surface": envelope})
+    # An older client reads the same surface from either, and nothing else in the envelope moved.
+    assert _OlderClientEnvelope.model_validate(hinted).model_dump() == _OlderClientEnvelope.model_validate(bare).model_dump()
+    assert list(bare) == list(SURFACE.envelope())
+    assert list(hinted).index("size_hint") == list(hinted).index("payload") + 1
+    # What the gateway sends is checked: a list row never carries a hint, and a hint has the declared shape.
+    with pytest.raises(ContractViolation):
+        check_result(METHODS["ui.surface.list"], {
+            "surfaces": [{key: value for key, value in hinted.items() if key != "payload"}], "open_asks": []})
+    for bad in ({"v": 1, "blocks": [{"kind": "sparkle"}]}, {"blocks": []}, {"v": 1, "blocks": [{"kind": "text", "px": 40}]}):
+        with pytest.raises(ContractViolation):
+            check_result(METHODS["ui.surface.get"], {"surface": {**hinted, "size_hint": bad}})
 
 
 def test_action_params_and_results_are_declared():

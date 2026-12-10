@@ -1,0 +1,26 @@
+{
+  "android-m3e": {
+    "file": "m3e.css",
+    "version": "1+1b70c32af1",
+    "label": "Android",
+    "floor": 48
+  },
+  "ios-26": {
+    "file": "ios26.css",
+    "version": "1+98e1ccd98f",
+    "label": "iOS",
+    "floor": 44
+  },
+  "macos-26": {
+    "file": "macos26.css",
+    "version": "1+427e66f2c9",
+    "label": "macOS",
+    "floor": 22
+  },
+  "web-saas": {
+    "file": "websaas.css",
+    "version": "1+734f43ad1a",
+    "label": "Web",
+    "floor": 28
+  }
+}

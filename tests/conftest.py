@@ -425,6 +425,9 @@ def _hermetic_environment(tmp_path, tmp_path_factory, monkeypatch):
     # makes ensure() raise FeatureUnavailable immediately instead.
     # extras tests override this var in both directions.
     monkeypatch.setenv("HERMES_DISABLE_LAZY_INSTALLS", "1")
+    # LM Studio read progress tails the real ``lms log stream`` on this machine; tests that want it
+    # turn it back on with a fake process (tests/agent/test_lmstudio_read_watch.py).
+    monkeypatch.setenv("HERMES_LMSTUDIO_READ_PROGRESS", "0")
 
     # 5. Reset plugin singleton so tests don't leak plugins from
     #    ~/.hermes/plugins/ (which, per step 3, is now empty — but the
@@ -461,6 +464,25 @@ def _reset_foreground_exit_fence():
     yield
     if (base := sys.modules.get("tools.environments.base")) is not None:
         base._exit_fenced = False
+
+
+@pytest.fixture(autouse=True)
+def _reset_ws_peer_admission():
+    """Per-peer /api/ws admission counts live for the process: a test's sockets must not count against the next."""
+    yield
+    if (admission := sys.modules.get("tui_gateway.ws_admission")) is not None:
+        admission.reset_admission()
+
+
+@pytest.fixture(autouse=True)
+def _reset_dashboard_auth_burst_state():
+    """The socket-ticket throttle and the audit log's open handle and pending counts live for the
+    process: one test's tickets must not count against, or be written into, the next."""
+    yield
+    if (limiter := sys.modules.get("hermes_cli.dashboard_auth.ticket_rate_limit")) is not None:
+        limiter.reset()
+    if (audit := sys.modules.get("hermes_cli.dashboard_auth.audit")) is not None:
+        audit._reset_for_tests()
 
 
 @pytest.fixture(autouse=True)
@@ -806,6 +828,23 @@ def _state_db_write_guard(request, monkeypatch):
 _TUI_SERVER_MODULE = "tui_gateway.server"
 
 
+def _initialized_tui_server():
+    """``tui_gateway.server`` from ``sys.modules`` once its import has finished, else None.
+
+    A module another thread is still importing is already in ``sys.modules`` but has
+    none of its globals yet (CPython marks it ``__spec__._initializing``; reading a
+    missing global raises "partially initialized module ... circular import"). Seen
+    when a test's leftover agent-build thread re-imports a server module that the
+    test's ``patch.dict("sys.modules")`` import window evicted. Such a copy holds
+    only import-time defaults, so there is nothing of this test's to snapshot or
+    reset; a failed import is removed from ``sys.modules`` and is not hidden here.
+    """
+    mod = sys.modules.get(_TUI_SERVER_MODULE)
+    if mod is None or getattr(getattr(mod, "__spec__", None), "_initializing", False):
+        return None
+    return mod
+
+
 def _teardown_tui_server_sessions(mod) -> None:
     """Close leftover sessions through the production teardown boundary.
 
@@ -821,7 +860,7 @@ def _teardown_tui_server_sessions(mod) -> None:
 
 @pytest.fixture(autouse=True)
 def _reset_tui_gateway_server_state():
-    mod = sys.modules.get(_TUI_SERVER_MODULE)
+    mod = _initialized_tui_server()
     snapshot = None
     if mod is not None:
         snapshot = {
@@ -833,7 +872,7 @@ def _reset_tui_gateway_server_state():
 
     yield
 
-    mod = sys.modules.get(_TUI_SERVER_MODULE)
+    mod = _initialized_tui_server()
     if mod is None:
         return
 
@@ -1683,3 +1722,16 @@ def real_bash() -> str:
             if candidate.exists():
                 return str(candidate)
     return found or "bash"
+
+
+@pytest.fixture
+def epic_beads_healthy(monkeypatch):
+    """Treat every epic run's Beads as healthy, for run tests that are not about Beads.
+
+    Run admission refuses a run card until its run has a healthy Beads check
+    (hermes-agent-y2n wired into dkt.15). Use it with
+    ``pytestmark = pytest.mark.usefixtures("epic_beads_healthy")``.
+    """
+    from hermes_cli import kanban_run_admission as _adm
+    monkeypatch.setattr(_adm, "_DEFAULT_CHECKS_INSTALLED", True)
+    monkeypatch.setitem(_adm._CHECKS, "beads_health", (_adm.BEADS_UNAVAILABLE, lambda conn, member: None))

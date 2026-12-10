@@ -120,12 +120,11 @@ def test_a_follow_up_steered_into_the_running_turn_is_answered_in_that_turn(gw, 
 
 
 def test_a_card_action_names_its_turn_too(gw, live):
-    from tests.ui_surfaces.conftest import load
     from tools.ui_render_tool import ui_render_tool
     tokens = server._set_session_context("chat", ui_session_id="ui-1")
     try:
         import json
-        card = json.loads(ui_render_tool(load("render/valid_follow_up_card.json")["tool_args"]))
+        card = json.loads(ui_render_tool(surface_tests.CARD))
     finally:
         server._clear_session_context(tokens)
     result = gw.call("ui.surface.action", surface_id=card["surface_id"], revision=1, action="pick_option",

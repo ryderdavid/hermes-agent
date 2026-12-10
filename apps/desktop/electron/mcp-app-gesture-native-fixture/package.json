@@ -1,0 +1,6 @@
+{
+  "name": "mcp-app-gesture-native-fixture",
+  "private": true,
+  "type": "module",
+  "main": "../mcp-app-gesture-native.test.mjs"
+}

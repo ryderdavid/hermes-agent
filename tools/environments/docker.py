@@ -34,7 +34,7 @@ from tools.environments.docker_egress import (
     check_forward_env_collisions, merge_egress_env,
 )
 from tools.environments.docker_ownership import (
-    hand_back_sandbox_files, reclaim_sandbox_files, strip_sandbox_privileges)
+    docker_cli, hand_back_sandbox_files, reclaim_sandbox_files, strip_sandbox_privileges)
 from tools.environments.path_utils import sanitize_task_id_for_path
 from tools.environments.remote_common import (
     bash_argv, client_env_with, load_hermes_env_vars, prepend_unset, resolve_passthrough_env, run_capture)
@@ -414,7 +414,7 @@ def _image_uses_init_entrypoint(docker_exe: str, image: str) -> bool:
     with ``--init`` and a noexec /run). Any inspection failure, including an image not yet
     pulled, returns False and keeps the hardened defaults."""
     result = _docker_query(
-        [docker_exe, "image", "inspect", image, "--format", "{{json .Config.Entrypoint}}"], timeout=15,
+        [*docker_cli(docker_exe), "image", "inspect", image, "--format", "{{json .Config.Entrypoint}}"], timeout=15,
         fail="Docker: could not inspect entrypoint for %s: %s", fail_args=(image,),
         nonzero="Docker: image inspect for %s returned %d (stderr=%s)",
         exc_types=(subprocess.SubprocessError, OSError))
@@ -447,9 +447,45 @@ def _resolve_host_user_spec() -> Optional[str]:
 
 _storage_opt_ok: Optional[bool] = None  # cached result across instances
 _cgroup_limits_ok: Optional[bool] = None  # cached result across instances
+# The same answers for a daemon chosen by global flags (``--host`` / ``--context``), keyed by them.
+_storage_opt_by_target: dict[tuple[str, ...], bool] = {}
+_cgroup_limits_by_target: dict[tuple[str, ...], bool] = {}
 
 
-def _cgroup_limits_available(image: str) -> bool:
+def _label_args(labels: Optional[dict]) -> list[str]:
+    return [arg for k, v in (labels or {}).items() for arg in ("--label", f"{k}={v}")]
+
+
+_LABEL_KEY_RE = re.compile(r"[a-z0-9][a-z0-9.-]{0,62}")
+
+
+def _validated_labels(labels) -> dict[str, str]:
+    """Extra container labels as ``{key: value}``; malformed entries are dropped with a warning."""
+    if not labels:
+        return {}
+    if not isinstance(labels, dict):
+        logger.warning("docker labels config is not a dict: %r", labels)
+        return {}
+    valid = {}
+    for key, value in labels.items():
+        if not isinstance(key, str) or not _LABEL_KEY_RE.fullmatch(key) or not isinstance(value, (str, int)):
+            logger.warning("Ignoring invalid docker label %r=%r", key, value)
+            continue
+        valid[key] = _sanitize_label_value(str(value))
+    return valid
+
+
+def _docker_target_args(docker_host: str = "", docker_context: str = "") -> list[str]:
+    """``docker`` global flags selecting a daemon; a host wins over a context, none = the
+    environment's (``DOCKER_HOST`` / the current context)."""
+    host, context = (docker_host or "").strip(), (docker_context or "").strip()
+    if host:
+        return ["--host", host]
+    return ["--context", context] if context else []
+
+
+def _cgroup_limits_available(image: str, docker_cmd: Optional[list[str]] = None,
+                             labels: Optional[dict] = None) -> bool:
     """Probe once per process whether ``--cpus``/``--memory``/``--pids-limit`` work here, via a
     throwaway ``sleep 0`` container from *image* (no extra pull). Without delegated cgroup
     controllers (unprivileged LXCs, rootless) these flags fail every start with exit 126;
@@ -457,25 +493,34 @@ def _cgroup_limits_available(image: str) -> bool:
     that could not run (auto-pull past the timeout, daemon cold-start, manifest/pull error)
     says nothing about cgroup support, so it degrades this spawn and is retried on the next."""
     global _cgroup_limits_ok
-    if _cgroup_limits_ok is not None:
-        return _cgroup_limits_ok
+    target = tuple((docker_cmd or [])[1:])
+    cached = _cgroup_limits_by_target.get(target) if target else _cgroup_limits_ok
+    if cached is not None:
+        return cached
 
-    docker_exe = find_docker()
+    docker_exe = docker_cmd[0] if docker_cmd else find_docker()
     if not docker_exe or not image:
         return False  # not cached: docker may appear later in this process
 
+    def remember(ok: bool) -> bool:
+        global _cgroup_limits_ok
+        if target:
+            _cgroup_limits_by_target[target] = ok
+        else:
+            _cgroup_limits_ok = ok
+        return ok
+
     try:
         result = run_capture(
-            [docker_exe, "run", "--rm", "--cpus", "0.5", "--memory", "64m", "--pids-limit", "32",
-             image, "sleep", "0"],
+            [docker_exe, *target, "run", "--rm", *_label_args(labels),
+             "--cpus", "0.5", "--memory", "64m", "--pids-limit", "32", image, "sleep", "0"],
             timeout=60)
     except Exception as e:
         logger.warning("Cgroup limit probe failed; containers run without "
                        "CPU/memory/PID limits until a probe succeeds: %s", e)
         return False
     if result.returncode == 0:
-        _cgroup_limits_ok = True
-        return True
+        return remember(True)
     stderr = (result.stderr or "").strip()
     if "cgroup" not in stderr.lower():
         # Pull/manifest/daemon errors say nothing about cgroup support: not cached.
@@ -484,7 +529,7 @@ def _cgroup_limits_available(image: str) -> bool:
             "Containers run without CPU/memory/PID limits until a probe succeeds.",
             result.returncode, stderr[:500])
         return False
-    _cgroup_limits_ok = False
+    remember(False)
     logger.warning(
         "Cgroup resource limits (--cpus/--memory/--pids-limit) not "
         "available in this environment. Containers will run without "
@@ -499,9 +544,10 @@ def _docker_unavailable(log_msg: str, *log_args, error: str, hint: str, exc_info
     return EnvironmentConnectionError(error, retry_hint=hint)
 
 
-def _ensure_docker_available() -> None:
-    """Fail fast with an ``EnvironmentConnectionError`` when the docker CLI/daemon is unusable."""
-    docker_exe = find_docker()
+def _ensure_docker_available(docker_cmd: Optional[list[str]] = None) -> None:
+    """Fail fast with an ``EnvironmentConnectionError`` when the docker CLI/daemon is unusable.
+    *docker_cmd* (executable plus ``--host`` / ``--context``) checks that daemon instead."""
+    docker_exe = docker_cmd[0] if docker_cmd else find_docker()
     if not docker_exe:
         raise _docker_unavailable(
             "Docker backend selected but no docker executable was found in PATH "
@@ -510,7 +556,7 @@ def _ensure_docker_available() -> None:
                   "Install Docker and ensure the 'docker' command is available.",
             hint="Install Docker (or fix PATH) and retry, or run `hermes setup terminal` to switch to Local.")
     try:
-        result = run_capture([docker_exe, "version"], timeout=5)
+        result = run_capture([docker_exe, *(docker_cmd or [])[1:], "version"], timeout=5)
     except FileNotFoundError:
         raise _docker_unavailable(
             "Docker backend selected but the resolved docker executable '%s' could not be executed.",
@@ -675,7 +721,12 @@ class DockerEnvironment(BaseEnvironment):
         shm_size: str = _DEFAULT_SHM_SIZE,
         shared_container_key: str = "",
         snap_compat: bool = False,
-        image_pinned: bool = False):
+        image_pinned: bool = False,
+        sealed: bool = False,
+        required_paths: list | None = None,
+        docker_host: str = "",
+        docker_context: str = "",
+        labels: dict | None = None):
         if cwd == "~":
             cwd = "/root"
         super().__init__(cwd=cwd, timeout=timeout)
@@ -685,7 +736,10 @@ class DockerEnvironment(BaseEnvironment):
         # (docker + container_persistent: false): removed at session close/idle timeout.
         self._session_scoped = False
         self._task_id = task_id
-        self._forward_env = _normalize_forward_env_names(forward_env)
+        # Sealed (epic-run workers): no credential/skill/cache mounts and no implicit env passthrough;
+        # only the configured volumes and docker_env reach the container.
+        self._sealed = bool(sealed)
+        self._forward_env = [] if self._sealed else _normalize_forward_env_names(forward_env)
         self._env = _normalize_env_dict(env)
         self._init_unset_passthrough_names: tuple[str, ...] = ()
         self._container_id: Optional[str] = None
@@ -699,7 +753,15 @@ class DockerEnvironment(BaseEnvironment):
             logger.warning("docker_volumes config is not a list: %r", volumes)
             volumes = []
 
-        _ensure_docker_available()
+        # Resolved once so it works when /usr/local/bin is not in PATH (macOS services).
+        self._docker_exe = find_docker() or "docker"
+        # Global flags selecting the daemon (epic-run workers: kanban.run_worker.docker_host/context);
+        # none = whatever the environment's Docker points at.
+        self._docker_args = _docker_target_args(docker_host, docker_context)
+        # Extra labels on every container this environment creates (epic-run workers:
+        # hermes-epic-runner=1). The labels below that identify Hermes containers always win.
+        self._extra_labels = _validated_labels(labels)
+        _ensure_docker_available(self._docker_cmd if self._docker_args else None)
 
         resource_args = self._resource_args(image, cpu, memory, disk, network, shm_size, extra_args)
         volume_args, writable_args = self._mount_args(volumes, host_cwd, auto_mount_cwd, task_id)
@@ -710,21 +772,19 @@ class DockerEnvironment(BaseEnvironment):
                 mount, cwd)
             cwd = mount
             self.cwd = mount
-        volume_args.extend(_readonly_skill_mount_args())
+        if not self._sealed:
+            volume_args.extend(_readonly_skill_mount_args())
         egress_label, egress_volume_args, egress_host_args, env_args, validated_extra = (
             self._egress_and_env_args(extra_args))
         volume_args.extend(egress_volume_args)
         user_args = _host_user_args(run_as_host_user)
-
-        # Resolved once so it works when /usr/local/bin is not in PATH (macOS services).
-        self._docker_exe = find_docker() or "docker"
 
         # s6-overlay images (e.g. hermes-agent:latest) already use /init as PID 1 and exec
         # /run/s6/basedir/bin/init during startup. For those images we must (a) skip Docker's --init (two
         # competing PID-1 inits) and (b) mount /run with exec instead of noexec, or s6 stage0 dies with exit
         # 126 "Permission denied". Detected once here; defaults are kept on any inspection failure. See
         # issue #34628.
-        image_uses_s6_init = _image_uses_init_entrypoint(self._docker_exe, image)
+        image_uses_s6_init = _image_uses_init_entrypoint(self._docker_cmd, image)
         if image_uses_s6_init:
             logger.info(
                 "Docker: image %s uses /init (s6-overlay) as entrypoint — "
@@ -752,6 +812,7 @@ class DockerEnvironment(BaseEnvironment):
         profile_name = _container_identity(shared_container_key)
         task_label = _sanitize_label_value(task_id)
         self._labels = {
+            **self._extra_labels,
             "hermes-agent": "1",
             "hermes-task-id": task_label,
             "hermes-profile": profile_name,
@@ -775,14 +836,44 @@ class DockerEnvironment(BaseEnvironment):
         if not reused:
             self._container_id = self._docker_run(cwd)
         else:  # it never stopped, so no teardown stripped what it left
-            strip_sandbox_privileges(self._docker_exe, self._container_id)
-        reclaim_sandbox_files(self._docker_exe, self._container_id, self._sandbox_mounts)
+            strip_sandbox_privileges(self._docker_cmd, self._container_id)
+        reclaim_sandbox_files(self._docker_cmd, self._container_id, self._sandbox_mounts)
+        self._check_required_paths(required_paths)
 
         # Init-time env forwarding args seed the snapshot.
         self._init_env_args = self._build_init_env_args()
         self.init_session()
 
+    @property
+    def _docker_cmd(self) -> list[str]:
+        """The docker client argv prefix: the executable plus the daemon-selecting flags."""
+        return [self._docker_exe, *getattr(self, "_docker_args", ())]
+
     # --- __init__ helpers ---
+    def _check_required_paths(self, required_paths) -> None:
+        """Fail closed when a path the caller mounted is missing in the container. A VM that does
+        not share the host folder (Colima without the home mount) silently binds an empty
+        directory instead of erroring, which would hand a worker an empty checkout. An entry is a
+        path or ``{"path": ..., "hint": ...}``; the hint (what to change) joins the error."""
+        missing, hints = [], []
+        for entry in required_paths or ():
+            path, hint = (entry.get("path"), entry.get("hint")) if isinstance(entry, dict) else (entry, None)
+            if not isinstance(path, str) or not path:
+                continue
+            probe = subprocess.run([*self._docker_cmd, "exec", self._container_id, "test", "-e", path],
+                                   capture_output=True, timeout=30, stdin=subprocess.DEVNULL, check=False)
+            if probe.returncode != 0:
+                missing.append(path)
+                if isinstance(hint, str) and hint and hint not in hints:
+                    hints.append(hint)
+        if missing:
+            subprocess.run([*self._docker_cmd, "rm", "-f", self._container_id],
+                           capture_output=True, timeout=30, stdin=subprocess.DEVNULL, check=False)
+            self._container_id = None
+            raise RuntimeError(
+                "Docker: mounted paths are not visible inside the container (is the folder shared "
+                f"with the Docker VM?): {', '.join(missing)}" + "".join(f"; to fix: {h}" for h in hints))
+
     def _egress_and_env_args(self, extra_args) -> tuple[str, list[str], list[str], list[str], list[str]]:
         """Egress credential-injection proxy plumbing (CA mount + HTTPS_PROXY/CA-bundle env so
         outbound traffic routes through the host-side proxy and the sandbox receives proxy tokens
@@ -814,7 +905,7 @@ class DockerEnvironment(BaseEnvironment):
     def _resource_args(self, image, cpu, memory, disk, network, shm_size, extra_args) -> list[str]:
         """cgroup-gated CPU/memory/pids limits, shm size, disk quota and network mode."""
         args: list[str] = []
-        if _cgroup_limits_available(image):
+        if _cgroup_limits_available(image, self._docker_cmd, self._extra_labels):
             if cpu > 0:
                 args.extend(["--cpus", str(cpu)])
             if memory > 0:
@@ -826,7 +917,8 @@ class DockerEnvironment(BaseEnvironment):
         if shm and shm != "0" and not _extra_args_set_shm_size(extra_args):
             args.extend(["--shm-size", shm])
         if disk > 0 and sys.platform != "darwin":
-            if self._storage_opt_supported():
+            if (self._storage_opt_supported(self._docker_cmd, self._extra_labels) if self._docker_args
+                    else self._storage_opt_supported()):
                 args.extend(["--storage-opt", f"size={disk}m"])
             else:
                 logger.warning(
@@ -965,7 +1057,7 @@ class DockerEnvironment(BaseEnvironment):
                     "starting fresh (task=%s, profile=%s).",
                     container_id[:12], actual_image, self._image, task_label, profile_name)
                 try:
-                    run_capture([self._docker_exe, "rm", "-f", container_id], timeout=30)
+                    run_capture([*self._docker_cmd, "rm", "-f", container_id], timeout=30)
                 except (subprocess.TimeoutExpired, OSError) as e:
                     logger.warning("Failed to remove mismatched container %s: %s", container_id[:12], e)
                 return False
@@ -978,7 +1070,7 @@ class DockerEnvironment(BaseEnvironment):
                     "container — removing it and starting fresh (task=%s, profile=%s).",
                     container_id[:12], actual_mode or "unknown", task_label, profile_name)
                 try:
-                    run_capture([self._docker_exe, "rm", "-f", container_id], timeout=30)
+                    run_capture([*self._docker_cmd, "rm", "-f", container_id], timeout=30)
                 except (subprocess.TimeoutExpired, OSError) as e:
                     logger.warning("Failed to remove mismatched container %s: %s", container_id[:12], e)
                 return False
@@ -1001,11 +1093,11 @@ class DockerEnvironment(BaseEnvironment):
         """True once ``self._image`` is in the local image store, pulling it when it is not. Called BEFORE a
         container replacement removes anything: a pull that fails must leave the old sandbox intact."""
         try:
-            probe = run_capture([self._docker_exe, "image", "inspect", self._image, "--format", "{{.Id}}"],
+            probe = run_capture([*self._docker_cmd, "image", "inspect", self._image, "--format", "{{.Id}}"],
                                 timeout=30)
             if probe.returncode == 0:
                 return True
-            pull = run_capture([self._docker_exe, "pull", self._image], timeout=900)
+            pull = run_capture([*self._docker_cmd, "pull", self._image], timeout=900)
             return pull.returncode == 0
         except (subprocess.SubprocessError, OSError) as e:
             logger.warning("Docker: could not pull %s: %s", self._image, e)
@@ -1014,7 +1106,7 @@ class DockerEnvironment(BaseEnvironment):
     def _start_container(self, container_id: str) -> Exception | None:
         """``docker start`` a stopped container; returns the failure instead of raising."""
         try:
-            run_capture([self._docker_exe, "start", container_id], timeout=30, check=True)
+            run_capture([*self._docker_cmd, "start", container_id], timeout=30, check=True)
             return None
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
             return e
@@ -1027,7 +1119,7 @@ class DockerEnvironment(BaseEnvironment):
             # tini/catatonit as PID 1 reaps zombie children — but s6-overlay images already provide their
             # own /init PID 1, so adding --init there creates two competing inits and breaks startup
             # (#34628).
-            self._docker_exe, "run", "-d",
+            *self._docker_cmd, "run", "-d",
             *([] if self._image_uses_s6_init or self._snap_compat else ["--init"]),
             "--name", name,
             *label_args,
@@ -1050,7 +1142,7 @@ class DockerEnvironment(BaseEnvironment):
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
             logger.warning("docker run failed for %s, cleaning up orphaned container: %s", container_name, e)
             subprocess.run(
-                [self._docker_exe, "rm", "-f", container_name],
+                [*self._docker_cmd, "rm", "-f", container_name],
                 capture_output=True, timeout=10, stdin=subprocess.DEVNULL, check=False)
             raise
         container_id = result.stdout.strip()
@@ -1086,6 +1178,8 @@ class DockerEnvironment(BaseEnvironment):
 
     def _resolve_passthrough_env(self) -> tuple[dict[str, str], set[str]]:
         """See ``remote_common.resolve_passthrough_env``; explicit docker_forward_env bypasses the blocklist."""
+        if getattr(self, "_sealed", False):
+            return {}, set()
         return resolve_passthrough_env(self._forward_env, hermes_env_loader=_load_hermes_env_vars)
 
     def _build_runtime_env_args_with_unsets(self) -> tuple[list[str], tuple[str, ...], dict[str, str]]:
@@ -1104,7 +1198,7 @@ class DockerEnvironment(BaseEnvironment):
         values are re-injected on every command because one container can be shared by
         multiple routed profiles in a gateway process."""
         assert self._container_id, "Container not started"
-        cmd = [self._docker_exe, "exec"]
+        cmd = [*self._docker_cmd, "exec"]
         if stdin_data is not None:
             cmd.append("-i")
 
@@ -1193,42 +1287,52 @@ class DockerEnvironment(BaseEnvironment):
         return result
 
     @staticmethod
-    def _storage_opt_supported() -> bool:
+    def _storage_opt_supported(docker_cmd: Optional[list[str]] = None, labels: Optional[dict] = None) -> bool:
         """Whether ``--storage-opt size=`` works (only overlay2 on XFS with pquota; ext4 errors out).
         Only definitive answers are cached: a probe that could not run (daemon cold-start,
-        hello-world pull timeout) says nothing about pquota support and is retried next spawn."""
+        hello-world pull timeout) says nothing about pquota support and is retried next spawn.
+        *docker_cmd* with daemon-selecting flags probes (and caches for) that daemon."""
         global _storage_opt_ok
-        if _storage_opt_ok is not None:
-            return _storage_opt_ok
+        target = tuple((docker_cmd or [])[1:])
+        cached = _storage_opt_by_target.get(target) if target else _storage_opt_ok
+        if cached is not None:
+            return cached
+        answer: Optional[bool] = None
         try:
-            docker = find_docker() or "docker"
-            result = run_capture([docker, "info", "--format", "{{.Driver}}"], timeout=10)
+            docker = [*(docker_cmd or [find_docker() or "docker"])]
+            result = run_capture([*docker, "info", "--format", "{{.Driver}}"], timeout=10)
             if result.returncode != 0:
                 return False  # daemon unreachable etc. is transient; retry next spawn
             if result.stdout.strip().lower() != "overlay2":
-                _storage_opt_ok = False  # storage driver is a host property
-                return False
-            # Probe with a real create — the fastest reliable check.
-            probe = run_capture([docker, "create", "--storage-opt", "size=1m", "hello-world"], timeout=15)
-            if probe.returncode == 0:
-                _storage_opt_ok = True
-                if probe.stdout.strip():
-                    subprocess.run([docker, "rm", probe.stdout.strip()],
-                                   capture_output=True, timeout=5, stdin=subprocess.DEVNULL, check=False)
-            elif "storage" in (probe.stderr or "").lower():
-                _storage_opt_ok = False  # daemon rejected --storage-opt: a host property
-            # else: pull/daemon failure unrelated to storage-opt; not cached, retried next spawn
+                answer = False  # storage driver is a host property
+            else:
+                # Probe with a real create — the fastest reliable check.
+                probe = run_capture([*docker, "create", *_label_args(labels), "--storage-opt", "size=1m",
+                                     "hello-world"], timeout=15)
+                if probe.returncode == 0:
+                    answer = True
+                    if probe.stdout.strip():
+                        subprocess.run([*docker, "rm", probe.stdout.strip()],
+                                       capture_output=True, timeout=5, stdin=subprocess.DEVNULL, check=False)
+                elif "storage" in (probe.stderr or "").lower():
+                    answer = False  # daemon rejected --storage-opt: a host property
+                # else: pull/daemon failure unrelated to storage-opt; not cached, retried next spawn
         except Exception:
             return False  # TimeoutExpired, missing binary; transient, retried next spawn
-        logger.debug("Docker --storage-opt support: %s", _storage_opt_ok)
-        return _storage_opt_ok or False
+        if answer is not None:
+            if target:
+                _storage_opt_by_target[target] = answer
+            else:
+                _storage_opt_ok = answer
+        logger.debug("Docker --storage-opt support: %s", answer)
+        return answer or False
 
     def _container_image(self, container_id: str) -> Optional[str]:
         """The image reference a container was created from (``Config.Image``: the tag as given
         to ``docker run``, so it compares directly with ``docker_image``), or ``None`` when
         inspection fails (callers then keep the container: a failed probe must not churn)."""
         result = _docker_query(
-            [self._docker_exe, "inspect", "--format", "{{.Config.Image}}", container_id], timeout=10,
+            [*self._docker_cmd, "inspect", "--format", "{{.Config.Image}}", container_id], timeout=10,
             fail="docker inspect Image failed: %s", nonzero="docker inspect Image returned %d: %s")
         return (result.stdout.strip() or None) if result is not None else None
 
@@ -1236,7 +1340,7 @@ class DockerEnvironment(BaseEnvironment):
         """``HostConfig.NetworkMode`` of a container, or ``None`` when inspection fails (callers
         treat ``None`` as a mismatch under lockdown, so a failed inspect fails closed)."""
         result = _docker_query(
-            [self._docker_exe, "inspect", "--format", "{{.HostConfig.NetworkMode}}", container_id], timeout=10,
+            [*self._docker_cmd, "inspect", "--format", "{{.HostConfig.NetworkMode}}", container_id], timeout=10,
             fail="docker inspect NetworkMode failed: %s", nonzero="docker inspect NetworkMode returned %d: %s")
         return (result.stdout.strip() or None) if result is not None else None
 
@@ -1257,7 +1361,7 @@ class DockerEnvironment(BaseEnvironment):
         if environment_label := self._labels.get(_ENVIRONMENT_LABEL_KEY):
             filters.extend(["--filter", f"label={_ENVIRONMENT_LABEL_KEY}={environment_label}"])
         result = _docker_query(
-            [self._docker_exe, "ps", "-a", *filters, "--format", "{{.ID}}\t{{.State}}"], timeout=10,
+            [*self._docker_cmd, "ps", "-a", *filters, "--format", "{{.ID}}\t{{.State}}"], timeout=10,
             fail="docker ps probe failed: %s — will start a fresh container",
             nonzero="docker ps probe returned %d: %s — will start a fresh container")
         if result is None:
@@ -1302,7 +1406,7 @@ class DockerEnvironment(BaseEnvironment):
             return
 
         # Capture what the worker needs — the thread can outlive ``self``.
-        docker_exe = self._docker_exe
+        docker_exe = self._docker_cmd
         log_id = container_id[:12]
         sandbox_mounts = list(getattr(self, "_sandbox_mounts", []))
 
@@ -1321,7 +1425,7 @@ class DockerEnvironment(BaseEnvironment):
                     hand_back_sandbox_files(docker_exe, container_id, sandbox_mounts)
                 try:
                     subprocess.run(
-                        [docker_exe, *argv, container_id],
+                        [*docker_exe, *argv, container_id],
                         capture_output=True, timeout=30, stdin=subprocess.DEVNULL, check=False)
                 except (subprocess.TimeoutExpired, OSError) as e:
                     logger.warning(fail_msg, log_id, e)
@@ -1345,11 +1449,11 @@ class DockerEnvironment(BaseEnvironment):
         container_id = self._container_id
         if not container_id:
             return
-        docker_exe, log_id = self._docker_exe, container_id[:12]
+        docker_exe, log_id = self._docker_cmd, container_id[:12]
 
         def _do_stop() -> None:
             try:
-                subprocess.run([docker_exe, "stop", "-t", "10", container_id], capture_output=True,
+                subprocess.run([*docker_exe, "stop", "-t", "10", container_id], capture_output=True,
                                timeout=30, stdin=subprocess.DEVNULL, check=False)
             except (subprocess.TimeoutExpired, OSError) as e:
                 logger.warning("docker stop %s (idle workspace) failed: %s", log_id, e)

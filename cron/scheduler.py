@@ -414,7 +414,8 @@ class CronPromptInjectionBlocked(Exception):
 
 def _resolve_cron_disabled_toolsets(cfg: dict) -> list[str]:
     """Toolsets a cron-spawned agent must never receive: ``messaging``/``clarify`` always
-    (interactive); ``cronjob`` by default (loop prevention, not a security boundary —
+    (interactive), and ``epic_run_start`` (an epic run starts only on a person's yes in their own
+    chat; hermes-agent-0ee.2); ``cronjob`` by default (loop prevention, not a security boundary —
     ``cron.allow_agent_scheduling: true`` lifts only that); ``agent.disabled_toolsets`` layered on
     top so per-job ``enabled_toolsets`` cannot widen past config.yaml's denylist.
 
@@ -422,9 +423,9 @@ def _resolve_cron_disabled_toolsets(cfg: dict) -> list[str]:
     """
     cron_cfg = (cfg or {}).get("cron") or {}
     if cron_cfg.get("allow_agent_scheduling"):
-        disabled = ["messaging", "clarify"]
+        disabled = ["messaging", "clarify", "epic_run_start"]
     else:
-        disabled = ["cronjob", "messaging", "clarify"]
+        disabled = ["cronjob", "messaging", "clarify", "epic_run_start"]
     agent_cfg = (cfg or {}).get("agent") or {}
     from agent.skill_utils import parse_config_string_list
 
@@ -659,6 +660,29 @@ _INFLIGHT_MIN_ALLOWANCE_MINUTES = 30.0
 # same job ID (recurring jobs reuse the ID every fire) must not inherit the stale flag.
 _interrupted_job_ids: set = set()
 
+# One process-wide callback (no arguments), run after the running-job set gains or loses a job.
+# The gateway uses it to re-publish ``active_agents`` in ``gateway_state.json``: a cron run sits
+# outside every turn boundary that otherwise persists the count, so a write made while the job was
+# in flight kept counting it after the job ended (hermes-agent-dkt.78).
+_running_set_listener: Optional[Callable[[], None]] = None
+
+
+def set_running_set_listener(listener: Optional[Callable[[], None]]) -> None:
+    """Register (or with None, clear) the callback run after the running-job set changes."""
+    global _running_set_listener
+    _running_set_listener = listener
+
+
+def _notify_running_set_changed() -> None:
+    """Run the listener outside ``_running_lock``; a failing listener never affects a cron run."""
+    listener = _running_set_listener
+    if listener is None:
+        return
+    try:
+        listener()
+    except Exception:
+        logger.debug("cron running-set listener failed", exc_info=True)
+
 
 def get_running_job_ids() -> frozenset[str]:
     """Thread-safe snapshot of executing job IDs (dispatch until ``_process_job`` returns). Read by
@@ -820,7 +844,8 @@ def try_register_running_job(job_id: str, *, owner=None, future=_FUTURE_PENDING)
         _running_since[key] = time.time()
         _running_futures[key] = future
         _running_registration_owners[key] = owner
-        return True
+    _notify_running_set_changed()
+    return True
 
 
 def release_running_job(
@@ -844,6 +869,7 @@ def release_running_job(
         _running_futures.pop(key, None)
         _running_worker_pids.pop(key, None)
         _scope_isolated_job_ids.discard(key)
+    _notify_running_set_changed()
 
 
 def _inflight_min_allowance_minutes() -> float:
@@ -1096,6 +1122,8 @@ def sweep_stale_inflight(due_jobs: Optional[list] = None) -> list:
 
     for job_id, age, allowance, fut, _reason in stale:
         _record_stale_release(by_id.get(job_id) or {}, job_id, age, allowance, fut, _reason)
+    if stale:
+        _notify_running_set_changed()
     return [s[0] for s in stale]
 
 
@@ -2897,6 +2925,7 @@ def run_one_job(
                 executions.pop(execution_token, None)
                 if not executions:
                     _running_fire_owners.pop(_fire_key, None)
+        _notify_running_set_changed()
 
 
 _OWNERSHIP_LOST_INTERRUPTED = "Interrupted by shutdown before terminal completion."
@@ -4060,7 +4089,8 @@ def _worktree_maintenance_repos() -> list[str]:
             except Exception:
                 continue
 
-    return [r for r in sorted(repos) if (Path(r) / ".worktrees").is_dir()]
+    from hermes_cli.worktree_paths import worktrees_dir
+    return [r for r in sorted(repos) if worktrees_dir(r).is_dir()]
 
 
 def _maybe_run_worktree_maintenance() -> None:

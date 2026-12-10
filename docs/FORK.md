@@ -86,6 +86,27 @@ SKIPPED" and exits 1 every night; that is expected.)
 
 Restart **between sessions**: a restart ends any turn that is running.
 
+### Repository layout on the Mac Studio (since 2026-12-06)
+
+Development and production are separate git repositories (OpenSpec change
+`separate-live-install`):
+
+- `~/Code/hermes-agent` (branch `local/epic-runner`) owns the repository and
+  every hermes-agent worktree. Work happens here, in `.worktrees/<name>`.
+- `~/.hermes/hermes-agent` is a standalone clone that only receives deploys.
+  Its remotes are `devclone` (= `~/Code/hermes-agent`) and `origin`. Never
+  develop or run `git worktree` there.
+
+Deploys go through `~/Code/handoffs/epic-runner-live-deploy.sh <sha>`. It
+fetches `<sha>` from `devclone`, checks it out on a `local/deploy-*` branch
+(parked for `hermes update`), restarts both `ai.hermes.gateway` and
+`ai.hermes.dashboard`, health-checks, and rolls back on failure. To roll back
+by hand, deploy the previous SHA the same way.
+
+The split was made by `~/Code/handoffs/hermes-split-live-install.sh`. Its
+backup and `--rollback` are described in
+`openspec/changes/separate-live-install/design.md`.
+
 ### Deploy a release
 
 ```bash
@@ -123,3 +144,48 @@ launchctl kickstart -k gui/$(id -u)/ai.hermes.dashboard
 rewrites nothing that was pushed. Session data in `~/.hermes` is not
 touched by either procedure. A release that changes the state database
 schema must say so in its notes, with its own downgrade step.
+
+### Agent-requested restarts (restart helper)
+
+The gateway refuses lifecycle commands from inside itself (no `force`
+override), so an agent cannot run the `launchctl kickstart` lines above.
+The optional restart helper in
+[`helper/restart-helper/`](../helper/restart-helper/README.md) is a
+separate LaunchAgent (`ai.hermes.restart-helper`). The agent writes a
+request with
+`python3 helper/restart-helper/request-restart --target gateway|dashboard|both --wait`,
+and the helper validates it, rate-limits it, checks that the checkout is
+clean (and at the pinned SHA or ref, if one was given), drains and
+restarts the gateway with `hermes gateway restart`, then the dashboard,
+checks each one came back with a new PID and a passing health probe,
+and writes the result to `<HERMES_HOME>/restart-helper/results/<id>.json`.
+
+Install it once from a real terminal with
+`helper/restart-helper/install.sh` followed by the `launchctl bootstrap`
+line it prints. Remove it with `launchctl bootout
+gui/$(id -u)/ai.hermes.restart-helper` and `install.sh uninstall`. The
+manual procedure above keeps working either way.
+
+### Beads closes name their OpenSpec spec
+
+OpenSpec owns requirements; Beads owns coordination. In a repository that has both `.beads` and
+`openspec/`, a Beads close says which spec the work belongs to: its reason contains
+`spec: <change or requirement>`, or `spec: none - <why>` for work with no behaviour change (builds,
+research, docs). OpenSpec change `spec-linked-bead-closes`.
+
+- **Epic runs** write it themselves: the close reason ends with `spec: <change>`, the run's OpenSpec
+  change folder (`hermes_cli/kanban_run_release.py`).
+- **Agents' terminal commands** are checked by `~/.local/bin/bd-spec-check`, the same script Claude
+  Code runs as a PreToolUse hook. It refuses a `bd close` without the note and tells the agent what
+  to add. Register it in `~/.hermes/config.yaml`:
+
+  ```yaml
+  hooks:
+    pre_tool_call:
+      - matcher: terminal
+        command: ~/.local/bin/bd-spec-check
+        timeout: 10
+  ```
+
+  The first run asks for shell-hook consent. Hook payloads carry `extra.terminal_cwd` (the folder
+  the terminal command runs in), which the checker uses to find the repository.

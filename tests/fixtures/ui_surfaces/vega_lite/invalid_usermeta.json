@@ -1,0 +1,84 @@
+{
+  "_comment": "usermeta carries settings for the embedding page and is refused.",
+  "payload": {
+    "provenance": "measured",
+    "unit": "ms",
+    "as_of": "2026-12-07T14:02:00Z",
+    "spec": {
+      "data": {
+        "values": [
+          {
+            "suite": "parse",
+            "runtime": "cpython 3.14",
+            "ms": 41
+          },
+          {
+            "suite": "parse",
+            "runtime": "pypy 7.4",
+            "ms": 38
+          },
+          {
+            "suite": "parse",
+            "runtime": "graalpy 25",
+            "ms": 52
+          },
+          {
+            "suite": "render",
+            "runtime": "cpython 3.14",
+            "ms": 120
+          },
+          {
+            "suite": "render",
+            "runtime": "pypy 7.4",
+            "ms": 104
+          },
+          {
+            "suite": "render",
+            "runtime": "graalpy 25",
+            "ms": 131
+          },
+          {
+            "suite": "sync",
+            "runtime": "cpython 3.14",
+            "ms": 75
+          },
+          {
+            "suite": "sync",
+            "runtime": "pypy 7.4",
+            "ms": 69
+          },
+          {
+            "suite": "sync",
+            "runtime": "graalpy 25",
+            "ms": 88
+          }
+        ]
+      },
+      "mark": "bar",
+      "encoding": {
+        "x": {
+          "field": "ms",
+          "type": "quantitative",
+          "title": "Median time (ms)"
+        },
+        "y": {
+          "field": "runtime",
+          "type": "nominal",
+          "title": null
+        }
+      },
+      "usermeta": {
+        "embedOptions": {
+          "loader": {
+            "baseURL": "x"
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "ok": false,
+    "reason": "outside_view",
+    "error": "spec.usermeta is not accepted: it carries settings for the page that embeds the view."
+  }
+}

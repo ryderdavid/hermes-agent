@@ -328,6 +328,7 @@ import { linuxOzoneBackend, resolveHudWindowing } from './hud-windowing'
 import { INSTALL_STAMP, installShape } from './install-stamp'
 import type { InstallStamp } from './install-stamp'
 import { createKeepAwakeController } from './keep-awake-controller'
+import { registerKeyConfirmationIpc } from './key-confirmation-ipc'
 import { launchBuildIdentity } from './launch-build-identity'
 import { applyLaunchProfileOverride, parseLaunchProfile } from './launch-profile'
 import { fetchLinkTitle, resolveFaviconCached } from './link-metadata'
@@ -380,6 +381,9 @@ import {
   waitForManagedSshBootstrapFence,
   waitForManagedUpdateOperations
 } from './managed-ssh-update'
+import { mcpAppsEnabled } from './mcp-app-gate'
+import { openMcpAppView } from './mcp-app-host'
+import { registerMcpAppIpc } from './mcp-app-host-ipc'
 import { registerMcpOauthCallbackIpc } from './mcp-oauth-callback-ipc'
 import { isMediaCapturePermission } from './media-capture-permission'
 import { createMediaProtocolHandler, MEDIA_PROTOCOL, mediaProtocolDownloadName } from './media-protocol'
@@ -800,6 +804,7 @@ let f12Blocked = false
 // Dev (`pnpm run dev`) and prod both load the esbuild output from dist/.
 const PRELOAD_PATH = path.join(APP_ROOT, 'dist', 'electron-preload.js')
 const PREVIEW_GUEST_PRELOAD_PATH = path.join(APP_ROOT, 'dist', 'preview-guest-preload.js')
+const MCP_APP_HOST_PRELOAD_PATH = path.join(APP_ROOT, 'dist', 'mcp-app-host-preload.js')
 
 // Remote displays (SSH X11 forwarding, VNC, RDP) make Chromium's GPU
 // compositor flicker — accelerated layers can't be presented cleanly over the
@@ -14008,6 +14013,14 @@ ipcMain.handle('hermes:window:openInstance', async (event, options) => {
   return { ok: true }
 })
 registerWindowControlIpc(ipcMain, sender => BrowserWindow.fromWebContents(sender))
+// MCP App views (openspec mcp-apps-host): on only where this Electron passed the hostile-page gate.
+registerMcpAppIpc({
+  ipcMain,
+  enabled: () => mcpAppsEnabled(),
+  openView: openMcpAppView,
+  preloadPath: MCP_APP_HOST_PRELOAD_PATH,
+  devTools: !IS_PACKAGED
+})
 ipcMain.handle('hermes:window:openBrowser', async (_event, tabId) => {
   if (typeof tabId !== 'string' || !tabId.trim()) {
     return { ok: false, error: 'invalid-tab-id' }
@@ -16174,6 +16187,9 @@ ipcMain.handle('hermes:selectPaths', async (_event, options: any = {}) => {
 
 // Clipboard text read/write for the renderer (clipboard-ipc.ts).
 registerClipboardTextIpc(ipcMain, clipboard)
+
+// Touch ID before a Settings › Keys change (key-confirmation-ipc.ts); unavailable off macOS.
+registerKeyConfirmationIpc(ipcMain, IS_MAC ? systemPreferences : null)
 
 // Save dialogs: the path picker (profile export) and /save's main-process write (save-text-file.ts).
 registerSaveDialogIpc(ipcMain, {

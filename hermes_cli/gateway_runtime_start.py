@@ -79,17 +79,23 @@ def spawn_unmanaged_gateway(profile_home: Path, *, deadline: float, idle_exit: b
     carry_gateway_profile_pin(env)  # the supervisor markers go; the daemon's tools keep their pin
     for key in (*DAEMON_STRIPPED_ENV, *_VAR_MAP):
         env.pop(key, None)
+    cwd = root
+    from hermes_cli.gateway_runtime_launcher import launcher_spec, on_demand_policy
+    if (launcher := on_demand_policy(home).launcher) is not None:
+        # The profile names its own launcher: its code, its environment, never the caller's.
+        command, env = launcher_spec(home, launcher, command[command.index("gateway"):])
+        cwd = home
     remaining(deadline)
     logs = home / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     if sys.platform == "darwin":  # LAN access must outlive the app that asked for the gateway
-        if job := start_gateway_job(command, env=env, cwd=root, log_path=logs / "gateway-stdio.log",
+        if job := start_gateway_job(command, env=env, cwd=cwd, log_path=logs / "gateway-stdio.log",
                                     deadline=deadline):
             return job
     try:
         with (logs / "gateway-stdio.log").open("ab", buffering=0) as output:
             remaining(deadline)
-            return subprocess.Popen(command, cwd=root, env=env, close_fds=True,
+            return subprocess.Popen(command, cwd=cwd, env=env, close_fds=True,
                                     stdin=subprocess.DEVNULL, stdout=output, stderr=output,
                                     # detached-spawn: ok — a gateway daemon launch must outlive its launcher
                                     **windows_detach_popen_kwargs())

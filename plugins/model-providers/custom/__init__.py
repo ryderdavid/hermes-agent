@@ -96,6 +96,7 @@ custom = CustomProfile(
     name="custom", aliases=("ollama", "local", "vllm", "llamacpp", "llama.cpp", "llama-cpp"),
     env_vars=(),  # No fixed key — custom endpoint
     base_url="",  # User-configured
+    local=None,  # where the endpoint is decides (agent/inference_locality.py)
     # An arbitrary client ceiling can exceed a local server's actual output limit.
     # The endpoint owns its generation default.
 )

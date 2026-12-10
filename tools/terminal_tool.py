@@ -833,8 +833,12 @@ def _get_env_config() -> dict[str, Any]:
         docker_env = _parse_env_var("TERMINAL_DOCKER_ENV", "{}", json.loads, "valid JSON")
         docker_extra_args = _parse_env_var("TERMINAL_DOCKER_EXTRA_ARGS", "[]", json.loads, "valid JSON")
         docker_shm_size = _tenv("TERMINAL_DOCKER_SHM_SIZE", "1g")
+        # Env-only knobs set by the epic-run worker boundary (hermes_cli/kanban_run_worker.py).
+        docker_required_paths = _parse_env_var("TERMINAL_DOCKER_REQUIRED_PATHS", "[]", json.loads, "valid JSON")
+        docker_labels = _parse_env_var("TERMINAL_DOCKER_LABELS", "{}", json.loads, "valid JSON")
     else:
         docker_forward_env, docker_volumes, docker_env, docker_extra_args, docker_shm_size = [], [], {}, [], "1g"
+        docker_required_paths, docker_labels = [], {}
 
     cwd, host_cwd = _resolve_config_cwd(env_type, mount_docker_cwd)
 
@@ -881,6 +885,12 @@ def _get_env_config() -> dict[str, Any]:
         "docker_persist_across_processes": _tenv_bool("TERMINAL_DOCKER_PERSIST_ACROSS_PROCESSES", "true"),
         "docker_shared_container_key": _tenv("TERMINAL_DOCKER_SHARED_CONTAINER_KEY", "").strip(),
         "docker_orphan_reaper": _tenv_bool("TERMINAL_DOCKER_ORPHAN_REAPER", "true"),
+        "docker_sealed": _tenv_bool("TERMINAL_DOCKER_SEALED", "false"),
+        "docker_required_paths": docker_required_paths,
+        # The daemon (``docker --host`` / ``--context``); "" = the environment's Docker.
+        "docker_host": _tenv("TERMINAL_DOCKER_HOST", "").strip(),
+        "docker_context": _tenv("TERMINAL_DOCKER_CONTEXT", "").strip(),
+        "docker_labels": docker_labels,
     }
 
 
@@ -952,6 +962,7 @@ def _command_requires_pipe_stdin(command: str) -> bool:
 from tools.terminal_tool_guards import (
     _foreground_background_guidance, _safe_command_preview, _validate_workdir,
     gateway_lifecycle_block, locked_skill_block, self_repo_block, trailing_amp_background_command,
+    worktree_guard_block,
 )
 from tools.terminal_tool_background import _YIELDED_NOTE, spawn_background_process, yield_to_background_handler
 from tools.terminal_tool_result import finalize_foreground_result
@@ -1419,9 +1430,14 @@ def _pre_exec_block(
 ) -> None:
     """Raise :class:`_Rejected` with the blocked-result JSON when the command must not run.
 
-    Order matters: gateway lifecycle first (protects the running gateway),
-    then the dangerous-workdir check, then the self-repo guard (local only).
+    Order matters: an epic-run worker's fixed hard denies first (``force`` cannot skip
+    them), then gateway lifecycle (protects the running gateway), then the
+    dangerous-workdir check, then the self-repo, locked-skill and worktree guards (local only).
     """
+    from tools.run_worker_policy import command_fixed_deny
+    run_worker_refusal = command_fixed_deny(command)
+    if run_worker_refusal is not None:
+        raise _Rejected(_error_json(run_worker_refusal, status="blocked"))
     blocked = gateway_lifecycle_block(
         command=command, env=env, env_type=env_type, cwd=cwd, workdir=workdir, session_key=session_key,
     )
@@ -1435,7 +1451,8 @@ def _pre_exec_block(
             raise _Rejected(_error_json(workdir_error, status="blocked"))
     if env_type == "local":
         blocked = (self_repo_block(command=command, cwd=cwd, workdir=workdir, session_key=session_key)
-                   or locked_skill_block(command=command, cwd=cwd, workdir=workdir, session_key=session_key))
+                   or locked_skill_block(command=command, cwd=cwd, workdir=workdir, session_key=session_key)
+                   or worktree_guard_block(command=command, cwd=cwd, workdir=workdir, session_key=session_key))
         if blocked:
             raise _Rejected(blocked)
 

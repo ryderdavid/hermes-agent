@@ -1,0 +1,247 @@
+{
+  "_comment": "The same call when the only viewer draws A2UI but did not advertise vega_lite. The surface is still stored and its snapshot sent (as an a2ui card with no capable viewer is); the tool result says no attached app can draw it. A client that does not draw renderer vega_lite shows the title and fallback_text, never an empty card.",
+  "viewer_surfaces": {
+    "schema": 1,
+    "renderers": {
+      "a2ui": {
+        "versions": [
+          "1.0"
+        ],
+        "catalogs": [
+          "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json"
+        ]
+      }
+    },
+    "max_payload_bytes": 262144
+  },
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "bench_heatmap",
+    "title": "Median time by suite and runtime",
+    "fallback_text": "pypy is fastest on every suite: parse 38 ms, render 104 ms, sync 69 ms; graalpy is slowest (measured 2026-12-07 14:02 UTC).",
+    "vega_lite": "{\"provenance\": \"measured\", \"unit\": \"ms\", \"as_of\": \"2026-12-07T14:02:00Z\", \"spec\": {\"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\", \"width\": 300, \"height\": 200, \"data\": {\"values\": [{\"suite\": \"parse\", \"runtime\": \"cpython 3.14\", \"ms\": 41}, {\"suite\": \"parse\", \"runtime\": \"pypy 7.4\", \"ms\": 38}, {\"suite\": \"parse\", \"runtime\": \"graalpy 25\", \"ms\": 52}, {\"suite\": \"render\", \"runtime\": \"cpython 3.14\", \"ms\": 120}, {\"suite\": \"render\", \"runtime\": \"pypy 7.4\", \"ms\": 104}, {\"suite\": \"render\", \"runtime\": \"graalpy 25\", \"ms\": 131}, {\"suite\": \"sync\", \"runtime\": \"cpython 3.14\", \"ms\": 75}, {\"suite\": \"sync\", \"runtime\": \"pypy 7.4\", \"ms\": 69}, {\"suite\": \"sync\", \"runtime\": \"graalpy 25\", \"ms\": 88}]}, \"mark\": \"rect\", \"encoding\": {\"x\": {\"field\": \"runtime\", \"type\": \"nominal\", \"title\": null}, \"y\": {\"field\": \"suite\", \"type\": \"nominal\", \"title\": null}, \"color\": {\"field\": \"ms\", \"type\": \"quantitative\", \"title\": \"Median (ms)\"}}}}"
+  },
+  "surface_id": "s_7e6a1c0f2d3b",
+  "expect": {
+    "ok": true,
+    "revision": 1,
+    "actions": [],
+    "viewer_can_draw": false
+  },
+  "session_id": "ui-7f3a9c21",
+  "events": [
+    {
+      "jsonrpc": "2.0",
+      "method": "event",
+      "params": {
+        "type": "ui.surface.snapshot",
+        "session_id": "ui-7f3a9c21",
+        "payload": {
+          "surface": {
+            "schema": 1,
+            "surface_id": "s_7e6a1c0f2d3b",
+            "name": "bench_heatmap",
+            "renderer": "vega_lite",
+            "renderer_version": "5",
+            "revision": 1,
+            "title": "Median time by suite and runtime",
+            "fallback_text": "pypy is fastest on every suite: parse 38 ms, render 104 ms, sync 69 ms; graalpy is slowest (measured 2026-12-07 14:02 UTC).",
+            "status": "ready",
+            "actions": [],
+            "payload": {
+              "provenance": "measured",
+              "unit": "ms",
+              "as_of": "2026-12-07T14:02:00Z",
+              "spec": {
+                "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+                "width": 300,
+                "height": 200,
+                "data": {
+                  "values": [
+                    {
+                      "suite": "parse",
+                      "runtime": "cpython 3.14",
+                      "ms": 41
+                    },
+                    {
+                      "suite": "parse",
+                      "runtime": "pypy 7.4",
+                      "ms": 38
+                    },
+                    {
+                      "suite": "parse",
+                      "runtime": "graalpy 25",
+                      "ms": 52
+                    },
+                    {
+                      "suite": "render",
+                      "runtime": "cpython 3.14",
+                      "ms": 120
+                    },
+                    {
+                      "suite": "render",
+                      "runtime": "pypy 7.4",
+                      "ms": 104
+                    },
+                    {
+                      "suite": "render",
+                      "runtime": "graalpy 25",
+                      "ms": 131
+                    },
+                    {
+                      "suite": "sync",
+                      "runtime": "cpython 3.14",
+                      "ms": 75
+                    },
+                    {
+                      "suite": "sync",
+                      "runtime": "pypy 7.4",
+                      "ms": 69
+                    },
+                    {
+                      "suite": "sync",
+                      "runtime": "graalpy 25",
+                      "ms": 88
+                    }
+                  ]
+                },
+                "mark": "rect",
+                "encoding": {
+                  "x": {
+                    "field": "runtime",
+                    "type": "nominal",
+                    "title": null
+                  },
+                  "y": {
+                    "field": "suite",
+                    "type": "nominal",
+                    "title": null
+                  },
+                  "color": {
+                    "field": "ms",
+                    "type": "quantitative",
+                    "title": "Median (ms)"
+                  }
+                }
+              }
+            },
+            "size_hint": {
+              "v": 1,
+              "blocks": [
+                {
+                  "kind": "chart",
+                  "aspect": 1.5
+                }
+              ]
+            },
+            "created_at": "2026-11-28T08:00:00Z",
+            "updated_at": "2026-11-28T08:00:00Z"
+          }
+        }
+      }
+    }
+  ],
+  "client_case": {
+    "envelope": {
+      "schema": 1,
+      "surface_id": "s_7e6a1c0f2d3b",
+      "name": "bench_heatmap",
+      "renderer": "vega_lite",
+      "renderer_version": "5",
+      "revision": 1,
+      "title": "Median time by suite and runtime",
+      "fallback_text": "pypy is fastest on every suite: parse 38 ms, render 104 ms, sync 69 ms; graalpy is slowest (measured 2026-12-07 14:02 UTC).",
+      "status": "ready",
+      "actions": [],
+      "payload": {
+        "provenance": "measured",
+        "unit": "ms",
+        "as_of": "2026-12-07T14:02:00Z",
+        "spec": {
+          "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+          "width": 300,
+          "height": 200,
+          "data": {
+            "values": [
+              {
+                "suite": "parse",
+                "runtime": "cpython 3.14",
+                "ms": 41
+              },
+              {
+                "suite": "parse",
+                "runtime": "pypy 7.4",
+                "ms": 38
+              },
+              {
+                "suite": "parse",
+                "runtime": "graalpy 25",
+                "ms": 52
+              },
+              {
+                "suite": "render",
+                "runtime": "cpython 3.14",
+                "ms": 120
+              },
+              {
+                "suite": "render",
+                "runtime": "pypy 7.4",
+                "ms": 104
+              },
+              {
+                "suite": "render",
+                "runtime": "graalpy 25",
+                "ms": 131
+              },
+              {
+                "suite": "sync",
+                "runtime": "cpython 3.14",
+                "ms": 75
+              },
+              {
+                "suite": "sync",
+                "runtime": "pypy 7.4",
+                "ms": 69
+              },
+              {
+                "suite": "sync",
+                "runtime": "graalpy 25",
+                "ms": 88
+              }
+            ]
+          },
+          "mark": "rect",
+          "encoding": {
+            "x": {
+              "field": "runtime",
+              "type": "nominal",
+              "title": null
+            },
+            "y": {
+              "field": "suite",
+              "type": "nominal",
+              "title": null
+            },
+            "color": {
+              "field": "ms",
+              "type": "quantitative",
+              "title": "Median (ms)"
+            }
+          }
+        }
+      },
+      "size_hint": {
+        "v": 1,
+        "blocks": [
+          {
+            "kind": "chart",
+            "aspect": 1.5
+          }
+        ]
+      },
+      "created_at": "2026-11-28T08:00:00Z",
+      "updated_at": "2026-11-28T08:00:00Z"
+    },
+    "expect": "fallback"
+  }
+}

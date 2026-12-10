@@ -507,6 +507,7 @@ class _TurnRun:
     prompt_text: str = ""
     marker_key: str = ""
     receipt_attempted: bool = False
+    model_progress: Any = None  # agent/lmstudio_progress.TurnProgress of an LM Studio turn
 
 
 def _adopt_out_of_band_turns(session: dict) -> None:
@@ -750,6 +751,8 @@ def _prepare_turn_input(sid: str, session: dict, st: _TurnRun, text: Any, images
     run_message = _prepend_note(run_message, _pending_reaction_notes(session))
     run_message = _prepend_note(run_message, _surface_context_note(session, text))  # prompt.submit surface_context
     agent._voice_turn_pending = bool(session.pop("voice_turn", False))  # auxiliary.voice_chat route
+    from tui_gateway import assist_turn
+    run_message = assist_turn.stage(session, agent, run_message, _prepend_note)  # prompt.submit route
     return prompt, _prepend_note(run_message, _hud_surface_note(session)), cols, streamer
 
 
@@ -793,6 +796,10 @@ def _invoke_agent(
         if getattr(agent, "_mute_notification_reply", False):
             return
         _emit("message.interim", sid, {"text": text, "already_streamed": already_streamed})
+        from tui_gateway.step_status import on_interim
+        on_interim(session, lambda payload: _emit("status.update", sid, payload), text)
+    from tui_gateway.step_status import end_turn as _end_step_status
+    _end_step_status(session)
     agent.interim_assistant_callback = (
         _interim_assistant_cb if _load_interim_assistant_messages() else None)
     # A synthesized turn is typed at turn START so a crash persist writes a timeline event,
@@ -829,7 +836,10 @@ def _invoke_agent(
     _usage_stop, _usage_thread = _start_usage_ticker(sid, agent)
     try:
         from agent.notification_presentation import notification_turn, event_presentation_muted
-        with notification_turn(agent, muted=event_presentation_muted("message.delta", sid), session_id=sid):
+        from agent.lmstudio_progress import turn_scope
+        with notification_turn(agent, muted=event_presentation_muted("message.delta", sid), session_id=sid), \
+                turn_scope(lambda phase, progress, model: _emit("model.progress", sid, {
+                    "session_id": sid, "phase": phase, "progress": progress, "model": model})) as st.model_progress:
             st.result = agent.run_conversation(run_message, **st.run_kwargs)
             # A held last line that never became a marker is part of the reply: deliver it.
             if hold is not None and (rest := hold.finish()) and not getattr(agent, "_mute_notification_reply", False):
@@ -957,6 +967,10 @@ def _complete_turn_payload(session: dict, st: _TurnRun, status_note: str | None,
     payload = {"text": raw, "usage": _get_usage(agent), "status": status}
     if receipt:
         payload["persisted_turn"] = receipt
+    from tui_gateway import assist_turn
+    assist_turn.complete(session, agent, result, payload)  # answered_by of a routed turn (prompt.submit route)
+    if (model_progress := getattr(st, "model_progress", None)) is not None and (timings := model_progress.timings()):
+        payload["timings"] = timings
     if last_reasoning:
         payload["reasoning"] = last_reasoning
     if status_note:
@@ -1063,6 +1077,9 @@ def _release_turn_scopes(sid: str, session: dict, st: _TurnRun) -> None:
             stop_thinking_sound()
     if st.tts_queue is not None:
         st.tts_queue.put(None)  # end-of-text sentinel — flush + finish speaking
+    # A quick route armed for a turn that never reached the model must not ride into the next one.
+    with contextlib.suppress(Exception):
+        st.agent._assist_turn_route = None
     if st.one_turn_restore:
         try:
             _restore_agent_model_runtime(st.agent, st.one_turn_restore)
@@ -1071,6 +1088,7 @@ def _release_turn_scopes(sid: str, session: dict, st: _TurnRun) -> None:
             _persist_live_session_system_prompt(session)
         except Exception:
             logger.debug("TUI one-turn model restore failed", exc_info=True)
+    _surface_stream_end_turn(sid, session)  # methods_surfaces: a card still streaming is withdrawn
     scopes = st.scopes
     with contextlib.suppress(Exception):
         if scopes.approval is not None:
@@ -1133,7 +1151,8 @@ def _run_prompt_submit(
     display_metadata: dict | None = None, image_paths: list[str] | None = None,
     queued_prompt_generation: int | None = None,
     terminal_callback: Callable[[dict[str, Any]], None] | None = None,
-    turn_author: dict | None = None, report_ownership_refusal: bool = True) -> bool:
+    turn_author: dict | None = None, report_ownership_refusal: bool = True,
+    client_send_id: str | None = None) -> bool:
     # Every dispatch binds the session's own row (session_key, real source) before the turn writes:
     # the synthesized turns that enter here directly (crash auto-continue, queued-prompt drain,
     # wake-ups) bypass prompt.submit's persist, and a row-less turn is otherwise materialized by
@@ -1166,9 +1185,11 @@ def _run_prompt_submit(
         # all ("0 platform=desktop" — see #86647), so a muted window was structurally indistinguishable from
         # a request that never arrived.
         "tui prompt accepted: ui_session=%s session_key=%s agent_session_id=%s "
-        "kind=%s chars=%s images=%d",
+        "kind=%s chars=%s images=%d%s",
         sid, session.get("session_key") or "", getattr(agent, "session_id", "") or "",
-        display_kind or "user", len(text) if isinstance(text, str) else "-", len(images))
+        display_kind or "user", len(text) if isinstance(text, str) else "-", len(images),
+        # hmy-mf90: the client's diagnostic id for this send (prompt.submit ``client_send_id``).
+        f" send_id={client_send_id}" if client_send_id else "")
     # The turn's wire identity: _emit stamps its message.* frames from it (stream_segments.py), so the
     # frames are the same here and in a compute-host child; dropped in run_body's finally.
     from tui_gateway.stream_segments import SESSION_KEY, TurnSegments  # bound functions run in server's globals
@@ -1243,10 +1264,10 @@ def _run_prompt_submit(
                     status = "error" if st.error_retained else "complete"
                 logger.info(
                     "tui turn finished: ui_session=%s session_key=%s agent_session_id=%s status=%s "
-                    "error_retained=%s duration=%.1fs%s",
+                    "error_retained=%s duration=%.1fs%s%s",
                     sid, session.get("session_key") or "", getattr(st.agent, "session_id", "") or "",
                     status, st.error_retained, time.monotonic() - _turn_started_monotonic,
-                    st.error_detail)
+                    st.error_detail, f" send_id={client_send_id}" if client_send_id else "")
                 # Backstop for turns that never reached a terminal frame.
                 if st.receipt_committed:
                     _retire_turn_marker(session, st.marker_key)

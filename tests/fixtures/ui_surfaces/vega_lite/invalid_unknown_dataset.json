@@ -1,0 +1,31 @@
+{
+  "_comment": "data.name must name an entry of the top-level datasets: the page supplies no named data of its own.",
+  "payload": {
+    "provenance": "measured",
+    "unit": "ms",
+    "as_of": "2026-12-07T14:02:00Z",
+    "spec": {
+      "data": {
+        "name": "bench"
+      },
+      "mark": "bar",
+      "encoding": {
+        "x": {
+          "field": "ms",
+          "type": "quantitative",
+          "title": "Median time (ms)"
+        },
+        "y": {
+          "field": "runtime",
+          "type": "nominal",
+          "title": null
+        }
+      }
+    }
+  },
+  "expect": {
+    "ok": false,
+    "reason": "invalid_spec",
+    "error": "spec.data.name 'bench' is not an entry of the top-level datasets: this page supplies no named data of its own."
+  }
+}

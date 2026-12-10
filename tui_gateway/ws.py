@@ -657,6 +657,7 @@ async def handle_ws(ws: Any, *, auth_identity: dict | None = None, subprotocol: 
             "jsonrpc": "2.0", "method": "event",
             "params": {"type": "gateway.ready", "payload": {
                 "skin": skin_payload, "change_events": True, "heartbeat": True, "replay_epoch": replay_epoch(),
+                "session_scope": {"version": 1, "decisions": ["bind", "switch", "allow_once", "deny"]},
                 **({"session_authority": True} if authority_connection is not None else {}),
             }},
         })
@@ -738,6 +739,10 @@ async def handle_ws(ws: Any, *, auth_identity: dict | None = None, subprotocol: 
         if transport is not None:
             server.unregister_live_transport(transport)
             transport.close()
+        # A client gone before its first frame could dispatch (it dropped before or right at the
+        # ready frame) owns no session and no wake lease: skip the two pool hops, so a reconnect
+        # storm's dead sockets queue no thread work and close at once (hermes-agent-7z9).
+        if transport is not None and dispatcher is not None:
             try:
                 await asyncio.to_thread(server._release_wake_for_transport, transport)
             except Exception:

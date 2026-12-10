@@ -157,16 +157,21 @@ class TestBindMechanics:
             await adapter.disconnect()
 
     @pytest.mark.asyncio
-    async def test_port_conflict_sets_non_retryable_fatal_error(self):
-        """A real port conflict (EADDRINUSE) must set a non-retryable fatal
+    async def test_port_conflict_sets_non_retryable_fatal_error(self, monkeypatch):
+        """A port conflict that outlasts the retry window must set a non-retryable fatal
         error so the reconnect watcher drops the platform from the retry
         queue instead of looping indefinitely.
 
         Previously connect() returned bare ``False``, which the reconnect
         watcher treated as retryable — retrying every 5 minutes forever,
         filling errors.log and leaking 2 fds per retry (#52132: 1568+
-        retries over 5 days in a multi-profile setup).
+        retries over 5 days in a multi-profile setup). A conflict is retryable only for
+        ``api_server_bind.CONFLICT_RETRY_WINDOW_SECONDS`` (the restart race; see
+        test_api_server_port_race.py); here the window is over.
         """
+        from gateway.platforms import api_server_bind
+        monkeypatch.setattr(api_server_bind, "BIND_WAIT_SECONDS", 0.3)
+        monkeypatch.setattr(api_server_bind, "CONFLICT_RETRY_WINDOW_SECONDS", 0.0)
         port = self._free_port()
         first = self._make_adapter(port)
         assert await first.connect() is True
@@ -179,5 +184,6 @@ class TestBindMechanics:
             assert second.fatal_error_code == "api_server_port_in_use"
             assert str(port) in (second.fatal_error_message or "")
         finally:
+            api_server_bind.clear_conflict(port)
             await first.disconnect()
             await second.disconnect()

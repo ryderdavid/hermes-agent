@@ -35,6 +35,7 @@ from hermes_cli.dashboard_auth import (
     get_provider, list_interactive_providers, list_providers, list_session_providers,
     native_flow)
 from hermes_cli.dashboard_auth import prefix as _prefix_mod
+from hermes_cli.dashboard_auth import ticket_rate_limit
 from hermes_cli.dashboard_auth.audit import AuditEvent, audit_log
 from hermes_cli.dashboard_auth.base import (
     InvalidCodeError, InvalidCredentialsError, ProviderError, Session)
@@ -573,8 +574,15 @@ async def api_auth_me(request: Request):
 @router.post("/api/auth/ws-ticket", name="auth_ws_ticket")
 async def api_auth_ws_ticket(request: Request):
     """Mint a 30s single-use ticket for a WS upgrade (browsers cannot set
-    ``Authorization`` on the upgrade); one ticket per WS."""
+    ``Authorization`` on the upgrade); one ticket per WS. Past the per-peer budget it shares with
+    ``/api/webapp/socket-ticket`` (``ticket_rate_limit``): 429 with ``Retry-After``."""
     sess = _require_session(request)
+    retry_after = ticket_rate_limit.retry_after(_client_ip(request))
+    if retry_after:
+        _audit(request, AuditEvent.WS_TICKET_RATE_LIMITED, provider=sess.provider,
+               user_id=sess.user_id)
+        raise HTTPException(status_code=429, detail="Too many socket tickets. Try again shortly.",
+                            headers={"Retry-After": str(retry_after)})
     from hermes_cli.dashboard_auth.ws_tickets import TTL_SECONDS, mint_ticket
     # On the gateway's Webapp the ticket carries the login's sign-in binding, so the socket it opens
     # closes at sign-out (``hermes_cli.webapp_sign_in``).

@@ -59,6 +59,7 @@ Each key means these calls/shapes exist:
 | `threads.continue` | `subagent.continue`, `queued` in `subagent.list`, `subagent_id` in completion annotations |
 | `threads.approvals` | `subagent_id` + `goal` on `approval` server requests raised for a thread |
 | `coordinator_mode` | `session.mode.set`, `session.info.coordinator_mode` |
+| `threads.transcript` | `subagent.transcript`: a worker's projected rows (the `session.history` shape) plus its running calls |
 
 Note on naming: in this gateway the per-chat roster is `subagent.list`
 (`{session_id}` → live threads of that chat). `subagent.roster` is an app-wide
@@ -103,9 +104,13 @@ While set, for that session only:
 Clearing it removes the block from later turns. It does not stop, interrupt or
 re-route threads that are already running; they still report back.
 
-Persistence: stored as `coordinator_mode: true` in the conversation's
-`sessions.model_config`, carried across context compression, and read back when
-the conversation is resumed (`session.resume` → `info.coordinator_mode`).
+Persistence: stored as `coordinator_mode: true` (or `false` once the owner
+turns it off) in the conversation's `sessions.model_config`, carried across
+context compression, and read back when the conversation is resumed
+(`session.resume` → `info.coordinator_mode`).
+
+Default: off, except that a new chat on the metered Gemini API (route B)
+starts in coordinator mode; see `docs/gemini-routes.md` (GR16).
 
 ## 3. Thread roster additions
 
@@ -154,8 +159,54 @@ New fields:
   free background slot, oldest first. An entry leaves the list when the thread
   starts (it then appears in `subagents`) or is dropped.
 
+- `subagents[].runtime`: the runtime doing the thread's work (`kind`, and for an
+  external worker `agent`, `agent_version`, `protocol_version`,
+  `acp_session_id`, `model{requested, value, source, confirmed}`,
+  `effort{requested, value, source, state}`, `terminal_reason`). An Antigravity
+  worker's `model` / `effort` values are only ever what its ACP session reported.
+- `subagents[].plan` (external workers): the latest plan the worker itself
+  reported, `[{"status": "<as reported>", "text": "<step>"}]`; absent until it
+  reports one. ACP `plan` entries and agy's `update_steps` tool call both land
+  here. A reconnecting client reads it from the roster.
+
+The same `runtime` object also rides the `subagent.*` events: an external
+worker's events carry it once its ACP session confirmed it (not on
+`subagent.spawn_requested`), and `subagent.complete` carries the result entry's
+final one (with `terminal_reason` when the worker ended) for every child that
+has one. A plan change is a `subagent.progress` event whose `text` is the
+one-line note `plan: [status] text; ...` and whose `plan` is the structured
+steps; it is not reasoning, so it is sent with reasoning display off.
+`subagent.complete` carries the latest `plan`. The worker's real tool calls
+(including the `update_steps` call itself) stay ordinary `subagent.tool` events
+and transcript rows.
+
 `delegation.status` rows (`active[]`) carry the same `pending_question` object
 (there the key is absent until the thread first asks, then `null` when closed).
+
+Worker thread view (hermes-agent-1ag.15). Each field is absent until known:
+
+- `title`: the worker's title from the same generator main chats use, made
+  from its goal once, off the worker's path (`title_source: llm` on its
+  session). Never the `Subagent: …` placeholder. On `subagents[]`, on
+  `finished[]` and on every `subagent.*` event of that worker.
+- `step` `{id, text?, calls}`: the step the worker's current batch belongs to
+  (the main chat's `tool.start` step). Running rows and running events only.
+- `running_purpose`: present-tense purpose of the call running now. Running
+  rows and running events only; absent between calls.
+- `result_line`: the first sentence of the worker's final summary, at most 140
+  characters. On `finished[]` rows and `subagent.complete`.
+
+### `subagent.transcript`
+
+`{"method": "subagent.transcript", "params": {"session_id", "subagent_id"}}`
+(capability `threads.transcript`) returns the worker's stored rows in the
+`session.history` shape (`messages`; tool rows carry `purpose`,
+`purpose_done` and `step`) plus `live: {step, tools}`, the calls it started
+whose result row is not stored yet (`tool_id`, `name`, `context`, `args`,
+`purpose`, `step`). Also `status` (`running|completed|failed|interrupted`),
+`title` (null until generated) and `child_session_id`. A running worker is
+readable by the `subagent.tail` rule; a finished one when it is among this
+chat's `finished` rows. Otherwise `available: false` with empty lists.
 
 ## 4. Thread messages (`message_parent`)
 
@@ -381,6 +432,11 @@ reports as one message has several).
 | `status` | string | `completed` \| `failed` \| `interrupted` \| `error` \| `timeout` (the child result's status) |
 | `tool_count` | int | tool calls the thread made; for a continued thread, over its whole history |
 | `duration_seconds` | number | wall time of that thread |
+| `runtime` | object | the thread's runtime, same shape as the `subagent.list` row's `runtime` (absent when unknown) |
+| `plan` | array | external workers: the latest plan the worker reported (absent when none) |
+
+`runtime` and `plan` keep a finished thread's confirmed identity and plan on
+replay, after its roster row is gone.
 
 `threads` is absent on a completion that carries no per-thread result (a unit
 that crashed or stalled before any child finished, a replay of a completion

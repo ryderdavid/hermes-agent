@@ -1571,7 +1571,9 @@ def _config_model_provider() -> tuple[Any, Optional[str]]:
 # isn't implied by LM_API_KEY (may be offline; no-auth setup uses a placeholder), and a profile with
 # ``ambient_credentials`` reads tokens commonly present for other purposes (repo/tool access) that
 # must not hijack inference. Both need an explicit choice.
-_NO_AUTO_DETECT_PROVIDERS = frozenset({"lmstudio"})
+# gemini: route B, the metered Gemini API, is never auto-selected, on or off (orchestrator decision
+# 2026-12-08, GR13): only a chat or task that names it, or the budget's own fallback, uses it.
+_NO_AUTO_DETECT_PROVIDERS = frozenset({"lmstudio", "gemini"})
 
 
 def _credential_profile(provider_id: str) -> Any:
@@ -1590,19 +1592,20 @@ def _env_key_auto_detected(
     for pid, pconfig in _canonical_registry_rows():
         if pconfig.auth_type != "api_key" or pid in _NO_AUTO_DETECT_PROVIDERS or pid in ambient:
             continue
-        for env_var in pconfig.api_key_env_vars:
-            if has_usable_secret(scoped_key_env(env_var)):
-                if oauth_active and oauth_active != pid:
-                    logger.warning(
-                        # An exported API key now wins over a logged-in OAuth provider (the #29285 fix).
-                        # Surface that so a user who deliberately uses OAuth but has a stale key in
-                        # ~/.hermes/.env isn't silently switched without knowing why.
-                        "Provider resolved to %r via %s, preempting your "
-                        "logged-in OAuth provider %r. If you meant to use the "
-                        "OAuth login, unset %s or set `model.provider` "
-                        "explicitly.",
-                        pid, env_var, oauth_active, env_var)
-                return pid
+        found = next((env_var for env_var in pconfig.api_key_env_vars
+                      if has_usable_secret(scoped_key_env(env_var))), None)
+        if found:
+            if oauth_active and oauth_active != pid:
+                logger.warning(
+                    # An exported API key now wins over a logged-in OAuth provider (the #29285 fix).
+                    # Surface that so a user who deliberately uses OAuth but has a stale key in
+                    # ~/.hermes/.env isn't silently switched without knowing why.
+                    "Provider resolved to %r via %s, preempting your "
+                    "logged-in OAuth provider %r. If you meant to use the "
+                    "OAuth login, unset %s or set `model.provider` "
+                    "explicitly.",
+                    pid, found, oauth_active, found)
+            return pid
     return None
 
 
@@ -2224,6 +2227,12 @@ def resolve_api_key_provider_credentials(provider_id: str) -> dict[str, Any]:
             provider=provider_id, code="invalid_provider")
 
     api_key, key_source = _resolve_api_key_provider_secret(provider_id, pconfig)
+    if pconfig.id == "gemini":
+        # Route B (agent/gemini_route.py): the key comes from 1Password Connect at send time, never
+        # from the environment or the pool; an empty key while the route is off hides it everywhere.
+        from agent.gemini_route import credentials as _gemini_route_credentials
+        _route = _gemini_route_credentials()
+        api_key, key_source = _route["api_key"], _route["source"]
     # No-auth LM Studio: a placeholder so runtime / auxiliary_client see the local server as
     # configured. doctor still reports unconfigured because the status path uses the raw secret.
     if not api_key and provider_id == "lmstudio":

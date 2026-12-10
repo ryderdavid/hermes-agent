@@ -836,7 +836,7 @@ _API_KEY_PROVIDER_AUX_MODELS_FALLBACK: dict[str, str] = {
 _API_KEY_PROVIDER_AUX_MODELS: dict[str, str] = _API_KEY_PROVIDER_AUX_MODELS_FALLBACK
 
 # Tasks that may opt into ``auxiliary.<task>.prefer_fast_model``.
-_FAST_MODEL_TASKS: frozenset = frozenset({"title_generation"})
+_FAST_MODEL_TASKS: frozenset = frozenset({"title_generation", "activity_summary"})
 
 
 def _task_prefers_fast_model(task: Optional[str]) -> bool:
@@ -2161,6 +2161,8 @@ def _resolve_api_key_provider() -> tuple[Optional[OpenAI], Optional[str]]:
         if _is_provider_unhealthy(provider_id):
             logger.debug("Auxiliary api-key chain: %s is unhealthy, skipping", provider_id)
             continue
+        if provider_id == "gemini":
+            continue  # route B (metered) is never discovered for "auto", on or off; only named explicitly
         if provider_id == "anthropic":
             # Explicit-config gate: Claude Code credentials must not silently become aux fallback.
             with contextlib.suppress(ImportError):
@@ -2204,9 +2206,10 @@ def _resolve_api_key_provider() -> tuple[Optional[OpenAI], Optional[str]]:
         # Native Gemini, else OpenAI-wire + Anthropic rewrap.
         base_url = _to_openai_base_url(raw_base_url)
         if provider_id == "gemini":
-            from agent.gemini_native_adapter import GeminiNativeClient, is_native_gemini_base_url
+            from agent.gemini_metered_client import make_gemini_client
+            from agent.gemini_native_adapter import is_native_gemini_base_url
             if is_native_gemini_base_url(base_url):
-                return _tag_backend(GeminiNativeClient(api_key=api_key, base_url=base_url), provider_id), model
+                return _tag_backend(make_gemini_client(base_url=base_url), provider_id), model
         if base_url_host_matches(base_url, "api.kimi.com"):
             headers = {"User-Agent": "claude-code/0.1.0"}
         elif base_url_host_matches(base_url, "integrate.api.nvidia.com"):
@@ -3349,7 +3352,7 @@ def _without_reasoning_fields(kwargs: dict) -> Optional[dict]:
 # compression case. Title generation joins them because its retries multiplied the user's
 # ``auxiliary.title_generation.timeout`` (~4x: three full windows plus backoff) on a slow local
 # model, and the auto-title thread outlived the deadline the user thought they had set (#89445, #66251).
-_TIMEOUT_NO_RETRY_TASKS = frozenset({"compression", "vision", "title_generation"})
+_TIMEOUT_NO_RETRY_TASKS = frozenset({"compression", "vision", "title_generation", "activity_summary"})
 
 
 def _should_skip_same_provider_retry(task: Optional[str], failure: aux_errors.Failure) -> bool:
@@ -5119,6 +5122,13 @@ def _resolve_api_key_branch(req: _ResolveRequest, pconfig: Any, resolve_creds: C
                                                explicit_base_url=req.explicit_base_url, requested_model=req.model)
         return _route_or_warn(req, client, default_model,
                               "resolve_provider_client: anthropic requested but no Anthropic credentials found")
+    if provider == "gemini":
+        # Route B (GR13a): auxiliary work is "background"; while that is not allowed (the default) an
+        # explicit auxiliary provider, or "auto" trying a Gemini API main model first, falls through.
+        from agent.gemini_route import unavailable_reason
+        if reason := unavailable_reason(use="background"):
+            logger.info("resolve_provider_client: gemini refused for auxiliary use: %s", reason)
+            return None, None
     creds = resolve_creds(provider)
     api_key = str(creds.get("api_key", "")).strip()
     # Explicit api_key override (fallback_model / custom_providers entry) lets callers
@@ -5150,9 +5160,10 @@ def _resolve_api_key_branch(req: _ResolveRequest, pconfig: Any, resolve_creds: C
         logger.debug("resolve_provider_client: %s native client from provider profile (%s)", provider, final_model)
         return _route_client(req, profile_client, final_model)
     if provider == "gemini":
-        from agent.gemini_native_adapter import GeminiNativeClient, is_native_gemini_base_url
+        from agent.gemini_metered_client import make_gemini_client
+        from agent.gemini_native_adapter import is_native_gemini_base_url
         if is_native_gemini_base_url(base_url):
-            client = GeminiNativeClient(api_key=api_key, base_url=base_url)
+            client = make_gemini_client(base_url=base_url)
             logger.debug("resolve_provider_client: %s (%s)", provider, final_model)
             return _route_client(req, client, final_model)
     headers = _endpoint_default_headers(base_url, provider, is_vision=req.is_vision, xai=True)
@@ -5284,6 +5295,12 @@ def resolve_provider_client(
             if explicit_base_url and str(explicit_base_url).lower().startswith("moa://"):
                 explicit_base_url = None
                 explicit_api_key = None
+    from agent.antigravity_route import is_antigravity_provider
+    if is_antigravity_provider(provider) or is_antigravity_provider(original_provider):
+        # Route A is a chat's own agy session, not a callable model: titles, summaries and compression never
+        # run on it (gemini-chat-routes). "auto" then takes the configured auxiliary/fallback route instead.
+        logger.info("resolve_provider_client: auxiliary tasks never run on Antigravity (%s)", original_provider)
+        return None, None
     from agent.auxiliary_local_runtime import bare_llamacpp_endpoint
     local = bare_llamacpp_endpoint(original_provider, explicit_base_url, explicit_api_key)
     if local is not None:
@@ -6000,6 +6017,22 @@ def _named_custom_provider_present(name: str) -> bool:
 
 
 def _resolve_task_provider_model(
+    task: str | None = None, provider: str | None = None, model: str | None = None, base_url: Optional[str] = None,
+    api_key: Optional[str] = None,
+) -> tuple[str, Optional[str], Optional[str], Optional[str], Optional[str]]:
+    """``_resolve_task_provider_model_raw``, except that a task set to route B (the metered Gemini API)
+    while background use is not allowed (GR13a, the default) is refused, naming the switch, and
+    resolves as ``auto`` instead: the next auxiliary candidate, never the metered route."""
+    resolved = _resolve_task_provider_model_raw(task, provider, model, base_url, api_key)
+    from agent.gemini_route import is_gemini_provider, unavailable_reason
+    if is_gemini_provider(resolved[0]) and (reason := unavailable_reason(use="background")):
+        logger.info("Auxiliary %s: provider gemini refused (%s); using the next auxiliary candidate",
+                    task or "call", reason)
+        return "auto", None, None, None, None
+    return resolved
+
+
+def _resolve_task_provider_model_raw(
     task: str | None = None, provider: str | None = None, model: str | None = None, base_url: Optional[str] = None,
     api_key: Optional[str] = None,
 ) -> tuple[str, Optional[str], Optional[str], Optional[str], Optional[str]]:

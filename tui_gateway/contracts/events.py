@@ -18,7 +18,8 @@ from __future__ import annotations
 from pydantic import Field
 
 from .base import JsonValue, Payload, WireEnum
-from .common import MessageReaction, PlanGauge, SessionLiveInfo, SubagentStatus, ToolLabel, ToolLabelKind, Usage
+from .common import (MessageReaction, PlanGauge, SessionLiveInfo, SubagentPlanStep, SubagentStatus, ToolLabel,
+                     ToolLabelKind, Usage, WorkerRuntime)
 from .config_free_tier_control import FreeTierChallengePayload, SessionControlSnapshot
 from .registry import event
 
@@ -48,6 +49,13 @@ class SkinPayload(OpenPayload):
     help_header: str = ""
 
 
+class SessionScopeCapability(Payload):
+    """Advertised on ``gateway.ready`` when the gateway enforces versioned session project scope."""
+
+    version: int = 1
+    decisions: list[str] = Field(default_factory=lambda: ["bind", "switch", "allow_once", "deny"])
+
+
 class GatewayReadyPayload(Payload):
     """``tui_gateway/entry.py`` (stdio) / ``tui_gateway/ws.py`` (WebSocket) first frame."""
 
@@ -58,6 +66,7 @@ class GatewayReadyPayload(Payload):
     # WebSocket transport bound to a session authority: session verbs speak the canonical wire
     # (``runtime.describe`` / ``session.create source=…``), so an explicit attach must negotiate it.
     session_authority: bool | None = None
+    session_scope: SessionScopeCapability | None = None
 
 
 event("gateway.ready", GatewayReadyPayload,
@@ -247,7 +256,8 @@ class UsageLimit(Payload):
 class ErrorSurface(Payload):
     """``agent/error_surface.py::_surface`` — advisory {layer, code, retryable} (+ identity, + auth hint,
     + ``resets_at`` epoch seconds when the provider named when its limit lifts, + ``usage_limit`` on a
-    usage-window plan's limit)."""
+    usage-window plan's limit, + ``message`` and ``actions`` on a route's own failure row: route A's
+    ``antigravity_*`` codes carry the one line the chat shows and ``["retry", "change_model"]``)."""
 
     layer: str
     code: str
@@ -256,6 +266,8 @@ class ErrorSurface(Payload):
     model: str | None = None
     resets_at: float | None = None
     usage_limit: UsageLimit | None = None
+    message: str | None = None
+    actions: list[str] | None = None
     model_config = Payload.model_config | {"extra": "allow"}
 
 
@@ -289,6 +301,27 @@ class PersistedTurn(Payload):
     submission_id: str | None = None
 
 
+class ModelTimings(Payload):
+    """``agent/lmstudio_progress.py::TurnProgress.timings`` — how an LM Studio turn spent its wait:
+    the cold load (null when the model was already up), the read of the first request (send to first
+    streamed chunk), and the output rate over the turn's streamed generation (null when unmeasured)."""
+
+    load_seconds: float | None
+    read_seconds: float | None
+    tokens_per_second: float | None
+    cold_start: bool
+
+
+class AnsweredBy(Payload):
+    """Who answered a routed turn (``prompt.submit`` ``route``): the model that ran it and the route
+    asked for. Stored on the turn's assistant rows as ``display_metadata.answered_by``."""
+
+    provider: str
+    id: str
+    label: str
+    route: str  # "quick" | "delegate"
+
+
 class MessageCompletePayload(Payload):
     """``prompt_turn._complete_turn_payload`` / ``session_auto_continue._emit_terminal_turn_error`` /
     ``agent_callbacks._mirror_subagent_to_child`` (child watch mirror: ``text`` only) /
@@ -311,9 +344,36 @@ class MessageCompletePayload(Payload):
     error_surface: ErrorSurface | None = None
     partial: bool | None = None
     persisted_turn: PersistedTurn | None = None
+    #: An LM Studio turn only: its load / read / generation timings (the app's timing line).
+    timings: ModelTimings | None = None
+    #: A routed turn only (``prompt.submit`` ``route``).
+    answered_by: AnsweredBy | None = None
 
 
 event("message.complete", MessageCompletePayload, doc="The turn ended: final text, usage and outcome.")
+
+
+class ModelPhase(WireEnum):
+    """``agent/lmstudio_progress.py``: ``load`` (cold start only), then ``read`` (the prompt)."""
+
+    load = "load"
+    read = "read"
+
+
+class ModelProgressPayload(Payload):
+    """``agent/lmstudio_progress.py`` via ``prompt_turn`` / ``TurnRunner``. Each phase opens at 0 and
+    ends at 1, at most ~5 updates a second between. ``read`` carries real values between 0 and 1
+    when LM Studio runs on the gateway's machine (its live server log); otherwise it goes straight
+    from 0 to 1. Either way the first token ends it. ``model`` is LM Studio's display name."""
+
+    session_id: str
+    phase: ModelPhase
+    progress: float
+    model: str
+
+
+event("model.progress", ModelProgressPayload,
+      doc="A local model's preparation before the first token: loading it (cold start), then reading the prompt.")
 
 
 class StatusUpdatePayload(Payload):
@@ -385,9 +445,15 @@ event("reaction", ReactionPayload, doc="Affection reaction detected in the user'
 
 
 class ReviewSummaryPayload(Payload):
-    """``server`` background_review_callback."""
+    """``server`` background_review_callback. ``text`` is the legacy receipt every client renders;
+    ``agent.review_lesson`` adds the stable ``review_id`` and, when the applied change supports one,
+    a ``headline`` + ``explanation``. The same record is stored as a ``review_summary`` display row."""
 
     text: str
+    review_id: str | None = None
+    headline: str | None = None
+    explanation: str | None = None
+    receipt: list[str] | None = None
 
 
 event("review.summary", ReviewSummaryPayload, doc="Background review of the last turn finished.")
@@ -407,6 +473,40 @@ event("agent.print", AgentPrintPayload, doc="A status line the agent printed dur
 # ── tools ─────────────────────────────────────────────────────────────────────────────────────
 
 
+class ToolStep(Payload):
+    """``agent.step_narration.current_step``: the step a call belongs to. A step starts with the model's
+    one-sentence narration (``text``, absent when it wrote none) and holds every call until the next one;
+    ``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it). ``at``
+    (worker steps only) is when the step's first call started, in Unix seconds."""
+
+    id: str
+    text: str | None = None
+    calls: int
+    at: float | None = None
+
+
+class ModelRun(Payload):
+    """One model run a worker made: a ``model_cli.py run`` or an Antigravity ACP turn (``cli: "agy acp"``)
+    (``agent.model_runs``, hermes-agent-1ag.27). ``served`` is what the
+    CLI's own record says answered (claude ``modelUsage``, Codex's server reply, agy's conversation store); null
+    when the CLI kept no record, which a client shows as "not reported", never as the requested model.
+    ``mismatch`` is true when the record names another model, null without a record. ``source`` is
+    ``model_usage``, ``api_response`` or ``conversation_db``."""
+
+    run_id: str
+    cli: str
+    requested: str
+    served: list[str] | None = None
+    served_label: str | None = None
+    source: str | None = None
+    mismatch: bool | None = None
+    ok: bool | None = None
+    started_at: float | None = None
+    duration_seconds: float | None = None
+    # Antigravity ACP turns only: a mid-session model switch, a recorded mismatch, capacity/retry log lines.
+    warnings: list[str] | None = None
+
+
 class ToolStartPayload(Payload):
     """``tool_progress._on_tool_start`` (+ ``agent_callbacks._mirror_subagent_to_child`` rows with
     ``preview`` and empty ``args``). ``todos``/``revision`` are NOT set by the emitter; kept optional
@@ -419,6 +519,10 @@ class ToolStartPayload(Payload):
     args_text: str | None = None
     preview: str | None = None
     labels: list[ToolLabel] | None = None
+    purpose: str | None = None  # agent.tool_activity: what the call is trying to do, display only
+    purpose_done: str | None = None  # the same purpose in the past tense, for the finished row
+    action_category: str | None = None  # agent.tool_activity.ACTION_CATEGORIES; absent/unknown = tool icon
+    step: ToolStep | None = None
 
 
 event("tool.start", ToolStartPayload, doc="A tool call began (stable id + full args).")
@@ -439,6 +543,10 @@ class ToolCompletePayload(Payload):
     revision: int | None = None
     labels: list[ToolLabel] | None = None
     image_path: str | None = None  # local image the call produced or looked at (agent.terminal_image.tool_image_path)
+    purpose: str | None = None
+    purpose_done: str | None = None
+    action_category: str | None = None
+    step: ToolStep | None = None
 
 
 event("tool.complete", ToolCompletePayload, doc="A tool call finished: parsed result, summary, optional diff / todo snapshot.")
@@ -448,6 +556,21 @@ class ToolGeneratingPayload(Payload):
     """``agent_callbacks`` tool_gen_callback."""
 
     name: str
+
+
+class ToolPurposePayload(Payload):
+    """``agent.tool_activity.ToolActivityTracker``: a fast-route refinement of a running or finished
+    call's label, sent once, after its ``tool.start``. Clients update the row with that ``tool_id`` in
+    place; the same value is stored on the tool row and replayed by history."""
+
+    tool_id: str
+    name: str
+    purpose: str
+    purpose_done: str | None = None
+    action_category: str
+
+
+event("tool.purpose", ToolPurposePayload, doc="A refined purpose label for an existing tool row (same tool_id).")
 
 
 event("tool.generating", ToolGeneratingPayload, doc="The model is emitting a tool call's arguments.")
@@ -671,6 +794,24 @@ class SubagentEventPayload(Payload):
     summary: str | None = None
     duration_seconds: float | None = None
     tool_preview: str | None = None
+    #: The worker's runtime identity, the same object as its ``subagent.list`` row's ``runtime``. An external
+    #: worker's events carry it once its ACP session confirmed it; ``subagent.complete`` carries the result
+    #: entry's (terminal) one for every child that has one.
+    runtime: WorkerRuntime | None = None
+    #: External-runtime workers: the worker's own reported plan. On ``subagent.progress`` (whose ``text`` is the
+    #: one-line ``plan: [status] text; ...`` note) when it changes; on ``subagent.complete`` its latest.
+    plan: list[SubagentPlanStep] | None = None
+    #: The worker's model-made title (hermes-agent-1ag.15); absent until the title thread stored it.
+    title: str | None = None
+    #: Running workers: the step the worker's current batch belongs to; absent before its first batch and on
+    #: ``subagent.complete``.
+    step: ToolStep | None = None
+    #: Running workers: the present-tense purpose of the call running now; absent between calls.
+    running_purpose: str | None = None
+    #: ``subagent.complete``: the first sentence of the worker's final summary (at most 140 chars).
+    result_line: str | None = None
+    #: Each ``model_cli.py run`` the worker made so far, oldest first: requested vs served model.
+    model_runs: list[ModelRun] | None = None
 
 
 for _name, _doc in (
@@ -939,7 +1080,7 @@ __all__ = [
     "BillingBlock", "BillingStepUpVerificationPayload", "BrowserProgressPayload", "ChangeSignalPayload", "ErrorPayload",
     "ErrorSurface", "FreeTierChallengePayload", "GatewayReadyPayload",
     "MessageCompletePayload", "MessageInterimPayload", "MessageReaction", "MessageReactionPayload", "MoaAggregatingPayload",
-    "MoaPhasePayload", "MoaProgressPayload", "MoaReferencePayload", "NoticePayload",
+    "MoaPhasePayload", "MoaProgressPayload", "MoaReferencePayload", "ModelRun", "NoticePayload",
     "NotificationClearPayload", "NotificationShowPayload", "OpenPayload", "PaneRevealPayload",
     "PetChangedPayload", "PetGenerateProgressPayload", "PetHatchProgressPayload", "PreviewClosePayload",
     "PreviewOpenPayload", "PreviewRestartProgressPayload", "ReactionPayload", "ResumePhaseStatus",
@@ -949,7 +1090,7 @@ __all__ = [
     "StreamDeltaPayload", "SubagentEventPayload", "SubagentOutputTailEntry", "TerminalClosePayload",
     "TerminalOutputPayload", "TipShowPayload", "TodoUpdatedPayload", "ToolCompletePayload",
     "ToolGeneratingPayload", "ToolLabel", "ToolLabelKind", "ToolOutputRiskPayload", "ToolProgressPayload",
-    "ToolStartPayload",
+    "ToolPurposePayload", "ToolStartPayload", "ToolStep",
     "TurnStatus", "VoicePartialPayload", "VoiceStatusPayload",
     "VoiceTranscriptPayload", "WakeDetectedPayload",
 ]

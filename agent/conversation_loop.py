@@ -13,7 +13,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field, fields
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from agent.agent_runtime_helpers_placeholders import hidden_interrupt_placeholder_row
 from agent.codex_responses_adapter import _summarize_user_message_for_log
@@ -879,6 +879,9 @@ def _restore_or_build_system_prompt(agent, system_message, conversation_history)
         # avoid), and what it carries FORWARD is named in the note instead, so a tool that can
         # only answer ``tool_error("desktop only")`` here does not read as a live capability.
         built_for_this_surface = _restore_pinned_tools(agent, session_row)
+        # The restored prompt may promise Open Design to a session resumed while its server still starts.
+        from agent.design_artifact_readiness import await_open_design_for_resumed_prompt
+        await_open_design_for_resumed_prompt(agent, stored_prompt)
         if announced_switch:
             note_inert_pinned_tools(agent, built_for_this_surface)
         # Prompt-section callbacks are new-session-only; recover their frozen bytes
@@ -913,6 +916,11 @@ def _restore_or_build_system_prompt(agent, system_message, conversation_history)
     # surface's own build (the -q footprint, its tool_search catalog) would otherwise be
     # persisted over the pin below. Pinned first, so the prompt describes the tools sent.
     built_for_this_surface = _restore_pinned_tools(agent, session_row)
+    if not conversation_history:
+        # A new session's prompt is frozen from here on: a cold Open Design server gets a bounded chance to
+        # connect first, or the session is told documents are unavailable for its whole life.
+        from agent.design_artifact_readiness import await_open_design_for_first_prompt
+        await_open_design_for_first_prompt(agent)
     # Read before the build: a refresh request landing mid-build still fires next turn.
     refresh_epoch = requested_epoch(agent)
     agent._cached_system_prompt = agent._build_system_prompt(system_message)
@@ -1617,12 +1625,23 @@ def _finalize_from_state(agent: Any, s: _LoopState) -> dict[str, Any]:
 def _turn_without_loop(agent: Any, s: _LoopState, block_message: str) -> Optional[dict[str, Any]]:
     """The turn's result when it never enters the generic loop, else None. A ``pre_llm_call``
     veto finalizes with no inference request (the block message closes the transcript pair);
-    the opt-in codex app-server runtime runs the whole turn in its subprocess
-    (agent/transports/codex_app_server_session.py)."""
+    an external agent runtime (``_EXTERNAL_RUNTIME_TURNS``) runs the whole turn in its own subprocess."""
     if block_message:
         s.final_response, s._turn_exit_reason = block_message, PRE_LLM_BLOCK_EXIT_REASON
         return _finalize_from_state(agent, s)
-    return _codex_app_server_turn(agent, s) if agent.api_mode == "codex_app_server" else None
+    handler = _EXTERNAL_RUNTIME_TURNS.get(agent.api_mode)
+    return handler(agent, s) if handler is not None else None
+
+
+def _antigravity_acp_turn(agent: Any, s: Any) -> Optional[dict[str, Any]]:
+    """The Antigravity ACP worker's result for this turn (agent/antigravity_runtime.py). Never falls back:
+    a failure is the turn's terminal error."""
+    from agent.antigravity_runtime import run_antigravity_acp_turn
+    return run_antigravity_acp_turn(
+        agent, user_message=s.user_message, original_user_message=s.original_user_message,
+        messages=s.messages, effective_task_id=s.effective_task_id,
+        should_review_memory=s._should_review_memory, turn_id=s.turn_id,
+    )
 
 
 def _codex_app_server_turn(agent: Any, s: Any) -> Optional[dict[str, Any]]:
@@ -1641,6 +1660,13 @@ def _codex_app_server_turn(agent: Any, s: Any) -> Optional[dict[str, Any]]:
     s.api_call_count = int(codex_result.get("api_calls") or 0)
     s.active_system_prompt = _sync_failover_system_message(agent, None, s.active_system_prompt)
     return None
+
+
+#: api_mode -> handler for runtimes that own the whole turn (their own agent loop in a subprocess).
+_EXTERNAL_RUNTIME_TURNS: dict[str, Callable[[Any, Any], Optional[dict[str, Any]]]] = {
+    "codex_app_server": _codex_app_server_turn,
+    "antigravity_acp": _antigravity_acp_turn,
+}
 
 
 def _run_conversation_turn(
@@ -1688,6 +1714,15 @@ def _run_conversation_turn(
     except Exception:
         logger.debug("per-turn env credential refresh failed", exc_info=True)
 
+    # Route B (metered Gemini API): Stop at the budget ends this turn with no model call below; Fall
+    # back moves the chat to the owner's fallback model before the turn is built.
+    from agent.gemini_route import turn_gate as _gemini_turn_gate
+    try:
+        _route_block_message = _gemini_turn_gate(agent) or ""
+    except Exception as _route_exc:
+        logger.warning("Gemini API route check failed; not calling the route this turn", exc_info=True)
+        _route_block_message = f"The Gemini API route could not be checked ({_route_exc})."
+
     # A loaded ``hold_stream`` transform in this profile: the user sees only its rewritten final, made
     # by the transforms live now (a plugin reload mid-turn cannot drop them before the final). Set
     # before any exit, so an early one never reads the previous turn's hold.
@@ -1730,6 +1765,8 @@ def _run_conversation_turn(
     # pool refresh tallies cap same-entry refreshes on a persistent 401 (#26080); usage
     # for on_turn_complete() stays None on turns that never reach a response.
     agent._delivered_interim_texts = set()
+    from agent.step_narration import begin_turn as _begin_step_narration
+    _begin_step_narration(agent)
     agent._incremental_persistence_failed = False
     agent._last_persistence_error_cause = None
     agent._compression_adoption_failed = False
@@ -1742,7 +1779,7 @@ def _run_conversation_turn(
         max_compression_attempts=getattr(agent, "max_compression_attempts", 3),
         **{f.name: getattr(_ctx, f.name.lstrip("_")) for f in fields(_LoopState) if f.name in _CTX_FIELDS},
     )
-    if (early_result := _turn_without_loop(agent, s, _ctx.plugin_block_message)) is not None:
+    if (early_result := _turn_without_loop(agent, s, _route_block_message or _ctx.plugin_block_message)) is not None:
         return early_result
 
     _prelude_action, _prelude_result = play_prelude(agent, s, prelude)
@@ -1778,15 +1815,18 @@ def _run_conversation_turn(
         if _rs.action == "continue":
             continue
 
+        # Set only while the tool round or the text reply runs: an exception escaping either is a
+        # local failure that re-sending the provider request cannot fix (hermes-agent-dkt.63, .66).
+        _in_tool_round = _in_text_reply = False
         try:
             _ri = _run_phase(normalize_model_response, agent, s)
             if _ri.action == "return":
                 return _ri.result
             if _ri.action == "continue":
                 continue
-            _v = _run_phase(
-                run_tool_round if s.assistant_message.tool_calls else finish_text_response, agent, s
-            )
+            _in_tool_round = bool(s.assistant_message.tool_calls)
+            _in_text_reply = not _in_tool_round
+            _v = _run_phase(run_tool_round if _in_tool_round else finish_text_response, agent, s)
             if _v.action == "return":
                 return _v.result
             if _v.action == "break":
@@ -1794,7 +1834,8 @@ def _run_conversation_turn(
             if _v.action == "continue":
                 continue
         except Exception as e:
-            if _run_phase(handle_outer_loop_error, agent, s, e=e).action == "break":
+            if _run_phase(handle_outer_loop_error, agent, s, e=e, in_tool_round=_in_tool_round,
+                          in_text_reply=_in_text_reply).action == "break":
                 break
 
     result = _finalize_from_state(agent, s)

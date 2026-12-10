@@ -650,15 +650,20 @@ def _make_agent(
     system_prompt = _startup_system_prompt(cfg, session_id or key)
     model, runtime = _resolve_agent_model_runtime(model_override, provider_override)
     fallback_notice = runtime.pop("_fallback_notice", None)
+    from agent.antigravity_route import is_antigravity_provider
+    # Route A (gemini-chat-routes GR2/GR5): agy runs the whole turn; no fallback model, no Hermes compression.
+    on_antigravity = is_antigravity_provider(runtime.get("provider")) and runtime.get("api_mode") == "antigravity_acp"
     _pr = _load_provider_routing()
     platform = _resolve_agent_platform(platform_override)
     ignore_rules = is_truthy_value(os.environ.get("HERMES_IGNORE_RULES"))
     with _sessions_lock:
         session = _sessions.get(sid)
-    # ui_surfaces rides only where an attached viewer advertised surfaces (methods_surfaces.py).
+    # ui_surfaces rides only where an attached viewer advertised surfaces and the resolved provider is not a
+    # local model (methods_surfaces.py); a later fallback onto a local one is refused at write instead.
     enabled_toolsets, disabled_toolsets = _surface_session_toolsets(sid, onboarding_toolsets(
         _load_enabled_toolsets(platform), session_db if session_db is not None else _get_db(), session_id or key),
-        _load_disabled_toolsets())
+        _load_disabled_toolsets(), runtime=runtime)
+    vega_lite = "ui_surfaces" in (enabled_toolsets or ()) and _surface_vega_lite_offered(sid, runtime)
     agent = AIAgent(
         model=model, max_iterations=_cfg_max_turns(cfg, 500), provider=runtime.get("provider"),
         requested_provider=runtime.get("requested_provider"),
@@ -688,6 +693,17 @@ def _make_agent(
     if context_cwd_is_launch_artifact is None:
         context_cwd_is_launch_artifact = _context_cwd_is_launch_artifact(session)
     agent._context_cwd_is_launch_artifact = bool(context_cwd_is_launch_artifact)
+    agent._surface_vega_lite = vega_lite  # ui_render may draw Vega-Lite views (methods_surfaces, C3-D9a)
+    from hermes_cli.assist.settings import eagerness as _assist_eagerness
+    # How far the "How far to go" guidance pushes (assist.enrich.eagerness; 2 = the stock text).
+    agent._surface_enrich_eagerness = _assist_eagerness(cfg)
+    # A card streams while the model writes it (methods_surfaces, openspec surface-streaming).
+    _surface_attach_stream_listener(sid, agent, enabled_toolsets)
+    if on_antigravity:
+        from agent.antigravity_chat import close_all_on_exit, enter_chat_route, ensure_chat_worker
+        enter_chat_route(agent)
+        ensure_chat_worker(agent, key)  # the chat's live ACP session when it has one (a rebuild keeps it)
+        close_all_on_exit()
     if fallback_notice:
         # Emitted once on the first successful reply via _emit_pending_fallback_notice -> status_callback.
         agent._pending_fallback_notice = fallback_notice

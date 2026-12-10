@@ -223,6 +223,22 @@ def _post_setup_openai_codex() -> None:
     _print_success("    Logged in — image generation will use these Codex OAuth credentials")
 
 
+def _gemini_tts_ready() -> bool:
+    from hermes_cli.setup_tts import gemini_tts_status
+    try:
+        return gemini_tts_status()[0]
+    except Exception:
+        return False
+
+
+def _post_setup_gemini_route() -> None:
+    """Gemini TTS: no key prompt (GR14). Says whether the Gemini API route is ready for TTS, a background
+    use, or what to turn on in Settings → Model → Gemini."""
+    from hermes_cli.setup_tts import gemini_tts_status
+    ready, line = gemini_tts_status()
+    (_print_success if ready else _print_warning)(f"    {line}")
+
+
 def _xai_credentials_ready() -> bool:
     from hermes_cli.tools_config import _xai_credentials_present  # facade binding: tests patch it there
     return _xai_credentials_present()
@@ -233,6 +249,7 @@ def _xai_credentials_ready() -> bool:
 _POST_SETUP_AUTH_READY: dict = {
     "xai_grok": _xai_credentials_ready,
     "openai_codex": _codex_credentials_present,
+    "gemini_route": _gemini_tts_ready,
 }
 
 
@@ -245,6 +262,7 @@ _POST_SETUP_HOOKS: dict = {
     "cua_driver": lambda: install_cua_driver(upgrade=False),
     "xai_grok": _post_setup_xai_grok,
     "openai_codex": _post_setup_openai_codex,
+    "gemini_route": _post_setup_gemini_route,
     **{key: (lambda spec=spec: _post_setup_python(spec)) for key, spec in _PYTHON_POST_SETUP_HOOKS.items()},
 }
 

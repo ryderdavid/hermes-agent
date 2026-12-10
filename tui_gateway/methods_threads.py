@@ -10,31 +10,59 @@ method = _registry.method
 # Feature keys of this gateway, reported as ``session.info.capabilities``.
 THREAD_CAPABILITIES = (
     "threads.roster", "threads.steer", "threads.messages", "threads.continue", "threads.approvals", "coordinator_mode",
+    "threads.external_workers", "threads.transcript",
 )
 # ``sessions.model_config`` key: conversation-wide, copied onto compression continuations.
 _COORDINATOR_CONFIG_KEY = "coordinator_mode"
 
 
 def _coordinator_mode(session: dict) -> bool:
-    """The session's coordinator flag. A record that never had it set (resume, reattach) reads its stored row once."""
+    """The session's coordinator flag: the owner's choice (``session.mode.set``, or the stored row a resume or
+    reattach reads once), else the route-B default (:func:`_route_b_default`)."""
     if "coordinator_mode" not in session:
-        stored, key = False, str(session.get("session_key") or "")
-        if key:
-            with contextlib.suppress(Exception), _session_db(session) as db:
-                if db is not None:
-                    stored = bool(db.get_session_model_config_value(
-                        db.get_compression_tip(key) or key, _COORDINATOR_CONFIG_KEY, False))
-        session["coordinator_mode"] = stored
+        if "_coordinator_mode_stored" not in session:
+            stored, key = None, str(session.get("session_key") or "")
+            if key:
+                with contextlib.suppress(Exception), _session_db(session) as db:
+                    if db is not None:
+                        stored = db.get_session_model_config_value(
+                            db.get_compression_tip(key) or key, _COORDINATOR_CONFIG_KEY, None)
+            session["_coordinator_mode_stored"] = stored
+        if session["_coordinator_mode_stored"] is None:
+            return _route_b_default(session)
+        session["coordinator_mode"] = bool(session["_coordinator_mode_stored"])
     return bool(session["coordinator_mode"])
+
+
+def _route_b_default(session: dict) -> bool:
+    """GR16 (openspec gemini-chat-routes): a new chat (no history yet) on a Gemini API model (route B) starts
+    in coordinator mode, so Gemini orchestrates and threads run on the delegation route. Any other chat,
+    and a chat that only later switches to route B, starts with the mode off."""
+    history = session.get("history")
+    if not isinstance(history, list) or history or session.get("resume_hydrating"):
+        return False  # a cold resume's history is empty until its transcript loads
+    from agent.gemini_route import is_gemini_provider
+    agent = session.get("agent")
+    if agent is not None:
+        return is_gemini_provider(getattr(agent, "provider", ""))
+    override = session.get("model_override")  # a draft's sticky pick, before its agent is built
+    if isinstance(override, dict) and override.get("model"):
+        return is_gemini_provider(override.get("provider"))
+    with contextlib.suppress(Exception), _session_profile_runtime_scope(
+            {"profile_home": session.get("profile_home") or None}, hydrate_secrets=False):
+        model_cfg = _load_cfg().get("model")
+        return isinstance(model_cfg, dict) and is_gemini_provider(model_cfg.get("provider"))
+    return False
 
 
 def _persist_coordinator_mode(session: dict) -> bool:
     """Write the flag onto the conversation's row; False while the row does not exist yet (a draft chat), in
-    which case the next turn start writes it."""
+    which case the next turn start writes it. Off is stored as ``false``, not removed, so a route-B chat the
+    owner turned off stays off."""
     enabled, key, written = bool(session.get("coordinator_mode")), str(session.get("session_key") or ""), False
     with contextlib.suppress(Exception), _session_db(session) as db:
         written = db is not None and db.update_conversation_model_config_value(
-            key, _COORDINATOR_CONFIG_KEY, lambda _old: True if enabled else None) is not None
+            key, _COORDINATOR_CONFIG_KEY, lambda _old: enabled) is not None
     session["_coordinator_mode_unsaved"] = not written
     return written
 
@@ -43,9 +71,13 @@ def _sync_coordinator_mode(session: dict) -> None:
     """Make the agent's ephemeral system prompt carry the coordinator block iff the flag is set. Run at
     ``session.mode.set`` and at every turn start, so a rebuilt agent, a resumed session and a personality
     change (which replaces the ephemeral prompt) all converge. Appended at API-call time, like a
-    personality overlay: the cached prefix changes only when the flag itself changes."""
+    personality overlay: the cached prefix changes only when the flag itself changes. A route-B default
+    is fixed at the chat's first turn: stored, so a later model switch or a resume keeps it."""
     from agent.prompt_builder import COORDINATOR_MODE_GUIDANCE
     enabled = _coordinator_mode(session)
+    if enabled and "coordinator_mode" not in session:
+        session["coordinator_mode"] = True
+        session["_coordinator_mode_unsaved"] = True
     if session.get("_coordinator_mode_unsaved"):
         _persist_coordinator_mode(session)
     current = str(getattr(session.get("agent"), "ephemeral_system_prompt", None) or "")
@@ -71,7 +103,12 @@ def _thread_approval_without_a_person(payload: dict, session_key: str, *, asked:
     from tools.delegate_tool_config import _get_subagent_approval_callback, subagent_approval_mode
     if not payload.get("subagent_id") or not (asked or subagent_approval_mode() == "auto"):
         return False
-    choice = _get_subagent_approval_callback()(str(payload.get("command") or ""), str(payload.get("description") or ""))
+    from agent.antigravity_permissions import PATTERN_KEY
+    if payload.get("pattern_key") == PATTERN_KEY and subagent_approval_mode() != "auto":
+        choice = "deny"  # D9: an external worker's grant needs `auto` + auto-approve, never ask-mode fallback
+    else:
+        choice = _get_subagent_approval_callback()(str(payload.get("command") or ""),
+                                                   str(payload.get("description") or ""))
     approval.resolve_gateway_approval(session_key, choice, request_id=str(payload.get("request_id") or "") or None)
     return True
 

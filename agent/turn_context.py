@@ -212,7 +212,7 @@ def append_notes_to_multimodal_content(content: Any, notes: Optional[str]) -> bo
 
 
 # Cron sessions are never auto-titled: cron names its own session and its opener is a delivery hint.
-# Subagent runs get a cheap ``Subagent: <goal>`` title instead of a model call (apply_subagent_title).
+# Subagent runs get a cheap ``Subagent: <goal>`` title at once and the model title on a thread (maybe_title_subagent).
 _UNTITLED_PLATFORMS = frozenset({"cron"})
 
 
@@ -229,7 +229,7 @@ def _maybe_title_session_at_turn_start(
         return
     try:
         from agent.message_content import flatten_message_text
-        from agent.title_generator import apply_subagent_title, maybe_auto_title
+        from agent.title_generator import maybe_auto_title, maybe_title_subagent
 
         # Turn's user message as text; image-only turns yield "" and are skipped.
         user_text = ""
@@ -253,9 +253,6 @@ def _maybe_title_session_at_turn_start(
                 ensure()
             if not getattr(agent, "_session_db_created", False):
                 return
-        if platform == "subagent":
-            apply_subagent_title(session_db, session_id, user_text)
-            return
         # Snapshot runtime identity so the background titler can skip if the user
         # switches models before it fires.
         # ``session_id`` rides along so the background titler's OpenCode request carries the
@@ -264,6 +261,13 @@ def _maybe_title_session_at_turn_start(
             k: getattr(agent, k, None)
             for k in ("model", "provider", "base_url", "api_key", "api_mode", "session_id")
         }
+        if platform == "subagent":
+            # The placeholder now, the model title off the worker's path (hermes-agent-1ag.15).
+            upgrade = maybe_title_subagent(session_db, session_id, user_text, main_runtime=main_runtime,
+                                           title_callback=getattr(agent, "_on_session_title", None))
+            if upgrade is not None and upgrade.ident is None:
+                agent._deferred_title_upgrade = upgrade
+            return
         # See #19027.
         upgrade = maybe_auto_title(
             session_db,
@@ -300,28 +304,39 @@ def start_deferred_title_upgrade(agent: Any) -> None:
     start_title_upgrade(upgrade)
 
 
-def reanchor_current_turn_user_idx(messages: list[Any], user_message: Any) -> int:
-    """Locate this turn's user message after compaction rebuilt ``messages``.
+def reanchor_current_turn_user_idx(
+    messages: list[Any],
+    user_message: Any,
+    *,
+    admission_id: Optional[str] = None,
+) -> int:
+    """Locate this turn's user message after compaction or repair rebuilt ``messages``.
 
-    Prefers the LAST user message whose content exactly matches this turn's text, else
-    the last user-originated turn; compaction handoffs are never the fallback.
-    Returns -1 when there is no user-originated message.
-
-    Compression replaces list entries with fresh copies (and may append a todo-snapshot user message or a
-    restored user turn AFTER the surviving copy of the current turn's message), so a pre-compression index
-    is meaningless. Prefer the LAST user message whose content exactly matches this turn's text — the
-    surviving copy in the common case — so the injection stamp and the #48677 persist override can't land on
-    a todo-snapshot or historical row. Fall back to the last *user-originated* turn when no exact match
-    survives (merge-summary-into-tail rewrites the content but the trackers still need a live anchor).
-    Compaction handoffs must never become the fallback anchor (#80622) — they are reference-only
-    scaffolding, not the active ask.
+    Prefers the row carrying this turn's stable ``admission_id``, then the LAST non-steer
+    user message whose content matches this turn's text, else the last non-steer
+    user-originated turn. Steer rows and compaction handoffs are NEVER selected.
     """
     from agent.context_compressor import user_originated_turn_view
+    from agent.message_integrity import message_matches_admission
+    from agent.prompt_builder import STEER_DISPLAY_KIND
+
+    if admission_id:
+        for i in range(len(messages) - 1, -1, -1):
+            msg = messages[i]
+            if (
+                isinstance(msg, dict)
+                and msg.get("role") == "user"
+                and msg.get("display_kind") != STEER_DISPLAY_KIND
+                and message_matches_admission(msg, admission_id)
+            ):
+                return i
 
     fallback = -1
     for i in range(len(messages) - 1, -1, -1):
         msg = messages[i]
         if not (isinstance(msg, dict) and msg.get("role") == "user"):
+            continue
+        if msg.get("display_kind") == STEER_DISPLAY_KIND:
             continue
         # Typed synthetic current events keep their persistence anchor when raw
         # content is unchanged; not eligible for the human-only fallback below.
@@ -1277,6 +1292,15 @@ def build_turn_context(
     # Every estimator this turn prices images at the cost learned from this model's real usage.
     bind_image_token_cost(agent)
     # Append the user message now that close persistence is safe.
+    from agent.message_integrity import stamp_admission
+    if isinstance(user_msg, dict) and user_msg.get("role") == "user":
+        agent._persist_user_message_admission_id = stamp_admission(
+            user_msg,
+            persist_user_message if persist_user_message is not None else user_message,
+            kind="prompt",
+        )
+    else:
+        agent._persist_user_message_admission_id = None
     append_message(messages, user_msg)
     current_turn_user_idx = len(messages) - 1
     agent._persist_user_message_idx = current_turn_user_idx

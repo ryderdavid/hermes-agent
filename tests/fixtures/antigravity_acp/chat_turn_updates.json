@@ -1,0 +1,22 @@
+{
+  "_note": "One Antigravity chat turn as session/update notifications, in the wire shapes agy 1.5.21 uses (agent_thought_chunk, agent_message_chunk, tool_call/tool_call_update with content blocks, its update_steps plan call, ACP plan, available_commands_update). Composed for gemini-chat-routes task 3.1 from the shapes the projector and the recorded handshake pin; no live agy turn has been recorded yet (the live smoke is task 2.5). The fake agy replays it for a prompt containing replay-recorded.",
+  "agy_version": "1.5.21",
+  "updates": [
+    {"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "goal", "description": "Run until the specified goal is complete"}]},
+    {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "Looking at the folder"}},
+    {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": " first."}},
+    {"sessionUpdate": "tool_call", "toolCallId": "steps-1", "title": "update_steps", "kind": "other", "status": "pending",
+     "rawInput": {"steps": [{"title": "List the files", "status": "in_progress"}, {"title": "Answer", "status": "pending"}]}},
+    {"sessionUpdate": "tool_call_update", "toolCallId": "steps-1", "status": "completed",
+     "rawInput": {"steps": [{"title": "List the files", "status": "in_progress"}, {"title": "Answer", "status": "pending"}]}},
+    {"sessionUpdate": "tool_call", "toolCallId": "call-ls", "title": "ls", "kind": "execute", "status": "pending",
+     "rawInput": {"command": "ls"}},
+    {"sessionUpdate": "tool_call_update", "toolCallId": "call-ls", "status": "in_progress"},
+    {"sessionUpdate": "tool_call_update", "toolCallId": "call-ls", "status": "completed",
+     "content": [{"type": "content", "content": {"type": "text", "text": "a.txt\nb.txt"}}]},
+    {"sessionUpdate": "plan", "entries": [{"content": "List the files", "priority": "medium", "status": "completed"},
+                                          {"content": "Answer", "priority": "medium", "status": "in_progress"}]},
+    {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Two files: "}},
+    {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "a.txt and b.txt."}}
+  ]
+}

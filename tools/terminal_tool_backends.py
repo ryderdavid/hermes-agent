@@ -64,7 +64,8 @@ _CONTAINER_KEYS = (
     ("docker_env", {}), ("docker_run_as_host_user", False), ("docker_extra_args", []),
     ("docker_shm_size", "1g"), ("docker_network", True), ("docker_persist_across_processes", True),
     ("docker_shared_container_key", ""), ("docker_orphan_reaper", True), ("docker_snap_compat", False),
-    ("docker_image_pinned", False),
+    ("docker_image_pinned", False), ("docker_sealed", False), ("docker_required_paths", []),
+    ("docker_host", ""), ("docker_context", ""), ("docker_labels", {}),
 )
 _DOCKER_KWARGS = (
     ("volumes", "docker_volumes", []), ("auto_mount_cwd", "docker_mount_cwd_to_workspace", False),
@@ -73,6 +74,8 @@ _DOCKER_KWARGS = (
     ("extra_args", "docker_extra_args", []), ("persist_across_processes", "docker_persist_across_processes", True),
     ("shared_container_key", "docker_shared_container_key", ""), ("shm_size", "docker_shm_size", "1g"),
     ("snap_compat", "docker_snap_compat", False), ("image_pinned", "docker_image_pinned", False),
+    ("sealed", "docker_sealed", False), ("required_paths", "docker_required_paths", []),
+    ("docker_host", "docker_host", ""), ("docker_context", "docker_context", ""), ("labels", "docker_labels", {}),
 )
 
 
@@ -297,7 +300,8 @@ def _create_environment(env_type: str, image: str, cwd: str, timeout: int,
 
 # --- Requirement checkers: one generic path driven by _BACKEND_SPECS; optional fields, checked in order:
 #   pre(config) -> True (satisfied) / False (rejected, already logged) / None (continue);
-#   binary=(finder, version_arg, missing_log_or_None) runs ``<binary> <arg>``, ok iff rc == 0;
+#   binary=(finder, version_arg, missing_log_or_None) runs ``<binary> <target(config)...> <arg>``, ok iff rc == 0;
+#   target(config) -> global flags selecting what the binary talks to (the Docker daemon);
 #   module=(find_spec name, log message when absent);  post(config) -> bool.
 def _check_vercel(config: dict[str, Any]) -> bool:
     """Runtime -> disk -> SDK -> auth (OIDC token, else the full TOKEN/PROJECT_ID/TEAM_ID tuple)."""
@@ -350,7 +354,11 @@ def _daytona_post(config: dict[str, Any]) -> bool:
 _BACKEND_SPECS: dict[str, dict[str, Any]] = {
     "local": {},
     "docker": {"binary": (lambda: importlib.import_module("tools.environments.docker").find_docker(), "version",
-                          "Docker is not installed — no docker executable in PATH or the usual install locations")},
+                          "Docker is not installed — no docker executable in PATH or the usual install locations"),
+               # Probe the daemon the backend will use (TERMINAL_DOCKER_HOST / _CONTEXT), not the
+               # environment's default one (hermes-agent-dkt.49).
+               "target": lambda config: importlib.import_module("tools.environments.docker")._docker_target_args(
+                   config.get("docker_host", ""), config.get("docker_context", ""))},
     "ssh": {"pre": _ssh_pre},
     "modal": {"pre": _modal_pre,
               "module": ("modal", "modal is required for direct modal terminal backend. Run hermes setup terminal and select Modal.")},
@@ -375,9 +383,10 @@ def _check_requirements(env_type: str, config: dict[str, Any]) -> bool:
         executable = finder()
         if not executable:
             return _reject(missing_msg or f"the {env_type!r} backend's executable was not found")
-        probe = subprocess.run([executable, arg], capture_output=True, timeout=5, stdin=subprocess.DEVNULL, check=False)
+        command = [executable, *(spec["target"](config) if "target" in spec else ()), arg]
+        probe = subprocess.run(command, capture_output=True, timeout=5, stdin=subprocess.DEVNULL, check=False)
         if probe.returncode != 0:
-            return _reject(f"{_PROBE_FAILED_REASONS[env_type]} (`{executable} {arg}` exited with code {probe.returncode})")
+            return _reject(f"{_PROBE_FAILED_REASONS[env_type]} (`{' '.join(command)}` exited with code {probe.returncode})")
         return True
     if "module" in spec and importlib.util.find_spec(spec["module"][0]) is None:
         return _reject(spec["module"][1])

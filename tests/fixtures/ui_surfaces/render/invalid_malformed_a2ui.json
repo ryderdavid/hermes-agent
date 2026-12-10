@@ -7,6 +7,7 @@
     "fallback_text": "Build ok.",
     "a2ui": "[{\"version\": \"1.0\", \"createSurface\": {\"surfaceId\": \"s_9f2c41a07b3e\", \"catalogId\": \"https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json\", \"components\": [{\"id\": \"root\", \"component\": \"Column\", \"children\": [\"missing_child\"]}]}}]"
   },
+  "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
   "expect": {
     "ok": false,
     "reason": "invalid_payload",

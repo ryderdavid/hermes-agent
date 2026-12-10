@@ -237,6 +237,21 @@ describe('JsonRpcRequestChannel', () => {
     expect(sent).toHaveLength(1)
   })
 
+  it('advertises the surfaces it hosts at each gateway.ready, in a call of its own', () => {
+    let surfaces: Record<string, unknown> | null = { schema: 1, renderers: { mcp_app: { versions: ['1'] } } }
+    const channel = new JsonRpcRequestChannel({ requestIdPrefix: 'c', surfaces: () => surfaces })
+    const { sent, transport } = spyTransport()
+    const ready = () => channel.handleFrame(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { type: 'gateway.ready', payload: {} } }))
+
+    channel.attach(transport)
+    ready()
+    expect(sent.map(frame => JSON.parse(frame).params)).toEqual([{ server_requests: true }, { surfaces }])
+
+    surfaces = null
+    ready()
+    expect(sent).toHaveLength(3)
+  })
+
   it('says it is the local Desktop first on the socket, in a call of its own', () => {
     let local = true
     const channel = new JsonRpcRequestChannel({ desktopLocal: () => local, requestIdPrefix: 'c' })

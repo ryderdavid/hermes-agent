@@ -26,7 +26,7 @@ from tools.environments.local_env_policy import (
     _ALWAYS_STRIP_FOLDED, _ALWAYS_STRIP_KEYS, _HERMES_PROVIDER_ENV_BLOCKLIST, _HERMES_PROVIDER_ENV_FORCE_PREFIX,
     _is_hermes_internal_secret, _is_provider_env_blocklisted, _is_terminal_first_party_env,
     _home_adapter_secret_env, _matches_terminal_first_party_prefix, _plugin_terminal_env_strip_keys,
-    _registered_adapter_secret_env, _registry_adapter_secret_env,
+    _registered_adapter_secret_env, _registry_adapter_secret_env, _secret_source_credential_env,
     strip_profile_gate_env, strip_supervised_process_identity)
 from tools.environments.local_pythonpath import (
     _build_hermes_repo_root_aliases, _strip_hermes_owned_pythonpath_and_runtime_markers)
@@ -250,7 +250,8 @@ def _inject_session_context_env(env: dict) -> None:
     and an _UNSET var is STRIPPED, not inherited. An unengaged CLI keeps the mirror.
     Then the plugins' values for the child's own session (``ctx.register_session_env``), minus
     every name :func:`_scrub_credentials` strips (Tier 1, incl. backend ``strip_env_keys``, and
-    Tier 2), so a value never puts back a credential the scrub removed; ``None`` unsets a name."""
+    Tier 2), so a value never puts back a credential the scrub removed; ``None`` unsets a name.
+    Last, a chat with an unfinished epic run gets its run's Beads board (``kanban_epic_run_beads_pin``)."""
     try:
         from gateway.session_context import _UNSET, _VAR_MAP, session_context_engaged
     except Exception:
@@ -269,6 +270,13 @@ def _inject_session_context_env(env: dict) -> None:
                 env.pop(name, None)
             else:
                 env[name] = value
+    # A chat with an unfinished epic run reaches only that run's Beads board (hermes-agent-dkt.64).
+    from hermes_cli.kanban_epic_run_beads_pin import session_beads_env
+    for name, value in session_beads_env(env.get("HERMES_SESSION_ID", "")).items():
+        if value is None:
+            env.pop(name, None)
+        else:
+            env[name] = value
 
 
 def _filter_secret_env(
@@ -378,7 +386,7 @@ def _scrub_credentials(env: dict, *, inherit_credentials: bool) -> dict:
     # itself is case-insensitive, so a lowercase-stored ``gh_token`` IS GH_TOKEN.
     home_secrets = _home_adapter_secret_env()  # one manifest stamp per scrub
     strip_folded = _ALWAYS_STRIP_FOLDED | {k.upper() for k in _plugin_terminal_env_strip_keys()} | home_secrets
-    registered = _registry_adapter_secret_env()  # home_secrets already strip above
+    registered = _registry_adapter_secret_env() | _secret_source_credential_env()  # home_secrets strip above
     for key in list(env):
         if (key.upper() in strip_folded
                 or (not inherit_credentials and _is_provider_env_blocklisted(key, registered))
@@ -1071,9 +1079,12 @@ class LocalEnvironment(BaseEnvironment):
             if isinstance(name, str) and _matches_terminal_first_party_prefix(name)))
 
     def _snapshot_excluded_passthrough_names(self) -> tuple[str, ...]:
-        """Plus the plugins' session env names: each command gets its own session's values."""
+        """Plus the plugins' session env names and the epic-run Beads pin's: each command gets its
+        own session's values."""
+        from hermes_cli.kanban_epic_run_beads_pin import SNAPSHOT_EXCLUDED
         from hermes_cli.plugins_session_env import session_env_names
-        return tuple(sorted({*super()._snapshot_excluded_passthrough_names(), *session_env_names()}))
+        return tuple(sorted({*super()._snapshot_excluded_passthrough_names(), *session_env_names(),
+                             *SNAPSHOT_EXCLUDED}))
 
     def __init__(self, cwd: str = "", timeout: int = 60, env: dict | None = None, persistent: bool = True):
         super().__init__(cwd=_resolve_local_initial_cwd(cwd), timeout=timeout, env=env, persist_env=persistent)
@@ -1145,6 +1156,35 @@ class LocalEnvironment(BaseEnvironment):
                 self.cwd, safe_cwd)
         self.cwd = safe_cwd
 
+    def _scope_ids(self, run_env: dict | None = None) -> dict:
+        env = run_env if run_env is not None else _make_run_env(self.env)
+        return dict(
+            task_id=getattr(self, "task_id", None) or env.get("HERMES_TASK_ID"),
+            session_id=env.get("HERMES_SESSION_ID"),
+        )
+
+    def _visible_cwd(self, cwd: str) -> str:
+        """*cwd*, or the project folder when the session's sandbox hides *cwd*. After an agent's
+        ``cd ~/.hermes/...`` the session's recorded cwd stays there, and every later command would
+        start in it and print ``getcwd: cannot access parent directories`` (hermes-agent-1hi)."""
+        try:
+            from tools.scope_broker import scoped_start_dir
+            start = scoped_start_dir(cwd, **self._scope_ids())
+        except Exception:
+            logger.debug("scoped start-dir check failed", exc_info=True)
+            return cwd
+        if start is None:
+            return cwd
+        logger.info("terminal cwd %r is hidden by the session sandbox; starting in %r", cwd, start)
+        return start
+
+    def _before_execute(self) -> None:
+        super()._before_execute()
+        self.cwd = self._visible_cwd(self.cwd)  # Popen's own start dir
+
+    def _wrap_command(self, command: str, cwd: str) -> str:
+        return super()._wrap_command(command, self._visible_cwd(cwd) if cwd else cwd)
+
     def _run_bash(self, cmd_string: str, *, login: bool = False, timeout: int = 120,
                   stdin_data: str | None = None) -> subprocess.Popen:
         bash = _find_bash()
@@ -1157,6 +1197,10 @@ class LocalEnvironment(BaseEnvironment):
             cmd_string = _prepend_shell_init(cmd_string, _resolve_shell_init_files())
         args = [bash, *(["-l"] if login else []), "-c", cmd_string]
         self._recover_cwd()
+        from tools.scope_broker import confine_local_argv_if_scoped
+        _confined = confine_local_argv_if_scoped(cmd_string, shell=bash, **self._scope_ids(run_env))
+        if _confined is not None:
+            args = _confined
         # Not spawn_owned: an awaited command needs no spawn-ledger entry; own_process_groups below hands
         # its group to the owner-death supervisor and _wait_for_process releases it.
         proc = subprocess.Popen(

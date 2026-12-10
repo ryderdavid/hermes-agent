@@ -1,0 +1,31 @@
+{
+  "_comment": "data.url (the spec's \"Remote data\" scenario) is refused and the reason returned: data is inline.",
+  "payload": {
+    "provenance": "measured",
+    "unit": "ms",
+    "as_of": "2026-12-07T14:02:00Z",
+    "spec": {
+      "data": {
+        "url": "https://example.com/bench.json"
+      },
+      "mark": "bar",
+      "encoding": {
+        "x": {
+          "field": "ms",
+          "type": "quantitative",
+          "title": "Median time (ms)"
+        },
+        "y": {
+          "field": "runtime",
+          "type": "nominal",
+          "title": null
+        }
+      }
+    }
+  },
+  "expect": {
+    "ok": false,
+    "reason": "remote_data",
+    "error": "spec.data.url: a Vega-Lite view here loads nothing from an address. Put the rows in data.values (or in datasets)."
+  }
+}

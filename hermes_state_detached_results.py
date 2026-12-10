@@ -5,7 +5,7 @@ SessionDB through ``SessionMessagesMixin``; built on its _message_row_params/_ex
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, Optional
 
 from agent.message_metadata import stamp_message_uid
 
@@ -37,15 +37,30 @@ class SessionDetachedResultsMixin:
             session_id, content, display_kind, {**metadata, "completion_admission": admission_id},
             "json_extract(m.display_metadata, '$.completion_admission') = ?", (admission_id,))
 
-    def _append_detached_result(self, session_id: str, content: str, display_kind: str, metadata: dict[str, Any],
-                                match_sql: str, params: tuple) -> int:
-        """Record a result that arrived between turns as a user row once, including replay after rotation: a row
-        ``match_sql`` (a condition on ``m``) finds in the compression lineage is returned instead. Check and insert
-        share the writer transaction, so independent gateway processes cannot duplicate it; a live turn refuses it."""
+    def append_run_message(self, session_id: str, message_id: str, content: str, metadata: dict[str, Any]) -> int:
+        """Record an epic-run message for a chat nobody is viewing once, keyed by its stable message id (stored as
+        ``epic_run_message``; hermes-agent-dkt.53). An assistant row: Hermes telling the person, not the person."""
+        return self._append_detached_result(
+            session_id, content, None, {**metadata, "epic_run_message": message_id},
+            "json_extract(m.display_metadata, '$.epic_run_message') = ?", (message_id,), role="assistant")
+
+    def append_selfbuild_message(self, session_id: str, message_id: str, content: str, *, role: str = "assistant") -> int:
+        """Record a self-build row (the tagged request, its acknowledgement, a build notice) once, keyed by its
+        stable message id (stored as ``selfbuild_message``). Written between turns: a live turn refuses it."""
+        return self._append_detached_result(
+            session_id, content, None, {"selfbuild_message": message_id},
+            "json_extract(m.display_metadata, '$.selfbuild_message') = ?", (message_id,), role=role)
+
+    def _append_detached_result(self, session_id: str, content: str, display_kind: Optional[str],
+                                metadata: dict[str, Any], match_sql: str, params: tuple, *, role: str = "user") -> int:
+        """Record a result that arrived between turns as one *role* row (a user row unless said), including replay
+        after rotation: a row ``match_sql`` (a condition on ``m``) finds in the compression lineage is returned
+        instead. Check and insert share the writer transaction, so independent gateway processes cannot duplicate
+        it; a live turn refuses it."""
         from hermes_state_messages import _INSERT_MESSAGE_SQL  # that module binds this mixin
         msg = {"content": content, "display_kind": display_kind, "display_metadata": metadata}
         stamp_message_uid(msg)  # a fresh occurrence: mint its durable id
-        row = self._message_row_params(session_id, "user", msg, None, time.time(), keep_reasoning=True)
+        row = self._message_row_params(session_id, role, msg, None, time.time(), keep_reasoning=True)
 
         def _do(conn):
             existing = conn.execute(_LINEAGE_MATCH_SQL + match_sql + " LIMIT 1", (session_id, *params)).fetchone()

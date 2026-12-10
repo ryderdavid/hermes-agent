@@ -15,6 +15,7 @@ import weakref
 from contextlib import suppress
 from typing import Any, Callable, Optional
 
+from agent.referent_context import strip_referent_context
 from agent.auxiliary_client import call_llm
 from agent.context_compressor import LEGACY_SUMMARY_PREFIX
 from agent.delegation_context import is_dispatcher_owned_worker_context
@@ -299,7 +300,7 @@ def _attachment_only_opener(message: str) -> bool:
     """True when nothing but context references (and their expansion footer)
     remain — a manual-attach opener with no typed request and no paste
     preview has no topic of its own to title (#92068)."""
-    residual = _CONTEXT_REFERENCE_TOKEN_RE.sub("", _CONTEXT_FOOTER_RE.sub("", message))
+    residual = _CONTEXT_REFERENCE_TOKEN_RE.sub("", _CONTEXT_FOOTER_RE.sub("", strip_referent_context(message)))
     return not residual.strip()
 
 
@@ -307,6 +308,8 @@ def _summarize_user_message(user_message: str) -> str:
     """Text worth titling: describe a ``/skill`` invocation (it embeds the whole skill body), then strip wrappers."""
     if not user_message:
         return ""
+    # The app's trailing "[viewing artifact]" block is model context, not the owner's words.
+    user_message = strip_referent_context(user_message)
     described = None
     try:
         from agent.skill_commands import describe_skill_invocation
@@ -630,6 +633,58 @@ def apply_subagent_title(session_db, session_id: str, goal: str) -> Optional[str
         return None
 
 
+def subagent_title_session(
+    session_db, session_id: str, goal: str, main_runtime: dict | None = None,
+    title_callback: Optional[TitleCallback] = None,
+) -> None:
+    """Model title for a worker from its goal (daemon-thread target, hermes-agent-1ag.15): the same
+    ``generate_title`` main chats use, stored at ``llm`` authority over the ``Subagent: …`` placeholder.
+    On any failure the placeholder stays and nothing is reported (a worker has no one to tell). Never raises."""
+    try:
+        if not session_db or not session_id or _has_upgraded_title(session_db, session_id):
+            return
+        from agent.aux_accounting import set_accounting_context
+        from agent.portal_tags import set_conversation_context
+        conversation_id = session_id
+        with suppress(Exception):
+            conversation_id = session_db.get_conversation_root(session_id) or session_id
+        set_conversation_context(conversation_id)
+        set_accounting_context(session_db, session_id)
+        title = generate_title(goal, main_runtime=main_runtime)
+        if not title or _is_provisional_greeting_title(title):
+            return
+        persisted = _persist_session_title(session_db, session_id, title, source="llm")
+        if persisted is not None:
+            _notify_title(title_callback, persisted, "llm", "Subagent title")
+    except Exception:
+        logger.debug("Subagent model title failed for %s", session_id, exc_info=True)
+
+
+def maybe_title_subagent(
+    session_db, session_id: str, goal: str, main_runtime: dict | None = None,
+    title_callback: Optional[TitleCallback] = None,
+) -> Optional[threading.Thread]:
+    """A worker's titles: the instant ``Subagent: <goal>`` placeholder inline (session pickers tell workers from
+    chats by it), then the model title on a daemon thread so the worker never waits for it. Returns the
+    thread like ``maybe_auto_title``: started, or left unstarted when it would share a self-hosted endpoint
+    with the worker's own request (``finalize_turn`` starts it). None when there is nothing to upgrade: no
+    titleable goal, titling off, or a continued worker that already has its model title."""
+    apply_subagent_title(session_db, session_id, goal)
+    if not session_db or not session_id or not is_titleable_user_message(goal):
+        return None
+    if not _auto_title_enabled() or not _model_title_upgrade_enabled() or _has_upgraded_title(session_db, session_id):
+        return None
+    from agent.memory_provider import spawn_context_thread
+    upgrade = spawn_context_thread(
+        subagent_title_session, name="subagent-title", args=(session_db, session_id, goal),
+        kwargs={"main_runtime": main_runtime, "title_callback": title_callback},
+    )
+    if title_upgrade_must_wait_for_turn(main_runtime):
+        return upgrade
+    start_title_upgrade(upgrade)
+    return upgrade
+
+
 def apply_instant_title(
     session_db, session_id: str, user_message: str, title_callback: Optional[TitleCallback] = None,
     title_preview: str | None = None,
@@ -648,6 +703,25 @@ def apply_instant_title(
         return persisted
     except Exception:
         logger.debug("Instant title failed", exc_info=True)
+        return None
+
+
+def adopt_runtime_title(
+    session_db, session_id: str, title: Any, title_callback: Optional[TitleCallback] = None,
+) -> Optional[str]:
+    """A title the chat's external runtime generated itself (agy's ``session_info_update``), stored at ``llm``
+    authority with no model call: it replaces only an empty or placeholder (``derived``) title, never the owner's
+    or one the title model already wrote (the store's precedence). Off with auto-titling. Never raises."""
+    if not session_db or not session_id or not isinstance(title, str) or not _auto_title_enabled():
+        return None
+    try:
+        cleaned = _clean_title(title)
+        persisted = _persist_session_title(session_db, session_id, cleaned, source="llm") if cleaned else None
+        if persisted:
+            _notify_title(title_callback, persisted, "llm", "Runtime title")
+        return persisted
+    except Exception:
+        logger.debug("Runtime title failed for %s", session_id, exc_info=True)
         return None
 
 

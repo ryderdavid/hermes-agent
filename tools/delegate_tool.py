@@ -14,8 +14,10 @@ tool calls or reasoning.
 import logging
 import time
 import weakref
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from tools.terminal_tool import set_approval_callback as _set_subagent_approval_cb
 from utils import is_truthy_value
@@ -26,6 +28,7 @@ logger = logging.getLogger(__name__)
 # ``tools.delegate_tool.<name>`` is re-imported here. Mutable flag globals live only in their owning module.
 from tools.delegate_tool_child_run import (
     _ChildRun, _attach_child, _build_child_goal_message, _close_child, _detach_child, _build_result_entry, _dump_subagent_timeout_diagnostic, _fabricated_entry,
+    _record_worker_identity,
     _lease_child_credential, _merge_late_steer, _register_child, _reserve_child_transcript, _start_heartbeat, _validate_child_output_schema,
 )
 from tools.delegate_tool_config import (
@@ -232,6 +235,7 @@ def _build_child_agent(
     override_service_tier: Optional[str] = None,  # a route's checked speed tier (tools/delegate_tool_tuning.py)
     # A continued thread keeps its id (tools/delegate_tool_continue.py); None mints a fresh one.
     subagent_id: Optional[str] = None,
+    visual_targets=None,
 ):
     """Build (don't run) a child AIAgent on the main thread. override_* (from delegation config) replace parent
     inheritance so children can run on a different provider:model pair. ``profile_home`` builds (and later runs,
@@ -255,27 +259,10 @@ def _build_child_agent(
     # global. Only fallback policy follows the owner of a per-call route such
     # as auxiliary.review.
     delegation_cfg = _load_config()
-    child_toolsets, child_disabled_toolsets = _resolve_child_toolsets(parent_agent, toolsets, effective_role)
-    # Only a first-level child reports to a chat: it may send interim updates and questions (message_parent).
-    child_toolsets = [t for t in child_toolsets if t != "thread_messaging"] + (
-        ["thread_messaging"] if child_depth == 1 else [])
-    child_prompt = _build_child_system_prompt(
-        goal, context, workspace_path=_resolve_workspace_hint(parent_agent), role=effective_role,
-        max_spawn_depth=max_spawn, child_depth=child_depth,
-    )
     parent_api_key = getattr(parent_agent, "api_key", None)
     if (not parent_api_key) and hasattr(parent_agent, "_client_kwargs"):
         parent_api_key = parent_agent._client_kwargs.get("api_key")
-
-    # Shared ref: session_id once the child exists, delegation_id once
-    # delegate_task stamps it — both ride on every relayed event.
-    child_session_ref: dict[str, Any] = {}
-    child_progress_cb = _build_child_progress_callback(
-        task_index, goal, parent_agent, task_count, subagent_id=subagent_id, parent_id=parent_subagent_id,
-        depth=max(0, child_depth - 1),  # 0 = first-level child for the UI
-        model=model or getattr(parent_agent, "model", None), toolsets=child_toolsets, session_ref=child_session_ref,
-    )
-    with delegated_profile_scope(profile_home):
+    with delegated_profile_scope(profile_home):  # the runtime and its locality read the child's profile
         rt = _resolve_child_runtime(
             parent_agent, delegation_cfg, parent_api_key, model=model, override_provider=override_provider,
             override_base_url=override_base_url, override_api_key=override_api_key, override_api_mode=override_api_mode,
@@ -283,6 +270,32 @@ def _build_child_agent(
             override_acp_args=override_acp_args,
             routing_cfg=routing_cfg, override_reasoning_effort=override_reasoning_effort,
         )
+        # A worker on a local model is not offered the surface tools, whatever its parent granted
+        # (surface-guardrails-and-baseline GB-D3). A cloud worker's later fallback is refused at write.
+        visual_targets = visual_targets if child_depth == 1 else None
+        if visual_targets is not None:
+            from agent.inference_locality import runtime_is_local
+            visual_targets = None if runtime_is_local(rt) else visual_targets
+    child_toolsets, child_disabled_toolsets = _resolve_child_toolsets(
+        parent_agent, toolsets, effective_role, visual_targets=visual_targets)
+    # Only a first-level child reports to a chat: it may send interim updates and questions (message_parent).
+    child_toolsets = [t for t in child_toolsets if t != "thread_messaging"] + (
+        ["thread_messaging"] if child_depth == 1 else [])
+    child_prompt = _build_child_system_prompt(
+        goal, context, workspace_path=_resolve_workspace_hint(parent_agent), role=effective_role,
+        max_spawn_depth=max_spawn, child_depth=child_depth,
+    )
+
+    # Shared ref: session_id once the child exists, delegation_id once
+    # delegate_task stamps it — both ride on every relayed event.
+    child_session_ref: dict[str, Any] = {}
+    child_progress_cb = _build_child_progress_callback(
+        task_index, goal, parent_agent, task_count, subagent_id=subagent_id, parent_id=parent_subagent_id,
+        depth=max(0, child_depth - 1),  # 0 = first-level child for the UI
+        model=model or (None if override_api_mode == "antigravity_acp" else getattr(parent_agent, "model", None)),
+        toolsets=child_toolsets, session_ref=child_session_ref,
+    )
+    with delegated_profile_scope(profile_home):
         if override_service_tier:
             rt["service_tier"] = override_service_tier
         if override_request_overrides is not None:
@@ -341,6 +354,10 @@ def _build_child_agent(
     # reference), and no parent teardown can close it out from under a background child (#81267).
     child_session_ref["session_id"] = getattr(child, "session_id", "") or ""
     child._progress_identity_ref = child_session_ref
+    # Steps, running calls and title for the worker thread (hermes-agent-1ag.13-.15): its tool rows store
+    # their step like a main session's, and every relayed event reads the live state through the ref.
+    from tools.delegate_tool_activity import attach_worker_activity
+    child_session_ref["_activity"] = attach_worker_activity(child)
     child._delegate_depth, child._delegate_role = child_depth, effective_role  # post-degrade role
     # Plugins see one conversation per delegation tree.
     from agent.prompt_cache_scope import conversation_id
@@ -362,6 +379,7 @@ def _build_child_agent(
         child._session_init_model_config["_delegate_from"] = parent_sid
         child._session_init_model_config[SUBAGENT_ID_KEY] = subagent_id
     child._delegate_profile_home = profile_home  # _ChildRun.await_child runs the conversation in this scope
+    child._visual_targets = visual_targets
     if child_pool is not None:
         child._credential_pool = child_pool
 
@@ -408,32 +426,66 @@ def _run_single_child(
         owner_session_record=owner_session_record,
     )
     run = _ChildRun(child, parent_agent, task_index, goal, _subagent_id, child_progress_cb, heartbeat=heartbeat)
+    from agent.session_scope import (
+        clear_task_scope,
+        get_task_scope,
+        inherit_child_scope,
+        is_scope_revision_current,
+        session_scope_context,
+    )
+    _parent_scope = get_task_scope(
+        session_id=owner_session_id or getattr(parent_agent, "session_id", None)
+    )
+    _child_scope = (
+        inherit_child_scope(
+            _parent_scope,
+            child_task_id=run.child_task_id,
+            subagent_id=_subagent_id or f"subagent-{task_index}",
+            subagent_goal=goal,
+        )
+        if _parent_scope is not None
+        else None
+    )
     # Set when a timed-out Future still owns the child: closing it from this
     # thread before the worker settles races the conversation's finally path.
     _child_close_deferred = False
     try:
-        heartbeat.start()
-        _safe_progress(child_progress_cb, "subagent.start", preview=goal)
-        run.seed_workspace()
-        result, failure_entry, _child_close_deferred = run.await_child()
-        if failure_entry is not None:
-            return failure_entry
+        with session_scope_context(_child_scope):
+            heartbeat.start()
+            _safe_progress(child_progress_cb, "subagent.start", preview=goal)
+            run.seed_workspace()
+            result, failure_entry, _child_close_deferred = run.await_child()
+            if failure_entry is not None:
+                return failure_entry
+            if _child_scope is not None and not is_scope_revision_current(_child_scope):
+                return run.finish_failed(
+                    _fabricated_entry(
+                        task_index,
+                        "fenced",
+                        "Subagent result fenced: parent session project scope changed during execution.",
+                        child,
+                        run.elapsed(),
+                    ),
+                    run.close_steering(),
+                    preview="Subagent fenced after project switch",
+                    summary="Subagent result fenced: parent session project scope changed.",
+                    status="failed",
+                )
 
-        schema = _validate_child_output_schema(child, result, task_index, run.child_task_id, run.relay_text)
-        _merge_late_steer(result, _subagent_id, child)
-        # Flush any remaining batched progress to gateway
-        if child_progress_cb and hasattr(child_progress_cb, "_flush"):
-            with _quiet("Progress callback flush failed: %s"):
-                child_progress_cb._flush()
+            schema = _validate_child_output_schema(child, result, task_index, run.child_task_id, run.relay_text)
+            _merge_late_steer(result, _subagent_id, child)
+            # Flush any remaining batched progress to gateway
+            if child_progress_cb and hasattr(child_progress_cb, "_flush"):
+                with _quiet("Progress callback flush failed: %s"):
+                    child_progress_cb._flush()
 
-        duration = run.elapsed()
-        entry = _build_result_entry(child, result, task_index, duration, schema)
-        if _subagent_id:
-            entry["subagent_id"] = _subagent_id  # the id a client continues or opens the thread by
-        run.append_sibling_write_reminder(entry)
-        run.account_background_processes(entry)
-        run.emit_complete(result, entry, duration)
-        return run.attach_worktree(entry)
+            duration = run.elapsed()
+            entry = _build_result_entry(child, result, task_index, duration, schema)
+            _record_worker_identity(entry, _subagent_id, child)  # the ids a client opens or continues the thread by
+            run.append_sibling_write_reminder(entry)
+            run.account_background_processes(entry)
+            run.emit_complete(result, entry, duration)
+            return run.attach_worktree(entry)
     except Exception as exc:
         # Close steer acceptance before any completion callback (see _merge_late_steer).
         _late_pending_steer = run.close_steering()
@@ -444,6 +496,9 @@ def _run_single_child(
             preview=str(exc), summary=str(exc), status="failed",
         )
     finally:
+        if _child_scope is not None:
+            with _quiet("Child scope cleanup failed: %s"):
+                clear_task_scope(run.child_task_id)
         from tools.async_delegation_messages import child_finished
         child_finished(_subagent_id)  # held updates reach the parent before this child's completion
         run.cleanup(heartbeat=heartbeat, child_pool=child_pool, leased_cred_id=leased_cred_id, close_deferred=_child_close_deferred)
@@ -480,6 +535,7 @@ def _build_children(
     ``(children, None)`` or ``([], error)`` on an explicit-pin preflight failure."""
     from tools.delegation_live_log import wrap_progress_callback
     from tools.delegation_output_schema import append_output_contract
+    from tools.worker_visuals import VisualTargets
     children = []
     for i, t in enumerate(task_list):
         route = routes[i]
@@ -490,12 +546,14 @@ def _build_children(
         if _task_schema is not None:
             _child_context = append_output_contract(_child_context, _task_schema)
         try:
+            visual_targets = VisualTargets.parse(t.get("visual_targets"))
             child = _build_child_preserving_parent_tools(
                 task_index=i, goal=t["goal"], context=_child_context,
                 toolsets=None,  # always inherit the parent's toolsets
                 model=route.creds["model"], max_iterations=max_iterations, task_count=len(task_list),
                 parent_agent=parent_agent, role=_normalize_role(t.get("role") or top_role), **_route_overrides(route),
                 subagent_id=subagent_ids[i] if subagent_ids and i < len(subagent_ids) else None,
+                **({"visual_targets": visual_targets} if visual_targets is not None else {}),
             )
         except ValueError as exc:
             # An owner refusal can land mid-batch: the siblings built so far hold reservations.
@@ -504,6 +562,11 @@ def _build_children(
                 _close_child(built, "Failed to close child after a refused sibling")
             return [], str(exc)
         pin_child_service_tier(child, route.creds)
+        if route.external is not None:
+            from tools.delegate_tool_workers import attach_external_worker
+            attach_external_worker(child, route, t, parent_agent)
+        if route.effort_provenance is not None:
+            child._delegate_effort = route.effort_provenance
         if _task_schema is not None:
             with _quiet("Could not attach output schema to child %d", i):
                 child._delegate_output_schema = _task_schema
@@ -787,7 +850,11 @@ def _build_dynamic_schema_overrides() -> dict:
     # The active delegation provider's per-task parameters and guidance (delegation.backend; none for the
     # built-in default). Built from config with the rest of the definition, never per turn.
     from tools.delegate_tool_routes import schema_extension
+    from tools.delegate_tool_workers import worker_schema_extension
     extra_params, addendum = schema_extension(_load_config())
+    worker_params, worker_guidance = worker_schema_extension(_load_config())
+    extra_params = {**worker_params, **extra_params}  # reserved names never collide: providers cannot declare them
+    addendum = "\n".join(part for part in (worker_guidance, addendum) if part)
     if extra_params:
         tasks = overrides_params["properties"]["tasks"]
         tasks["items"] = {**tasks["items"], "properties": {**tasks["items"]["properties"], **extra_params}}
@@ -838,6 +905,18 @@ DELEGATE_TASK_SCHEMA = {
                             "child up front; parent validates with one bounded correction retry; result gains "
                             "schema_valid, plus schema_errors on failure — the child's raw text is still returned "
                             "as summary, never discarded). Keep it forgiving — require only fields you will read.",
+                        ),
+                        "visual_targets": _p(
+                            "object", "For requested visual deliverables, let this first-level worker publish directly "
+                            "in this chat. Give it the same identifiers in its brief. Omit on ordinary code tasks.",
+                            properties={
+                                "card": _p("string", "Assigned A2UI card name (lowercase snake_case, e.g. release_plan); "
+                                           "also delivers visual file references."),
+                                "canvas": _p("string", "Assigned canvas name (lowercase snake_case, different from card)."),
+                                "project_id": _p("string", "Assigned Open Design project id."),
+                                "artifact_id": _p("string", "Assigned Open Design document id; requires project_id."),
+                                "restore_n": _p("integer", "Optional older revision the user chose as the base."),
+                            }, additionalProperties=False,
                         ),
                         "images": _p(
                             "array",
@@ -897,6 +976,22 @@ def oneshot_delegate_function(function: dict) -> dict:
     params = function["parameters"]
     properties = {k: v for k, v in params["properties"].items() if k not in _LIVE_CONTROL_PARAMS}
     return {**function, "description": description, "parameters": {**params, "properties": properties}}
+
+
+# Set around a delegate_task call that must detach whatever the session's variant (the bridge for an ACP chat
+# agent, agent/transports/surface_mcp_bridge.py; openspec gemini-chat-routes GR9): its MCP caller must not wait.
+_DETACHED_DELEGATION: ContextVar[bool] = ContextVar("hermes_detached_delegation", default=False)
+
+
+@contextmanager
+def detached_delegation() -> Iterator[None]:
+    """Top-level delegations started in this scope run in the background even when the session carries the
+    joined ``delegate_task`` variant."""
+    token = _DETACHED_DELEGATION.set(True)
+    try:
+        yield
+    finally:
+        _DETACHED_DELEGATION.reset(token)
 
 
 def session_joins_delegation(agent: Any) -> bool:

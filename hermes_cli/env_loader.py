@@ -39,6 +39,9 @@ _SECRET_SOURCES: dict[str, str] = {}
 # names applied values; the scrub that keeps a launch profile's source-supplied names out of a routed
 # child must see the skipped ones too, or a name already in the process env leaks with the launch value.
 _SOURCE_SUPPLIED_NAMES: set[str] = set()
+# The same names keyed by the source that supplied them (``"onepassword"`` → names), so a policy can
+# single out one backend's names (the terminal scrub strips every 1Password-supplied name).
+_SOURCE_SUPPLIED_BY: dict[str, set[str]] = {}
 # Every KEY name a dotenv file loaded into ``os.environ`` during this process's lifetime. A key removed
 # or renamed in the launch ``.env`` after boot stays in ``os.environ`` (dotenv never unsets), but a
 # re-parse of the current file no longer names it — so the launch-residue strip for a routed child must
@@ -131,6 +134,9 @@ def _record_supplied_names(report) -> set[str]:
     supplied = set(report.provenance)
     for src in report.sources:
         supplied.update(src.skipped_existing)
+        by_source = _SOURCE_SUPPLIED_BY.setdefault(src.name, set())
+        by_source.update(src.applied)
+        by_source.update(src.skipped_existing)
     _SOURCE_SUPPLIED_NAMES.update(supplied)
     return supplied
 
@@ -148,6 +154,22 @@ def source_supplied_names() -> tuple[str, ...]:
     process value (``skipped_existing``). The launch value in ``os.environ`` is still not a routed
     profile's to inherit, so the strip must see the skipped names too."""
     return tuple(sorted(set(_SECRET_SOURCES) | _SOURCE_SUPPLIED_NAMES))
+
+
+def onepassword_env_names() -> frozenset[str]:
+    """Every env-var name 1Password supplied in this process (any home, either mode), plus the names
+    the active home's enabled ``secrets.onepassword.env`` map binds — so a name whose fetch failed and
+    whose value came from ``.env`` is still known to be a 1Password-managed credential. Names only."""
+    names = set(_SOURCE_SUPPLIED_BY.get("onepassword", ()))
+    try:
+        from hermes_constants import get_hermes_home
+
+        op_cfg = _load_secrets_config(Path(get_hermes_home())).get("onepassword")
+        if isinstance(op_cfg, dict) and op_cfg.get("enabled") and isinstance(op_cfg.get("env"), dict):
+            names.update(n for n in op_cfg["env"] if isinstance(n, str))
+    except Exception:
+        pass  # the recorded names above still apply
+    return frozenset(names)
 
 
 def launch_dotenv_keys() -> frozenset[str]:
@@ -270,6 +292,7 @@ def reset_secret_source_cache(hermes_home: str | os.PathLike | None = None) -> N
         _APPLIED_HOMES.clear()
         _SECRET_SOURCES.clear()
         _SOURCE_SUPPLIED_NAMES.clear()
+        _SOURCE_SUPPLIED_BY.clear()
         _SECRET_SOURCE_VALUES_BY_HOME.clear()
         _SECRET_SOURCE_RESTORE_BY_HOME.clear()
         _SECRET_SOURCE_WRITES_BY_HOME.clear()
@@ -278,6 +301,73 @@ def reset_secret_source_cache(hermes_home: str | os.PathLike | None = None) -> N
     _APPLIED_HOMES.discard(home_key)
     _SECRET_SOURCE_VALUES_BY_HOME.pop(home_key, None)
     _SECRET_SOURCE_RESTORE_BY_HOME.pop(home_key, None)
+
+
+def publish_source_value(hermes_home: str | os.PathLike, name: str, value: str | None, *,
+                         source: str = "onepassword") -> None:
+    """Apply ONE name's freshly resolved *value* (``None``: the mapping was removed) for *hermes_home*
+    without re-pulling every source: a keys-settings write re-resolves only the name it changed.
+
+    Updates the per-home snapshot every profile secret scope is built from. For the process's own home
+    outside a routed request it also writes ``os.environ``, with the same write record a full pass
+    keeps, so a later pass can still revoke it. A removal gives the name back to the profile's ``.env``
+    value, else the value it held before the source first wrote it, else nothing. Never logs a value."""
+    home = Path(hermes_home)
+    home_key = str(home.resolve())
+    with _SECRET_SOURCE_CACHE_LOCK:
+        values = dict(_SECRET_SOURCE_VALUES_BY_HOME.get(home_key, {}))
+        restore = dict(_SECRET_SOURCE_RESTORE_BY_HOME.get(home_key, {}))
+        if value is None:
+            values.pop(name, None)
+            restore.pop(name, None)
+        else:
+            values[name] = restore[name] = value
+            _SOURCE_SUPPLIED_NAMES.add(name)
+            _SOURCE_SUPPLIED_BY.setdefault(source, set()).add(name)
+        _SECRET_SOURCE_VALUES_BY_HOME[home_key] = values
+        _SECRET_SOURCE_RESTORE_BY_HOME[home_key] = restore
+        if not _publishes_process_env(home):
+            return
+        writes = _SECRET_SOURCE_WRITES_BY_HOME.setdefault(home_key, {})
+        earlier = writes.get(name)
+        current = os.environ.get(name)
+        if value is not None:
+            prior = earlier[2] if earlier is not None and earlier[1] == current else current
+            os.environ[name] = value
+            writes[name] = (source, value, prior)
+            _SECRET_SOURCES[name] = source
+            return
+        if earlier is not None:
+            writes.pop(name, None)
+            fallback = None
+            if current == earlier[1]:
+                from agent.secret_scope import load_env_file
+
+                fallback = load_env_file(home / ".env").get(name) or earlier[2]
+                if fallback is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = fallback
+            launch_policy = sys.modules.get("tui_gateway.launch_profile_policy")
+            if launch_policy is not None:
+                launch_policy.replace_launch_value(name, expected=earlier[1], value=fallback)
+        if not writes:
+            _SECRET_SOURCE_WRITES_BY_HOME.pop(home_key, None)
+        if _SECRET_SOURCES.get(name) == source:
+            _SECRET_SOURCES.pop(name, None)
+
+
+def _publishes_process_env(home: Path) -> bool:
+    """Whether a write for *home* belongs in the shared ``os.environ`` (the process's own home and not
+    a routed request, the same rule ``hermes_cli.config._publish_env_value`` follows)."""
+    try:
+        from agent.secret_scope import serves_routed_profile
+
+        if serves_routed_profile():
+            return False
+        return home.resolve() == _process_hermes_home().resolve()
+    except Exception:
+        return False
 
 
 def format_secret_source_suffix(env_var: str) -> str:
@@ -700,6 +790,12 @@ def load_hermes_dotenv(
     user_env = home_path / ".env"
     project_env_path = Path(project_env) if project_env else None
     load_pass = next(_DOTENV_PASSES)  # one pass: later layers below see the earlier layers' output
+
+    # Started from a Claude Code shell: drop its session variables and ANTHROPIC_BASE_URL before the
+    # profile .env loads with override, so a value the owner set there wins again (hermes-agent-3x8).
+    from hermes_cli.claude_code_env import scrub_claude_code_session_env
+
+    scrub_claude_code_session_env()
 
     # Before anything below imports hermes_cli.config (the .env sanitizer does), whose import-time
     # config read selects and boots the backend: publish the deployment and plane credential from

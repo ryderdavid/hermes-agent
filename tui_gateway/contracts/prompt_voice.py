@@ -10,7 +10,7 @@ from __future__ import annotations
 from pydantic import Field
 
 from .base import JsonValue, Params, Result, WireEnum
-from .common import OpenModel, PendingApproval, SessionParams
+from .common import OpenModel, PendingApproval, SessionParams, SessionScopeInfo
 from .registry import method
 
 # ── prompt.submit ─────────────────────────────────────────────────────────────────────────────
@@ -23,13 +23,39 @@ class ClientSurface(WireEnum):
     voice_live = "voice-live"
 
 
+class SurfaceCommentFrame(Params):
+    """The artboard frame a mock comment was made on (``ui.mock.comment_frame``; ``ui_surfaces/selection.py``
+    checks the values)."""
+
+    state: str  # populated, loading, empty or error
+    pack: str  # android-m3e, ios-26, macos-26 or web-saas
+
+
+class SurfaceComment(Params):
+    """One of the owner's numbered comments on a mock (docs/ui-surfaces.md, part "Mock")."""
+
+    n: int  # the number the comment carries in the message text; per mock, never reused
+    element_id: str  # the data-mid it is about
+    label: str | None = None  # the part's visible text, at most 200 characters
+    frame: SurfaceCommentFrame | None = None  # the frame it was made on, when the gateway advertises it
+
+
 class SurfaceContext(Params):
-    """What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b)."""
+    """What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b), or the
+    owner's numbered comments on a mock."""
 
     surface_id: str
     revision: int
-    element_ids: list[str]  # at most 20
+    element_ids: list[str] | None = None  # at most 20; required for a canvas
     labels: list[str] | None = None  # one per element id, same order; each at most 200 characters
+    comments: list[SurfaceComment] | None = None  # a mock only: 1 to 20 comments, in the message's order
+
+
+class McpAppContext(Params):
+    """The MCP App surfaces displayed or selected in the client when the message was sent (openspec
+    mcp-apps-host, design M4): their stored model context reaches the model with this message only."""
+
+    surface_ids: list[str]  # at most 8 surface ids
 
 
 class PromptSubmitParams(SessionParams):
@@ -45,7 +71,11 @@ class PromptSubmitParams(SessionParams):
     surface: str | None = None  # a ClientSurface value; unknown values clear the surface
     voice_context: str | None = None  # recent spoken transcript, model input only (voice-live)
     voice_turn: bool | None = None  # a spoken voice-conversation turn: runs on auxiliary.voice_chat
+    # assist-service: "quick" runs this one turn on the assist quick model; "delegate" keeps the main
+    # model and asks it to hand the chore to delegate_task. Anything else is today's behaviour.
+    route: str | None = None
     surface_context: SurfaceContext | None = None  # a canvas selection: model input only, with this message
+    mcp_app_context: McpAppContext | None = None  # app views on screen: their model context, with this message
     # Desktop-generated large-paste preview (first ~1000 chars); TITLE input only, never the model turn.
     title_preview: str | None = None
     truncate_before_user_ordinal: int | None = None
@@ -55,6 +85,13 @@ class PromptSubmitParams(SessionParams):
     confirm_empty_truncate: bool | None = None
     confirm_deep_truncate: bool | None = None  # send when the cut archives >1 user turn (enforced next release)
     rebind_survivor_row_ids: list[int] | None = None
+    # hmy-mf90: client-generated diagnostic id (opaque token, at most 64 chars) the gateway logs with each
+    # phase of this send. Never changes admission. Sent only to a gateway advertising
+    # ``prompt.submit.client_send_id`` (an older one refuses the unknown key).
+    client_send_id: str | None = None
+    expected_scope_revision: int | None = None
+    expected_project_id: str | None = None
+    expected_scope_mode: str | None = None
     # In-process only: injected by the hosted-room / bot-relay handlers, never accepted from a
     # client (a client dict for ``_turn_author`` answers 4124). Excluded from the rendered wire.
     hosted_task: JsonValue | None = Field(default=None, exclude=True, alias="_hosted_task")
@@ -88,6 +125,8 @@ class PromptSubmitResult(Result):
     # the OWNER's FIFO (``status: queued``) and runs there after the current turn; nothing runs here.
     admission_id: str | None = None
     forwarded: bool | None = None
+    stored_session_id: str | None = None
+    scope: SessionScopeInfo | None = None
 
 
 method("prompt.submit", params=PromptSubmitParams, result=PromptSubmitResult,
@@ -128,6 +167,9 @@ method("clipboard.paste", params=ClipboardPasteParams, result=AttachedImageResul
 
 class ImageAttachParams(SessionParams):
     path: str  # a host path, optionally followed by remainder text (drop syntax accepted)
+    expected_scope_revision: int | None = None
+    expected_project_id: str | None = None
+    expected_scope_mode: str | None = None
 
 
 method("image.attach", params=ImageAttachParams, result=AttachedImageResult,
@@ -142,6 +184,9 @@ class ImageAttachBytesParams(SessionParams):
     data: str | None = None
     filename: str | None = None
     ext: str | None = None
+    expected_scope_revision: int | None = None
+    expected_project_id: str | None = None
+    expected_scope_mode: str | None = None
 
 
 method("image.attach_bytes", params=ImageAttachBytesParams, result=AttachedImageResult,
@@ -158,6 +203,9 @@ class PdfAttachParams(SessionParams):
     filename: str | None = None
     first_page: int | None = None
     last_page: int | None = None
+    expected_scope_revision: int | None = None
+    expected_project_id: str | None = None
+    expected_scope_mode: str | None = None
 
 
 class PdfPage(ImageMeta):
@@ -194,6 +242,9 @@ class FileAttachParams(SessionParams):
     data_url: str | None = None
     name: str | None = None
     staged_upload: StagedFileUpload | None = None
+    expected_scope_revision: int | None = None
+    expected_project_id: str | None = None
+    expected_scope_mode: str | None = None
 
 
 class FileAttachResult(Result):
@@ -203,6 +254,7 @@ class FileAttachResult(Result):
     ref_path: str
     ref_text: str
     uploaded: bool
+    scope: SessionScopeInfo | None = None
 
 
 method("file.attach", params=FileAttachParams, result=FileAttachResult,

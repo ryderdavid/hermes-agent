@@ -1,5 +1,5 @@
 """The Hermes components of design D11 (Badge, Table, BarList, Sparkline, Chart, Diagram, OptionCompare,
-DecisionCard, CodeBlock, FileRef, Toggle): closed and bounded schemas, the Express order the model is
+DecisionCard, CodeBlock, FileRef, Toggle) and Sequence (catalog 1.1): closed and bounded schemas, the Express order the model is
 taught, the examples in the catalog's own instructions, and the checks a schema cannot make."""
 
 import json
@@ -14,6 +14,13 @@ from ui_surfaces import a2ui, catalog_checks
 SID = "s_aaaaaaaaaaaa"
 D11 = HERMES_COMPONENTS - {"Metric", "StatusRow", "Progress"}
 CHOICE = {"event": {"name": "decide", "context": {"choice": "a"}}}
+# Catalog 1.1 asks every Chart, Metric and Sparkline where its numbers come from; the checks here are others.
+HONEST = {"provenance": "measured", "unit": "ms", "as_of": "2026-12-07T14:02:00Z"}
+HONEST_EXPRESS = 'provenance="measured", unit="ms", as_of="2026-12-07T14:02:00Z"'
+
+
+def _honest(component: dict) -> dict:
+    return {**HONEST, **component} if component.get("component") in catalog_checks.QUANTITATIVE else component
 
 
 @pytest.fixture(scope="module")
@@ -21,14 +28,15 @@ def catalog() -> dict:
     return json.loads(a2ui.HERMES_CATALOG_PATH.read_text(encoding="utf-8"))
 
 
-def surface(*components: dict, data: dict | None = None) -> a2ui.Compiled:
+def surface(*components: dict, data: dict | None = None, catalog: str = a2ui.HERMES_CATALOG_ID) -> a2ui.Compiled:
     return a2ui.compile_surface(json.dumps([{"version": "1.0", "createSurface": {
-        "surfaceId": "x", "components": list(components)}}]), surface_id=SID, data=data)
+        "surfaceId": "x", "components": [_honest(c) for c in components]}}]), surface_id=SID, data=data,
+        catalog_id=catalog)
 
 
-def refused(*components: dict, data: dict | None = None) -> a2ui.A2uiError:
+def refused(*components: dict, data: dict | None = None, catalog: str = a2ui.HERMES_CATALOG_ID) -> a2ui.A2uiError:
     with pytest.raises(a2ui.A2uiError) as caught:
-        surface(*components, data=data)
+        surface(*components, data=data, catalog=catalog)
     return caught.value
 
 
@@ -79,28 +87,38 @@ def test_the_instructions_say_when_to_draw_and_every_example_in_them_compiles(ca
 def test_express_positions_are_the_ones_the_tool_description_teaches():
     from tools.ui_render_tool import A2UI_GUIDE
     for signature in ("Badge(label, tone?)", "Table(columns, rows, caption?)", "BarList(items, max?)",
-                      "Sparkline(values, label?, latest?)", "Chart(kind, series, summary, xLabel?, yLabel?)",
-                      "Diagram(nodes, edges, summary, direction?, groups?)", "OptionCompare(options)",
+                      "Sparkline(values, label?, latest?, provenance, unit, as_of)",
+                      "Chart(kind, series, summary, xLabel?, yLabel?, provenance, unit, as_of)",
+                      "Diagram(nodes, edges, summary, direction?, groups?, relayout?, frames?)",
+                      "Sequence(actors, messages, summary, frames?)", "OptionCompare(options)",
                       "DecisionCard(question, choices, context?, recommendation?)",
                       "CodeBlock(code, language?, wrap?)", "FileRef(path, label?, kind?)",
                       "Toggle(label, value, detail?, icon?, action?)"):
         assert signature in A2UI_GUIDE, signature
     compiled = a2ui.compile_surface(
         'b = Badge("beta", "info")\nt = Table([{key: "k", label: "K"}], [{k: 1}], "cap")\n'
-        'l = BarList([{label: "A", value: 1}], 5)\ns = Sparkline([1, 2], "lat", "2 ms")\n'
-        'c = Chart("bar", [{name: "A", points: [{x: "a", y: 1}]}], "One bar.", "X", "Y")\n'
-        'd = Diagram([{id: "a", label: "A"}], [], "One node.", "right", [{id: "g", label: "G", members: ["a"]}])\n'
+        'l = BarList([{label: "A", value: 1}], 5)\ns = Sparkline([1, 2], "lat", "2 ms", "measured", "ms", "now")\n'
+        'c = Chart("bar", [{name: "A", points: [{x: "a", y: 1}]}], "One bar.", "X", "Y", "estimated", "USD", "now")\n'
+        'd = Diagram([{id: "a", label: "A"}], [], "One node.", "right", [{id: "g", label: "G", members: ["a"]}], '
+        'true, [{highlight: ["a"], note: "The only node."}])\n'
+        'e = Sequence([{id: "x", label: "X"}, {id: "y", label: "Y"}], [{from: "x", to: "y", label: "hi", id: "m"}], '
+        '"X greets Y.", [{highlight: ["m"], note: "The greeting."}])\n'
         'k = CodeBlock("x = 1", "python", true)\nf = FileRef("a/b.txt", "B", "file")\n'
         'g = Toggle("Dark", $/dark, "Use dark colours", "visibility", Event("set_dark", {on: $/dark}))\n'
         'q = DecisionCard("Go?", [{id: "a", label: "A", action: Event("decide", {choice: "a"})}, '
         '{id: "b", label: "B", action: Event("decide", {choice: "b"})}], "Context", "a")\n'
-        'root = Column([b, t, l, s, c, d, k, f, g, q])', surface_id=SID)
+        'root = Column([b, t, l, s, c, d, e, k, f, g, q])', surface_id=SID)
     by_id = {c["id"]: c for c in compiled.messages[0]["createSurface"]["components"]}
     assert by_id["b"] == {"id": "b", "component": "Badge", "label": "beta", "tone": "info"}
     assert by_id["t"]["caption"] == "cap" and by_id["l"]["max"] == 5
-    assert (by_id["s"]["label"], by_id["s"]["latest"]) == ("lat", "2 ms")
+    assert (by_id["s"]["label"], by_id["s"]["latest"], by_id["s"]["unit"]) == ("lat", "2 ms", "ms")
     assert (by_id["c"]["summary"], by_id["c"]["xLabel"], by_id["c"]["yLabel"]) == ("One bar.", "X", "Y")
-    assert (by_id["d"]["summary"], by_id["d"]["direction"]) == ("One node.", "right")
+    assert (by_id["c"]["provenance"], by_id["c"]["unit"], by_id["c"]["as_of"]) == ("estimated", "USD", "now")
+    assert (by_id["d"]["summary"], by_id["d"]["direction"], by_id["d"]["relayout"]) == ("One node.", "right", True)
+    assert by_id["d"]["frames"] == [{"highlight": ["a"], "note": "The only node."}]
+    assert by_id["e"] == {"id": "e", "component": "Sequence", "actors": [{"id": "x", "label": "X"}, {"id": "y", "label": "Y"}],
+                          "messages": [{"from": "x", "to": "y", "label": "hi", "id": "m"}], "summary": "X greets Y.",
+                          "frames": [{"highlight": ["m"], "note": "The greeting."}]}
     assert by_id["k"] == {"id": "k", "component": "CodeBlock", "code": "x = 1", "language": "python", "wrap": True}
     assert by_id["f"] == {"id": "f", "component": "FileRef", "path": "a/b.txt", "label": "B", "kind": "file"}
     assert by_id["g"] == {"id": "g", "component": "Toggle", "label": "Dark", "value": {"@path": "/dark"},
@@ -108,6 +126,30 @@ def test_express_positions_are_the_ones_the_tool_description_teaches():
                           "action": {"event": {"name": "set_dark", "context": {"on": {"@path": "/dark"}}}}}
     assert (by_id["q"]["context"], by_id["q"]["recommendation"]) == ("Context", "a")
     assert compiled.actions == ("set_dark", "decide")
+
+
+def test_every_enum_value_in_the_catalog_is_taught_by_the_tool_description(catalog):
+    """A value list the guide leaves out is one a model guesses (Diagram shape "circle", TextField variant
+    "multiline"; hermes-agent-dc5.29). Each enum is taught as one a|b|c list with exactly its values, or every
+    value quoted (the provenance sentence)."""
+    from tools.ui_render_tool import A2UI_GUIDE
+    lists = [set(found.split("|")) for found in re.findall(r"\w+(?:\|\w+)+", A2UI_GUIDE)]
+    quoted = set(re.findall(r'"(\w+)"', A2UI_GUIDE))
+    enums = [(path, set(node["enum"])) for path, node in _walk(catalog["components"]) if "enum" in node]
+    assert len(enums) > 30  # the walk reaches nested items and allOf branches
+    untaught = {path: sorted(values) for path, values in enums if values not in lists and not values <= quoted}
+    assert not untaught, untaught
+
+
+def test_the_guide_says_a_check_needs_a_condition_and_its_example_compiles():
+    from tools.ui_render_tool import A2UI_GUIDE
+    example = re.search(r"checks=\[\{condition: .*?\}\]", A2UI_GUIDE).group(0)
+    assert "every check needs both condition and message" in A2UI_GUIDE
+    compiled = a2ui.compile_surface(f'$/a = ""\nroot = TextField("Title", $/a, variant="longText", {example})',
+                                    surface_id=SID)
+    field = compiled.messages[0]["createSurface"]["components"][0]
+    assert field["checks"] == [{"condition": {"@call": "required", "args": {"value": {"@path": "/a"}}},
+                                "message": "Required"}]
 
 
 def test_actions_inside_options_and_choices_are_surface_actions():
@@ -129,8 +171,9 @@ def test_dynamic_values_lists_from_the_data_model_and_numbers_from_functions():
     slider = load("render/valid_chart_follows_slider.json")["envelope"]["payload"]["messages"][0]["createSurface"]
     chart = next(c for c in slider["components"] if c["component"] == "Chart")
     assert chart["series"][0]["points"][1]["y"]["@call"] == "add"
-    for source in ('root = BarList($/bars)', 'root = Sparkline($/values)', 'root = Chart("line", $/series, "s")',
-                   'root = Chart("line", [{name: "A", points: $/points}], "s")',
+    for source in ('root = BarList($/bars)', f'root = Sparkline($/values, {HONEST_EXPRESS})',
+                   f'root = Chart("line", $/series, "s", {HONEST_EXPRESS})',
+                   f'root = Chart("line", [{{name: "A", points: $/points}}], "s", {HONEST_EXPRESS})',
                    'root = BarList([{label: "A", value: percent($/a, $/b)}])'):
         a2ui.compile_surface(source, surface_id=SID)
 
@@ -146,10 +189,10 @@ OVER_LIMIT = [
     {"component": "Chart", "kind": "pie", "summary": "s", "series": [{"name": "A", "points": []}] * 2},
     {"component": "Chart", "kind": "pie", "summary": "s",
      "series": [{"name": "A", "points": [{"x": "a", "y": 1}] * 13}]},
-    {"component": "Diagram", "summary": "s", "edges": [],
-     "nodes": [{"id": f"n{i}", "label": "N"} for i in range(41)]},
+    {"component": "Diagram", "summary": "s", "edges": [],  # catalog 1.1 takes 200 nodes and 400 edges (C3-D8)
+     "nodes": [{"id": f"n{i}", "label": "N"} for i in range(201)]},
     {"component": "Diagram", "summary": "s", "nodes": [{"id": "a", "label": "A"}],
-     "edges": [{"from": "a", "to": "a"}] * 81},
+     "edges": [{"from": "a", "to": "a"}] * 401},
     {"component": "Diagram", "summary": "s", "nodes": [{"id": "a", "label": "A"}], "edges": [],
      "groups": [{"id": f"g{i}", "label": "G", "members": ["a"]} for i in range(11)]},
     {"component": "OptionCompare", "options": [{"id": "a", "title": "A", "points": []}]},
@@ -197,7 +240,8 @@ def test_the_invalid_fixtures_cover_an_over_limit_and_a_wrong_enum_case_for_clie
         fixture = load(f"render/{name}.json")
         case = fixture["client_case"]["envelope"]["payload"]["messages"][0]["createSurface"]["components"]
         assert fixture["expect"]["stored"] is False and fixture["client_case"]["expect"] == "fallback"
-        assert case[0]["component"] == component and refused(*case).code == "invalid_payload"
+        assert case[0]["component"] == component
+        assert refused(*case, catalog=fixture["catalog_id"]).code == "invalid_payload"
     assert {path.name for path in (FIXTURES / "render").glob("valid_*.json")} >= {
         f"valid_{stem}.json" for stem in ("badge", "table", "bar_list", "sparkline", "chart_line", "chart_pie",
                                           "diagram", "option_compare", "decision_card", "code_block", "file_ref",

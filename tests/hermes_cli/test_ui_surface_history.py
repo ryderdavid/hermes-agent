@@ -9,9 +9,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from tests.ui_surfaces.conftest import load
+from tests.ui_surfaces.conftest import honest, load
 
-CARD = load("render/valid_follow_up_card.json")["tool_args"]
+CARD = honest(load("render/valid_follow_up_card.json")["tool_args"])
 
 
 @pytest.fixture
@@ -32,7 +32,7 @@ def served(tmp_path, monkeypatch):
         db.append_message("chat", "user", "Compare the three options")
         db.append_message("chat", "assistant", "Here they are side by side.", tool_calls=[
             {"id": "call_1", "type": "function", "function": {"name": "ui_render", "arguments": "{}"}}])
-        rendered = service.render(db, "chat", CARD, ViewerSupport(True, (a2ui.HERMES_CATALOG_ID,)), tool_call_id="call_1")
+        rendered = service.render(db, "chat", CARD, ViewerSupport(True, (a2ui.HERMES_V1_CATALOG_ID,)), tool_call_id="call_1")
         result = json.dumps({"surface_id": rendered.surface.surface_id, "revision": 1, "viewer_can_draw": True})
         db.append_message("chat", "tool", result, tool_name="ui_render", tool_call_id="call_1")
         db.append_message("chat", "assistant", "B is the cheapest.")

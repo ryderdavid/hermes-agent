@@ -84,6 +84,23 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=UTC).isoformat().replace("+00:00", "Z")
 
 
+def _terminal_cwd(kwargs: dict[str, Any]) -> Optional[str]:
+    """The folder a ``terminal`` call will run in: its ``workdir`` argument, else the session's recorded
+    cwd (its last ``cd``), else None. The payload's top-level ``cwd`` is the gateway process's folder,
+    so repository-aware hooks (bd-spec-check, OpenSpec change spec-linked-bead-closes) read this."""
+    args = kwargs.get("args") if isinstance(kwargs.get("args"), dict) else {}
+    workdir = args.get("workdir")
+    if isinstance(workdir, str) and workdir.strip():
+        return workdir
+    try:
+        from tools.approval import get_current_session_key
+        from tools.terminal_tool import get_session_cwd
+        return get_session_cwd(get_current_session_key(default="") or str(kwargs.get("task_id") or ""))
+    except Exception:  # metadata only: never let it break a hook dispatch
+        logger.debug("terminal_cwd lookup failed", exc_info=True)
+        return None
+
+
 def _payload_fields(kwargs: dict[str, Any]) -> dict[str, Any]:
     """Common stdin/POST payload fields (shared with outbound webhooks); key order is wire order."""
     try:
@@ -96,6 +113,8 @@ def _payload_fields(kwargs: dict[str, Any]) -> dict[str, Any]:
     # Resolve in the firing execution before the descendant environment is scrubbed.
     # This is payload metadata, never permission for the hook to act as the worker.
     extra["kanban_task_id"] = owned_kanban_task()
+    if kwargs.get("tool_name") == "terminal":
+        extra["terminal_cwd"] = _terminal_cwd(kwargs)
     return {
         "tool_name": kwargs.get("tool_name"),
         "tool_input": kwargs.get("args") if isinstance(kwargs.get("args"), dict) else None,

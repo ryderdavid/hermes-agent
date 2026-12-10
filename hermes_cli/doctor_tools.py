@@ -184,6 +184,33 @@ def _check_git_and_rg(should_fix: bool, f: Finding) -> None:
         check_info(f"Install for faster search: {_system_package_install_cmd('ripgrep')}")
 
 
+def _dir_size(path: Path) -> int:
+    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file() and not p.is_symlink())
+
+
+@doctor_check(on_error="Sandbox toolchain check failed")
+def _check_sandbox_toolchains(should_fix: bool, f: Finding) -> None:
+    """Toolchain folders confined (project-scoped) shells may read, refused entries, tool cache sizes."""
+    from agent.session_scope import SessionScope, canonical_path
+    from agent.session_scope_toolchains import profile_cache_root, resolve_toolchain_access
+    from hermes_constants import get_hermes_home
+
+    home_real = canonical_path(str(Path.home()))
+    profile_home = str(get_hermes_home())
+    probe = SessionScope(session_id="doctor", mode="unscoped", revision=0, profile_home=profile_home)
+    access = resolve_toolchain_access(
+        probe, home_real=home_real, hermes_real=canonical_path(profile_home), create_cache=False)
+    check_ok("Sandbox toolchain folders", f"({len(access.read_only)} readable by confined shells)")
+    for root in access.read_only:
+        check_info(root)
+    for entry in access.refused:
+        check_warn(f"Refused sandbox toolchain entry {entry!r}", "(credentials, Hermes state or a project)")
+    cache_root = profile_cache_root(home_real, profile_home)
+    if cache_root.is_dir():
+        for project in sorted(p for p in cache_root.iterdir() if p.is_dir()):
+            check_info(f"Tool cache {project.name}: {_dir_size(project) / 1e9:.2f} GB ({project})")
+
+
 _BUILTIN_TERMINAL_BACKENDS = {"local", "docker", "modal", "managed_modal", "daytona", "vercel_sandbox", "ssh"}
 
 

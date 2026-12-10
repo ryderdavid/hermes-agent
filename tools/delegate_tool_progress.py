@@ -120,12 +120,15 @@ _LEGACY_EVENT_MAP: dict[str, DelegateEvent] = {
 # Event → _ChildProgressRelay method name. Lifecycle strings are emitted by the orchestrator itself (not
 # DelegateEvent). Any other DelegateEvent (TASK_TOOL_STARTED and the reserved TASK_* values) takes the tool-started
 # path; None means "recognised but ignored".
-_LIFECYCLE_EVENTS = frozenset({"subagent.spawn_requested", "subagent.start", "subagent.complete", "subagent.text"})
+# ``_plan``: an external worker's own reported plan (note + structured ``plan`` steps), relayed as progress.
+_LIFECYCLE_EVENTS = frozenset({"subagent.spawn_requested", "subagent.start", "subagent.complete", "subagent.text",
+                               "_plan"})
 _EVENT_HANDLERS: dict[Any, Optional[str]] = {
     "subagent.spawn_requested": "_on_spawn_requested",
     "subagent.start": "_on_start",
     "subagent.complete": "_on_complete",
     "subagent.text": "_on_text",
+    "_plan": "_on_plan",
     DelegateEvent.TASK_THINKING: "_on_thinking",
     DelegateEvent.TASK_PROGRESS: "_on_progress",
     DelegateEvent.TASK_TOOL_COMPLETED: None,
@@ -317,7 +320,14 @@ class _ChildProgressRelay:
 
     def _identity_kwargs(self) -> dict[str, Any]:
         kw: dict[str, Any] = {"task_index": self.task_index, "task_count": self.task_count, "goal": self.goal_label}
-        kw.update({k: getattr(self, k) for k in ("subagent_id", "parent_id", "depth", "model") if getattr(self, k) is not None})
+        kw.update({k: getattr(self, k) for k in ("subagent_id", "parent_id", "depth") if getattr(self, k) is not None})
+        # A runtime that learns its model mid-run (an external worker's server-reported one) publishes it here.
+        model = self.session_ref.get("model") if "model" in self.session_ref else self.model
+        if model is not None:
+            kw["model"] = model
+        # ...and its runtime identity, the same object as its ``subagent.list`` row's ``runtime``, once confirmed.
+        if isinstance(self.session_ref.get("runtime"), dict):
+            kw["runtime"] = self.session_ref["runtime"]
         if self.toolsets is not None:
             kw["toolsets"] = list(self.toolsets)
         # child_session_id / delegation_id are filled into the shared ref once
@@ -328,11 +338,22 @@ class _ChildProgressRelay:
         kw["tool_count"] = self.tool_count
         return kw
 
+    def _live_kwargs(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        """This worker's title, step and running call (hermes-agent-1ag.15), absent until known. Never on a
+        descendant's event forwarded through here: those carry their own."""
+        activity = self.session_ref.get("_activity")
+        if activity is None or kwargs.get("subagent_id", self.subagent_id) != self.subagent_id:
+            return {}
+        with _quiet("worker live fields failed: %s"):
+            return activity.live_fields()
+        return {}
+
     def _relay(self, event_type: str, tool_name: str | None = None, preview: str | None = None, args=None, **kwargs):
         if self.parent_cb:
             # kwargs override identity (e.g. status, duration_seconds).
             with _quiet("Parent callback failed: %s"):
-                self.parent_cb(event_type, tool_name, preview, args, **{**self._identity_kwargs(), **kwargs})
+                self.parent_cb(event_type, tool_name, preview, args,
+                               **{**self._identity_kwargs(), **self._live_kwargs(kwargs), **kwargs})
 
     def _tree_line(self, text: str) -> None:
         """Print one tree-view line above the CLI spinner (no-op without a spinner)."""
@@ -372,12 +393,20 @@ class _ChildProgressRelay:
                 platform=getattr(parent, "_notification_platform", getattr(parent, "platform", "cli")),
                 user_config=getattr(parent, "_notification_config", None),
             )
-        self._relay("subagent.complete", preview=preview, **kwargs)
+        # A finished worker has no step or running call (None drops the field on every surface).
+        self._relay("subagent.complete", preview=preview, **{"step": None, "running_purpose": None, **kwargs})
 
     def _on_text(self, tool_name, preview, args, kwargs):
         # Streamed child reply text, relayed verbatim for gateway watch windows;
         # inert on CLI/TUI (their progress handlers ignore non-tool events).
         self._relay("subagent.text", preview=preview)
+
+    def _on_plan(self, tool_name, preview, args, kwargs):
+        # A plan is the worker's task list, not its reasoning: it rides subagent.progress (kept with reasoning
+        # hidden) with the structured steps, so clients can tell it from tool-name batches.
+        if preview:
+            self._tree_line(f"📋 {_short(preview, 80)}")
+        self._relay("subagent.progress", preview=preview, plan=kwargs.get("plan"))
 
     # ── DelegateEvent handlers ──
     def _on_thinking(self, tool_name, preview, args, kwargs):
@@ -409,7 +438,10 @@ class _ChildProgressRelay:
             short = _short(preview, 35) if preview else ""
             self._tree_line(f'{line}  "{short}"' if short else line)
         if self.parent_cb:
-            self._relay("subagent.tool", tool_name, preview, args)
+            # This call is the running one: the child's start hook fires just after this event.
+            from agent.tool_activity import activity_fields
+            purpose = activity_fields(tool_name or "", args).get("purpose")
+            self._relay("subagent.tool", tool_name, preview, args, **({"running_purpose": purpose} if purpose else {}))
             self.batch.append(tool_name or "")
             if len(self.batch) >= self._BATCH_SIZE:
                 self._flush()

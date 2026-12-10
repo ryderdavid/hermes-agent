@@ -395,7 +395,8 @@ def restore_archive(repo_root: str, name: str, target=None) -> dict:
     meta = arc.meta
     head = meta.get("head") or f"{arc.sha}^1"
     index_commit = meta.get("index_commit") or f"{arc.sha}^2"
-    dest = Path(target or meta.get("path") or Path(repo_root) / ".worktrees" / arc.name).absolute()
+    from hermes_cli.worktree_paths import worktree_path
+    dest = Path(target or meta.get("path") or worktree_path(repo_root, arc.name)).absolute()
     if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
         raise ArchiveError(f"{dest} already exists; pass a different path")
     env = _env(repo_root)

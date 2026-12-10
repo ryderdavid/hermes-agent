@@ -25,6 +25,8 @@ _TERMINAL_KANBAN_TOOLS = frozenset({
     "kanban_schedule",
     "kanban_request_review",
     "kanban_request_changes",
+    # A run card's worker ends its attempt with the run handoff (hermes-agent-dkt.17).
+    "epic_run_handoff",
 })
 
 _DEFAULT_MAX_ATTEMPTS = 2
@@ -61,6 +63,23 @@ def session_called_kanban_terminal(messages: Iterable[dict] | None) -> bool:
     return False
 
 
+def _is_run_card(task_id: str) -> bool:
+    from tools.run_worker_policy import run_worker_active
+    if run_worker_active():
+        return True
+    from hermes_cli.kanban_run_cards import is_run_card
+    return is_run_card(task_id, db_path=os.environ.get("HERMES_KANBAN_DB") or None)
+
+
+def _card_blocked_by_runtime() -> bool:
+    """An epic-run card the runtime already blocked (a ``capability`` block) needs no board call."""
+    try:
+        from tools.run_worker_policy import card_blocked_by_runtime
+        return card_blocked_by_runtime()
+    except Exception:
+        return False
+
+
 def build_kanban_stop_nudge(
     *,
     messages: Iterable[dict] | None = None,
@@ -74,10 +93,25 @@ def build_kanban_stop_nudge(
         not kanban_stop_nudge_enabled()
         or attempts >= max_attempts
         or session_called_kanban_terminal(messages)
+        or _card_blocked_by_runtime()
     ):
         return None
 
     tid = (task_id or os.environ.get("HERMES_KANBAN_TASK") or "").strip() or "this task"
+    if _is_run_card(tid):
+        # Run cards never call kanban_complete (refused): they end with the run handoff.
+        from hermes_cli.kanban_run_cards import RUN_HANDOFF_TOOL
+        return (
+            "[System: You are a Hermes kanban worker on an epic-run card. A plain-text reply "
+            "does not end the attempt.\n\n"
+            f"Task `{tid}` has not been handed off: this session has not requested the run "
+            f"handoff (`{RUN_HANDOFF_TOOL}`).\n\n"
+            "Do this immediately in your next response — do not narrate intent:\n"
+            "1. Finish any remaining deliverable (write the required file(s) now). Do not commit; "
+            "the runner commits your changes after you exit.\n"
+            f"2. Call `{RUN_HANDOFF_TOOL}(summary=..., evidence=[...], discoveries=[...])`, then "
+            "stop. `kanban_complete` and `kanban_create` are refused for run cards.]"
+        )
     # The transcript is the status source: this text is only reached when the session made no
     # handoff call, so it never tells a worker to close a card it already sent to review.
     return (
@@ -98,4 +132,21 @@ def build_kanban_stop_nudge(
     )
 
 
-__all__ = ["build_kanban_stop_nudge", "kanban_stop_nudge_enabled", "session_called_kanban_terminal"]
+def kanban_stop_status_line(task_id: Optional[str] = None) -> str:
+    """The diagnostic status shown when the nudge fires: a run card's worker is missing the run
+    handoff, not a ``kanban_complete`` it is refused (hermes-agent-dkt.56)."""
+    tid = (task_id or os.environ.get("HERMES_KANBAN_TASK") or "").strip()
+    try:
+        run_card = bool(tid) and _is_run_card(tid)
+    except Exception:
+        run_card = False
+    if run_card:
+        from hermes_cli.kanban_run_cards import RUN_HANDOFF_TOOL
+        return (f"⚠️ Epic-run worker tried to exit without the run handoff ({RUN_HANDOFF_TOOL}) "
+                "— nudging to finish")
+    return ("⚠️ Kanban worker tried to exit without a terminal board call "
+            "(kanban_complete/kanban_request_review/kanban_block) — nudging to finish")
+
+
+__all__ = ["build_kanban_stop_nudge", "kanban_stop_nudge_enabled", "kanban_stop_status_line",
+           "session_called_kanban_terminal"]

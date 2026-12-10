@@ -112,7 +112,7 @@ _TTS_PROVIDER_CHOICES = [
     ("xai", "xAI TTS (Grok voices — OAuth login or API key)"),
     ("minimax", "MiniMax TTS (high quality with voice cloning, needs API key)"),
     ("mistral", "Mistral Voxtral TTS (multilingual, native Opus, needs API key)"),
-    ("gemini", "Google Gemini TTS (30 prebuilt voices, prompt-controllable, needs API key)"),
+    ("gemini", "Google Gemini TTS (30 prebuilt voices, prompt-controllable, metered Gemini API key from 1Password)"),
     ("neutts", "NeuTTS (local on-device, free, ~300MB model download)"),
     ("kittentts", "KittenTTS (local on-device, free, lightweight ~25-80MB ONNX)")]
 # Short label = menu label minus its parenthetical ("Edge TTS", "Mistral Voxtral TTS", ...).
@@ -133,8 +133,6 @@ _TTS_API_KEY_PROVIDERS = {
                 "MiniMax TTS API key saved", ""),
     "mistral": (("MISTRAL_API_KEY",), "MISTRAL_API_KEY", "Mistral API key for TTS",
                 "Mistral TTS API key saved", ""),
-    "gemini": (("GEMINI_API_KEY", "GOOGLE_API_KEY"), "GEMINI_API_KEY", "Gemini API key for TTS",
-               "Gemini TTS API key saved", "Get a free API key at https://aistudio.google.com/app/apikey"),
 }
 # provider -> (module, display name, requirement lines, install question, installer)
 _TTS_LOCAL_PROVIDERS = {
@@ -162,6 +160,32 @@ def _tts_api_key_step(selected: str) -> str:
         _setup.print_success(saved_msg)
         return selected
     _setup.print_warning("No API key provided. Falling back to Edge TTS.")
+    return "edge"
+
+
+def gemini_tts_status() -> tuple[bool, str]:
+    """``(ready, line)`` for Gemini TTS, without asking 1Password or Google anything. Route B on: its
+    1Password key, a background use (needs ``providers.gemini.allow.background``; metered and in the
+    ledger). Route B off: an existing GEMINI_API_KEY / GOOGLE_API_KEY still works. Hermes never asks
+    for or saves the key itself (GR14)."""
+    from tools import tts_gemini_route
+    reason = tts_gemini_route.unavailable_reason()
+    if reason:
+        return False, reason
+    if tts_gemini_route.route_b_on():
+        return True, ("Gemini TTS will use the Gemini API key from 1Password. It is metered: each request "
+                      "counts against the monthly Gemini API budget.")
+    return True, ("Gemini TTS will use the existing GEMINI_API_KEY until the Gemini API is turned on; "
+                  "then it uses the key from 1Password.")
+
+
+def _tts_gemini_step() -> str:
+    """Gemini TTS needs route B set up (or a legacy env key); otherwise fall back to Edge."""
+    ready, line = gemini_tts_status()
+    if ready:
+        _setup.print_info(line)
+        return "gemini"
+    _setup.print_warning(f"{line} Falling back to Edge TTS.")
     return "edge"
 
 
@@ -264,6 +288,8 @@ def _setup_tts_provider(config: dict):
         selected = _tts_local_install_step(selected)
     elif selected in _TTS_API_KEY_PROVIDERS:
         selected = _tts_api_key_step(selected)
+    elif selected == "gemini":
+        selected = _tts_gemini_step()
     elif selected == "xai":
         selected = _tts_xai_step(config)
     if selected == "edge":

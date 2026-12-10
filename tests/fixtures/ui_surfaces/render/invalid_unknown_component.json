@@ -7,11 +7,12 @@
     "fallback_text": "Requests rose from 1 to 4, then fell to 2.",
     "a2ui": "root = Heatmap([1, 4, 2])"
   },
+  "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
   "expect": {
     "ok": false,
     "reason": "unknown_component",
     "tool_result": {
-      "error": "A2UI Express: Unknown component 'Heatmap': the app's catalog does not have it. Available components: Badge, BarList, Button, Card, Chart, CheckBox, ChoicePicker, CodeBlock, Column, DateTimeInput, DecisionCard, Diagram, Divider, FileRef, Icon, Image, List, Metric, Modal, OptionCompare, Progress, Row, Slider, Sparkline, StatusRow, Table, Tabs, Text, TextField, Toggle.",
+      "error": "A2UI Express: Unknown component 'Heatmap': the app's catalog does not have it. Available components: Badge, BarList, Button, Card, Chart, CheckBox, ChoicePicker, CodeBlock, Column, DateTimeInput, DecisionCard, Diagram, Divider, FileRef, Icon, Image, List, Metric, Modal, OptionCompare, Progress, Row, Sequence, Slider, Sparkline, StatusRow, Table, Tabs, Text, TextField, Toggle.",
       "reason": "unknown_component"
     },
     "stored": false,

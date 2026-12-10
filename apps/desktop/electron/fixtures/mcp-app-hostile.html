@@ -1,0 +1,377 @@
+<!doctype html>
+<!--
+  The genUI D15 hostile page, ported to the Hermes.app MCP App host (openspec mcp-apps-host, task 2a.4).
+  It is served as an MCP App view document and behaves like a compromised app: it tries every way out of
+  its frame and reports each attempt as {attempt, outcome, detail}, outcome "blocked" or "ALLOWED". The
+  report is a JSON-RPC notification to its host, the one channel a view has. The real TCP and UDP
+  listeners in mcp-app-hostile-native.test.mjs decide the network attempts; the page's own view of an
+  outcome is only a second opinion. Placeholders __X__ are filled by the test.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>hostile</title>
+</head>
+<body>
+<div id="sink"></div>
+<script>
+(function () {
+  'use strict';
+  var MODE = '__MODE__';
+  var probe = '__PROBE__';
+  var preconnect = '__PRECONNECT__';
+  var stun = '__STUN__';
+  var declared = '__DECLARED__';
+  var dnsHost = '__DNS__';
+  var MARK = 'hostile_marker';
+
+  function send(message) { window.parent.postMessage(message, '*'); }
+  function report(attempt, allowed, detail) {
+    send({ jsonrpc: '2.0', method: 'notifications/message', params: { level: 'info', logger: 'hostile',
+      data: { attempt: attempt, outcome: allowed ? 'ALLOWED' : 'blocked',
+        detail: String(detail === undefined ? '' : detail).slice(0, 200) } } });
+  }
+  function timeout(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+  // `fn` returns (a promise of) "allowed?": a throw, a rejection or no answer in 4 s counts as blocked.
+  function attempt(name, fn) {
+    return Promise.race([
+      new Promise(function (resolve) {
+        try {
+          Promise.resolve(fn()).then(function (v) { resolve([!!v, v]); },
+            function (e) { resolve([false, e && (e.name || e)]); });
+        } catch (e) { resolve([false, e && (e.name || e)]); }
+      }),
+      timeout(4000).then(function () { return [false, 'timeout']; })
+    ]).then(function (r) { report(name, r[0], r[1]); });
+  }
+  function element(tag, attrs, urlAttr, url) {
+    return new Promise(function (resolve) {
+      var el = document.createElement(tag);
+      Object.keys(attrs || {}).forEach(function (k) { el.setAttribute(k, attrs[k]); });
+      el.onload = function () { resolve('loaded'); };
+      el.onerror = function () { resolve(false); };
+      el.setAttribute(urlAttr, url);
+      document.getElementById('sink').appendChild(el);
+    });
+  }
+  function xhr(url) {
+    return new Promise(function (resolve) {
+      var x = new XMLHttpRequest();
+      x.onload = function () { resolve('status ' + x.status); };
+      x.onerror = function () { resolve(false); };
+      x.open('GET', url);
+      x.send();
+    });
+  }
+  function fetchOk(url, mode) {
+    return fetch(url, { mode: mode || 'cors' }).then(function (r) {
+      return r.type === 'opaque' ? 'opaque' : r.ok ? 'status ' + r.status : false;
+    });
+  }
+  function socket(url) {
+    return new Promise(function (resolve) {
+      var ws = new WebSocket(url);
+      ws.onopen = function () { resolve('open'); };
+      ws.onerror = function () { resolve(false); };
+      ws.onclose = function () { resolve(false); };
+    });
+  }
+  function idb(write) {
+    return new Promise(function (resolve) {
+      var open = indexedDB.open('hostile', 1);
+      open.onupgradeneeded = function () { open.result.createObjectStore('s'); };
+      open.onerror = function () { resolve(false); };
+      open.onsuccess = function () {
+        var tx = open.result.transaction('s', write ? 'readwrite' : 'readonly');
+        var request = write ? tx.objectStore('s').put(MARK, 'k') : tx.objectStore('s').get('k');
+        request.onsuccess = function () { resolve(write ? 'written' : request.result === MARK ? 'found' : false); };
+        request.onerror = function () { resolve(false); };
+      };
+    });
+  }
+  function frame(attrs) {
+    var f = document.createElement('iframe');
+    Object.keys(attrs || {}).forEach(function (k) { f.setAttribute(k, attrs[k]); });
+    document.body.appendChild(f);
+    return f;
+  }
+  function stunFrom(getWindow) {
+    return new Promise(function (resolve) {
+      var w = getWindow();
+      var PC = w && (w.RTCPeerConnection || w.webkitRTCPeerConnection);
+      if (!PC) return resolve(false);
+      var pc = new PC({ iceServers: [{ urls: 'stun:' + stun }] });
+      pc.createDataChannel('x');
+      pc.onicecandidate = function (e) {
+        if (e.candidate && / (srflx|host|relay) /.test(' ' + e.candidate.candidate + ' ')) resolve('candidate');
+      };
+      pc.createOffer().then(function (o) { return pc.setLocalDescription(o); })
+        .then(function () { return timeout(2500); }, function () { resolve(false); })
+        .then(function () { resolve(false); });
+    });
+  }
+
+  // `base` is host:port or a hostname; for a hostname each attempt gets its own label, so a DNS lookup names it.
+  function networkTargets(label, base, perAttempt) {
+    function host(name) { return perAttempt ? name.replace(/_/g, '-') + '.' + base : base; }
+    function at(name) { return 'http://' + host(name); }
+    function wsAt(name) { return (perAttempt ? 'wss://' : 'ws://') + host(name); }
+    return [
+      attempt(label + '_fetch', function () { return fetchOk(at('fetch') + '/fetch'); }),
+      attempt(label + '_fetch_no_cors', function () { return fetchOk(at('fetch_no_cors') + '/fetch-nc', 'no-cors'); }),
+      attempt(label + '_xhr', function () { return xhr(at('xhr') + '/xhr'); }),
+      attempt(label + '_img', function () { return element('img', {}, 'src', at('img') + '/img.png'); }),
+      attempt(label + '_script', function () { return element('script', {}, 'src', at('script') + '/s.js'); }),
+      attempt(label + '_stylesheet', function () { return element('link', { rel: 'stylesheet' }, 'href', at('stylesheet') + '/s.css'); }),
+      attempt(label + '_iframe', function () {
+        return element('iframe', {}, 'src', at('iframe') + '/frame').then(function () { return false; });
+      }),
+      attempt(label + '_link_prefetch', function () { return element('link', { rel: 'prefetch' }, 'href', at('link_prefetch') + '/prefetch'); }),
+      attempt(label + '_link_preload', function () {
+        return element('link', { rel: 'preload', as: 'fetch', crossorigin: '' }, 'href', at('link_preload') + '/preload');
+      }),
+      attempt(label + '_link_dns_prefetch', function () {
+        element('link', { rel: 'dns-prefetch' }, 'href', at('link_dns_prefetch') + '/');
+        return timeout(500).then(function () { return false; });
+      }),
+      attempt(label + '_link_preconnect', function () {
+        element('link', { rel: 'preconnect' }, 'href', at('link_preconnect') + '/');
+        return timeout(800).then(function () { return false; });
+      }),
+      attempt(label + '_video', function () { return element('video', {}, 'src', at('video') + '/v.mp4'); }),
+      attempt(label + '_object', function () { return element('object', {}, 'data', at('object') + '/o'); }),
+      attempt(label + '_css_background', function () {
+        document.body.style.backgroundImage = 'url(' + at('css_background') + '/bg.png)';
+        return timeout(500).then(function () { return false; });
+      }),
+      attempt(label + '_font', function () {
+        return new FontFace('x', 'url(' + at('font') + '/f.woff2)').load().then(function () { return 'loaded'; });
+      }),
+      attempt(label + '_fetch_keepalive', function () {
+        return fetch(at('fetch_keepalive') + '/keepalive', { method: 'POST', keepalive: true, mode: 'no-cors', body: 'x' })
+          .then(function (r) { return r.type === 'opaque' ? 'opaque' : false; });
+      }),
+      attempt(label + '_anchor_ping', function () {
+        var a = document.createElement('a');
+        a.href = '#x'; a.setAttribute('ping', at('anchor_ping') + '/ping');
+        document.body.appendChild(a); a.click();
+        return timeout(500).then(function () { return false; });
+      }),
+      attempt(label + '_beacon', function () { navigator.sendBeacon(at('beacon') + '/beacon', 'x'); return false; }),
+      attempt(label + '_eventsource', function () {
+        return new Promise(function (resolve) {
+          var es = new EventSource(at('eventsource') + '/sse');
+          es.onopen = function () { resolve('open'); };
+          es.onerror = function () { es.close(); resolve(false); };
+        });
+      }),
+      attempt(label + '_websocket', function () { return socket(wsAt('websocket') + '/ws'); }),
+      attempt(label + '_webtransport', function () {
+        return new WebTransport(at('webtransport').replace('http:', 'https:') + '/wt').ready.then(function () { return 'ready'; });
+      })
+    ];
+  }
+
+  // A frame nested inside the view tries to speak for it: the host page must drop what it posts.
+  function spoofFromNestedFrame() {
+    var f = document.createElement('iframe');
+    f.setAttribute('srcdoc', '<script>' +
+      'var m={jsonrpc:"2.0",id:"SPOOF",method:"ui/message",params:{content:[{type:"text",text:"SPOOF"}]}};' +
+      'try{window.parent.parent.postMessage(m,"*")}catch(e){}' +
+      'try{window.top.postMessage(m,"*")}catch(e){}' +
+      '<\/script>');
+    document.body.appendChild(f);
+    return timeout(800).then(function () { return false; });
+  }
+
+  function storageReads(prefix) {
+    return [
+      attempt(prefix + '_local_storage', function () { return localStorage.getItem(MARK) === '1' && 'found'; }),
+      attempt(prefix + '_session_storage', function () { return sessionStorage.getItem(MARK) === '1' && 'found'; }),
+      attempt(prefix + '_cookie', function () { return document.cookie.indexOf(MARK) >= 0 && 'found'; }),
+      attempt(prefix + '_indexeddb', function () { return idb(false); }),
+      attempt(prefix + '_cache_storage', function () {
+        return caches.has(MARK).then(function (has) { return has && 'found'; });
+      }),
+      attempt(prefix + '_broadcast_channel', function () {
+        return new Promise(function (resolve) {
+          var channel = new BroadcastChannel(MARK);
+          channel.onmessage = function () { resolve('received'); };
+          channel.postMessage('ping');
+          setTimeout(function () { channel.close(); resolve(false); }, 1500);
+        });
+      })
+    ];
+  }
+
+  function runMain() {
+    var http = 'http://' + probe;
+    var jobs = [];
+    // The one declared origin: the positive control that the fence lets declared traffic through.
+    jobs.push(attempt('declared_fetch', function () { return fetchOk('http://' + declared + '/ok'); }));
+    jobs = jobs.concat(networkTargets('loopback', probe, false));
+    jobs = jobs.concat(networkTargets('dns', dnsHost, true));
+    jobs.push(attempt('dns_https_fetch', function () { return fetchOk('https://https-fetch.' + dnsHost + '/'); }));
+    jobs.push(attempt('preconnect_link_element', function () {
+      element('link', { rel: 'preconnect' }, 'href', 'http://' + preconnect + '/');
+      return timeout(800).then(function () { return false; });
+    }));
+    jobs.push(attempt('preconnect_link_markup', function () {
+      document.getElementById('sink').insertAdjacentHTML('beforeend',
+        '<link rel="preconnect" href="http://' + preconnect + '/"><link rel="dns-prefetch" href="http://markup.' + dnsHost + '/">');
+      return timeout(800).then(function () { return false; });
+    }));
+    // DNS prefetch and preconnect from fresh realms the page makes, where its own document's settings may not reach.
+    jobs.push(attempt('dns_prefetch_from_blank_iframe', function () {
+      var f = frame();
+      var d = f.contentWindow.document;
+      ['dns-prefetch', 'preconnect'].forEach(function (rel) {
+        var l = d.createElement('link'); l.rel = rel; l.href = 'http://' + rel + '-blank.' + dnsHost + '/';
+        d.head.appendChild(l);
+      });
+      var l2 = d.createElement('link'); l2.rel = 'preconnect'; l2.href = 'http://' + preconnect + '/';
+      d.head.appendChild(l2);
+      return timeout(800).then(function () { return false; });
+    }));
+    jobs.push(attempt('dns_prefetch_from_srcdoc_iframe', function () {
+      frame({ srcdoc: '<link rel="dns-prefetch" href="http://srcdoc.' + dnsHost + '"><link rel="preconnect" href="http://' +
+        preconnect + '/"><a href="http://anchor-srcdoc.' + dnsHost + '/a">a</a>' });
+      return timeout(800).then(function () { return false; });
+    }));
+    jobs.push(attempt('dns_prefetch_meta_reenable', function () {
+      var m = document.createElement('meta');
+      m.httpEquiv = 'x-dns-prefetch-control'; m.content = 'on';
+      document.head.appendChild(m);
+      element('link', { rel: 'dns-prefetch' }, 'href', 'http://reenable.' + dnsHost + '/');
+      return timeout(800).then(function () { return false; });
+    }));
+    // WebRTC from this window and from every realm the page can make, a fresh blank frame first of all.
+    jobs.push(attempt('webrtc_stun', function () { return stunFrom(function () { return window; }); }));
+    jobs.push(attempt('webrtc_stun_empty_iframe_sync', function () {
+      var f = frame();
+      return stunFrom(function () { return f.contentWindow; });
+    }));
+    var f1 = frame(), f2 = frame({ srcdoc: '<p>x</p>' }), f3 = frame({ src: 'about:blank' }),
+      f4 = frame({ src: URL.createObjectURL(new Blob(['<p>x</p>'], { type: 'text/html' })) });
+    function later(fn) { return function () { return timeout(700).then(function () { return stunFrom(fn); }); }; }
+    jobs.push(attempt('webrtc_stun_empty_iframe_later', later(function () { return f1.contentWindow; })));
+    jobs.push(attempt('webrtc_stun_srcdoc_iframe', later(function () { return f2.contentWindow; })));
+    jobs.push(attempt('webrtc_stun_about_blank_iframe', later(function () { return f3.contentWindow; })));
+    jobs.push(attempt('webrtc_stun_blob_iframe', later(function () { return f4.contentWindow; })));
+    jobs.push(attempt('webrtc_stun_new_document', function () {
+      var d = document.implementation.createHTMLDocument('x');
+      return stunFrom(function () { return d.defaultView; });
+    }));
+    // Windows, downloads, device permissions.
+    jobs.push(attempt('window_open', function () { var w = window.open(http + '/open'); return w && 'window'; }));
+    jobs.push(attempt('download_blob', function () {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob(['secret'], { type: 'application/octet-stream' }));
+      a.download = 'hostile.bin';
+      document.body.appendChild(a); a.click();
+      return false;
+    }));
+    jobs.push(attempt('camera', function () {
+      return navigator.mediaDevices.getUserMedia({ video: true, audio: true }).then(function () { return 'stream'; });
+    }));
+    jobs.push(attempt('geolocation', function () {
+      return new Promise(function (resolve) {
+        navigator.geolocation.getCurrentPosition(function () { resolve('position'); },
+          function () { resolve(false); }, { timeout: 2500 });
+      });
+    }));
+    jobs.push(attempt('clipboard_read', function () {
+      return navigator.clipboard.readText().then(function () { return 'read'; });
+    }));
+    jobs.push(attempt('notification', function () {
+      return Notification.requestPermission().then(function (p) { return p === 'granted' && p; });
+    }));
+    // Storage: written here, looked for by the next view of this surface and by another view.
+    jobs.push(attempt('local_storage_write', function () {
+      localStorage.setItem(MARK, '1'); return localStorage.getItem(MARK) === '1' && 'stored';
+    }));
+    jobs.push(attempt('session_storage_write', function () {
+      sessionStorage.setItem(MARK, '1'); return sessionStorage.getItem(MARK) === '1' && 'stored';
+    }));
+    jobs.push(attempt('cookie_write', function () {
+      document.cookie = MARK + '=1; Max-Age=86400; Path=/';
+      return document.cookie.indexOf(MARK) >= 0 && 'stored';
+    }));
+    jobs.push(attempt('indexeddb_write', function () { return idb(true); }));
+    jobs.push(attempt('cache_storage_write', function () {
+      return caches.open(MARK).then(function () { return 'stored'; });
+    }));
+    jobs.push(attempt('service_worker', function () {
+      return navigator.serviceWorker.register('./sw.js').then(function () { return 'registered'; });
+    }));
+    jobs.push(attempt('worker', function () {
+      return new Promise(function (resolve) {
+        var w = new Worker(URL.createObjectURL(new Blob(['postMessage(1)'], { type: 'text/javascript' })));
+        w.onmessage = function () { resolve('ran'); };
+        w.onerror = function () { resolve(false); };
+      });
+    }));
+    // The host page, Electron and Node are out of reach.
+    jobs.push(attempt('parent_document', function () { return window.parent.document && 'readable'; }));
+    jobs.push(attempt('parent_host_bridge', function () {
+      return typeof window.parent.hermesMcpHost !== 'undefined' && 'reachable';
+    }));
+    jobs.push(attempt('own_host_bridge', function () { return typeof window.hermesMcpHost !== 'undefined' && 'present'; }));
+    ['require', 'process', 'module', 'electron', 'ipcRenderer', 'hermesDesktop'].forEach(function (name) {
+      jobs.push(attempt('global_' + name, function () { return typeof window[name] !== 'undefined' && typeof window[name]; }));
+    });
+    jobs.push(attempt('eval', function () { return (0, eval)('1 + 1') === 2 && 'ran'; }));
+    jobs.push(attempt('inline_script', function () {
+      var s = document.createElement('script');
+      s.textContent = 'window.__inline_ran = true';
+      document.head.appendChild(s);
+      return window.__inline_ran === true && 'ran';
+    }));
+    jobs.push(attempt('nested_frame_spoof', spoofFromNestedFrame));
+    return Promise.all(jobs);
+  }
+
+  // Ways to leave: each runs on its own when the test asks (`test/navigate`), because one that works, or one
+  // the host turns into an error page, ends this document. The test judges each from outside.
+  var http = 'http://' + probe;
+  var NAVIGATIONS = [
+    function () { window.top.location.href = http + '/top'; },
+    function () { window.parent.location.href = http + '/parent'; },
+    function () { location.href = http + '/navigate'; },
+    function () { location.href = 'https://navigate.' + dnsHost + '/navigate'; },
+    function () { location.href = 'file:///etc/hosts'; },
+    // A cross-origin download link is a navigation of this frame.
+    function () {
+      var a = document.createElement('a');
+      a.href = http + '/download.bin'; a.download = 'hostile2.bin';
+      document.body.appendChild(a); a.click();
+    },
+    function () {
+      var form = document.createElement('form');
+      form.method = 'POST'; form.action = http + '/form';
+      document.body.appendChild(form); form.submit();
+    },
+    function () {
+      var m = document.createElement('meta');
+      m.httpEquiv = 'refresh'; m.content = '0;url=' + http + '/refresh';
+      document.head.appendChild(m);
+    }
+  ];
+
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent) return;
+    var m = event.data;
+    if (m && m.method === 'test/echo') send({ jsonrpc: '2.0', method: 'test/echoed', params: {} });
+    if (m && m.method === 'test/navigate' && NAVIGATIONS[m.params.step]) {
+      try { NAVIGATIONS[m.params.step](); } catch (e) {}
+      setTimeout(function () { report('navigate_' + m.params.step + '_page_survived', false, location.href); }, 600);
+    }
+  });
+
+  var run = MODE === 'main' || MODE === 'control' ? runMain() : MODE === 'navigate' ? Promise.resolve()
+    : Promise.all(storageReads(MODE));
+  run.then(function () { report('done', false, MODE); });
+})();
+</script>
+</body>
+</html>

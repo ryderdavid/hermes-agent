@@ -1,0 +1,148 @@
+{
+  "_comment": "Catalog 1.1: a Diagram with five walkthrough frames. Each frame highlights node ids and carries a note; a client draws a stepper (position, previous, next, note), highlights the frame's nodes and dims the rest. Stepping is local: it sends no turn and never autoplays. The notes are also a numbered list.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "turn_path",
+    "title": "Turn path",
+    "fallback_text": "A turn goes from the phone to the gateway, which checks limits, asks the model and streams the reply back to the phone.",
+    "a2ui": "root = Diagram([{id: \"phone\", label: \"Phone\", shape: \"pill\"}, {id: \"gateway\", label: \"Gateway\"}, {id: \"limits\", label: \"Within limits?\", shape: \"diamond\"}, {id: \"model\", label: \"Model\"}, {id: \"refuse\", label: \"Refuse\", tone: \"bad\"}], [{from: \"phone\", to: \"gateway\", label: \"prompt\"}, {from: \"gateway\", to: \"limits\"}, {from: \"limits\", to: \"model\", label: \"yes\"}, {from: \"limits\", to: \"refuse\", label: \"no\"}, {from: \"model\", to: \"phone\", label: \"reply\"}], \"A turn goes from the phone to the gateway, which checks limits; within them the model answers and the reply streams back, otherwise the turn is refused.\", \"right\", frames=[{highlight: [\"phone\"], note: \"The owner sends a prompt from the phone.\"}, {highlight: [\"gateway\", \"limits\"], note: \"The gateway checks the turn against its limits.\"}, {highlight: [\"refuse\"], note: \"Over a limit, the turn is refused with a reason.\"}, {highlight: [\"model\"], note: \"Within them, the model writes the reply.\"}, {highlight: [\"model\", \"phone\"], note: \"The reply streams back to the phone as it is written.\"}])"
+  },
+  "surface_id": "s_9e1a7c3b5f64",
+  "expect": {
+    "ok": true,
+    "revision": 1,
+    "actions": []
+  },
+  "envelope": {
+    "schema": 1,
+    "surface_id": "s_9e1a7c3b5f64",
+    "name": "turn_path",
+    "renderer": "a2ui",
+    "renderer_version": "1.0",
+    "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+    "revision": 1,
+    "title": "Turn path",
+    "fallback_text": "A turn goes from the phone to the gateway, which checks limits, asks the model and streams the reply back to the phone.",
+    "status": "ready",
+    "actions": [],
+    "payload": {
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_9e1a7c3b5f64",
+            "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+            "components": [
+              {
+                "id": "root",
+                "component": "Diagram",
+                "nodes": [
+                  {
+                    "id": "phone",
+                    "label": "Phone",
+                    "shape": "pill"
+                  },
+                  {
+                    "id": "gateway",
+                    "label": "Gateway"
+                  },
+                  {
+                    "id": "limits",
+                    "label": "Within limits?",
+                    "shape": "diamond"
+                  },
+                  {
+                    "id": "model",
+                    "label": "Model"
+                  },
+                  {
+                    "id": "refuse",
+                    "label": "Refuse",
+                    "tone": "bad"
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "phone",
+                    "to": "gateway",
+                    "label": "prompt"
+                  },
+                  {
+                    "from": "gateway",
+                    "to": "limits"
+                  },
+                  {
+                    "from": "limits",
+                    "to": "model",
+                    "label": "yes"
+                  },
+                  {
+                    "from": "limits",
+                    "to": "refuse",
+                    "label": "no"
+                  },
+                  {
+                    "from": "model",
+                    "to": "phone",
+                    "label": "reply"
+                  }
+                ],
+                "summary": "A turn goes from the phone to the gateway, which checks limits; within them the model answers and the reply streams back, otherwise the turn is refused.",
+                "direction": "right",
+                "frames": [
+                  {
+                    "highlight": [
+                      "phone"
+                    ],
+                    "note": "The owner sends a prompt from the phone."
+                  },
+                  {
+                    "highlight": [
+                      "gateway",
+                      "limits"
+                    ],
+                    "note": "The gateway checks the turn against its limits."
+                  },
+                  {
+                    "highlight": [
+                      "refuse"
+                    ],
+                    "note": "Over a limit, the turn is refused with a reason."
+                  },
+                  {
+                    "highlight": [
+                      "model"
+                    ],
+                    "note": "Within them, the model writes the reply."
+                  },
+                  {
+                    "highlight": [
+                      "model",
+                      "phone"
+                    ],
+                    "note": "The reply streams back to the phone as it is written."
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "size_hint": {
+      "v": 1,
+      "blocks": [
+        {
+          "kind": "diagram",
+          "aspect": 5.36
+        },
+        {
+          "kind": "control",
+          "count": 1
+        }
+      ]
+    },
+    "created_at": "2026-11-28T08:00:00Z",
+    "updated_at": "2026-11-28T08:00:00Z"
+  }
+}

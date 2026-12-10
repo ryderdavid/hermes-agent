@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .limits import SCHEMA
+from .size_hint import size_hint
 
 DISPLAY_KIND = "ui_surface"
 STATUSES = ("streaming", "ready", "waiting", "answered", "error", "removed")
@@ -53,7 +54,9 @@ class Surface:
     anchor_tool_call_id: str | None = None
 
     def envelope(self, *, with_payload: bool = True) -> dict:
-        """The wire object. Absent fields are omitted, never ``null``."""
+        """The wire object. Absent fields are omitted, never ``null``. ``size_hint`` comes with the
+        payload it is derived from, for renderers ``a2ui`` and ``vega_lite``, and is absent when none can be
+        given."""
         out: dict[str, Any] = {
             "schema": SCHEMA, "surface_id": self.surface_id, "name": self.name, "renderer": self.renderer,
             "renderer_version": self.renderer_version}
@@ -63,6 +66,15 @@ class Surface:
                    status=self.status, actions=list(self.actions))
         if with_payload:
             out["payload"] = self.payload
+            if self.renderer == "a2ui":
+                hint = size_hint(self.payload)
+            elif self.renderer == "vega_lite":
+                from .vega_lite import size_hint as vega_lite_hint  # vega_lite imports this module
+                hint = vega_lite_hint(self.payload)
+            else:
+                hint = None
+            if hint is not None:
+                out["size_hint"] = hint
         if self.message_id is not None:
             out["message_id"] = str(self.message_id)
         out.update(created_at=self.created_at, updated_at=self.updated_at)

@@ -389,6 +389,13 @@ def _build_project_tree(
     _DIR_EXISTS_CACHE.clear()
     sessions, projects, discovered, active_id = _project_tree_inputs(
         db, session_limit, include_discovered=include_discovered)
+    try:
+        bound = db.project_scope_ids()
+    except Exception:
+        logger.debug("project scope lookup failed; grouping by cwd only", exc_info=True)
+        bound = {}
+    if bound:
+        sessions = [{**s, "scope_project_id": bound[s["id"]]} if s.get("id") in bound else s for s in sessions]
     # build_tree also resolves declared project folders and discovered roots — warm them too.
     git_probe.warm_roots(
         [str(f.get("path") or "") for p in projects for f in (p.get("folders") or [])]
@@ -398,6 +405,40 @@ def _build_project_tree(
         hydrate=hydrate, is_junk_root=_is_repo_junk, is_junk_cwd=_is_session_cwd_junk,
         exists=_dir_exists_cached)
     return tree, active_id
+
+
+@_projects_method("projects.discovery_policy.get")
+def _(rid, params, pdb, conn) -> dict:
+    """Return the profile's Project folders discovery policy (desktop.repo_scan_*)."""
+    return _ok(rid, {"discovery_policy": _repo_discovery_policy()})
+
+
+@_projects_method("projects.discovery_policy.set")
+def _(rid, params, pdb, conn) -> dict:
+    """Update the profile's Project folders discovery policy (desktop.repo_scan_*)."""
+    cfg = _load_cfg_raw()
+    desktop = cfg.get("desktop")
+    if not isinstance(desktop, dict):
+        desktop = {}
+    if isinstance(params.get("enabled"), bool):
+        desktop["repo_scan_enabled"] = params["enabled"]
+    if isinstance(params.get("roots"), list):
+        desktop["repo_scan_roots"] = [
+            str(r).strip() for r in params["roots"] if isinstance(r, str) and str(r).strip()
+        ]
+    if isinstance(params.get("exclude_paths"), list):
+        desktop["repo_scan_exclude_paths"] = [
+            str(r).strip() for r in params["exclude_paths"] if isinstance(r, str) and str(r).strip()
+        ]
+    cfg["desktop"] = desktop
+    _save_cfg(cfg)
+    policy = _repo_discovery_policy(desktop)
+    pdb.reconcile_discovered_repos_policy(
+        conn,
+        _repo_discovery_policy_key(policy),
+        preserve_unversioned=_repo_discovery_policy_is_default(policy),
+    )
+    return _ok(rid, {"discovery_policy": policy})
 
 
 def register(server) -> None:

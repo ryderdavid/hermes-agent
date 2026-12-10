@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Callable, Collection, Dict, List, Optional, Tuple
 
+from agent.referent_context import strip_referent_context
 from agent.skill_commands import describe_skill_invocation
 from hermes_state_errors import is_malformed_db_error
 from hermes_state_common import (
@@ -910,6 +911,7 @@ class SessionSearchMixin:
             if ContextCompressor._is_context_summary_content(decoded):
                 continue  # compaction handoff — never a user-originated turn
             if isinstance(decoded, str):  # a /skill turn embeds the whole skill body; show what was typed
+                decoded = strip_referent_context(decoded)  # the app's "[viewing …]" block is not typed text
                 preview = describe_skill_invocation(decoded) or decoded
             else:
                 preview = _flatten_text(decoded)

@@ -8,7 +8,8 @@ sync, background review) so nothing outside the turn sees it. A turn whose reque
 under the voice model's compression threshold at turn start runs on the main model instead, so
 switching to voice never compacts the conversation to suit a smaller model.
 
-Surfaces mark the next turn with ``agent._voice_turn_pending = True``; it is consumed here. GPT-Live
+Surfaces mark the next turn with ``agent._voice_turn_pending = True``; it is consumed here. The
+assist quick route (``QUICK_TASK``) reuses the same one-turn swap for a typed prompt. GPT-Live
 delegations are not voice turns in this sense: the live model already owns the voice layer and
 delegates real work to the session's model.
 """
@@ -24,6 +25,10 @@ from agent.route_verdicts import ROUTE_VERDICT_FIELDS
 logger = logging.getLogger(__name__)
 
 TASK = "voice_chat"
+#: Usage label of a turn on the assist quick model (``prompt.submit`` ``route: "quick"``). The surface
+#: arms it with ``agent._assist_turn_route = {provider, model, reasoning_effort}``; the same bind,
+#: fit check and restore as a voice turn apply. ``agent._assist_route_result`` says what happened.
+QUICK_TASK = "assist_quick"
 
 # Agent fields the route swap touches outside the ``_primary_runtime``-shaped snapshot. The
 # rejection verdicts are facts about one route: binding the voice route clears them (route_verdicts)
@@ -120,7 +125,13 @@ def _reinstall(agent: Any, state: dict[str, Any]) -> None:
         setattr(agent, name, state[name])
 
 
-def _warn_once(agent: Any, target: dict[str, Any], reason: str) -> None:
+def _warn_once(agent: Any, target: dict[str, Any], reason: str, task: str = TASK) -> None:
+    if task != TASK:
+        # A quick turn that cannot leave the main model is not a fault the user must read about:
+        # the turn simply runs on the session's model (no ``answered_by``).
+        logger.info("%s route %s/%s not used: %s; the turn runs on %s/%s",
+                    task, target["provider"], target["model"], reason, agent.provider, agent.model)
+        return
     logger.warning("auxiliary.%s route %s/%s not used: %s; the voice turn runs on %s/%s",
                    TASK, target["provider"], target["model"], reason, agent.provider, agent.model)
     if getattr(agent, "_warned_voice_route", False):
@@ -134,16 +145,23 @@ def _warn_once(agent: Any, target: dict[str, Any], reason: str) -> None:
 
 def begin_voice_turn_route(agent: Any, messages: list[dict[str, Any]], system_prompt: Any) -> Any:
     """Bind the voice route for a marked turn; returns the system prompt the turn should send."""
-    if not getattr(agent, "_voice_turn_pending", False):
+    quick = getattr(agent, "_assist_turn_route", None)
+    voice = bool(getattr(agent, "_voice_turn_pending", False))
+    if not voice and not isinstance(quick, dict):
         return system_prompt
     agent._voice_turn_pending = False
+    agent._assist_turn_route = None
     from agent.auxiliary_task_config import _get_auxiliary_task_config
     from hermes_constants import parse_reasoning_effort
-    cfg = _get_auxiliary_task_config(TASK)
+    # A spoken turn keeps its own route; otherwise the assist quick route the surface armed.
+    task = TASK if voice else QUICK_TASK
+    cfg = _get_auxiliary_task_config(TASK) if voice else dict(quick)
+    if not voice:
+        agent._assist_route_result = {"routed": False}
     effort = parse_reasoning_effort(cfg.get("reasoning_effort"))
     target = _route_target(agent, cfg)
-    if target is None and effort is None:
-        return system_prompt
+    if target is None and (effort is None or not voice):
+        return system_prompt  # nothing to bind (a quick route that IS the session's model changes nothing)
     state: dict[str, Any] = {"reasoning_config": copy.deepcopy(getattr(agent, "reasoning_config", None))}
     agent._voice_route_state = state
     if target is not None:
@@ -159,13 +177,15 @@ def begin_voice_turn_route(agent: Any, messages: list[dict[str, Any]], system_pr
             reason = "the conversation is larger than its context window"
         if reason:
             _reinstall(agent, state)
-            _warn_once(agent, target, reason)
+            _warn_once(agent, target, reason, task)
             agent._voice_route_state = {"reasoning_config": state["reasoning_config"]}
             return agent._cached_system_prompt or system_prompt
         from agent.chat_completion_helpers import rewrite_prompt_model_identity
         rewrite_prompt_model_identity(agent, agent.model, agent.provider)
-        agent._turn_route_task = TASK
-        logger.info("Voice turn routed to %s (%s)", agent.model, agent.provider)
+        agent._turn_route_task = task
+        if not voice:
+            agent._assist_route_result = {"routed": True, "provider": agent.provider, "model": agent.model}
+        logger.info("%s turn routed to %s (%s)", "Voice" if voice else "Quick", agent.model, agent.provider)
     if effort is not None:
         agent.reasoning_config = _voice_reasoning(agent, effort)
     return agent._cached_system_prompt or system_prompt

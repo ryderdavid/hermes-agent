@@ -57,7 +57,8 @@ async def refine_local_session(runner, source, focus):
     def publish(message):
         current = authority.sessions.get(ref.session_id)
         if current is not None:
-            current.event_stream.publish(ref.session_id, {'text': str(message)}, event_type='review.summary')
+            from agent.review_lesson import review_summary_payload
+            current.event_stream.publish(ref.session_id, review_summary_payload(message), event_type='review.summary')
 
     def body():
         try:

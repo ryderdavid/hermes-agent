@@ -1,0 +1,21 @@
+{
+  "_comment": "Sequence is new in catalog 1.1. When every viewer that can draw draws catalog 1 only, the write is checked against catalog 1, so a Sequence is refused (unknown_component) with what to draw instead; nothing is sent to the viewer, streamed parts included. Frames on a Diagram are dropped for such a viewer instead.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "handshake",
+    "title": "Handshake",
+    "fallback_text": "The client says hello; the server answers.",
+    "a2ui": "root = Sequence([{id: \"client\", label: \"Client\"}, {id: \"server\", label: \"Server\"}], [{from: \"client\", to: \"server\", label: \"hello\"}, {from: \"server\", to: \"client\", label: \"hello back\", kind: \"reply\"}], \"The client says hello; the server answers.\")"
+  },
+  "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1/catalog.json",
+  "expect": {
+    "ok": false,
+    "reason": "unknown_component",
+    "tool_result": {
+      "error": "Sequence is new in Hermes catalog 1.1, and the app showing this chat draws catalog 1 only. Draw a Diagram or a Table of the steps in order instead.",
+      "reason": "unknown_component"
+    },
+    "stored": false,
+    "events": []
+  }
+}

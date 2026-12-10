@@ -327,6 +327,16 @@ def _get_env_vars_sync(profile: Optional[str] = None):
         row["category"] = "custom"
         row["is_password"] = True
         result[var_name] = row
+    # GR14: never suggest a plain-text Gemini key. An existing value stays listed (reveal and
+    # delete still work) with a description that says where the key belongs now.
+    from hermes_cli.config import PLAINTEXT_REFUSED_ENV_KEYS, plaintext_env_key_refusal
+    for var_name in PLAINTEXT_REFUSED_ENV_KEYS:
+        if var_name not in result:
+            continue
+        if env_on_disk.get(var_name):
+            result[var_name]["description"] = plaintext_env_key_refusal(var_name) + " Delete this value."
+        else:
+            del result[var_name]
     return result
 
 
@@ -356,7 +366,7 @@ def _save_env_credential(key: str, value: str, provider_setup: bool = False) -> 
 
 
 # Live credential probes keyed by env var: (url, auth) where auth is "bearer"
-# (Authorization header) or "query" (?key=). A cheap read-only call that 401s
+# (Authorization header). A cheap read-only call that 401s
 # on a bad token — enough to catch a mistyped key before it's persisted.
 # Providers absent here (or local endpoints) are not network-validated; the
 # client treats those as "unknown".
@@ -364,7 +374,8 @@ _CREDENTIAL_PROBES: dict[str, tuple[str, str]] = {
     "OPENROUTER_API_KEY": ("https://openrouter.ai/api/v1/key", "bearer"),
     "OPENAI_API_KEY": ("https://api.openai.com/v1/models", "bearer"),
     "XAI_API_KEY": ("https://api.x.ai/v1/models", "bearer"),
-    "GEMINI_API_KEY": ("https://generativelanguage.googleapis.com/v1beta/models", "query"),
+    # No GEMINI_API_KEY probe (GR14): the key comes from 1Password, never typed here, and a typed key
+    # must not be sent to Google. The Gemini settings page tests the linked key (gemini.key.test).
 }
 
 
@@ -1050,22 +1061,12 @@ async def validate_provider_credential(body: EnvVarUpdate, request: Request):
         # No probe for this provider — can't validate, don't block.
         return {"ok": True, "reachable": False, "message": ""}
 
-    url, auth = probe
-    if key == "GEMINI_API_KEY":
-        from agent.gemini_native_adapter import normalize_gemini_base_url
-        # Normalize guarantees the version segment; the key itself never decides the surface —
-        # AQ. keys exist for both AI Studio and Vertex express mode (#115306).
-        url = normalize_gemini_base_url(url.rsplit("/models", 1)[0]) + "/models"
-    headers = {"Accept": "application/json"}
-    params = {}
-    if auth == "bearer":
-        headers["Authorization"] = f"Bearer {value}"
-    else:
-        params["key"] = value
+    url, _auth = probe  # every remaining probe is a bearer token
+    headers = {"Accept": "application/json", "Authorization": f"Bearer {value}"}
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(10.0)) as client:
-            resp = await client.get(url, headers=headers, params=params)
+            resp = await client.get(url, headers=headers)
     except Exception:
         return {"ok": False, "reachable": False, "message": "Could not reach the provider to verify the key."}
 

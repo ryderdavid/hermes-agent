@@ -1,0 +1,142 @@
+{
+  "_comment": "Fastmail search_contacts (fake): JSContact maps and plain strings both read.",
+  "server": "fastmail",
+  "tool": "search_contacts",
+  "tool_call_id": "call_mcp_1",
+  "result": {
+    "structuredContent": {
+      "results": [
+        {
+          "id": "C1",
+          "kind": "individual",
+          "name": {
+            "full": "Ada Lovelace"
+          },
+          "emails": {
+            "e1": {
+              "address": "ada@example.org"
+            }
+          },
+          "phones": {
+            "p1": {
+              "number": "+44 20 7946 0000"
+            }
+          },
+          "organizations": {
+            "o1": {
+              "name": "Analytical Engines"
+            }
+          }
+        },
+        {
+          "id": "C2",
+          "kind": "individual",
+          "name": "Grace Hopper",
+          "emails": [
+            "grace@example.org"
+          ]
+        }
+      ],
+      "hasMore": false
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"results\": [{\"id\": \"C1\", \"kind\": \"individual\", \"name\": {\"full\": \"Ada Lovelace\"}, \"emails\": {\"e1\": {\"address\": \"ada@example.org\"}}, \"phones\": {\"p1\": {\"number\": \"+44 20 7946 0000\"}}, \"organizations\": {\"o1\": {\"name\": \"Analytical Engines\"}}}, {\"id\": \"C2\", \"kind\": \"individual\", \"name\": \"Grace Hopper\", \"emails\": [\"grace@example.org\"]}], \"hasMore\": false}"
+      }
+    ]
+  },
+  "viewer_catalogs": [
+    "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json"
+  ],
+  "expect": {
+    "rung": 1,
+    "via": "mapper",
+    "surface": {
+      "schema": 1,
+      "surface_id": "s_8f20d6b1e4a7",
+      "name": "mcp:mcp__fastmail__search_contacts:d2f6d5d3",
+      "renderer": "a2ui",
+      "renderer_version": "1.0",
+      "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+      "revision": 1,
+      "title": "Contacts",
+      "fallback_text": "Fastmail contacts: 2 contacts.\n- Ada Lovelace · ada@example.org · +44 20 7946 0000 · Analytical Engines\n- Grace Hopper · grace@example.org",
+      "status": "ready",
+      "actions": [],
+      "payload": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s_8f20d6b1e4a7",
+              "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Card",
+                  "child": "table"
+                },
+                {
+                  "id": "table",
+                  "component": "Table",
+                  "columns": [
+                    {
+                      "key": "name",
+                      "label": "Name"
+                    },
+                    {
+                      "key": "email",
+                      "label": "Email"
+                    },
+                    {
+                      "key": "phone",
+                      "label": "Phone"
+                    },
+                    {
+                      "key": "org",
+                      "label": "Organization"
+                    }
+                  ],
+                  "rows": [
+                    {
+                      "name": "Ada Lovelace",
+                      "email": "ada@example.org",
+                      "phone": "+44 20 7946 0000",
+                      "org": "Analytical Engines"
+                    },
+                    {
+                      "name": "Grace Hopper",
+                      "email": "grace@example.org",
+                      "phone": "",
+                      "org": ""
+                    }
+                  ],
+                  "caption": "2 contacts"
+                }
+              ]
+            }
+          }
+        ],
+        "source": {
+          "kind": "mcp",
+          "server": "fastmail",
+          "label": "Fastmail",
+          "tool": "search_contacts",
+          "via": "mapper"
+        }
+      },
+      "size_hint": {
+        "v": 1,
+        "blocks": [
+          {
+            "kind": "table",
+            "count": 2
+          }
+        ]
+      },
+      "created_at": "2026-11-28T08:00:00Z",
+      "updated_at": "2026-11-28T08:00:00Z"
+    }
+  }
+}

@@ -16,6 +16,7 @@ import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from typing import Optional
 
 from hermes_cli._subprocess_compat import harden_git_argv, noninteractive_git_env
 
@@ -654,6 +655,28 @@ def _unique_dir(base: str) -> str:
     return next(c for c in candidates if not os.path.exists(c))
 
 
+def _worktree_home(cwd: str, fallback: str) -> str:
+    """The checkout whose ``.worktrees`` new trees go in: the one *cwd* is in (its owner when that
+    is itself a Hermes tree), not git's main checkout. *fallback* when git can't say."""
+    from hermes_cli.worktree_paths import owning_repo
+
+    code, out, _ = _git(cwd, ["rev-parse", "--show-toplevel"])
+    top = out.strip() if code == 0 else ""
+    return str(owning_repo(top or fallback))
+
+
+def _new_worktree_dir(home: str, slug: str) -> str:
+    """A free ``<home>/.worktrees/<slug>[-N]``; the ``.worktrees`` folder is created and
+    git-ignored, as ``hermes -w`` does."""
+    from hermes_cli.worktree_ops import _ensure_worktrees_gitignored
+    from hermes_cli.worktree_paths import worktree_path
+
+    base = worktree_path(home, slug)
+    base.parent.mkdir(parents=True, exist_ok=True)
+    _ensure_worktrees_gitignored(home)
+    return _unique_dir(str(base))
+
+
 def _remote_of_ref(cwd: str, name: str) -> str:
     """The remote a ref belongs to ("origin" for "origin/main"), or "" when ``name`` is not a
     remote-tracking ref here. Asks git rather than assuming "origin" (mirrors the Electron op)."""
@@ -662,7 +685,7 @@ def _remote_of_ref(cwd: str, name: str) -> str:
     return name.split("/", 1)[0]
 
 
-def _worktree_for_existing(root: str, raw_name: str) -> dict:
+def _worktree_for_existing(root: str, raw_name: str, home: Optional[str] = None) -> dict:
     """Check out an existing local or remote-tracking branch into a worktree (or switch the
     main tree when it IS the trunk).
 
@@ -694,7 +717,7 @@ def _worktree_for_existing(root: str, raw_name: str) -> dict:
     if not remote and existing == _default_branch(root):
         _git_ok(root, ["switch", existing])
         return {"path": root, "branch": existing, "repoRoot": root}
-    target = _unique_dir(os.path.join(root, ".worktrees", _slugify(existing)))
+    target = _new_worktree_dir(home or root, _slugify(existing))
     if remote:
         # Best-effort freshness: on failure (offline, branch gone) the last known ref is still
         # there to branch from.
@@ -716,17 +739,18 @@ def _worktree_for_existing(root: str, raw_name: str) -> dict:
 def worktree_add(cwd: str, options: dict) -> dict:
     _ensure_repo(cwd)
     root = _main_root(cwd)
+    home = _worktree_home(cwd, root)
     options = options or {}
     if options.get("existingBranch"):
-        result = _worktree_for_existing(root, options["existingBranch"])
+        result = _worktree_for_existing(root, options["existingBranch"], home)
         if result.get("path") != root:  # a new checkout, not a switch of the main tree
             from hermes_cli.worktree_registry import record_worktree_repo
-            record_worktree_repo(root)
+            record_worktree_repo(home)
         return result
 
     slug = _slugify(options.get("name") or f"work-{os.urandom(4).hex()}")
     branch = _sanitize_branch(options.get("branch") or "") or f"hermes/{slug}"
-    target = _unique_dir(os.path.join(root, ".worktrees", slug))
+    target = _new_worktree_dir(home, slug)
     args = ["worktree", "add", "-b", branch, target]
     if options.get("base"):
         base = str(options["base"])
@@ -749,7 +773,7 @@ def worktree_add(cwd: str, options: dict) -> dict:
             raise RuntimeError(err.strip() or "git worktree add failed")
         _git_ok(root, ["worktree", "add", target, branch])
     from hermes_cli.worktree_registry import record_worktree_repo
-    record_worktree_repo(root)
+    record_worktree_repo(home)  # the pruner scans <home>/.worktrees
     return {"path": target, "branch": branch, "repoRoot": root}
 
 

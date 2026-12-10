@@ -1,0 +1,86 @@
+<header class="pk-chrome pk-top-bar" data-mid="topbar">
+  <h1 class="screen-title" data-mid="title">Coordinator threads</h1>
+  <button class="pk-icon-button" aria-label="Search threads" data-mid="search_button"><i class="pk-icon" data-icon="search" data-mid="search_icon"></i></button>
+</header>
+<nav class="pk-nav" aria-label="Primary" data-mid="nav">
+  <a class="pk-nav-item" href="#chats" data-mid="nav_chats"><i class="pk-icon" data-icon="chat" data-mid="nav_chats_icon"></i><span data-mid="nav_chats_label">Chats</span></a>
+  <a class="pk-nav-item" href="#threads" aria-current="page" data-mid="nav_threads"><i class="pk-icon" data-icon="account_tree" data-mid="nav_threads_icon"></i><span data-mid="nav_threads_label">Threads</span></a>
+  <a class="pk-nav-item" href="#beads" data-mid="nav_beads"><i class="pk-icon" data-icon="checklist" data-mid="nav_beads_icon"></i><span data-mid="nav_beads_label">Beads</span></a>
+  <a class="pk-nav-item" href="#settings" data-mid="nav_settings"><i class="pk-icon" data-icon="settings" data-mid="nav_settings_icon"></i><span data-mid="nav_settings_label">Settings</span></a>
+</nav>
+<main class="threads" data-mid="content">
+  <div class="filters" role="group" aria-label="Filter threads" data-mid="filters">
+    <button class="pk-chip" aria-pressed="false" data-mid="filter_running">Running 3</button>
+    <button class="pk-chip" aria-pressed="true" data-mid="filter_waiting">Waiting 1</button>
+    <button class="pk-chip" aria-pressed="false" data-mid="filter_done">Done today 6</button>
+  </div>
+  <div class="pk-metric" data-mid="tokens_hour" data-threshold="warn above 250k">
+    <span class="metric-value" data-mid="tokens_hour_value">182k</span>
+    <span class="metric-label" data-mid="tokens_hour_label">tokens across threads, last hour</span>
+  </div>
+  <ul class="pk-list" data-state="populated" data-mid="thread_list">
+    <li class="pk-row" data-mid="row_6">
+      <i class="pk-icon status-running" data-icon="sync" data-mid="row_6_icon"></i>
+      <div class="row-text" data-mid="row_6_text">
+        <span class="row-title" data-mid="row_6_title">Triage the overnight cron failures</span>
+        <span class="row-sub" data-mid="row_6_sub">Reading gateway.log since 02:00</span>
+      </div>
+      <span class="pk-chip status-running" data-mid="row_6_status">Running</span>
+      <time datetime="2026-12-07T21:20:00" data-mid="row_6_time">21:20</time>
+    </li>
+    <li class="pk-row" data-mid="row_4">
+      <i class="pk-icon status-error" data-icon="error" data-mid="row_4_icon"></i>
+      <div class="row-text" data-mid="row_4_text">
+        <span class="row-title" data-mid="row_4_title">Rotate the Tailscale auth key</span>
+        <span class="row-sub" data-mid="row_4_sub">Failed: the admin console asked for a passkey</span>
+      </div>
+      <span class="pk-chip status-error" data-mid="row_4_status">Failed</span>
+      <time datetime="2026-12-07T19:07:00" data-mid="row_4_time">19:07</time>
+    </li>
+    <li class="pk-row" data-mid="row_1">
+      <i class="pk-icon status-running" data-icon="sync" data-mid="row_1_icon"></i>
+      <div class="row-text" data-mid="row_1_text">
+        <span class="row-title" data-mid="row_1_title">Fix the model picker on the Fold8 cover screen</span>
+        <span class="row-sub" data-mid="row_1_sub">terminal: flutter test test/model_picker_test.dart --plain-name "cover screen keeps the selection"</span>
+      </div>
+      <span class="pk-chip status-running" data-mid="row_1_status">Running</span>
+      <time datetime="2026-12-07T21:14:00" data-mid="row_1_time">21:14</time>
+    </li>
+    <li class="pk-row" data-mid="row_2">
+      <i class="pk-icon status-waiting" data-icon="hourglass" data-mid="row_2_icon"></i>
+      <div class="row-text" data-mid="row_2_text">
+        <span class="row-title" data-mid="row_2_title">Ship the canvas size hint to the Fold8 build</span>
+        <span class="row-sub" data-mid="row_2_sub">Waiting for review on bead hermes-agent-dc5.5</span>
+      </div>
+      <span class="pk-chip status-waiting" data-mid="row_2_status">Waiting</span>
+      <time datetime="2026-12-07T20:52:00" data-mid="row_2_time">20:52</time>
+    </li>
+    <li class="pk-row" data-mid="row_3">
+      <i class="pk-icon status-done" data-icon="check_circle" data-mid="row_3_icon"></i>
+      <div class="row-text" data-mid="row_3_text">
+        <span class="row-title" data-mid="row_3_title">December budget review</span>
+        <span class="row-sub" data-optional data-mid="row_3_sub"></span>
+      </div>
+      <span class="pk-chip status-done" data-mid="row_3_status">Done</span>
+      <time datetime="2026-12-07T19:40:00" data-mid="row_3_time">19:40</time>
+    </li>
+  </ul>
+  <ul class="pk-list" data-state="loading" aria-label="Loading threads" data-mid="thread_list_loading">
+    <li class="pk-row skeleton" data-mid="skeleton_1"><span class="skeleton-bar" data-mid="skeleton_1_bar"></span></li>
+    <li class="pk-row skeleton" data-mid="skeleton_2"><span class="skeleton-bar" data-mid="skeleton_2_bar"></span></li>
+    <li class="pk-row skeleton" data-mid="skeleton_3"><span class="skeleton-bar" data-mid="skeleton_3_bar"></span></li>
+  </ul>
+  <section class="state-panel" data-state="empty" data-mid="empty">
+    <i class="pk-icon" data-icon="forum" data-mid="empty_icon"></i>
+    <h2 data-mid="empty_title">No threads yet</h2>
+    <p data-mid="empty_body">Start one from a chat with /thread, or ask the coordinator to split the work.</p>
+    <button class="pk-button" data-mid="empty_action">New thread</button>
+  </section>
+  <section class="state-panel" data-state="error" data-mid="error">
+    <i class="pk-icon status-error" data-icon="cloud_off" data-mid="error_icon"></i>
+    <h2 data-mid="error_title">Threads did not load</h2>
+    <p data-mid="error_body">The gateway stopped answering at 21:16. Hermes retries every 30 s; last good refresh 21:09.</p>
+    <button class="pk-button" data-mid="error_retry">Retry</button>
+  </section>
+</main>
+<button class="pk-fab" aria-label="New thread" data-mid="new_thread_fab"><i class="pk-icon" data-icon="add" data-mid="new_thread_fab_icon"></i></button>

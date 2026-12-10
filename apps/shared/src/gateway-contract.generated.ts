@@ -7,6 +7,255 @@
 export interface ProfileParams {
   profile?: string | null
 }
+export interface AssistSettingsResult {
+  route: AssistRouteSettings
+  enrich: AssistEnrichSettings
+  capture: AssistCaptureSettings
+  drift: AssistAvailability
+  mindmap: AssistMindmapSettings
+}
+/** ``quick_model`` / ``judge_model`` null = the gateway picks (the fastest available subscription model; the judge follows the quick model). */
+export interface AssistRouteSettings {
+  quick_model?: AssistModel | null
+  judge_model?: AssistModel | null
+  candidates: AssistCandidate[]
+}
+export interface AssistModel {
+  provider: string
+  id: string
+  label: string
+}
+/** A model the gateway can call off-turn. ``subscription`` routes come first; ``available`` is false for a configured model this install no longer offers. */
+export interface AssistCandidate {
+  provider: string
+  id: string
+  label: string
+  subscription: boolean
+  speed: AssistSpeed
+  available: boolean
+}
+export type AssistSpeed = 'fast' | 'balanced' | 'deep'
+export interface AssistEnrichSettings {
+  eagerness: number
+}
+export interface AssistCaptureSettings {
+  mode: AssistCaptureMode
+  wiki_path: string
+  available: boolean
+}
+export type AssistCaptureMode = 'off' | 'suggest' | 'auto'
+export interface AssistAvailability {
+  available: boolean
+}
+export interface AssistMindmapSettings {
+  folder: string
+  available: boolean
+}
+/** Only the fields sent change. */
+export interface AssistSettingsSetParams {
+  profile?: string | null
+  route?: AssistRouteChanges | null
+  enrich?: AssistEnrichChanges | null
+  capture?: AssistCaptureChanges | null
+  drift?: unknown | null
+  mindmap?: AssistMindmapChanges | null
+}
+/** ``quick_model`` / ``judge_model``: an object sets it, an explicit null clears it, absent keeps it. ``candidates`` is read-only and ignored, so a client may send back the object it was given. */
+export interface AssistRouteChanges {
+  quick_model?: AssistModelChange | null
+  judge_model?: AssistModelChange | null
+  candidates?: unknown | null
+}
+export interface AssistModelChange {
+  provider: string
+  id: string
+  label?: string | null
+}
+export interface AssistEnrichChanges {
+  eagerness?: number | null
+}
+export interface AssistCaptureChanges {
+  mode?: AssistCaptureMode | null
+  wiki_path?: string | null
+  available?: boolean | null
+}
+export interface AssistMindmapChanges {
+  folder?: string | null
+  available?: boolean | null
+}
+export interface AssistTriageParams {
+  session_id: string
+  profile?: string | null
+  text?: string
+  want?: string[] | null
+  attachments?: number | null
+  code_session?: boolean | null
+}
+/** A key not in ``want`` is absent. */
+export interface AssistTriageResult {
+  route?: AssistRouteVerdict | null
+  drift?: AssistDriftVerdict | null
+  elapsed_ms: number
+}
+/** ``quick_model`` is set only when ``route`` is ``quick``. */
+export interface AssistRouteVerdict {
+  route: AssistRoute
+  tier: AssistTier
+  confidence: number
+  reason: string
+  source: AssistVerdictSource
+  quick_model?: AssistModel | null
+}
+export type AssistRoute = 'main' | 'quick' | 'delegate'
+export type AssistTier = 'trivial' | 'lookup' | 'moderate' | 'deep' | 'agentic'
+export type AssistVerdictSource = 'rule' | 'judge' | 'fallback'
+export interface AssistDriftVerdict {
+  label: AssistDriftLabel
+  confidence: number
+  title: string
+  short: boolean
+  source: AssistVerdictSource
+}
+export type AssistDriftLabel = 'continuation' | 'elaboration' | 'tangent' | 'new_topic'
+export interface AssistBranchParams {
+  session_id: string
+  profile?: string | null
+  text?: string
+  title?: string | null
+  idempotency_key?: string | null
+}
+/** The stored child chat. It has no runtime yet: open it with ``session.resume`` on ``stored_session_id``, then send the first message. */
+export interface AssistBranchResult {
+  stored_session_id: string
+  title: string
+  summary: string
+}
+export interface AssistMergeBackParams {
+  session_id: string
+  profile?: string | null
+  parent_session_id?: string | null
+}
+export interface AssistTextResult {
+  text: string
+}
+export interface AssistCaptureParams {
+  session_id: string
+  profile?: string | null
+  since_row_id?: number | null
+}
+export interface AssistCaptureResult {
+  items: AssistCaptureItem[]
+  round_summary: string
+}
+export interface AssistCaptureItem {
+  id: string
+  title: string
+  kind: AssistCaptureKind
+  body_md: string
+  tags: string[]
+  confidence: number
+}
+export type AssistCaptureKind = 'fact' | 'decision' | 'howto' | 'reference' | 'idea'
+export interface AssistCaptureSaveParams {
+  session_id: string
+  profile?: string | null
+  items: AssistCaptureItemInput[]
+}
+export interface AssistCaptureItemInput {
+  id?: string | null
+  title: string
+  kind?: string | null
+  body_md: string
+  tags?: string[] | null
+  confidence?: number | null
+}
+export interface AssistCaptureSaveResult {
+  saved: AssistSavedNote[]
+  refused: AssistRefusedNote[]
+}
+export interface AssistSavedNote {
+  path: string
+  title: string
+}
+export interface AssistRefusedNote {
+  title: string
+  reason: string
+}
+export interface AssistWikiSearchParams {
+  profile?: string | null
+  query?: string
+  limit?: number | null
+}
+export interface AssistWikiSearchResult {
+  hits: AssistWikiHit[]
+}
+export interface AssistWikiHit {
+  path: string
+  title: string
+  snippet: string
+}
+export interface AssistNotesListParams {
+  profile?: string | null
+  kind?: string
+}
+export interface AssistNotesListResult {
+  notes: AssistNoteSummary[]
+}
+export interface AssistNoteSummary {
+  name: string
+  title: string
+  modified_at: number
+  hash: string
+  nodes: number
+}
+export interface AssistNoteParams {
+  profile?: string | null
+  kind?: string
+  name: string
+}
+export interface AssistNoteResult {
+  name: string
+  content: string
+  hash: string
+}
+/** Without ``base_hash`` the note must be new; with it the stored note must still have that hash. Otherwise error ``4090`` with ``data: {content, hash}`` (the current note) and nothing is written. */
+export interface AssistNotePutParams {
+  profile?: string | null
+  kind?: string
+  name: string
+  content: string
+  base_hash?: string | null
+}
+export interface AssistNotePutResult {
+  name: string
+  hash: string
+}
+export type AssistEmptyResult = Record<string, never>
+export interface AssistMindmapExpandParams {
+  profile?: string | null
+  root?: string
+  path?: string[] | null
+  siblings?: string[] | null
+  children?: string[] | null
+  session_id?: string | null
+}
+/** Up to 6 children; empty when the model did not answer in time. */
+export interface AssistMindmapExpandResult {
+  children: AssistMindmapChild[]
+}
+export interface AssistMindmapChild {
+  text: string
+  note?: string | null
+}
+/** Any method addressed at one live session. */
+export interface SessionParams {
+  session_id: string
+  profile?: string | null
+}
+export interface AssistMindmapFromChatResult {
+  title: string
+  markdown: string
+}
 /** ``_serialize_usage_model`` — also embedded as ``usage`` in the billing / subscription states, where the fail-open form is a bare ``{available: false}`` (no ``ok``). */
 export interface UsageModel {
   ok?: boolean | null
@@ -345,6 +594,7 @@ export interface SubagentSteerResult {
   status: SteerStatus
   subagent_id: string
   text: string
+  reason?: string | null
 }
 export type SteerStatus = 'queued' | 'rejected'
 export interface HandoffRequestParams {
@@ -357,11 +607,6 @@ export interface HandoffRequestResult {
   session_key: string
   platform: string
   home_name: string
-}
-/** Any method addressed at one live session. */
-export interface SessionParams {
-  session_id: string
-  profile?: string | null
 }
 /** ``state`` is pending | running | completed | failed, or '' when nothing was requested. */
 export interface HandoffStateResult {
@@ -556,6 +801,7 @@ export interface SessionLiveInfo {
   cwd?: string
   branch?: string | null
   project?: ProjectRef | null
+  scope?: SessionScopeInfo | null
   terminal_backend?: string
   personality?: string
   running?: boolean
@@ -583,6 +829,19 @@ export interface ProjectRef {
   slug: string
   name: string
   primary_path?: string | null
+}
+/** Authoritative gateway-owned scope snapshot for a canonical stored session. */
+export interface SessionScopeInfo {
+  session_id: string
+  mode?: string
+  project_id?: string | null
+  project_name?: string | null
+  allowed_roots?: string[]
+  scratch_dir?: string | null
+  revision?: number
+  creation_mode?: string
+  legacy_ambiguous?: boolean
+  protocol_version?: number
 }
 /** ``tui_gateway/server.py::_get_usage`` + ``agent/context_breakdown.py::context_usage_fields``. */
 export interface Usage {
@@ -863,6 +1122,8 @@ export interface ModelCapabilities {
   daybreak?: boolean
   reasoning: boolean
   can_disable_reasoning?: boolean | null
+  supported_efforts?: string[] | null
+  default_effort?: string | null
 }
 /** ``hermes_cli/inventory.py::_apply_pricing`` — formatted $/Mtok strings (``""`` unknown, ``"free"``); the sale fields are Nous Portal-only. */
 export interface ModelPricing {
@@ -1527,6 +1788,169 @@ export interface DisplayLeaseReleaseParams {
   viewer_id?: string | null
   force?: boolean | null
 }
+export interface GeminiRoutesResult {
+  antigravity: AntigravityRouteState
+  gemini_api: GeminiApiRouteState
+  google_ai_ultra: GoogleAiUltraRouteState
+}
+/** Route A (subscription, experimental). ``signed_in`` is null until route A's chat holder reports it; ``models`` is empty until its model probe has run. */
+export interface AntigravityRouteState {
+  labels: string[]
+  found: boolean
+  version?: string | null
+  error?: string | null
+  signed_in?: boolean | null
+  models: string[]
+  live_chat_sessions: number
+  default_model: string
+  idle_timeout_seconds: number
+}
+/** Route B (metered). ``available`` is false with ``unavailable_reason`` while off, unlinked or refused. ``listed_models`` is null before the first key test. */
+export interface GeminiApiRouteState {
+  labels: string[]
+  enabled: boolean
+  available: boolean
+  unavailable_reason?: string | null
+  key_ref_set: boolean
+  key_ref: string
+  key_state: GeminiKeyState
+  models: string[]
+  listed_models?: string[] | null
+  default_model: string
+  paid_per_call: boolean
+  allow: GeminiAllow
+  budget?: GeminiBudgetState | null
+}
+export type GeminiKeyState = 'works' | 'refused' | 'unreachable' | 'unknown'
+/** GR13a: where Gemini API models may run. Defaults: chats on, delegated tasks off, background off. */
+export interface GeminiAllow {
+  chat: boolean
+  delegation: boolean
+  background: boolean
+}
+/** This calendar month (profile time zone) against the budget. Hermes' estimate, not Google's bill. */
+export interface GeminiBudgetState {
+  month: string
+  monthly_usd: number
+  spent_usd: number
+  fraction: number
+  warning: boolean
+  stopped: boolean
+  calls: number
+  input_tokens: number
+  cached_tokens: number
+  output_tokens: number
+  thinking_tokens: number
+  at_limit: GeminiAtLimit
+  fallback_provider: string
+  fallback_model: string
+  estimate: boolean
+  note: string
+}
+export type GeminiAtLimit = 'stop' | 'fallback'
+/** Google AI Ultra plan (subscription; provider ``google-ai-ultra``). ``unavailable_reason`` is ``off`` until the owner sets ``google_ai_ultra.enabled`` (nothing is contacted and no stored sign-in is read while off), ``not_installed`` when the provider is absent, else null. ``expires_at`` is when the sign-in itself lapses. ``paused_until`` / ``pause_reason`` are set while the monthly allowance is used up and Google said when it resets. Never a token or key. */
+export interface GoogleAiUltraRouteState {
+  labels: string[]
+  installed: boolean
+  signed_in: boolean
+  email?: string | null
+  expires_at?: string | null
+  default_model: string
+  models: GoogleAiUltraModel[]
+  paused_until?: string | null
+  pause_reason?: string | null
+  pilot_ends: string
+  unavailable_reason?: string | null
+}
+/** One model of the plan with its own ``thinkingLevel`` values (weakest first) and default. */
+export interface GoogleAiUltraModel {
+  id: string
+  label: string
+  thinking_levels: string[]
+  default_level: string
+}
+/** Only the fields sent change. Turning route B on needs a reference (sent or already set). */
+export interface GeminiRoutesSetParams {
+  profile?: string | null
+  gemini_api?: GeminiApiChanges | null
+  antigravity?: AntigravityChanges | null
+}
+export interface GeminiApiChanges {
+  enabled?: boolean | null
+  key_ref?: string | null
+  default_model?: string | null
+  monthly_usd?: number | null
+  at_limit?: GeminiAtLimit | null
+  fallback_model?: GeminiFallbackModel | null
+  allow?: GeminiAllowChanges | null
+}
+export interface GeminiFallbackModel {
+  provider: string
+  model: string
+}
+export interface GeminiAllowChanges {
+  chat?: boolean | null
+  delegation?: boolean | null
+  background?: boolean | null
+}
+export interface AntigravityChanges {
+  default_model?: string | null
+  idle_timeout_seconds?: number | null
+}
+/** ``models`` says which of route B's ids the API lists (null when the test did not reach it). */
+export interface GeminiKeyTestResult {
+  ok: boolean
+  state: GeminiKeyState
+  message: string
+  models?: Record<string, boolean> | null
+}
+export interface GeminiUsageResult {
+  month: string
+  totals: GeminiUsageTotals
+  by_day: GeminiUsageDay[]
+  by_session: GeminiUsageSession[]
+}
+export interface GeminiUsageTotals {
+  calls: number
+  input_tokens: number
+  cached_tokens: number
+  output_tokens: number
+  thinking_tokens: number
+  spent_usd: number
+}
+export interface GeminiUsageDay {
+  calls: number
+  input_tokens: number
+  cached_tokens: number
+  output_tokens: number
+  thinking_tokens: number
+  spent_usd: number
+  day: string
+}
+export interface GeminiUsageSession {
+  calls: number
+  input_tokens: number
+  cached_tokens: number
+  output_tokens: number
+  thinking_tokens: number
+  spent_usd: number
+  session_id: string
+}
+/** Open ``auth_url`` in a browser. The gateway host listens on ``127.0.0.1:port``; a browser on another device is redirected to its own ``127.0.0.1:port``, and the caller forwards that URL to ``gemini.ultra.signin.complete``. ``state`` is the value the callback must carry. */
+export interface GeminiUltraSigninStartResult {
+  auth_url: string
+  port: number
+  state: string
+}
+export interface GeminiUltraSigninCompleteParams {
+  profile?: string | null
+  callback_url: string
+}
+/** ``revoke``: also revoke Hermes' access at Google before removing the local sign-in. */
+export interface GeminiUltraSignoutParams {
+  profile?: string | null
+  revoke?: boolean
+}
 export interface GroupsCapabilitiesParams {
   profile?: string | null
 }
@@ -1994,6 +2418,79 @@ export interface I18nCatalogResult {
   surface: LocaleSurface
   messages: Record<string, string>
 }
+export interface KeysListResult {
+  slots: KeySlot[]
+}
+/** One credential slot. Times are Unix seconds. ``source`` is null for a sign-in slot (its OAuth token is not a key). ``last_error_class`` is ``http_401``, ``http_403``, ``provider_auth`` or ``oauth``, never an error body. */
+export interface KeySlot {
+  id: string
+  display_name: string
+  owner: string
+  owner_kind: KeySlotOwnerKind
+  kind: KeySlotKind
+  status: KeySlotStatus
+  last4?: string | null
+  source?: KeySlotSource | null
+  last_used?: number | null
+  last_checked?: number | null
+  last_error_class?: string | null
+}
+export type KeySlotOwnerKind = 'mcp_server' | 'provider' | 'plugin'
+export type KeySlotKind = 'key' | 'sign_in'
+export type KeySlotStatus = 'working' | 'failing' | 'missing' | 'needs_sign_in' | 'set_untested'
+export type KeySlotSource = '1password' | 'dotenv' | 'missing'
+export interface KeysGetParams {
+  profile?: string | null
+  id: string
+}
+export interface KeysGetResult {
+  slot: KeySlot
+}
+/** ``slot`` is the slot after the test; ``message`` is plain text without any value. */
+export interface KeysTestResult {
+  outcome: KeyTestOutcome
+  message: string
+  slot: KeySlot
+}
+export type KeyTestOutcome = 'working' | 'failing' | 'unreachable' | 'needs_sign_in' | 'missing' | 'unsupported'
+/** A one-time confirmation nonce for one slot, valid until ``expires_at`` (Unix seconds, 60 s). */
+export interface KeysChallengeResult {
+  nonce: string
+  expires_at: number
+}
+/** ``value`` is the key; it is never logged or returned. */
+export interface KeysSetParams {
+  profile?: string | null
+  id: string
+  value: string
+  nonce: string
+}
+/** The slot after the write and what the test after it showed (``set_untested``: no conclusive test). */
+export interface KeysWriteResult {
+  slot: KeySlot
+  outcome: KeyWriteOutcome
+}
+export type KeyWriteOutcome = 'working' | 'failing' | 'set_untested'
+export interface KeysNonceParams {
+  profile?: string | null
+  id: string
+  nonce: string
+}
+export interface KeysRemoveResult {
+  slot: KeySlot
+}
+/** ``undone``: the owner failed its check with the 1Password value, so the mapping was removed and the ``.env`` line kept. ``message`` is plain text without any value. */
+export interface KeysMoveResult {
+  slot: KeySlot
+  outcome: KeyMoveOutcome
+  message: string
+}
+export type KeyMoveOutcome = 'moved' | 'undone'
+/** ``url`` (http/https) is the authorization page to open in a browser; the existing MCP OAuth callback finishes the exchange and the owner's status follows, so re-read ``keys.get``. ``slot`` is the slot after sign-in, only when it completed without a browser step. */
+export interface KeysSignInResult {
+  slot?: KeySlot | null
+  url?: string | null
+}
 export interface SurfaceGetParams {
   session_id: string
   profile?: string | null
@@ -2019,8 +2516,22 @@ export interface SurfaceEnvelope {
   created_at: string
   updated_at: string
   payload: unknown
+  size_hint?: SizeHint | null
 }
 export type SurfaceStatus = 'streaming' | 'ready' | 'waiting' | 'answered' | 'error' | 'removed'
+/** What a client reserves height from before it draws (docs/ui-surfaces.md §2): structure, never pixels. */
+export interface SizeHint {
+  v: number
+  blocks: SizeHintBlock[]
+}
+/** One block of a surface, top to bottom. ``lines`` comes with ``text``; ``count`` with ``rows``, ``table`` (data rows) and ``control``; ``aspect`` (width / height) with ``chart`` and ``diagram``. */
+export interface SizeHintBlock {
+  kind: SizeHintKind
+  lines?: number | null
+  count?: number | null
+  aspect?: number | null
+}
+export type SizeHintKind = 'text' | 'rows' | 'chart' | 'diagram' | 'table' | 'control' | 'media'
 export interface SurfaceListResult {
   surfaces: SurfaceSummary[]
   open_asks: string[]
@@ -2075,10 +2586,12 @@ export interface ClientSurfaces {
   schema: number
   renderers?: Record<string, SurfaceRendererSupport>
   max_payload_bytes?: number | null
+  capabilities?: string[] | null
 }
 export interface SurfaceRendererSupport {
   versions?: string[]
   catalogs?: string[] | null
+  servers?: string[] | null
 }
 export interface ClientCapabilitiesResult {
   server_requests: string[]
@@ -2523,11 +3036,12 @@ export interface SessionForeignImportResult {
   session_id: string
   already_imported?: boolean
 }
-/** ``delegations``: recently failed async delegation tasks for the session (durable store), newest first. ``queued``: this session's ``subagent.continue`` follow-ups still waiting for a slot, oldest first. */
+/** ``delegations``: recently failed async delegation tasks for the session (durable store), newest first. ``queued``: this session's ``subagent.continue`` follow-ups still waiting for a slot, oldest first. ``finished``: this session's ended workers (durable store, newest first), excluding any listed live. */
 export interface SubagentListResult {
   subagents?: SubagentSnapshot[]
   delegations?: FailedDelegation[]
   queued?: QueuedContinuation[]
+  finished?: FinishedWorker[]
 }
 /** ``methods_subagents._SUBAGENT_SNAPSHOT_FIELDS`` projection of one live child record. */
 export interface SubagentSnapshot {
@@ -2544,6 +3058,13 @@ export interface SubagentSnapshot {
   accepting_steer?: boolean | null
   child_session_id?: string | null
   pending_question?: PendingThreadQuestion | null
+  worker_state?: WorkerState | null
+  runtime?: WorkerRuntime | null
+  plan?: SubagentPlanStep[] | null
+  title?: string | null
+  step?: ToolStep | null
+  running_purpose?: string | null
+  model_runs?: ModelRun[] | null
 }
 /** Lifecycle of one delegated child (``tools/delegate_tool_child_run.py``); ``failed`` / ``error`` / ``timeout`` / ``interrupted`` / ``completed`` are terminal. */
 export type SubagentStatus = 'queued' | 'running' | 'completed' | 'failed' | 'error' | 'timeout' | 'interrupted'
@@ -2555,6 +3076,64 @@ export interface PendingThreadQuestion {
   asked_at: number
   expires_at: number
 }
+/** An external-runtime worker's observed state (``agent/antigravity_worker.py``), alongside the unchanged ``status``: an idle worker is ``status: completed`` + ``worker_state: idle`` until its session closes. */
+export type WorkerState = 'unavailable' | 'starting' | 'active' | 'waiting' | 'idle' | 'terminal'
+/** The runtime actually doing a thread's work: ``kind`` external (with ``agent`` antigravity and its ACP identity) or hermes (a native child, with its effort provenance). */
+export interface WorkerRuntime {
+  kind: string
+  agent?: string | null
+  agent_version?: string | null
+  protocol_version?: number | null
+  acp_session_id?: string | null
+  model?: WorkerModelProvenance | null
+  effort?: WorkerEffortProvenance | null
+  terminal_reason?: string | null
+  forced_termination?: boolean | null
+  [key: string]: unknown
+}
+/** Requested and reported model: ``source`` is explicit | route_default | antigravity_default (external) or route (native); ``confirmed`` only when the server reported the requested value as current. */
+export interface WorkerModelProvenance {
+  requested?: string | null
+  value?: string | null
+  source?: string | null
+  confirmed?: boolean | null
+  [key: string]: unknown
+}
+/** Requested and selected effort. ``state``: acknowledged (set and echoed by the server, never "applied") | antigravity_default | unavailable (external); sent | default (native, where a sent value is not proof). */
+export interface WorkerEffortProvenance {
+  requested?: string | null
+  value?: string | null
+  source?: string | null
+  state?: string | null
+  [key: string]: unknown
+}
+/** One step of an external worker's own plan, as it reported it: ACP ``plan`` entries (``content``) or agy ``update_steps`` steps (``title``) become ``text``; ``status`` is the reported value (``pending`` when absent). */
+export interface SubagentPlanStep {
+  status: string
+  text: string
+  [key: string]: unknown
+}
+/** ``agent.step_narration.current_step``: the step a call belongs to. A step starts with the model's one-sentence narration (``text``, absent when it wrote none) and holds every call until the next one; ``calls`` counts the step's calls known so far (a later batch with no new sentence adds to it). ``at`` (worker steps only) is when the step's first call started, in Unix seconds. */
+export interface ToolStep {
+  id: string
+  text?: string | null
+  calls: number
+  at?: number | null
+}
+/** One model run a worker made: a ``model_cli.py run`` or an Antigravity ACP turn (``cli: "agy acp"``) (``agent.model_runs``, hermes-agent-1ag.27). ``served`` is what the CLI's own record says answered (claude ``modelUsage``, Codex's server reply, agy's conversation store); null when the CLI kept no record, which a client shows as "not reported", never as the requested model. ``mismatch`` is true when the record names another model, null without a record. ``source`` is ``model_usage``, ``api_response`` or ``conversation_db``. */
+export interface ModelRun {
+  run_id: string
+  cli: string
+  requested: string
+  served?: string[] | null
+  served_label?: string | null
+  source?: string | null
+  mismatch?: boolean | null
+  ok?: boolean | null
+  started_at?: number | null
+  duration_seconds?: number | null
+  warnings?: string[] | null
+}
 /** ``async_delegation.failed_delegations_for_session`` row: one failed task of an async delegation. */
 export interface FailedDelegation {
   delegation_id: string
@@ -2564,12 +3143,31 @@ export interface FailedDelegation {
   error?: string | null
   dispatched_at?: number | null
   completed_at?: number | null
+  subagent_id?: string | null
+  child_session_id?: string | null
 }
 /** A ``subagent.continue`` follow-up waiting for a free background slot. */
 export interface QueuedContinuation {
   subagent_id: string
   goal?: string
   queued_at: number
+}
+/** ``async_delegation.finished_workers_for_session`` row: one ended worker of this session, newest run only (hmy-7djd). ``started_at`` is the run's dispatch; ``child_session_id`` is its stored transcript (None for a result written before the locator was recorded). */
+export interface FinishedWorker {
+  subagent_id: string
+  delegation_id: string
+  task_index?: number
+  goal?: string
+  status: string
+  tool_count?: number
+  duration_seconds?: number | null
+  model?: string | null
+  started_at?: number | null
+  completed_at?: number | null
+  child_session_id?: string | null
+  title?: string | null
+  result_line?: string | null
+  model_runs?: ModelRun[] | null
 }
 export interface SubagentRosterResult {
   sessions?: SubagentRosterEntry[]
@@ -2594,6 +3192,60 @@ export interface SubagentTailResult {
   available?: boolean
   text?: string
   truncated?: boolean
+}
+/** ``messages`` is ``session.history``'s projection of the worker's stored rows (tool rows carry ``purpose``, ``purpose_done`` and ``step``). ``available`` is false, with empty lists, when nothing can be read: an unknown or foreign worker, or one with no stored session yet. ``title`` is the generated title, null until there is one. */
+export interface SubagentTranscriptResult {
+  subagent_id: string
+  available?: boolean
+  status?: 'running' | 'completed' | 'failed' | 'interrupted' | null
+  title?: string | null
+  child_session_id?: string | null
+  messages?: TranscriptMessage[]
+  live?: SubagentTranscriptLive
+  model_runs?: ModelRun[] | null
+}
+/** One transcript row as the gateway PROJECTS it for renderers (``session_history._project_history``): ``text``, display-only ``timestamp`` / ``display_kind`` / ``display_metadata``, the durable ``row_id`` rewind targets, and for tool rows raw ``content``, ``tool_call_id``, ``name``, ``context`` and ``args``. Assistant detail sidecars (``reasoning``, …) ride as extra keys. */
+export interface TranscriptMessage {
+  role: string
+  text?: string | null
+  content?: unknown | null
+  tool_call_id?: string | null
+  timestamp?: number | null
+  row_id?: number | null
+  display_kind?: string | null
+  display_metadata?: unknown | null
+  name?: string | null
+  context?: string | null
+  args?: Record<string, unknown> | null
+  labels?: ToolLabel[] | null
+  reasoning?: string | null
+  [key: string]: unknown
+}
+/** ``tools.tool_labels.ToolLabel`` — what one call executed through the tool_search bridge is, in words. Clients render ``text`` (or ``app``/``action`` in their own columns) and never parse the tool name themselves. */
+export interface ToolLabel {
+  kind: ToolLabelKind
+  app: string
+  action: string
+  emoji: string
+  text: string
+  name: string
+  preview?: string
+}
+/** Which surface one inner call of a bridged ``tool_call`` runs on. */
+export type ToolLabelKind = 'connector' | 'mcp' | 'tool'
+/** Running workers only: the step its current batch belongs to and its running calls. */
+export interface SubagentTranscriptLive {
+  step?: ToolStep | null
+  tools?: SubagentLiveTool[]
+}
+/** A call the worker started whose result row is not stored yet (``tools/delegate_tool_activity.py``). */
+export interface SubagentLiveTool {
+  tool_id: string
+  name: string
+  context?: string
+  args?: Record<string, unknown> | null
+  purpose?: string | null
+  step?: ToolStep | null
 }
 export interface SubagentReplyParams {
   session_id: string
@@ -2626,6 +3278,178 @@ export interface SubagentContinueResult {
   error?: string | null
 }
 export type ContinueStatus = 'dispatched' | 'queued' | 'rejected'
+export interface ProjectBoardParams {
+  profile?: string | null
+  id: string
+}
+export interface ProjectBeadsResult {
+  project_id: string
+  read_at: number
+  beads_present: boolean
+  issues: BeadRow[]
+  done_total: number
+  truncated: boolean
+}
+export interface BeadRow {
+  id: string
+  title: string
+  status: string
+  board_status: string
+  priority: number | null
+  issue_type: string | null
+  labels: string[]
+  assignee: string | null
+  waiting_on: number
+  unlocks: number
+  updated_at: string | null
+  closed_at: string | null
+}
+export interface ProjectBeadsIssueParams {
+  profile?: string | null
+  id: string
+  issue_id: string
+}
+export interface ProjectBeadsIssueResult {
+  project_id: string
+  issue: BeadDetail
+}
+export interface BeadDetail {
+  id: string
+  title: string
+  status: string
+  board_status: string
+  priority: number | null
+  issue_type: string | null
+  labels: string[]
+  assignee: string | null
+  waiting_on: number
+  unlocks: number
+  updated_at: string | null
+  closed_at: string | null
+  description: string | null
+  design: string | null
+  acceptance_criteria: string | null
+  acceptance_items: string[]
+  notes: string | null
+  created_at: string | null
+  close_reason: string | null
+  comment_count: number
+  waiting_on_issues: BeadLink[]
+  unlocks_issues: BeadLink[]
+  parent: BeadLink | null
+}
+export interface BeadLink {
+  id: string
+  title: string | null
+  status: string | null
+}
+export interface EpicRunsLiveResult {
+  project_id: string
+  runs: EpicRunSummary[]
+  cards: EpicRunCard[]
+  cursor: number
+}
+export interface EpicRunSummary {
+  run_id: string
+  epic_id: string
+  status: string
+  total: number
+  done: number
+  live: number
+  needs_you: number
+}
+export interface EpicRunCard {
+  run_id: string
+  issue_id: string
+  task_id: string | null
+  phase: string
+  phase_label: string
+  detail: string | null
+  attempt: number | null
+  live: boolean
+  needs_you: boolean
+  route: RunRoute | null
+  attempt_started_at: number | null
+}
+export interface RunRoute {
+  provider: string
+  model: string
+}
+export interface EpicRunCardParams {
+  profile?: string | null
+  id: string
+  run_id: string
+  issue_id: string
+}
+export interface EpicRunCardResult {
+  run_id: string
+  issue_id: string
+  task_id: string | null
+  phase: string
+  phase_label: string
+  detail: string | null
+  attempt: number | null
+  live: boolean
+  needs_you: boolean
+  route: RunRoute | null
+  attempt_started_at: number | null
+  picked_up: PickedUp
+  attempts: Attempt[]
+  handoff: Handoff
+  verification: Verification
+  landing: Landing
+  closed_in_beads: JourneyStep
+  cursor: number
+}
+export interface PickedUp {
+  state: string
+  at?: number | null
+  route?: RunRoute | null
+  base_sha?: string | null
+}
+export interface Attempt {
+  n: number
+  status: string
+  outcome: string | null
+  started_at: number
+  ended_at: number | null
+  error: string | null
+  route: RunRoute | null
+}
+export interface Handoff {
+  state: string
+  at?: number | null
+  handoff_id?: string | null
+  status?: string | null
+  summary?: string | null
+  evidence?: Evidence[]
+  changed_paths?: number | null
+}
+export interface Evidence {
+  criterion: string
+  evidence: string
+}
+export interface Verification {
+  state: string
+  checks?: Check[]
+  probes?: Probe[]
+  reason?: string | null
+}
+export interface Check {
+  name: string
+  passed: boolean
+}
+export interface Probe {
+  criterion: string
+  passed: boolean | null
+}
+export interface Landing {
+  state: string
+  sha?: string | null
+}
+export interface JourneyStep {
+  state: string
+}
 /** ``methods_projects._projects_payload``: every project (archived included) + the active id. */
 export interface ProjectsPayload {
   projects: ProjectInfo[]
@@ -2766,6 +3590,21 @@ export interface ProjectsRecordReposResult {
   repos: DiscoveredRepo[]
   discovery_policy?: RepoDiscoveryPolicy | null
   accepted: boolean
+}
+export interface ProjectsDiscoveryPolicyGetParams {
+  profile?: string | null
+}
+export interface ProjectsDiscoveryPolicyGetResult {
+  discovery_policy: RepoDiscoveryPolicy
+}
+export interface ProjectsDiscoveryPolicySetParams {
+  profile?: string | null
+  enabled?: boolean | null
+  roots?: string[] | null
+  exclude_paths?: string[] | null
+}
+export interface ProjectsDiscoveryPolicySetResult {
+  discovery_policy: RepoDiscoveryPolicy
 }
 export interface ProjectsTreeParams {
   profile?: string | null
@@ -2972,7 +3811,9 @@ export interface PromptSubmitParams {
   surface?: string | null
   voice_context?: string | null
   voice_turn?: boolean | null
+  route?: string | null
   surface_context?: SurfaceContext | null
+  mcp_app_context?: McpAppContext | null
   title_preview?: string | null
   truncate_before_user_ordinal?: number | null
   truncate_before_row_id?: number | null
@@ -2981,13 +3822,34 @@ export interface PromptSubmitParams {
   confirm_empty_truncate?: boolean | null
   confirm_deep_truncate?: boolean | null
   rebind_survivor_row_ids?: number[] | null
+  client_send_id?: string | null
+  expected_scope_revision?: number | null
+  expected_project_id?: string | null
+  expected_scope_mode?: string | null
 }
-/** What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b). */
+/** What the user had selected on a canvas when they sent the message (docs/ui-surfaces.md C9b), or the owner's numbered comments on a mock. */
 export interface SurfaceContext {
   surface_id: string
   revision: number
-  element_ids: string[]
+  element_ids?: string[] | null
   labels?: string[] | null
+  comments?: SurfaceComment[] | null
+}
+/** One of the owner's numbered comments on a mock (docs/ui-surfaces.md, part "Mock"). */
+export interface SurfaceComment {
+  n: number
+  element_id: string
+  label?: string | null
+  frame?: SurfaceCommentFrame | null
+}
+/** The artboard frame a mock comment was made on (``ui.mock.comment_frame``; ``ui_surfaces/selection.py`` checks the values). */
+export interface SurfaceCommentFrame {
+  state: string
+  pack: string
+}
+/** The MCP App surfaces displayed or selected in the client when the message was sent (openspec mcp-apps-host, design M4): their stored model context reaches the model with this message only. */
+export interface McpAppContext {
+  surface_ids: string[]
 }
 /** ``status`` is absent only on the typed-stop-phrase reply (``voice_stopped``). After a truncation the survivor row ids let the client rebind its cached ``rowId``s (``None`` map entries: drop the cached id). ``turn_isolation`` marks a compute-host dispatch. */
 export interface PromptSubmitResult {
@@ -2999,6 +3861,8 @@ export interface PromptSubmitResult {
   turn_isolation?: boolean | null
   admission_id?: string | null
   forwarded?: boolean | null
+  stored_session_id?: string | null
+  scope?: SessionScopeInfo | null
 }
 export type PromptSubmitStatus = 'streaming' | 'queued' | 'steered' | 'redirected'
 export interface ClipboardPasteParams {
@@ -3023,6 +3887,9 @@ export interface ImageAttachParams {
   session_id: string
   profile?: string | null
   path: string
+  expected_scope_revision?: number | null
+  expected_project_id?: string | null
+  expected_scope_mode?: string | null
 }
 /** ``content_base64`` (or the ``data`` alias) carries the bytes; ``filename`` / ``ext`` only hint the extension — magic bytes decide. */
 export interface ImageAttachBytesParams {
@@ -3032,6 +3899,9 @@ export interface ImageAttachBytesParams {
   data?: string | null
   filename?: string | null
   ext?: string | null
+  expected_scope_revision?: number | null
+  expected_project_id?: string | null
+  expected_scope_mode?: string | null
 }
 /** Host ``path`` or base64 ``content_base64`` / ``data``; ``first_page`` / ``last_page`` bound the render (per-call page cap enforced server-side). */
 export interface PdfAttachParams {
@@ -3043,6 +3913,9 @@ export interface PdfAttachParams {
   filename?: string | null
   first_page?: number | null
   last_page?: number | null
+  expected_scope_revision?: number | null
+  expected_project_id?: string | null
+  expected_scope_mode?: string | null
 }
 export interface PdfAttachResult {
   attached: boolean
@@ -3068,6 +3941,9 @@ export interface FileAttachParams {
   data_url?: string | null
   name?: string | null
   staged_upload?: StagedFileUpload | null
+  expected_scope_revision?: number | null
+  expected_project_id?: string | null
+  expected_scope_mode?: string | null
 }
 /** Source identity returned by the browser upload route, checked against the live profile. */
 export interface StagedFileUpload {
@@ -3082,6 +3958,7 @@ export interface FileAttachResult {
   ref_path: string
   ref_text: string
   uploaded: boolean
+  scope?: SessionScopeInfo | null
 }
 export interface ImageDetachParams {
   session_id: string
@@ -3305,6 +4182,153 @@ export interface WakeFeedResult {
   reason?: string | null
   fed: boolean
 }
+export interface ScopeGetParams {
+  profile?: string | null
+  session_id?: string | null
+  stored_session_id?: string | null
+}
+export interface ScopeGetResult {
+  stored_session_id: string
+  scope: SessionScopeInfo
+  open_requests?: Record<string, unknown>[]
+}
+export interface ScopeDecisionRespondParams {
+  profile?: string | null
+  request_id: string
+  decision: string
+  session_id?: string | null
+  stored_session_id?: string | null
+  revision?: number | null
+  chosen_project_id?: string | null
+}
+export interface ScopeDecisionRespondResult {
+  request_id: string
+  decision: string
+  status: string
+  stored_session_id?: string | null
+  revision?: number | null
+  replayed?: boolean
+  grant_id?: string | null
+  scope?: SessionScopeInfo | null
+  transcript_event?: Record<string, unknown> | null
+}
+export interface SelfBuildListParams {
+  profile?: string | null
+  limit?: number
+  include_closed?: boolean
+}
+export interface SelfBuildListResult {
+  runs: SelfBuildRun[]
+  channels: SelfBuildChannels
+  enabled?: boolean
+}
+export interface SelfBuildRun {
+  id: string
+  created_at: number
+  updated_at: number
+  state: 'filing' | 'needs_input' | 'working' | 'checking' | 'building' | 'ready' | 'promoting' | 'promoted' | 'failed' | 'abandoned' | 'rolled_back'
+  target: 'app' | 'gateway' | null
+  kind: 'bug' | 'feature' | 'idea'
+  title: string
+  request: string
+  bead_id: string | null
+  origin: SelfBuildOrigin
+  phase_text: string
+  attempt: number
+  build: SelfBuildBuild | null
+  error: SelfBuildError | null
+  question: SelfBuildQuestion | null
+  actions: ('answer' | 'abandon' | 'retry' | 'promote' | 'rollback')[]
+}
+export interface SelfBuildOrigin {
+  session_id: string | null
+  session_title: string | null
+  platform: string | null
+  project_name: string | null
+}
+export interface SelfBuildBuild {
+  id: string
+  target: 'app' | 'gateway'
+  channel: 'dev' | 'stable'
+  version: string
+  tag: string
+  commit: string
+  notes: string
+  created_at: number
+  apk: SelfBuildApk | null
+  gateway: SelfBuildGateway | null
+}
+export interface SelfBuildApk {
+  sha256: string
+  size: number
+  package: string
+}
+export interface SelfBuildGateway {
+  url: string
+  api_port: number
+  healthy: boolean
+}
+export interface SelfBuildError {
+  phase: string
+  summary: string
+  log_tail: string
+}
+export interface SelfBuildQuestion {
+  text: string
+  options: SelfBuildOption[]
+}
+export interface SelfBuildOption {
+  id: string
+  label: string
+}
+export interface SelfBuildChannels {
+  app: SelfBuildChannel
+  gateway: SelfBuildChannel
+}
+export interface SelfBuildChannel {
+  dev: SelfBuildSlot
+  stable: SelfBuildSlot
+}
+export interface SelfBuildSlot {
+  current: SelfBuildBuild | null
+  previous: SelfBuildBuild | null
+}
+export interface SelfBuildIdParams {
+  profile?: string | null
+  id: string
+}
+export interface SelfBuildRunResult {
+  run: SelfBuildRun
+}
+export interface SelfBuildStartParams {
+  profile?: string | null
+  text: string
+  session_id?: string | null
+  target?: 'app' | 'gateway' | null
+}
+export interface SelfBuildAnswerParams {
+  profile?: string | null
+  id: string
+  option_id?: string | null
+  text?: string | null
+}
+export interface SelfBuildRollbackParams {
+  profile?: string | null
+  target: 'app' | 'gateway'
+  channel: 'dev' | 'stable'
+}
+export interface SelfBuildRollbackResult {
+  channels: SelfBuildChannels
+  run?: SelfBuildRun | null
+}
+export interface SelfBuildLogParams {
+  profile?: string | null
+  id: string
+  tail?: number
+}
+export interface SelfBuildLogResult {
+  text: string
+}
 export interface SessionCreateParams {
   profile?: string | null
   cols?: number | null
@@ -3324,6 +4348,9 @@ export interface SessionCreateParams {
   room_plumbing?: boolean
   follow_profile_config?: boolean
   idempotency_key?: string | null
+  project_id?: string | null
+  scope_mode?: string | null
+  creation_mode?: string | null
 }
 /** One create-time transcript row (``session_history._coerce_seed_history``); ``text`` is the legacy alias of ``content``; only ``display_kind: "hidden"`` is accepted from the wire. Clients forward stored rows verbatim (``_row_id``, ``timestamp``, …) and the coercer drops what it does not use, so the row stays open. */
 export interface SeedMessage {
@@ -3339,36 +4366,8 @@ export interface SessionCreateResult {
   message_count: number
   messages: TranscriptMessage[]
   info: SessionLiveInfo
+  scope?: SessionScopeInfo | null
 }
-/** One transcript row as the gateway PROJECTS it for renderers (``session_history._project_history``): ``text``, display-only ``timestamp`` / ``display_kind`` / ``display_metadata``, the durable ``row_id`` rewind targets, and for tool rows raw ``content``, ``tool_call_id``, ``name``, ``context`` and ``args``. Assistant detail sidecars (``reasoning``, …) ride as extra keys. */
-export interface TranscriptMessage {
-  role: string
-  text?: string | null
-  content?: unknown | null
-  tool_call_id?: string | null
-  timestamp?: number | null
-  row_id?: number | null
-  display_kind?: string | null
-  display_metadata?: unknown | null
-  name?: string | null
-  context?: string | null
-  args?: Record<string, unknown> | null
-  labels?: ToolLabel[] | null
-  reasoning?: string | null
-  [key: string]: unknown
-}
-/** ``tools.tool_labels.ToolLabel`` — what one call executed through the tool_search bridge is, in words. Clients render ``text`` (or ``app``/``action`` in their own columns) and never parse the tool name themselves. */
-export interface ToolLabel {
-  kind: ToolLabelKind
-  app: string
-  action: string
-  emoji: string
-  text: string
-  name: string
-  preview?: string
-}
-/** Which surface one inner call of a bridged ``tool_call`` runs on. */
-export type ToolLabelKind = 'connector' | 'mcp' | 'tool'
 export interface SessionBranchStoredParams {
   profile?: string | null
   parent_session_id: string
@@ -3383,6 +4382,7 @@ export interface SessionBranchStoredResult {
   message_count: number
   messages_omitted: boolean
   info: SessionLiveInfo
+  scope?: SessionScopeInfo | null
 }
 /** ``session_id`` is the STORED id (or an exact title); the reply's ``session_id`` is the runtime id. */
 export interface SessionResumeParams {
@@ -3403,6 +4403,7 @@ export interface SessionResumeResult {
   messages: TranscriptMessage[]
   info: SessionLiveInfo
   stored_session_id?: string | null
+  scope?: SessionScopeInfo | null
   resumed?: string | null
   session_key?: string | null
   messages_omitted?: boolean | null
@@ -3478,6 +4479,7 @@ export interface SessionActivateResult {
   messages: TranscriptMessage[]
   info: SessionLiveInfo
   stored_session_id?: string | null
+  scope?: SessionScopeInfo | null
   resumed?: string | null
   session_key?: string | null
   messages_omitted?: boolean | null
@@ -3588,12 +4590,18 @@ export interface SessionArchiveResult {
 export interface SessionWorkspaceMoveParams {
   profile?: string | null
   session_key: string
-  cwd: string
+  cwd?: string | null
+  project_id?: string | null
+  scope_mode?: string | null
+  expected_scope_revision?: number | null
 }
 export interface SessionWorkspaceMoveResult {
   cwd: string
   branch?: string | null
   git_repo_root?: string | null
+  stored_session_id?: string | null
+  scope?: SessionScopeInfo | null
+  transcript_event?: Record<string, unknown> | null
 }
 export interface SessionCwdSetParams {
   session_id: string
@@ -3615,6 +4623,7 @@ export interface SessionCwdSetResult {
   cwd?: string
   branch?: string | null
   project?: ProjectRef | null
+  scope?: SessionScopeInfo | null
   terminal_backend?: string
   personality?: string
   running?: boolean
@@ -3658,6 +4667,7 @@ export interface SessionBranchParams {
   profile?: string | null
   name?: string | null
   count?: number | null
+  through_message_id?: number | null
   idempotency_key?: string | null
 }
 export interface SessionBranchResult {
@@ -3668,6 +4678,7 @@ export interface SessionBranchResult {
   message_count: number
   messages: TranscriptMessage[]
   info: SessionLiveInfo
+  through_message_id?: number | null
 }
 export interface SessionBranchWholeParams {
   session_id: string
@@ -4890,6 +5901,99 @@ export interface CanvasUnwatchResult {
   surface_id: string
   watching: boolean
 }
+export interface McpViewMessageParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  message: unknown
+  gesture_age_ms?: number | null
+  host_context?: unknown | null
+}
+/** What the host does: post ``reply`` to the view unchanged (null: post nothing), then the ``apply`` step: ``{kind: deliver, messages}`` (post each, in order), ``{kind: open_link, url}``, ``{kind: resize, width?, height?}`` or ``{kind: display_mode, mode}``. */
+export interface McpViewDecision {
+  decision: string
+  reason?: string | null
+  reply?: unknown | null
+  apply?: unknown | null
+}
+export interface McpViewCallParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  request_id: unknown
+  name: string
+  arguments?: unknown | null
+  gesture_age_ms?: number | null
+}
+export interface McpResourceParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  uri?: string | null
+}
+export interface McpResourceResult {
+  surface_id: string
+  uri: string
+  status: string
+  fallback_text: string
+  reason?: string | null
+  note?: string | null
+  html?: string | null
+  content_hash?: string | null
+  csp?: unknown | null
+  permissions?: string[] | null
+  prefers_border?: boolean | null
+  display_mode?: string | null
+}
+export interface McpHostsResult {
+  desktop_attached: boolean
+}
+export interface McpOpenOnDesktopParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+}
+export interface McpOpenOnDesktopResult {
+  delivered: number
+}
+export interface MockWaiveParams {
+  session_id: string
+  profile?: string | null
+  surface_id?: string | null
+  name?: string | null
+  rule: string
+  reason: string
+}
+export interface MockOwnerResult {
+  surface_id?: string | null
+  revision?: number | null
+  stored?: boolean | null
+  failures?: unknown[] | null
+}
+export interface MockUnwaiveParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  rule: string
+}
+export interface MockTargetsParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  targets: string[]
+}
+export interface MockPosterGetParams {
+  session_id: string
+  profile?: string | null
+  surface_id: string
+  poster_id: string
+}
+export interface MockPosterGetResult {
+  poster_id: string
+  content_type: string
+  bytes: number
+  data_base64: string
+}
 export interface GroupsAttachmentUploadParams {
   profile?: string | null
   room_id: string
@@ -5424,6 +6528,7 @@ export interface CanonicalSnapshotInfo {
   profile_name?: string | null
   cwd?: string | null
   edit_approval_policy?: 'ask' | 'workspace_session' | 'session' | null
+  capabilities?: string[] | null
   launch_request?: Record<string, unknown> | null
   client?: CanonicalClientLabel | null
   reasoning_effort?: string | null
@@ -5769,6 +6874,64 @@ export interface StoredTranscriptRow {
   truncated?: boolean | null
   [key: string]: unknown
 }
+export interface KanbanThreadsParams {
+  profile?: string | null
+  session_id: string
+  cursor?: string | null
+  limit?: number
+}
+export interface KanbanThreadsResult {
+  session_id: string
+  threads: KanbanThread[]
+  next_cursor: string | null
+}
+export interface KanbanThread {
+  task_id: string
+  board: string
+  title: string
+  status: 'running' | 'queued' | 'blocked' | 'review' | 'done'
+  board_status: string
+  block_kind: string | null
+  update: string | null
+  update_kind: 'block' | 'progress' | 'result' | null
+  created_at: number
+  updated_at: number
+  current_run_id: number | null
+  runs: KanbanThreadRun[]
+  runs_total: number
+}
+export interface KanbanThreadRun {
+  run_id: number
+  status: string
+  outcome: string | null
+  started_at: number
+  ended_at: number | null
+  summary: string | null
+  transcript: boolean
+}
+export interface KanbanThreadTranscriptParams {
+  profile?: string | null
+  session_id: string
+  board: string
+  task_id: string
+  run_id?: number | null
+  limit?: number
+}
+export interface KanbanThreadTranscriptResult {
+  session_id: string
+  board: string
+  task_id: string
+  run_id: number | null
+  available: boolean
+  running: boolean
+  rows: KanbanTranscriptRow[]
+  truncated: boolean
+}
+export interface KanbanTranscriptRow {
+  role: 'assistant'
+  text: string
+  timestamp: number | null
+}
 /** Open: the plugin's handler owns every other key. ``session_id`` names the session the call acts in and passes that session's authorization first. */
 export interface PluginRpcParams {
   session_id?: string | null
@@ -5870,6 +7033,40 @@ export interface ApprovalRequestParams {
 export interface ApprovalResult {
   choice: ApprovalChoice
   all?: boolean | null
+}
+/** Owner-only cross-project or first-repository access decision request. */
+export interface ScopeDecisionRequestParams {
+  session_id: string
+  request_id: string
+  stored_session_id: string
+  revision: number
+  current_scope: ScopeRefPayload
+  destination: ScopeDestinationPayload
+  actor?: string
+  subagent_id?: string | null
+  subagent_goal?: string | null
+  operation?: string
+  access_mode?: string
+  target_path?: string
+  effect_summary?: string
+  allowed_decisions?: ScopeDecisionChoice[]
+  expires_at?: number | null
+}
+export interface ScopeRefPayload {
+  mode?: string
+  project_id?: string | null
+  project_name?: string | null
+}
+export interface ScopeDestinationPayload {
+  project_id?: string | null
+  project_name?: string | null
+  root?: string | null
+}
+export type ScopeDecisionChoice = 'bind' | 'switch' | 'allow_once' | 'deny'
+export interface ScopeDecisionResult {
+  decision: ScopeDecisionChoice
+  chosen_project_id?: string | null
+  revision?: number | null
 }
 /** Original command, redacted server-side before any password-injection rewrite. */
 export interface SudoRequestParams {
@@ -6045,6 +7242,12 @@ export interface GatewayReadyPayload {
   replay_epoch: string
   heartbeat?: boolean | null
   session_authority?: boolean | null
+  session_scope?: SessionScopeCapability | null
+}
+/** Advertised on ``gateway.ready`` when the gateway enforces versioned session project scope. */
+export interface SessionScopeCapability {
+  version?: number
+  decisions?: string[]
 }
 /** ``agent/onboarding_record.py::_transition``: the run ``run_id`` stopped being in progress. ``stored_session_id`` is its chat at the compression tip. ``done``: the first-task card was answered; ``skipped``: Skip setup; ``replaced``: a rerun opened a new run; ``deleted``: its chat was deleted. */
 export interface OnboardingEndedPayload {
@@ -6132,6 +7335,8 @@ export interface MessageCompletePayload {
   error_surface?: ErrorSurface | null
   partial?: boolean | null
   persisted_turn?: PersistedTurn | null
+  timings?: ModelTimings | null
+  answered_by?: AnsweredBy | null
 }
 /** ``prompt_turn._result_status``. */
 export type TurnStatus = 'complete' | 'error' | 'interrupted'
@@ -6145,7 +7350,7 @@ export interface BillingBlock {
   message: string
   unverified?: boolean | null
 }
-/** ``agent/error_surface.py::_surface`` — advisory {layer, code, retryable} (+ identity, + auth hint, + ``resets_at`` epoch seconds when the provider named when its limit lifts, + ``usage_limit`` on a usage-window plan's limit). */
+/** ``agent/error_surface.py::_surface`` — advisory {layer, code, retryable} (+ identity, + auth hint, + ``resets_at`` epoch seconds when the provider named when its limit lifts, + ``usage_limit`` on a usage-window plan's limit, + ``message`` and ``actions`` on a route's own failure row: route A's ``antigravity_*`` codes carry the one line the chat shows and ``["retry", "change_model"]``). */
 export interface ErrorSurface {
   layer: string
   code: string
@@ -6154,6 +7359,8 @@ export interface ErrorSurface {
   model?: string | null
   resets_at?: number | null
   usage_limit?: UsageLimit | null
+  message?: string | null
+  actions?: string[] | null
   [key: string]: unknown
 }
 /** ``agent/plan_limits.py::LimitHit`` — a usage-window plan's limit: what ran out, when it resets, and the one-click ways on (switch to a recommended model, use / add credits). */
@@ -6187,6 +7394,29 @@ export interface PersistedTurn {
   user_row_ids?: number[] | null
   submission_id?: string | null
 }
+/** ``agent/lmstudio_progress.py::TurnProgress.timings`` — how an LM Studio turn spent its wait: the cold load (null when the model was already up), the read of the first request (send to first streamed chunk), and the output rate over the turn's streamed generation (null when unmeasured). */
+export interface ModelTimings {
+  load_seconds: number | null
+  read_seconds: number | null
+  tokens_per_second: number | null
+  cold_start: boolean
+}
+/** Who answered a routed turn (``prompt.submit`` ``route``): the model that ran it and the route asked for. Stored on the turn's assistant rows as ``display_metadata.answered_by``. */
+export interface AnsweredBy {
+  provider: string
+  id: string
+  label: string
+  route: string
+}
+/** ``agent/lmstudio_progress.py`` via ``prompt_turn`` / ``TurnRunner``. Each phase opens at 0 and ends at 1, at most ~5 updates a second between. ``read`` carries real values between 0 and 1 when LM Studio runs on the gateway's machine (its live server log); otherwise it goes straight from 0 to 1. Either way the first token ends it. ``model`` is LM Studio's display name. */
+export interface ModelProgressPayload {
+  session_id: string
+  phase: ModelPhase
+  progress: number
+  model: string
+}
+/** ``agent/lmstudio_progress.py``: ``load`` (cold start only), then ``read`` (the prompt). */
+export type ModelPhase = 'load' | 'read'
 /** ``server._status_update`` and the direct emitters (goal / loop / heartbeat / process). */
 export interface StatusUpdatePayload {
   kind: string
@@ -6229,9 +7459,13 @@ export interface SessionTitlePayload {
 export interface ReactionPayload {
   kind: string
 }
-/** ``server`` background_review_callback. */
+/** ``server`` background_review_callback. ``text`` is the legacy receipt every client renders; ``agent.review_lesson`` adds the stable ``review_id`` and, when the applied change supports one, a ``headline`` + ``explanation``. The same record is stored as a ``review_summary`` display row. */
 export interface ReviewSummaryPayload {
   text: string
+  review_id?: string | null
+  headline?: string | null
+  explanation?: string | null
+  receipt?: string[] | null
 }
 /** A session-authority local-viewer turn: one line the agent printed through ``_print_fn`` (subagent completion, compaction, errors, budget notices), which main's classic CLI rendered through ``_agent_status_print``. */
 export interface AgentPrintPayload {
@@ -6246,6 +7480,10 @@ export interface ToolStartPayload {
   args_text?: string | null
   preview?: string | null
   labels?: ToolLabel[] | null
+  purpose?: string | null
+  purpose_done?: string | null
+  action_category?: string | null
+  step?: ToolStep | null
 }
 /** ``tool_progress._on_tool_complete``; ``todos``/``revision`` merged in for the todo tools. */
 export interface ToolCompletePayload {
@@ -6261,6 +7499,18 @@ export interface ToolCompletePayload {
   revision?: number | null
   labels?: ToolLabel[] | null
   image_path?: string | null
+  purpose?: string | null
+  purpose_done?: string | null
+  action_category?: string | null
+  step?: ToolStep | null
+}
+/** ``agent.tool_activity.ToolActivityTracker``: a fast-route refinement of a running or finished call's label, sent once, after its ``tool.start``. Clients update the row with that ``tool_id`` in place; the same value is stored on the tool row and replayed by history. */
+export interface ToolPurposePayload {
+  tool_id: string
+  name: string
+  purpose: string
+  purpose_done?: string | null
+  action_category: string
 }
 /** ``agent_callbacks`` tool_gen_callback. */
 export interface ToolGeneratingPayload {
@@ -6376,6 +7626,13 @@ export interface SubagentEventPayload {
   summary?: string | null
   duration_seconds?: number | null
   tool_preview?: string | null
+  runtime?: WorkerRuntime | null
+  plan?: SubagentPlanStep[] | null
+  title?: string | null
+  step?: ToolStep | null
+  running_purpose?: string | null
+  result_line?: string | null
+  model_runs?: ModelRun[] | null
 }
 /** ``tools/delegate_tool_results.py::_extract_output_tail`` row. */
 export interface SubagentOutputTailEntry {
@@ -6519,6 +7776,8 @@ export interface PetHatchProgressPayload {
 export type ChangeSignalPayload = Record<string, unknown>
 export interface SurfaceSnapshotPayload {
   surface: SurfaceEnvelope
+  resolved?: unknown[] | null
+  removed_mids?: string[] | null
 }
 export interface SurfacePatchPayload {
   surface_id: string
@@ -6543,6 +7802,22 @@ export interface SurfaceRemovedPayload {
   surface_id: string
   revision: number
 }
+export interface SurfaceStreamPayload {
+  surface_id: string
+  revision: number
+  seq: number
+  messages: unknown[]
+  size_hint?: SizeHint | null
+}
+export interface SurfaceStreamAbortPayload {
+  surface_id: string
+  revision: number
+  reason: string
+}
+export interface SelfBuildRunPayload {
+  run: SelfBuildRun
+  channels: SelfBuildChannels
+}
 export interface CanvasFactsPayload {
   surface_id: string
   facts: Record<string, unknown>
@@ -6557,6 +7832,25 @@ export interface CanvasViewport {
   y: number
   zoom: number
 }
+export interface McpDesktopOpenPayload {
+  session_id: string
+  session_key: string
+  surface_id: string
+}
+export interface McpHostsChangedPayload {
+  desktop_attached: boolean
+}
+export interface MockRefusedPayload {
+  name: string
+  surface_id?: string | null
+  failures: unknown[]
+}
+export interface MockPostersPayload {
+  surface_id: string
+  revision: number
+  posters: unknown[]
+  poster_status: string
+}
 export type ConnectorErrorReason = 'INVALID_PARAMS' | 'NOT_OWNER' | 'UNSUPPORTED_RUNTIME' | 'CONNECTOR_REQUEST_FAILED' | 'INVALID_CONNECTOR_RESPONSE' | 'UNKNOWN_TARGET' | 'LINK_STILL_VALID' | 'REISSUE_REFUSED' | 'UNKNOWN_OPERATION' | 'INVALID_ANSWER' | 'NEEDS_NOUS_AUTH' | 'CONNECTOR_NOT_FOUND' | 'TOOLS_UNAVAILABLE' | 'CONNECTORS_UNAVAILABLE' | 'CATALOG_UNAVAILABLE' | 'ACCOUNTS_UNAVAILABLE' | 'CONNECTION_NOT_FOUND' | 'POLICY_UNAVAILABLE' | 'POLICY_CONFLICT' | 'FORBIDDEN_SCOPE' | 'ORG_REQUIRED' | 'ORG_ACCESS_DENIED' | 'INVALID_POLICY' | 'ALIAS_TAKEN'
 
 // ── Client→server methods ──
@@ -6569,6 +7863,34 @@ export interface RpcMethods {
   'approval.received': { params: ApprovalReceivedParams; result: ApprovalReceivedResult }
   /** Deliver the user's decision on a dangerous command (falls back to durable identity on a stale sid). */
   'approval.respond': { params: ApprovalRespondParams; result: ApprovalRespondResult }
+  /** A new chat for a topic that left this one: no copied history, a model-only context note instead. */
+  'assist.branch': { params: AssistBranchParams; result: AssistBranchResult }
+  /** Up to 5 things from the chat worth keeping in the wiki; an empty list is normal. */
+  'assist.capture': { params: AssistCaptureParams; result: AssistCaptureResult }
+  /** Write items as new notes in the wiki inbox; never overwrites, refuses secrets. */
+  'assist.capture.save': { params: AssistCaptureSaveParams; result: AssistCaptureSaveResult }
+  /** What a branch concluded (at most 120 words), to post into its parent. */
+  'assist.merge_back': { params: AssistMergeBackParams; result: AssistTextResult }
+  /** New children for one mind map node, none repeating a sibling or child. */
+  'assist.mindmap.expand': { params: AssistMindmapExpandParams; result: AssistMindmapExpandResult }
+  /** A chat as a mind map note (at most 40 nodes on 4 levels). */
+  'assist.mindmap.from_chat': { params: SessionParams; result: AssistMindmapFromChatResult }
+  /** Move a mind map to the vault's trash folder. */
+  'assist.notes.delete': { params: AssistNoteParams; result: AssistEmptyResult }
+  /** One mind map note. */
+  'assist.notes.get': { params: AssistNoteParams; result: AssistNoteResult }
+  /** Mind maps in the wiki's mind map folder, newest first. */
+  'assist.notes.list': { params: AssistNotesListParams; result: AssistNotesListResult }
+  /** Create or replace a mind map; a stale base_hash answers 4090 with the current note. */
+  'assist.notes.put': { params: AssistNotePutParams; result: AssistNotePutResult }
+  /** Assist settings: routing models and candidates, enrich eagerness, wiki capture, mind maps. */
+  'assist.settings.get': { params: ProfileParams; result: AssistSettingsResult }
+  /** Change assist settings (config `assist:`); a managed install answers 4006. */
+  'assist.settings.set': { params: AssistSettingsSetParams; result: AssistSettingsResult }
+  /** Where a prompt should run and whether it left the chat's topic: rules first, then one judge call (2.5 s). */
+  'assist.triage': { params: AssistTriageParams; result: AssistTriageResult }
+  /** Search the configured wiki (read-only). */
+  'assist.wiki.search': { params: AssistWikiSearchParams; result: AssistWikiSearchResult }
   /** Enable/disable auto top-up with its threshold and reload amount (billing:manage). */
   'billing.auto_reload': { params: BillingAutoReloadParams; result: BillingMutationResult }
   /** Start a one-off top-up charge (billing:manage, idempotent). */
@@ -6665,6 +7987,10 @@ export interface RpcMethods {
   'display.switchSandboxImage': { params: DisplaySwitchSandboxImageParams; result: DisplaySwitchSandboxImageResult }
   /** One JPEG grab of the bot's screen; read-only, never changes the lease. */
   'display.thumbnail': { params: ProfileParams; result: DisplayThumbnailResult }
+  /** One required issue's journey in an epic run: picked up, attempts, handoff, verification, landing, closure. */
+  'epic_runs.card': { params: EpicRunCardParams; result: EpicRunCardResult }
+  /** The open epic runs on a project's repository and each required issue's current phase. */
+  'epic_runs.live': { params: ProjectBoardParams; result: EpicRunsLiveResult }
   /** Stage a non-image file into the session workspace and hand back its @file: ref. */
   'file.attach': { params: FileAttachParams; result: FileAttachResult }
   /** Mark the one-time availability notice as shown on the free-tier identity. */
@@ -6679,6 +8005,20 @@ export interface RpcMethods {
   'free_tier.status': { params: ProfileParams; result: FreeTierStatusResult }
   /** What THIS build enforces (a client withholds a feature unless advertised). */
   'gateway.capabilities': { params: PingParams; result: GatewayCapabilitiesResult }
+  /** Read the key through 1Password Connect and make one free call (list models); the key is never returned. */
+  'gemini.key.test': { params: ProfileParams; result: GeminiKeyTestResult }
+  /** Both Gemini routes: Antigravity (subscription) and the Gemini API (metered, budgeted). */
+  'gemini.routes.get': { params: ProfileParams; result: GeminiRoutesResult }
+  /** Change route settings; never accepts a key value, only a 1Password reference. */
+  'gemini.routes.set': { params: GeminiRoutesSetParams; result: GeminiRoutesResult }
+  /** Finish the sign-in with the callback URL the browser was redirected to; state is verified. */
+  'gemini.ultra.signin.complete': { params: GeminiUltraSigninCompleteParams; result: GeminiRoutesResult }
+  /** Begin the Google AI Ultra plan sign-in on the gateway host (PKCE loopback, no browser opened); a second start cancels the first. */
+  'gemini.ultra.signin.start': { params: ProfileParams; result: GeminiUltraSigninStartResult }
+  /** Remove the Google AI Ultra plan sign-in on this install; revoke also revokes access at Google. */
+  'gemini.ultra.signout': { params: GeminiUltraSignoutParams; result: GeminiRoutesResult }
+  /** This month's Gemini API ledger totals, by day and by session (Hermes' estimate). */
+  'gemini.usage.get': { params: ProfileParams; result: GeminiUsageResult }
   /** Resolve one exact pending approval raised by a local or peer room member. */
   'groups.approve': { params: GroupsApproveParams; result: GroupsApproveResult }
   /** Read one committed attachment for a live room viewer. */
@@ -6749,6 +8089,24 @@ export interface RpcMethods {
   'input.detect_drop': { params: InputDetectDropParams; result: InputDetectDropResult }
   /** Session/message counts over the last ``days`` for the (optionally scoped) profile store. */
   'insights.get': { params: InsightsGetParams; result: InsightsGetResult }
+  /** A one-time nonce (60 s) proving a fresh confirmation for one slot's next write. */
+  'keys.challenge': { params: KeysGetParams; result: KeysChallengeResult }
+  /** One credential slot by id; never a value. */
+  'keys.get': { params: KeysGetParams; result: KeysGetResult }
+  /** Every credential slot (keys and sign-ins) with status, source and last four characters; never a value. */
+  'keys.list': { params: ProfileParams; result: KeysListResult }
+  /** Copy a .env key into 1Password, map it, check the owner, then remove the .env line; a failed check undoes the move and keeps .env. */
+  'keys.move_to_1password': { params: KeysNonceParams; result: KeysMoveResult }
+  /** Unmap the slot and keep the vault item; its owner reconnects without it. */
+  'keys.remove': { params: KeysGetParams; result: KeysRemoveResult }
+  /** Within 10 minutes of a keys.set that replaced a value, put the previous value back (or map the slot back to the item it was remapped away from). data.reason nothing_to_restore when there is none. */
+  'keys.restore_previous': { params: KeysNonceParams; result: KeysWriteResult }
+  /** Add or replace a key in 1Password, map it, apply it to its owner and test it. A slot mapped to an item Hermes did not create is remapped to a new hermes item; the old item is untouched. Errors carry data.reason: nonce_invalid, nonce_expired, write_failed (rolled back), not_hermes_item. */
+  'keys.set': { params: KeysSetParams; result: KeysWriteResult }
+  /** Start the existing MCP OAuth flow for an oauth:<server> slot and return its authorization URL without waiting for the browser; a flow already waiting is reopened. On completion the owner's status is recorded and only that server reconnects. The redirect is the gateway host's loopback listener. data.reason not_a_sign_in for a key slot; unknown id 4004. */
+  'keys.sign_in': { params: KeysGetParams; result: KeysSignInResult }
+  /** Make the cheapest real call for the slot's owner, record the status and return the slot; never a value. */
+  'keys.test': { params: KeysGetParams; result: KeysTestResult }
   /** Archive a skill (restorable via curator) or remove a memory chunk. */
   'learning.delete': { params: LearningNodeParams; result: LearningMutationResult }
   /** Node content (SKILL.md or memory chunk) for an edit prefill. */
@@ -6867,12 +8225,20 @@ export interface RpcMethods {
   'projects.add_folder': { params: ProjectsAddFolderParams; result: ProjectResult }
   /** Archive (or with ``restore`` un-archive) a project; answers the full listing. */
   'projects.archive': { params: ProjectsArchiveParams; result: ProjectsPayload }
+  /** One project's Beads issues for its board, read with bd in the project's primary folder. */
+  'projects.beads': { params: ProjectBoardParams; result: ProjectBeadsResult }
+  /** One Beads issue in full, with what it waits on and what it unlocks. */
+  'projects.beads.issue': { params: ProjectBeadsIssueParams; result: ProjectBeadsIssueResult }
   /** Create a project from a name + folders; duplicate primary paths are refused (5063). */
   'projects.create': { params: ProjectsCreateParams; result: OptionalProjectResult }
   /** Delete a project and its folders; answers the full listing. */
   'projects.delete': { params: ProjectIdParams; result: ProjectsPayload }
   /** Repos for the desktop overview: scanned-from-disk (cached) ∪ session-derived. */
   'projects.discover_repos': { params: ProjectsDiscoverReposParams; result: ProjectsDiscoverReposResult }
+  /** Read the profile's Project folders discovery policy (desktop.repo_scan_*); grants no chat access. */
+  'projects.discovery_policy.get': { params: ProjectsDiscoveryPolicyGetParams; result: ProjectsDiscoveryPolicyGetResult }
+  /** Update the profile's Project folders discovery policy (desktop.repo_scan_*); grants no chat access. */
+  'projects.discovery_policy.set': { params: ProjectsDiscoveryPolicySetParams; result: ProjectsDiscoveryPolicySetResult }
   /** Which project (if any) owns a directory, plus the resolved cwd and its git branch. */
   'projects.for_cwd': { params: ProjectsForCwdParams; result: ProjectsForCwdResult }
   /** One stored project with its folders. */
@@ -6911,6 +8277,28 @@ export interface RpcMethods {
   'rollback.list': { params: RollbackListParams; result: RollbackListResult }
   /** Restore the working tree (or one file) to a checkpoint by hash or 1-based index. */
   'rollback.restore': { params: RollbackRestoreParams; result: RollbackRestoreResult }
+  /** Submit an explicit authenticated owner decision for a pending scope request. */
+  'scope.decision.respond': { params: ScopeDecisionRespondParams; result: ScopeDecisionRespondResult }
+  /** Read the canonical project scope, revision, and open consent requests for a session. */
+  'scope.get': { params: ScopeGetParams; result: ScopeGetResult }
+  /** Stop a run; its branch is kept. Owner only. */
+  'selfbuild.abandon': { params: SelfBuildIdParams; result: SelfBuildRunResult }
+  /** Answer the question of a run in needs_input. Owner only. */
+  'selfbuild.answer': { params: SelfBuildAnswerParams; result: SelfBuildRunResult }
+  /** One self-build run. */
+  'selfbuild.get': { params: SelfBuildIdParams; result: SelfBuildRunResult }
+  /** Self-build runs, newest first, and the build channels. */
+  'selfbuild.list': { params: SelfBuildListParams; result: SelfBuildListResult }
+  /** The tail of a run's log. */
+  'selfbuild.log': { params: SelfBuildLogParams; result: SelfBuildLogResult }
+  /** Promote a ready dev build to the main channel; answers with the run in promoting. Owner only. */
+  'selfbuild.promote': { params: SelfBuildIdParams; result: SelfBuildRunResult }
+  /** A new attempt of a failed or abandoned run on the same bead. Owner only. */
+  'selfbuild.retry': { params: SelfBuildIdParams; result: SelfBuildRunResult }
+  /** Return a channel to its previous build. Owner only. */
+  'selfbuild.rollback': { params: SelfBuildRollbackParams; result: SelfBuildRollbackResult }
+  /** Start a self-build run without a tag. Owner only. */
+  'selfbuild.start': { params: SelfBuildStartParams; result: SelfBuildRunResult }
   /** Attach the frontend to a live session without closing the previously focused one. */
   'session.activate': { params: SessionActivateParams; result: SessionActivateResult }
   /** Live sessions in this process, insertion order (not a DB browser). */
@@ -7031,6 +8419,8 @@ export interface RpcMethods {
   'subagent.steer': { params: SubagentSteerParams; result: SubagentSteerResult }
   /** Last 16KB of an owned child's live transcript. */
   'subagent.tail': { params: SubagentIdParams; result: SubagentTailResult }
+  /** A worker's projected transcript plus its running calls: running workers by the subagent.tail rule, finished ones among this session's finished rows. Advertised as threads.transcript. */
+  'subagent.transcript': { params: SubagentIdParams; result: SubagentTranscriptResult }
   /** Schedule a downgrade / same-price change or a period-end cancellation. */
   'subscription.change': { params: SubscriptionChangeParams; result: BillingPendingChangeResult }
   /** Chargeless quote of what a plan change would do (billing:manage). */
@@ -7065,6 +8455,24 @@ export interface RpcMethods {
   'ui.canvas.unwatch': { params: CanvasParams; result: CanvasUnwatchResult }
   /** The calling client has this canvas open: returns its facts and keeps them fresh with ui.canvas.facts until ui.canvas.unwatch or the end of the connection. */
   'ui.canvas.watch': { params: CanvasParams; result: CanvasWatchResult }
+  /** A view's tools/call in flat form: the same mediator and decision as ui.mcp.message. 4004 with data.reason unknown_surface for an id that is not one of this session's app surfaces. */
+  'ui.mcp.call': { params: McpViewCallParams; result: McpViewDecision }
+  /** Whether a desktop MCP App host (Hermes.app) is connected; the phone shows Open on the Mac only then. */
+  'ui.mcp.hosts': { params: SessionParams; result: McpHostsResult }
+  /** A message an MCP App view posted, forwarded unchanged with the time since the last gesture in that view; answered with the mediator's decision, which the host applies as given. 4004 with data.reason unknown_surface for an id that is not one of this session's app surfaces. */
+  'ui.mcp.message': { params: McpViewMessageParams; result: McpViewDecision }
+  /** Push this session and surface to the connected desktop host (ui.mcp.desktop_open). 4004 unknown_surface when the surface is not this session's; 4090 no_desktop_host when none is connected. */
+  'ui.mcp.open_on_desktop': { params: McpOpenOnDesktopParams; result: McpOpenOnDesktopResult }
+  /** The view document of one app surface, read through the declaring server's connection. Anything but status ok means: show the stored text result with the note. 4004 with data.reason unknown_surface for an id that is not one of this session's app surfaces. */
+  'ui.mcp.resource': { params: McpResourceParams; result: McpResourceResult }
+  /** The PNG of one poster of a mock of this session. 4004 with data.reason unknown_surface or poster_unavailable (not rendered, or not one of this mock's posters). */
+  'ui.mock.poster.get': { params: MockPosterGetParams; result: MockPosterGetResult }
+  /** The owner keeps a target platform set for a mock from the Studio; stored on the next revision. A refusal is an error whose data.reason names the rule (unknown_surface, invalid_reason, ...). */
+  'ui.mock.targets': { params: MockTargetsParams; result: MockOwnerResult }
+  /** The owner removes a waiver; stored as the next revision, so the next edit lints that rule. A refusal is an error whose data.reason names the rule (unknown_surface, invalid_reason, ...). */
+  'ui.mock.unwaive': { params: MockUnwaiveParams; result: MockOwnerResult }
+  /** The owner waives one lint rule for one mock with a reason. The mock's latest refused attempt is linted again without it: stored as the next revision when it passes, else the remaining failures come back. The model's next turn is told. A refusal is an error whose data.reason names the rule (unknown_surface, invalid_reason, ...). */
+  'ui.mock.waive': { params: MockWaiveParams; result: MockOwnerResult }
   /** Send a surface's action to the agent: the answer to a waiting ui_ask form (kind answer), else a hidden turn (kind follow_up). Idempotent per request_id; a refusal is an error whose data.reason is unknown_surface, stale_revision, unknown_action, too_large, not_actionable or busy. */
   'ui.surface.action': { params: SurfaceActionParams; result: SurfaceActionResult }
   /** One surface of this session at its current revision; 4004 for any id that is not this session's. */
@@ -7116,6 +8524,20 @@ export const RPC_METHODS = [
   'approval.pending',
   'approval.received',
   'approval.respond',
+  'assist.branch',
+  'assist.capture',
+  'assist.capture.save',
+  'assist.merge_back',
+  'assist.mindmap.expand',
+  'assist.mindmap.from_chat',
+  'assist.notes.delete',
+  'assist.notes.get',
+  'assist.notes.list',
+  'assist.notes.put',
+  'assist.settings.get',
+  'assist.settings.set',
+  'assist.triage',
+  'assist.wiki.search',
   'billing.auto_reload',
   'billing.charge',
   'billing.charge_status',
@@ -7164,6 +8586,8 @@ export const RPC_METHODS = [
   'display.stop',
   'display.switchSandboxImage',
   'display.thumbnail',
+  'epic_runs.card',
+  'epic_runs.live',
   'file.attach',
   'free_tier.ack_notice',
   'free_tier.challenge_result',
@@ -7171,6 +8595,13 @@ export const RPC_METHODS = [
   'free_tier.provision',
   'free_tier.status',
   'gateway.capabilities',
+  'gemini.key.test',
+  'gemini.routes.get',
+  'gemini.routes.set',
+  'gemini.ultra.signin.complete',
+  'gemini.ultra.signin.start',
+  'gemini.ultra.signout',
+  'gemini.usage.get',
   'groups.approve',
   'groups.attachment.download',
   'groups.attachment.upload',
@@ -7206,6 +8637,15 @@ export const RPC_METHODS = [
   'image.render',
   'input.detect_drop',
   'insights.get',
+  'keys.challenge',
+  'keys.get',
+  'keys.list',
+  'keys.move_to_1password',
+  'keys.remove',
+  'keys.restore_previous',
+  'keys.set',
+  'keys.sign_in',
+  'keys.test',
   'learning.delete',
   'learning.detail',
   'learning.edit',
@@ -7265,9 +8705,13 @@ export const RPC_METHODS = [
   'project.facts',
   'projects.add_folder',
   'projects.archive',
+  'projects.beads',
+  'projects.beads.issue',
   'projects.create',
   'projects.delete',
   'projects.discover_repos',
+  'projects.discovery_policy.get',
+  'projects.discovery_policy.set',
   'projects.for_cwd',
   'projects.get',
   'projects.list',
@@ -7287,6 +8731,17 @@ export const RPC_METHODS = [
   'rollback.diff',
   'rollback.list',
   'rollback.restore',
+  'scope.decision.respond',
+  'scope.get',
+  'selfbuild.abandon',
+  'selfbuild.answer',
+  'selfbuild.get',
+  'selfbuild.list',
+  'selfbuild.log',
+  'selfbuild.promote',
+  'selfbuild.retry',
+  'selfbuild.rollback',
+  'selfbuild.start',
   'session.activate',
   'session.active_list',
   'session.archive',
@@ -7347,6 +8802,7 @@ export const RPC_METHODS = [
   'subagent.roster',
   'subagent.steer',
   'subagent.tail',
+  'subagent.transcript',
   'subscription.change',
   'subscription.preview',
   'subscription.resume',
@@ -7364,6 +8820,15 @@ export const RPC_METHODS = [
   'ui.canvas.image.put',
   'ui.canvas.unwatch',
   'ui.canvas.watch',
+  'ui.mcp.call',
+  'ui.mcp.hosts',
+  'ui.mcp.message',
+  'ui.mcp.open_on_desktop',
+  'ui.mcp.resource',
+  'ui.mock.poster.get',
+  'ui.mock.targets',
+  'ui.mock.unwaive',
+  'ui.mock.waive',
   'ui.surface.action',
   'ui.surface.get',
   'ui.surface.list',
@@ -7430,6 +8895,10 @@ export interface CanonicalRpcMethods {
   'image.attach_bytes': { params: ImageAttachBytesParams; result: CanonicalAttachedImageResult }
   /** Native-owner only: admit the dispatcher's current claim on a kanban task. */
   'kanban.run': { params: KanbanRunParams; result: KanbanRunResult }
+  /** A linked card's worker transcript for one run (default: its newest run this owner admitted), read only: the worker's newest `limit` (1-200) replies. Any card or run this chat cannot read is `available: false`. Refusals: invalid_params, not_found, permission_denied, profile_mismatch. */
+  'kanban.thread.transcript': { params: KanbanThreadTranscriptParams; result: KanbanThreadTranscriptResult }
+  /** The Kanban cards this chat's own agent launched with `kanban_create`, newest first, read only: title, status (`running`, `queued`, `blocked`, `review`, `done`), the latest update or block reason and the newest runs. A card is linked only by the durable origin written when it was created; titles, projects and task ids are never matched. `limit` 1-100 rows; pass `next_cursor` for older ones. Refusals: invalid_params, not_found, permission_denied, profile_mismatch. */
+  'kanban.threads': { params: KanbanThreadsParams; result: KanbanThreadsResult }
   'profiles.list': { params: CanonicalProfilesParams; result: CanonicalProfilesResult }
   /** Retire a queued admission; a started one is interrupted in the same call. */
   'prompt.cancel': { params: PromptCancelParams; result: AdmissionStatus }
@@ -7505,6 +8974,8 @@ export const CANONICAL_RPC_METHODS = [
   'groups.retry',
   'image.attach_bytes',
   'kanban.run',
+  'kanban.thread.transcript',
+  'kanban.threads',
   'profiles.list',
   'prompt.cancel',
   'prompt.receipt',
@@ -7554,6 +9025,8 @@ export interface ServerRequestMap {
   'preview.act': { params: PreviewActRequestParams; result: ValueResult }
   /** Read the in-app browser preview's text (JSON text answer). */
   'preview.read': { params: ReadRangeRequestParams; result: ValueResult }
+  /** An operation outside the session's current project scope awaits an explicit owner decision. */
+  scope_decision: { params: ScopeDecisionRequestParams; result: ScopeDecisionResult }
   /** Masked value for a named env var (skills / setup flows). */
   secret: { params: SecretRequestParams; result: ValueResult }
   /** The onboarding chat's card for one beat; blocks setup_beat until answered (300 s). */
@@ -7584,6 +9057,7 @@ export const SERVER_REQUEST_METHODS = [
   'display.install.sudo',
   'preview.act',
   'preview.read',
+  'scope_decision',
   'secret',
   'setup_beat',
   'sudo',
@@ -7653,6 +9127,8 @@ export interface BackendGatewayEventMap {
   'moa.progress': MoaProgressPayload
   /** One MoA reference model's output. */
   'moa.reference': MoaReferencePayload
+  /** A local model's preparation before the first token: loading it (cold start), then reading the prompt. */
+  'model.progress': ModelProgressPayload
   /** Informational one-liner for the session (capabilities refreshed). */
   notice: NoticePayload
   /** Withdraw the notice with this key. */
@@ -7693,6 +9169,8 @@ export interface BackendGatewayEventMap {
   'request.cancel': RequestCancelPayload
   /** Background review of the last turn finished. */
   'review.summary': ReviewSummaryPayload
+  /** A run changed state or phase. Sent to every connected client of the owner; session_id on the envelope is the origin session, or absent. */
+  'selfbuild.run': SelfBuildRunPayload
   /** Persisted goal / loop / heartbeat state changed. */
   'session.control.update': SessionControlUpdatePayload
   /** Live session settings snapshot (``server._session_info``); also the ``info`` of create/resume/activate. */
@@ -7747,12 +9225,22 @@ export interface BackendGatewayEventMap {
   'tool.output_risk': ToolOutputRiskPayload
   /** Live progress of a running tool call (MCP notifications/progress). */
   'tool.progress': ToolProgressPayload
+  /** A refined purpose label for an existing tool row (same tool_id). */
+  'tool.purpose': ToolPurposePayload
   /** A tool call began (stable id + full args). */
   'tool.start': ToolStartPayload
   /** Changed facts of a watched canvas's live cards, by element id. Partial; never part of the document. */
   'ui.canvas.facts': CanvasFactsPayload
   /** A transient pointer from the other editor: a selection and/or a viewport. Changes no revision. */
   'ui.canvas.hint': CanvasHintPayload
+  /** Sent to desktop MCP App hosts only: open this session and show this surface (Open on the Mac). */
+  'ui.mcp.desktop_open': McpDesktopOpenPayload
+  /** Sent to the viewers of every live session when a desktop MCP App host (Hermes.app) connects or the last one leaves: show or hide Open on the Mac without polling ui.mcp.hosts. */
+  'ui.mcp.hosts_changed': McpHostsChangedPayload
+  /** A mock revision's posters were rendered in the background: fetch them with ui.mock.poster.get. */
+  'ui.mock.posters': MockPostersPayload
+  /** A mock_render or mock_edit was refused by the lint rules; nothing was stored. The Studio's findings sheet shows the failures and offers the owner a waiver. */
+  'ui.mock.refused': MockRefusedPayload
   /** What takes a client from base_revision to revision: A2UI messages, or a canvas's operations. */
   'ui.surface.patch': SurfacePatchPayload
   /** The surface was removed; its transcript row keeps the fallback text. */
@@ -7761,6 +9249,10 @@ export interface BackendGatewayEventMap {
   'ui.surface.snapshot': SurfaceSnapshotPayload
   /** A status change; it raises revision. The payload is unchanged, except that an answered form's payload gains the `answer` this event carries. */
   'ui.surface.status': SurfaceStatusPayload
+  /** Provisional A2UI messages of a surface's pending revision while the model writes it; sent only to a client that advertised ui.surface.stream. Committed by the snapshot at that revision. */
+  'ui.surface.stream': SurfaceStreamPayload
+  /** The pending revision's streamed parts are withdrawn: show the last committed revision, or nothing. */
+  'ui.surface.stream_abort': SurfaceStreamAbortPayload
   /** Barge-in: the spoken interjection interrupted the turn; no payload. */
   'voice.interrupted': Record<string, never>
   /** Live STT text so far while the user is still speaking. */
@@ -7801,6 +9293,7 @@ export const GATEWAY_EVENT_TYPES = [
   'moa.phase',
   'moa.progress',
   'moa.reference',
+  'model.progress',
   'notice',
   'notification.clear',
   'notification.show',
@@ -7821,6 +9314,7 @@ export const GATEWAY_EVENT_TYPES = [
   'reasoning.delta',
   'request.cancel',
   'review.summary',
+  'selfbuild.run',
   'session.control.update',
   'session.info',
   'session.reclaimed',
@@ -7848,13 +9342,20 @@ export const GATEWAY_EVENT_TYPES = [
   'tool.generating',
   'tool.output_risk',
   'tool.progress',
+  'tool.purpose',
   'tool.start',
   'ui.canvas.facts',
   'ui.canvas.hint',
+  'ui.mcp.desktop_open',
+  'ui.mcp.hosts_changed',
+  'ui.mock.posters',
+  'ui.mock.refused',
   'ui.surface.patch',
   'ui.surface.removed',
   'ui.surface.snapshot',
   'ui.surface.status',
+  'ui.surface.stream',
+  'ui.surface.stream_abort',
   'voice.interrupted',
   'voice.partial',
   'voice.status',

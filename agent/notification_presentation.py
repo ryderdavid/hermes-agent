@@ -8,7 +8,7 @@ _muted_surface: ContextVar[str | None] = ContextVar("muted_notification_surface"
 _FREEFORM_EVENTS = frozenset({
     "message.start", "message.delta", "message.interim", "message.complete",
     "reasoning.delta", "thinking.delta", "status.update", "notification.show",
-    "tool.start", "tool.complete", "tool.generating", "error", "reaction",
+    "tool.start", "tool.complete", "tool.generating", "error", "reaction", "model.progress",
 })
 _PRESENTATION_CALLBACKS = (
     "stream_delta_callback", "interim_assistant_callback", "reasoning_callback",

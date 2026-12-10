@@ -34,7 +34,8 @@ def _visible_subagent_records(session_id, transport, owner):
     Spawn freezes ``owner_session_id`` to the UI session id of that moment; a Desktop reconnect /
     resume remints the id and rebuilds the session record, and compression rotates the durable key,
     so the exact match alone hid every still-running child from the panel for good (#114909).
-    Control RPCs (steer / interrupt / tail) keep the exact generation authority."""
+    Control RPCs (steer / interrupt) keep the exact generation authority; the read-only tail follows
+    ``_tail_subagent_record``."""
     from tools.delegate_tool_registry import (
         _active_subagents, _active_subagents_lock, _owns_subagent_record, _subagent_transport_matches,
     )
@@ -50,19 +51,84 @@ def _visible_subagent_records(session_id, transport, owner):
             or _owns_subagent_record(r, agent)]
 
 
+def _store_path(agent):
+    path = getattr(getattr(agent, "_session_db", None), "db_path", None)
+    return str(path) if path else None
+
+
+def _tail_subagent_record(session_id, transport, owner, subagent_id):
+    """The one child ``subagent.tail`` may read, or None. Read-only, so it follows the conversation as
+    ``subagent.list`` does: the exact-owner record, a spawn-identity descendant of this session's agent,
+    or a durable-lineage child — the last only when the child writes the same session database file as
+    this session's agent (same profile store) and its still-live spawn parent, if any, names this
+    conversation. A phone socket replaced between turn admission and ``delegate_task`` leaves the child
+    with no captured transport/record (``_capture_gateway_steer_authority``), so the exact rule alone
+    showed it listed with no progress (hmy-sjz.5). Anything unprovable fails closed; Steer / Stop keep
+    ``_owned_subagent_records``."""
+    from tools.delegate_tool_registry import (
+        _active_subagents, _active_subagents_lock, _is_descendant_of, _owns_subagent_record,
+        _resolve_session_lineage, _subagent_transport_matches,
+    )
+
+    with _active_subagents_lock:
+        found = _active_subagents.get(subagent_id)
+        record = dict(found) if found else None
+    if record is None:
+        return None
+    if (record.get("owner_session_id") == session_id and _subagent_transport_matches(record, transport)
+            and record.get("owner_session_record") is owner):
+        return record
+    agent, child = owner.get("agent"), record.get("agent")
+    if agent is None or child is None:
+        return None
+    if _is_descendant_of(child, agent):
+        return record
+    store = _store_path(agent)
+    if store is None or _store_path(child) != store or not _owns_subagent_record(record, agent):
+        return None
+    parent_ref = getattr(child, "_delegate_parent_ref", None)
+    parent = parent_ref() if callable(parent_ref) else None
+    if parent is None:
+        return record
+    # A live spawn parent from another conversation contradicts the stored owner id: fail closed.
+    parent_sid = str(getattr(parent, "session_id", "") or "")
+    own_sid = str(getattr(agent, "session_id", "") or "")
+    tips = {own_sid, _resolve_session_lineage(own_sid, agent)}
+    return record if parent_sid and _resolve_session_lineage(parent_sid, agent) in tips else None
+
+
 @method("subagent.list")
 def _(rid, params):
+    # Late import: bind_module rebinds handlers onto server.py globals and skips imported names.
+    from tools.delegate_tool_worker_rows import worker_row_fields
+
     session_id = _str_param(params, "session_id")
     transport, owner = _current_session_steer_authority(session_id)
     if transport is None or owner is None:
         return _err(rid, 4001, "session not found or not owned by this transport")
     live = _visible_subagent_records(session_id, transport, owner)
+    live_ids = {r.get("subagent_id") for r in live}
     return _ok(rid, {
         "subagents": [{**{key: r.get(key) for key in _SUBAGENT_SNAPSHOT_FIELDS},
-                       "child_session_id": _child_session_id(r)} for r in live],
+                       **worker_row_fields(r), **_live_row_fields(r), "child_session_id": _child_session_id(r)}
+                      for r in live],
         "delegations": _failed_delegations(session_id, owner),
         "queued": _queued_continuations(owner),
+        # Ended workers from the durable rows; a continued worker that runs again is only in ``subagents``.
+        "finished": [row for row in _finished_workers(session_id, owner) if row["subagent_id"] not in live_ids],
     })
+
+
+def _live_row_fields(record):
+    """A running worker's ``title``, ``step`` and ``running_purpose`` (hermes-agent-1ag.15); each absent until
+    known, and ``step`` / ``running_purpose`` only while it runs."""
+    from tools.delegate_tool_activity import activity_of
+
+    activity = activity_of(record.get("agent"))
+    fields = activity.live_fields(running=record.get("status") == "running") if activity is not None else {}
+    if "title" not in fields and isinstance(record.get("title"), str) and record["title"]:
+        fields["title"] = record["title"]
+    return fields
 
 
 def _queued_continuations(owner):
@@ -154,13 +220,20 @@ def _(rid, params):
     return _ok(rid, {"sessions": [{"session_id": sid, **c} for sid, c in counts.items()]})
 
 
+def _durable_session_id(owner):
+    """The stored conversation a durable delegation read claims: the live agent's session id, else the session's
+    ``session_key``. A reopened chat mints a new UI session id and builds its agent only on the first prompt, so
+    without the fallback its ended workers stayed invisible until the user sent a message (hmy-7djd)."""
+    return str(getattr(owner.get("agent"), "session_id", "") or owner.get("session_key") or "")
+
+
 def _failed_delegations(session_id, owner):
     """Recently failed async delegation tasks for this session from the durable store (the live
     roster forgets ended children and dies with a renderer reload, #97202). Read under the session's
     profile home, where its delegations were persisted; a store error degrades to no rows."""
     from tools.async_delegation import failed_delegations_for_session
 
-    agent_session_id = str(getattr(owner.get("agent"), "session_id", "") or "")
+    agent_session_id = _durable_session_id(owner)
     try:
         with _session_home_scope(owner):
             return failed_delegations_for_session(session_id, agent_session_id)
@@ -169,9 +242,44 @@ def _failed_delegations(session_id, owner):
         return []
 
 
+def _finished_workers(session_id, owner):
+    """This session's ended workers from the durable delegation store, newest first (hmy-7djd): the live roster
+    forgets a child once it ends, so a chat reopened after its worker finished had no row to open. Read under the
+    session's profile home like ``_failed_delegations``; a store error degrades to no rows."""
+    from tools.async_delegation import finished_workers_for_session
+
+    agent_session_id = _durable_session_id(owner)
+    try:
+        with _session_home_scope(owner):
+            rows = finished_workers_for_session(session_id, agent_session_id)
+    except Exception:
+        logger.debug("subagent.list: finished-worker read failed for %s", session_id, exc_info=True)
+        return []
+    return _with_stored_titles(rows, owner)
+
+
+def _with_stored_titles(rows, owner):
+    """Each finished row's ``title``: its worker session's model title (hermes-agent-1ag.15), absent while it
+    has only the ``Subagent: …`` placeholder. A store error leaves the rows untitled."""
+    if not any(row.get("child_session_id") for row in rows):
+        return rows
+    try:
+        with _session_home_scope(owner), _session_db(owner) as db:
+            if db is None:
+                return rows
+            for row in rows:
+                if child_sid := row.get("child_session_id"):
+                    if title := _stored_worker_title(db, db.get_compression_tip(child_sid) or child_sid):
+                        row["title"] = title
+    except Exception:
+        logger.debug("subagent.list: finished-worker titles unreadable", exc_info=True)
+    return rows
+
+
 @method("subagent.interrupt")
 def _(rid, params):
     from agent.interrupt_compat import request_hard_interrupt
+    from tools.delegate_tool_worker_rows import stop_idle_worker
 
     subagent_id = _str_param(params, "subagent_id")
     if not subagent_id:
@@ -185,7 +293,9 @@ def _(rid, params):
     agent = record.get("agent") if record else None
     # Interrupt the authorized object, never re-resolve a globally recyclable id.
     found = False
-    if agent is not None:
+    if agent is not None and stop_idle_worker(agent):
+        found = True
+    elif agent is not None:
         try:
             found = bool(request_hard_interrupt(agent, f"Interrupted via TUI ({subagent_id})"))
         except Exception:
@@ -203,8 +313,7 @@ def _(rid, params):
     if transport is None or owner is None:
         return _err(rid, 4001, "session not found or not owned by this transport")
     result = {"subagent_id": subagent_id, "available": False, "text": "", "truncated": False}
-    record = next((r for r in _owned_subagent_records(session_id, transport, owner)
-                   if r.get("subagent_id") == subagent_id), None)
+    record = _tail_subagent_record(session_id, transport, owner, subagent_id)
     path = getattr(record.get("agent"), "_live_transcript_path", None) if record else None
     if not path:
         return _ok(rid, result)
@@ -217,6 +326,88 @@ def _(rid, params):
         # Creation/cleanup races are normal while a child starts or ends.
         return _ok(rid, result)
     return _ok(rid, {**result, "available": True, "text": text, "truncated": size > _SUBAGENT_TAIL_BYTES})
+
+
+_TRANSCRIPT_STATUSES = {"running": "running", "completed": "completed", "interrupted": "interrupted",
+                        "failed": "failed", "error": "failed", "timeout": "failed"}
+
+
+def _stored_worker_title(db, child_session_id):
+    """The worker session's model-made (or user-set) title; None for the ``Subagent: …`` placeholder."""
+    try:
+        if db.get_session_title_source(child_session_id) not in ("llm", "user"):
+            return None
+        title = db.get_session_title(child_session_id)
+    except Exception:
+        return None
+    return title if isinstance(title, str) and title.strip() else None
+
+
+def _worker_rows_db(owner, child):
+    """A context manager for the store a worker's rows are in: this session's profile store, or the running
+    child's own handle when a profile route put the child in another store."""
+    child_db = getattr(child, "_session_db", None) if child is not None else None
+    if child_db is not None and _store_path(child) and _store_path(child) != _store_path(owner.get("agent")):
+        return contextlib.nullcontext(child_db)
+    return _session_db(owner)
+
+
+@method("subagent.transcript")
+def _(rid, params):
+    """A worker's projected rows (``session.history``'s shape) plus the calls it has started whose results are
+    not stored yet. Running workers follow ``subagent.tail``'s read rule; a finished one must be among this
+    session's ``finished`` rows (hermes-agent-1ag.14)."""
+    from tools.delegate_tool_activity import activity_of
+
+    session_id = _str_param(params, "session_id")
+    subagent_id = _str_param(params, "subagent_id")
+    if not subagent_id:
+        return _err(rid, 4000, "subagent_id required")
+    transport, owner = _current_session_steer_authority(session_id)
+    if transport is None or owner is None:
+        return _err(rid, 4001, "session not found or not owned by this transport")
+    result = {"subagent_id": subagent_id, "available": False, "status": None, "title": None,
+              "child_session_id": None, "messages": [], "live": {"step": None, "tools": []}}
+    record = _tail_subagent_record(session_id, transport, owner, subagent_id)
+    child = record.get("agent") if record else None
+    activity = activity_of(child)
+    if record is not None:
+        status, child_sid = record.get("status") or "running", _child_session_id(record)
+        title = (activity.title if activity is not None else None) or record.get("title")
+    else:
+        row = next((r for r in _finished_workers(session_id, owner) if r.get("subagent_id") == subagent_id), None)
+        if row is None:
+            return _ok(rid, result)
+        status, child_sid, title = row.get("status"), row.get("child_session_id"), row.get("title")
+    result.update(status=_TRANSCRIPT_STATUSES.get(str(status or "").lower()), child_session_id=child_sid,
+                  title=title)
+    if not child_sid:
+        return _ok(rid, result)
+    try:
+        with _session_home_scope(owner), _worker_rows_db(owner, child) as db:
+            if db is None:
+                return _ok(rid, result)
+            tip = db.get_compression_tip(child_sid) or child_sid
+            history = db.get_messages_as_conversation(tip, include_ancestors=True, include_row_ids=True)
+            result["title"] = result["title"] or _stored_worker_title(db, tip)
+    except Exception:
+        # A store read can race a child's start or end; the next poll answers.
+        logger.debug("subagent.transcript: read failed for %s", subagent_id, exc_info=True)
+        return _ok(rid, result)
+    messages = _history_to_messages(history, profile_home=owner.get("profile_home"))
+    live = {"step": None, "tools": []}
+    if record is not None and activity is not None and result["status"] == "running":
+        stored_ids = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}
+        live = {"step": activity.step(),
+                "tools": [t for t in activity.running_tools() if t["tool_id"] not in stored_ids]}
+    # The model_cli.py runs the worker read reports of: stored rows, plus any the live activity saw first
+    # (hermes-agent-1ag.27).
+    from agent.model_runs import merge, runs_in_messages
+    model_runs = runs_in_messages(history)
+    if activity is not None:
+        merge(model_runs, activity.model_runs())
+    return _ok(rid, {**result, "available": True, "messages": messages, "live": live,
+                     **({"model_runs": model_runs} if model_runs else {})})
 
 
 def register(server):

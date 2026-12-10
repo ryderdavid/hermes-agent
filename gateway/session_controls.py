@@ -282,6 +282,8 @@ class AuthorityConnection:
         handlers.update(onboarding_handlers(self))
         from gateway.session_stored_reads import handlers as stored_read_handlers
         handlers.update(stored_read_handlers(self))
+        from gateway.session_kanban_threads import handlers as kanban_thread_handlers
+        handlers.update(kanban_thread_handlers(self))
         return handlers
 
     async def dispatch(self, request):
@@ -776,6 +778,8 @@ class AuthorityConnection:
         # The interactive WS is the one surface a restart's after-turn wait admits (#139041).
         receipt = await self.authority.submit(self.actor, self.submission(ref, params),
                                               queue_while_restarting=self._operator is True)
+        from gateway.selfbuild.chat import prefile  # an @Hermes request is filed now, even behind a busy turn
+        prefile(self.authority, ref.session_id, params.get('text'), receipt.admission_id)
         return asdict(receipt)
 
     def _voice_stop_key(self, ref, params):

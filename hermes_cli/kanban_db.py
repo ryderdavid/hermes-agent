@@ -9,7 +9,8 @@ board-enumerating machine flows (gateway notifier/watcher/dispatcher, ``pin_firs
 always resolve through the pin, so workers physically cannot see other boards.
 Concurrency: WAL + ``BEGIN IMMEDIATE`` + compare-and-swap on ``tasks.status``/``claim_lock`` —
 SQLite serializes writers so one claimer wins, losers see zero rows (no retries, no distributed
-locks). Schema: tasks, task_links, task_comments, task_events, task_runs, attachments, notify subs.
+locks). Schema: tasks, task_links, task_comments, task_events, task_runs, attachments, notify subs,
+and the epic-run tables (``hermes_cli.kanban_epic_runs``).
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from hermes_cli.kanban_attempt import AttemptBinding
 from hermes_cli.kanban_workflow import DEFAULT_STATUSES as VALID_STATUSES
 from toolsets import get_toolset_names
 from utils import unlink_files_older_than
@@ -971,6 +973,236 @@ CREATE TABLE IF NOT EXISTS kanban_notify_subs (
     PRIMARY KEY (task_id, platform, chat_id, thread_id)
 );
 
+-- Epic runs (``hermes_cli.kanban_epic_runs``). One kind of fact per table;
+-- the run step reads and writes them only under the board's dispatch lock,
+-- except the executor's own reserved->running->finished action transitions.
+-- One run of an epic: its confirmed terms and the head every result must match.
+CREATE TABLE IF NOT EXISTS epic_runs (
+    id            TEXT PRIMARY KEY,
+    epic_id       TEXT NOT NULL,
+    status        TEXT NOT NULL,
+    -- status: active | paused | (terminal states added by later phases)
+    repo          TEXT,
+    base_sha      TEXT,
+    expected_head TEXT,
+    terms         TEXT,
+    origin        TEXT,
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL,
+    ended_at      INTEGER
+);
+
+-- The confirmed required set: one row per Beads issue the run must deliver.
+CREATE TABLE IF NOT EXISTS epic_run_requirements (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id         TEXT NOT NULL,
+    issue_id       TEXT NOT NULL,
+    title          TEXT,
+    status         TEXT NOT NULL DEFAULT 'pending',
+    task_id        TEXT,
+    integrated_sha TEXT,
+    -- Declared scope: JSON list of repository paths (NULL = unscoped, runs alone).
+    -- A scheduling estimate for parallel admission, not a boundary.
+    scope          TEXT,
+    -- A repair card's row (hermes-agent-dkt.21): the required issue it repairs. Its own
+    -- ``issue_id`` is ``<repair_of>#repair-<signature>``. NULL for the confirmed required set.
+    repair_of      TEXT,
+    created_at     INTEGER NOT NULL,
+    updated_at     INTEGER NOT NULL,
+    UNIQUE (run_id, issue_id)
+);
+
+-- Reserved external actions. ``action_key`` is stable: reserving the same
+-- intent twice is one row. status: reserved | running | finished | unknown |
+-- accepted | rejected. ``outcome`` is the executor's report.
+CREATE TABLE IF NOT EXISTS epic_run_actions (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id        TEXT NOT NULL,
+    action_key    TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    status        TEXT NOT NULL,
+    expected_head TEXT,
+    inputs        TEXT,
+    outcome       TEXT,
+    result        TEXT,
+    reason        TEXT,
+    executor_id   TEXT,
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    reserved_at   INTEGER NOT NULL,
+    started_at    INTEGER,
+    finished_at   INTEGER,
+    settled_at    INTEGER,
+    UNIQUE (run_id, action_key)
+);
+
+-- Durable questions and messages for the originating chat, consumed once.
+CREATE TABLE IF NOT EXISTS epic_run_questions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id       TEXT NOT NULL,
+    question_key TEXT NOT NULL,
+    kind         TEXT NOT NULL DEFAULT 'question',
+    body         TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'pending',
+    answer       TEXT,
+    created_at   INTEGER NOT NULL,
+    delivered_at INTEGER,
+    answered_at  INTEGER,
+    consumed_at  INTEGER,
+    -- The card and issue the question is about (hermes-agent-dkt.26), and the reply that
+    -- answered it: a reply delivered again finds its key here and applies nothing.
+    task_id      TEXT,
+    issue_id     TEXT,
+    answer_key   TEXT,
+    UNIQUE (run_id, question_key)
+);
+
+-- Run messages to the originating chat (hermes-agent-dkt.26): recorded before any delivery
+-- attempt, under a stable ``message_id`` the receiving chat removes duplicates by.
+CREATE TABLE IF NOT EXISTS epic_run_messages (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id       TEXT NOT NULL,
+    message_id   TEXT NOT NULL UNIQUE,
+    kind         TEXT NOT NULL,
+    question_id  INTEGER,
+    body         TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'pending',
+    -- status: pending | delivered
+    attempts     INTEGER NOT NULL DEFAULT 0,
+    created_at   INTEGER NOT NULL,
+    attempted_at INTEGER,
+    delivered_at INTEGER
+);
+
+-- Platform sends of run messages to a messaging chat (hermes-agent-dkt.42). A messaging platform
+-- cannot remove duplicates by ID, so the send is claimed here, durably, before it is tried. A claim
+-- left by a process that died may have reached the chat, so its message is never sent again.
+CREATE TABLE IF NOT EXISTS epic_run_message_sends (
+    message_id          TEXT PRIMARY KEY,
+    platform            TEXT NOT NULL,
+    chat_id             TEXT NOT NULL,
+    thread_id           TEXT,
+    state               TEXT NOT NULL,
+    -- state: sending | sent | unconfirmed (a sending claim a later process found)
+    claimed_by          TEXT NOT NULL,
+    claimed_at          INTEGER NOT NULL,
+    sent_at             INTEGER,
+    platform_message_id TEXT
+);
+
+-- Run-level history (card-attempt history stays in task_events).
+CREATE TABLE IF NOT EXISTS epic_run_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id     TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    action_id  INTEGER,
+    payload    TEXT,
+    created_at INTEGER NOT NULL
+);
+
+-- Run handoffs (``hermes_cli.kanban_run_handoff``): one per attempt that asked
+-- for one, saved by the worker's handoff tool before it exits and bound to the
+-- attempt (task run id + claim). status: requested | stamped | accepted |
+-- rejected | integrated | superseded.
+CREATE TABLE IF NOT EXISTS epic_run_handoffs (
+    handoff_id       TEXT PRIMARY KEY,
+    run_id           TEXT NOT NULL,
+    task_id          TEXT NOT NULL,
+    attempt_run_id   INTEGER NOT NULL,
+    claim_lock       TEXT NOT NULL,
+    status           TEXT NOT NULL,
+    summary          TEXT,
+    evidence         TEXT,
+    discoveries      TEXT,
+    boundary         TEXT,
+    candidate_commit TEXT,
+    changed_paths    TEXT,
+    reason           TEXT,
+    verdict          TEXT,
+    requested_at     INTEGER NOT NULL,
+    stamped_at       INTEGER,
+    settled_at       INTEGER,
+    UNIQUE (task_id, attempt_run_id)
+);
+
+-- Worker route qualification records (``hermes_cli.kanban_epic_routes``), append-only: the
+-- newest row for (provider, model, lane) is the route's current record. Written by the
+-- qualification suite (bead 6.2). result: passed | failed.
+CREATE TABLE IF NOT EXISTS epic_run_route_qualifications (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider           TEXT NOT NULL,
+    model              TEXT NOT NULL,
+    lane               TEXT NOT NULL,
+    adapter            TEXT NOT NULL,
+    adapter_version    TEXT NOT NULL,
+    vendor_cli         TEXT,
+    vendor_cli_version TEXT,
+    result             TEXT NOT NULL,
+    evidence           TEXT,
+    recorded_at        INTEGER NOT NULL
+);
+
+-- The route each run-card attempt was spawned on (``hermes_cli.kanban_epic_run_routes``),
+-- keyed by the attempt (``task_runs.id``).
+CREATE TABLE IF NOT EXISTS epic_run_attempt_routes (
+    attempt_run_id INTEGER PRIMARY KEY,
+    run_id         TEXT NOT NULL,
+    issue_id       TEXT NOT NULL,
+    task_id        TEXT NOT NULL,
+    provider       TEXT NOT NULL,
+    model          TEXT NOT NULL,
+    lane           TEXT,
+    adapter        TEXT,
+    recorded_at    INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_epic_route_quals       ON epic_run_route_qualifications(provider, model, lane, id);
+CREATE INDEX IF NOT EXISTS idx_epic_attempt_routes    ON epic_run_attempt_routes(run_id, issue_id);
+
+-- Discoveries from run handoffs (``hermes_cli.kanban_run_discoveries``), one per
+-- handoff item, recorded before anything is filed. discovery_id is
+-- ``<handoff_id>:<item_id>``. kind: criterion | obligation | follow_up | existing.
+-- status: recorded | filed | asked | matched.
+CREATE TABLE IF NOT EXISTS epic_run_discoveries (
+    discovery_id     TEXT PRIMARY KEY,
+    run_id           TEXT NOT NULL,
+    handoff_id       TEXT NOT NULL,
+    item_id          TEXT NOT NULL,
+    task_id          TEXT NOT NULL,
+    issue_id         TEXT,
+    kind             TEXT NOT NULL,
+    status           TEXT NOT NULL,
+    criterion_id     TEXT,
+    criterion_issue  TEXT,
+    matched_issue    TEXT,
+    text             TEXT NOT NULL,
+    scope            TEXT,
+    beads_id         TEXT,
+    question_id      INTEGER,
+    created_at       INTEGER NOT NULL,
+    settled_at       INTEGER
+);
+
+-- One writer per worktree (``hermes_cli.kanban_attempt_tree``): the processes each attempt's
+-- worker started, recorded while it lived, keyed by the attempt (``task_runs.id``). A silent
+-- worker's claim is held until none of them is alive; rows go once the run has ended.
+CREATE TABLE IF NOT EXISTS kanban_attempt_processes (
+    run_id      INTEGER NOT NULL,
+    task_id     TEXT NOT NULL,
+    pid         INTEGER NOT NULL,
+    create_time REAL NOT NULL,
+    recorded_at INTEGER NOT NULL,
+    PRIMARY KEY (run_id, pid, create_time)
+);
+
+CREATE INDEX IF NOT EXISTS idx_epic_runs_status      ON epic_runs(status);
+CREATE INDEX IF NOT EXISTS idx_epic_run_discoveries  ON epic_run_discoveries(run_id, status);
+CREATE INDEX IF NOT EXISTS idx_epic_run_handoffs     ON epic_run_handoffs(task_id, status);
+CREATE INDEX IF NOT EXISTS idx_epic_run_reqs_run     ON epic_run_requirements(run_id);
+CREATE INDEX IF NOT EXISTS idx_epic_run_actions_st   ON epic_run_actions(status, run_id);
+CREATE INDEX IF NOT EXISTS idx_epic_run_questions    ON epic_run_questions(run_id, status);
+CREATE INDEX IF NOT EXISTS idx_epic_run_messages     ON epic_run_messages(status, run_id);
+CREATE INDEX IF NOT EXISTS idx_epic_run_events_run   ON epic_run_events(run_id, id);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_status          ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_links_child           ON task_links(child_id);
 CREATE INDEX IF NOT EXISTS idx_links_parent          ON task_links(parent_id);
@@ -1089,11 +1321,12 @@ def _project_from_source_task(
         and source_task.workspace_path
     ):
         return None, None
+    from hermes_cli.worktree_paths import is_managed_worktree
     source_path = Path(source_task.workspace_path)
     if not (
         source_path.is_absolute()
         and source_path.name == source_task.id
-        and source_path.parent.name == ".worktrees"
+        and is_managed_worktree(source_path)
     ):
         return None, None
     project_slug = None
@@ -1254,7 +1487,8 @@ def create_task(
                 # branch, instead of the random ``wt/<id>`` worker fallback.
                 if project_obj is not None and workspace_kind == "worktree":
                     if project_repo and not workspace_path:
-                        workspace_path = os.path.join(project_repo, ".worktrees", task_id)
+                        from hermes_cli.worktree_paths import worktree_path
+                        workspace_path = str(worktree_path(project_repo, task_id))
                     if not branch_name:
                         branch_name = _project_branch_name(project_obj, task_id, title)
 
@@ -1857,9 +2091,12 @@ def _append_event(
 def _end_run(
     conn: sqlite3.Connection, task_id: str, *, outcome: str, summary: Optional[str] = None,
     error: Optional[str] = None, metadata: Optional[dict] = None, status: Optional[str] = None,
+    expected_run_id: Optional[int] = None,
 ) -> Optional[int]:
     """Close the active run (``status`` defaults to ``outcome``) and clear
     ``current_run_id``; None when no run was active (never-claimed task).
+    ``expected_run_id`` binds the close to one attempt: when another run is
+    active, nothing is closed and None is returned.
 
     ``worker_pid`` / ``worker_started_at`` / ``claim_lock`` stay on the closed
     row: they are the only evidence left of the OS process once the task row
@@ -1867,7 +2104,7 @@ def _end_run(
     to end a worker that survived its own terminal transition."""
     now = int(time.time())
     run_id = _current_run_id(conn, task_id)
-    if run_id is None:
+    if run_id is None or (expected_run_id is not None and run_id != int(expected_run_id)):
         return None
     conn.execute(
         """
@@ -2034,8 +2271,8 @@ def _resume_status_from_events(conn: sqlite3.Connection, task_id: str) -> str:
 
 
 def recompute_ready(conn: sqlite3.Connection, failure_limit: int | None = None) -> int:
-    """Promote ``todo``/``blocked`` tasks whose parents are all done/archived;
-    returns the count. Opens its own IMMEDIATE txn — call OUTSIDE any write txn.
+    """Promote ``todo``/``blocked`` tasks whose parents are all done/archived
+    (and, for an epic-run card, whose prerequisites are integrated); returns the count. Opens its own IMMEDIATE txn — call OUTSIDE any write txn.
 
     ``blocked`` is skipped when sticky (explicit ``kanban_block``) or when
     ``consecutive_failures`` reached the limit (else the breaker could never
@@ -2064,7 +2301,7 @@ def recompute_ready(conn: sqlite3.Connection, failure_limit: int | None = None) 
                 "JOIN task_links l ON l.parent_id = t.id "
                 "WHERE l.child_id = ?", (task_id,),
             ).fetchall()
-            if all(p["status"] in ("done", "archived") for p in parents):
+            if all(p["status"] in ("done", "archived") for p in parents) and not _run_prerequisites_unmet(conn, task_id):
                 resume_status = _resume_status_from_events(conn, task_id)
                 if cur_status == "blocked":
                     # At the breaker limit, no auto-recovery (else block ->
@@ -2095,7 +2332,20 @@ def recompute_ready(conn: sqlite3.Connection, failure_limit: int | None = None) 
     return promoted
 
 
+def _run_prerequisites_unmet(conn: sqlite3.Connection, task_id: str) -> bool:
+    """An epic-run card waits until every prerequisite issue is integrated into its run's head,
+    not merely done (hermes-agent-dkt.22). False for every other card."""
+    from hermes_cli.kanban_run_release import unmet_for_task
+    return bool(unmet_for_task(conn, task_id))
+
+
 # --- Claim / complete / block ---
+
+def _is_stamped_run_card(conn: sqlite3.Connection, task_id: str) -> bool:
+    """A run card in review stamped with a pending run handoff (hermes-agent-dkt.17)."""
+    from hermes_cli.kanban_run_handoff import is_stamped
+    return is_stamped(conn, task_id)
+
 
 def _parents_satisfied(conn: sqlite3.Connection, task_id: str) -> bool:
     """Return whether every direct parent is terminal for dependency gating."""
@@ -2126,7 +2376,11 @@ def _claim_and_open_run(
     *, event_extra: Optional[dict] = None,
 ) -> Optional[int]:
     """CAS ``source_status -> running``, open a run row, emit ``claimed``; None
-    when the CAS lost. Caller holds the txn."""
+    when the CAS lost or a run card's admission refused it. Caller holds the txn."""
+    # The one admission check for run cards (hermes-agent-dkt.15); ordinary cards pass.
+    from hermes_cli import kanban_run_admission as _admission
+    if _admission.admit_claim(conn, task_id, lane=source_status) is not None:
+        return None
     cur = conn.execute(
         f"""
         UPDATE tasks
@@ -2165,6 +2419,10 @@ def _claim_and_open_run(
         conn, task_id, "claimed",
         {"lock": lock, "expires": expires, "run_id": run_id, **(event_extra or {})}, run_id=run_id,
     )
+    _admission.record_admission(conn, task_id, run_id, lane=source_status)
+    # A run card's attempt spawns on its confirmed worker route (hermes-agent-dkt.27).
+    from hermes_cli.kanban_epic_run_routes import apply_attempt_route
+    apply_attempt_route(conn, task_id, run_id)
     return run_id
 
 
@@ -2214,6 +2472,8 @@ def claim_review_task(
     lock = claimer or _claimer_id()
     expires = now + _resolve_claim_ttl_seconds(ttl_seconds)
     with write_txn(conn):
+        if _is_stamped_run_card(conn, task_id):
+            return None  # the epic runner alone moves a stamped run card
         if not _parents_satisfied(conn, task_id):
             demoted = conn.execute(
                 "UPDATE tasks SET status = 'todo' "
@@ -2250,6 +2510,7 @@ def _retry_status_for_run(
 
 # Run outcome -> lifecycle status a goal loop should report for a handed-off run.
 _RUN_OUTCOME_TERMINAL_STATUS = {
+    "run_handoff": "handoff_requested",
     "completed": "done",
     "review_requested": "review",
     "changes_requested": "changes_requested",
@@ -2267,6 +2528,11 @@ def goal_run_status(
     task = get_task(conn, task_id)
     if task is None:
         return None
+    from hermes_cli.kanban_run_handoff import handoff_requested_for_run
+    run_id = int(expected_run_id) if expected_run_id is not None else task.current_run_id
+    if task.status == "running" and task.current_run_id == run_id and handoff_requested_for_run(conn, task_id, run_id):
+        # A run card's worker saved its run handoff: its goal loop is over (hermes-agent-dkt.17).
+        return "handoff_requested"
     if expected_run_id is not None:
         row = conn.execute(
             "SELECT outcome FROM task_runs WHERE id = ? AND task_id = ?",
@@ -2348,12 +2614,13 @@ def release_stale_claims(
     host_prefix = _host_prefix()
     stale = conn.execute(
         "SELECT id, claim_lock, worker_pid, worker_started_at, claim_expires, last_heartbeat_at, "
-        "       assignee "
+        "       assignee, current_run_id "
         "FROM tasks "
         "WHERE status = 'running' AND claim_expires IS NOT NULL "
         "  AND claim_expires < ?", (now,),
     ).fetchall()
     from hermes_cli.kanban_owner_recovery import owner_reclaim_blocked, owner_reclaim_blocked_after_kill, reclaim_error
+    from hermes_cli.kanban_interruptions import classify_attempt_end, landing_status, record_hold
     for row in stale:
         if owner_reclaim_blocked(conn, row["id"]):
             continue
@@ -2368,6 +2635,10 @@ def release_stale_claims(
             _extend_live_stale_claim(conn, row, now)
             continue
 
+        if host_local:
+            # What the worker started, recorded before it is signalled (one writer per worktree).
+            from hermes_cli import kanban_attempt_tree
+            kanban_attempt_tree.record(conn, row["id"], row["current_run_id"], row["worker_pid"], started_at)
         termination = _terminate_reclaimed_worker(
             row["worker_pid"], row["claim_lock"], signal_fn=signal_fn, started_at=started_at,
         )
@@ -2375,29 +2646,38 @@ def release_stale_claims(
         if _worker_survived_termination(termination):
             _defer_reclaim_for_live_worker(
                 conn, row["id"], row["claim_lock"], now, termination,
-                reason="ttl_expired_worker_alive",
+                reason="ttl_expired_worker_alive", run_id=row["current_run_id"],
             )
+            continue
+        # So must an attempt whose worker is gone while a process it started still runs.
+        if _hold_for_attempt_tree(conn, row, now, termination, reason="ttl_expired_processes_alive"):
             continue
         with write_txn(conn):
             # Again under the write lock: an interpreter that bound since the check above
             # changes neither claim_lock nor worker_pid, so the CAS below cannot see it.
             if owner_reclaim_blocked_after_kill(conn, row["id"], signalled=bool(termination.get("termination_attempted"))):
                 continue
+            from hermes_cli.kanban_run_handoff import pending_handoff
+            if pending_handoff(conn, row["id"], row["current_run_id"]) is not None:
+                continue  # a saved run handoff: the runner stamps it, nothing is charged or re-queued
             retry_status, error = _retry_status_for_run(conn, row["id"]), reclaim_error(conn, row["id"], row["claim_lock"])
+            # Why this attempt ended (a captured restart is free, an unreadable outcome is held).
+            end_cause = classify_attempt_end(conn, row["id"], row["current_run_id"])
             cur = conn.execute(
                 "UPDATE tasks SET status = ?, claim_lock = NULL, "
                 "claim_expires = NULL, worker_pid = NULL, worker_started_at = NULL "
                 "WHERE id = ? AND status = 'running' AND claim_lock IS ? "
                 "AND claim_expires IS NOT NULL AND claim_expires < ? "
                 # A worker that registered its own pid since the SELECT keeps its claim.
-                "AND worker_pid IS ?",
-                (retry_status, row["id"], row["claim_lock"], now, row["worker_pid"]),
+                "AND worker_pid IS ? AND current_run_id IS ?",
+                (landing_status(end_cause, retry_status), row["id"], row["claim_lock"], now,
+                 row["worker_pid"], row["current_run_id"]),
             )
             if cur.rowcount != 1:
                 continue
             run_id = _record_reclaim(
-                conn, row["id"], termination,
-                error=error,
+                conn, row["id"], {**termination, "end_cause": end_cause.as_metadata()},
+                error=error, expected_run_id=row["current_run_id"],
                 payload={
                     "stale_lock": row["claim_lock"],
                     "worker_pid": _opt_int(row["worker_pid"]),
@@ -2409,16 +2689,19 @@ def release_stale_claims(
                     "retry_status": retry_status,
                 },
             )
+            record_hold(conn, row["id"], end_cause, run_id)
             reclaimed += 1
         # Own txn, after the reclaim commit (same shape as ``enforce_max_runtime``):
-        # the run ended without a verdict, so it counts toward the breaker and a
-        # trip flips the task to ``blocked`` + ``gave_up`` on top of ``reclaimed``.
-        _record_task_failure(
-            conn, row["id"], error,
-            outcome="reclaimed", failure_limit=failure_limit,
-            release_claim=False, end_run=False,
-            event_payload_extra={"worker_pid": _opt_int(row["worker_pid"]), "retry_status": retry_status},
-        )
+        # the run ended without a verdict, so unless its end cause is free or held it
+        # counts toward the breaker and a trip flips the task to ``blocked`` + ``gave_up``.
+        if not end_cause.held:
+            _record_task_failure(
+                conn, row["id"], error,
+                outcome="reclaimed", failure_limit=failure_limit,
+                release_claim=False, end_run=False, infrastructure=end_cause.free,
+                event_payload_extra={"worker_pid": _opt_int(row["worker_pid"]), "retry_status": retry_status},
+                attempt=AttemptBinding.from_task_row(row),
+            )
         # Post-commit observer; every non-reclaim branch ``continue``d above.
         if _kanban_observer_consumed("on_kanban_worker_stale_claim"):
             _fire_kanban_lifecycle_hook(
@@ -2431,11 +2714,14 @@ def release_stale_claims(
 
 def _record_reclaim(
     conn: sqlite3.Connection, task_id: str, termination: dict, *, error: str, payload: dict,
+    expected_run_id: Optional[int] = None,
 ) -> Optional[int]:
-    """Close the active run as ``reclaimed`` and emit the ``reclaimed`` event
-    (payload merged with the termination report). Caller holds the txn."""
+    """Close the active run (``expected_run_id`` when given) as ``reclaimed``
+    and emit the ``reclaimed`` event (payload merged with the termination
+    report). Caller holds the txn."""
     run_id = _end_run(
         conn, task_id, outcome="reclaimed", status="reclaimed", error=error, metadata=termination,
+        expected_run_id=expected_run_id,
     )
     payload.update(termination)
     _append_event(conn, task_id, "reclaimed", payload, run_id=run_id)
@@ -2470,42 +2756,6 @@ def _extend_live_stale_claim(conn: sqlite3.Connection, row: sqlite3.Row, now: in
             },
             run_id=run_id,
         )
-
-
-def reclaim_task(
-    conn: sqlite3.Connection, task_id: str, *, reason: Optional[str] = None, signal_fn=None,
-) -> bool:
-    """Operator reclaim regardless of TTL: release the claim, restore the source
-    phase, reset the failure counter. False when not running."""
-    row = conn.execute(
-        "SELECT status, claim_lock, worker_pid, worker_started_at FROM tasks WHERE id = ?", (task_id,),
-    ).fetchone()
-    if not row:
-        return False
-    if row["status"] != "running" and row["claim_lock"] is None:
-        # Nothing to reclaim — already ready / blocked / done.
-        return False
-    prev_lock = row["claim_lock"]
-    termination = _terminate_reclaimed_worker(
-        row["worker_pid"], prev_lock, signal_fn=signal_fn, started_at=row["worker_started_at"])
-    with write_txn(conn):
-        retry_status = _retry_status_for_run(conn, task_id)
-        cur = conn.execute(
-            "UPDATE tasks SET status = ?, claim_lock = NULL, "
-            "claim_expires = NULL, worker_pid = NULL, worker_started_at = NULL "
-            "WHERE id = ? AND status IN ('running', 'ready', 'blocked') "
-            "AND claim_lock IS ?", (retry_status, task_id, prev_lock),
-        )
-        if cur.rowcount != 1:
-            return False
-        _record_reclaim(
-            conn, task_id, termination,
-            error=f"manual_reclaim: {reason}" if reason else f"manual_reclaim lock={prev_lock}",
-            payload={"manual": True, "reason": reason, "prev_lock": prev_lock, "retry_status": retry_status},
-        )
-    # Operator intervention = fresh retry budget (own txn, runs after commit).
-    _clear_failure_counter(conn, task_id)
-    return True
 
 
 def reassign_task(
@@ -2664,6 +2914,10 @@ def complete_task(
     # Cheap pre-check; re-checked inside the txn to close the parent-reopen race.
     if not _parents_satisfied(conn, task_id):
         return False
+    if _is_stamped_run_card(conn, task_id):
+        # A stamped run handoff is not approved here: the card is done only once its commit
+        # is integrated (``kanban_run_handoff.mark_integrated``).
+        return False
     from hermes_cli.kanban_pr_acceptance_store import prepare_acceptance, record_acceptance
     verified_cards = _gate_created_cards(conn, task_id, created_cards, summary or result)
     _gate_empty_completion(conn, task_id, result=result, summary=summary)
@@ -2677,7 +2931,7 @@ def complete_task(
     with write_txn(conn):
         # Hard invariant even for human review approval: a parent may have
         # reopened while this task waited.
-        if not _parents_satisfied(conn, task_id):
+        if not _parents_satisfied(conn, task_id) or _is_stamped_run_card(conn, task_id):
             return False
         if acceptance is not None and not record_acceptance(conn, task_id, acceptance):
             return False
@@ -3187,6 +3441,9 @@ def block_task(
         if rekind_reason:
             payload["requested_kind"] = requested_kind
             payload["rekind_reason"] = rekind_reason
+        run_question = None
+        if new_status == "triage":
+            new_status, event_kind, run_question = _recurrence_route(conn, task_id, reason, payload)
         sql = f"""
                 UPDATE tasks
                    SET status        = '{new_status}',
@@ -3207,9 +3464,43 @@ def block_task(
             conn, task_id, outcome="blocked", status="blocked", summary=reason, synthesize=bool(reason),
         )
         _append_event(conn, task_id, event_kind, payload, run_id=run_id)
+        if run_question is not None:
+            from hermes_cli import kanban_epic_runs as epic_runs
+            epic_runs.record_question(conn, **run_question)
         blocked_task = get_task(conn, task_id)
     _fire_task_hook("kanban_task_blocked", blocked_task, task_id, run_id, reason=reason)
     return True
+
+
+def _recurrence_route(
+    conn: sqlite3.Connection, task_id: str, reason: Optional[str], payload: dict,
+) -> tuple[str, str, Optional[dict]]:
+    """Recurrence route for :func:`block_task`: ``(new_status, event_kind, question)``.
+
+    A card outside any epic run goes to ``triage`` as before. A run card never
+    reaches Triage (and so never the decomposer): it stays ``blocked`` and the
+    run gets a durable question, keyed per card and per block so recording the
+    same block again adds nothing. ``question`` is the keyword arguments of
+    ``kanban_epic_runs.record_question``, naming the card and its issue.
+    """
+    from hermes_cli.kanban_run_cards import run_membership
+
+    member = run_membership(conn, task_id)
+    if member is None:
+        return "triage", "block_loop_detected", None
+    block_no = conn.execute(
+        "SELECT COUNT(*) FROM task_events WHERE task_id = ? "
+        "AND kind IN ('blocked', 'block_loop_detected')", (task_id,),
+    ).fetchone()[0] + 1
+    key = f"block_loop:{task_id}:{block_no}"
+    body = (
+        f"Card {task_id} (issue {member['issue_id']}) blocked {payload.get('recurrences')} "
+        f"times for the same reason: {reason or '(no reason given)'}. "
+        "It stays blocked until you answer."
+    )
+    payload.update(limit=BLOCK_RECURRENCE_LIMIT, run_id=member["run_id"], question_key=key)
+    return "blocked", "blocked", {"run_id": str(member["run_id"]), "question_key": key, "body": body,
+                                  "task_id": str(task_id), "issue_id": member["issue_id"]}
 
 
 def _route_block(
@@ -3556,9 +3847,18 @@ def _landing_status_after_parents(conn: sqlite3.Connection, task_id: str) -> str
 
 def unblock_task(conn: sqlite3.Connection, task_id: str) -> bool:
     """``blocked``/``scheduled`` -> its resumable phase (parent re-gated; ``review``
-    when that is where it left off), closing any leaked run first."""
+    when that is where it left off), closing any leaked run first. No post-commit
+    side effects, so it composes into a caller's transaction (an answered run
+    question unblocks its card inside the run step, hermes-agent-dkt.26).
+
+    Unblocked on its own (not inside a caller's transaction), a card of a run that has not ended
+    asks for a prompt run step once committed, so a run held ``incomplete`` (a budget-parked issue
+    beside this blocked card) returns to active and the card is admitted on that step, not on the
+    next dispatcher tick (hermes-agent-dkt.71). Only a wake signal: the run step alone changes the
+    run's status."""
     now = int(time.time())
-    with write_txn(conn):
+    composed = getattr(conn, "in_transaction", False)
+    with write_txn(conn, allow_nested=True):
         resume_status = (
             _resume_status_from_events(conn, task_id)
             if _task_status(conn, task_id) == "blocked"
@@ -3595,7 +3895,10 @@ def unblock_task(conn: sqlite3.Connection, task_id: str) -> bool:
                 else None
             ),
         )
-        return True
+    if not composed:
+        from hermes_cli.kanban_run_wake import wake_for_run_card
+        wake_for_run_card(conn, task_id, "card_unblocked")
+    return True
 
 
 def reopen_review_task(conn: sqlite3.Connection, task_id: str) -> bool:
@@ -3605,6 +3908,8 @@ def reopen_review_task(conn: sqlite3.Connection, task_id: str) -> bool:
     not a block; only :func:`complete_task` clears them)."""
     now = int(time.time())
     with write_txn(conn):
+        if _is_stamped_run_card(conn, task_id):
+            return False  # the epic runner alone moves a stamped run card
         _reclaim_dangling_run(
             conn, task_id, statuses=("review",), now=now,
             note="invariant recovery on review reopen",
@@ -3734,7 +4039,7 @@ def specify_triage_task(
     body: Optional[str] = None, assignee: Optional[str] = None, author: Optional[str] = None,
 ) -> bool:
     """Update title/body/assignee (when given) and move ``triage -> todo`` in one
-    txn; False when not in triage. Lands in ``todo`` (not ``ready``) so parent
+    txn; False when not in triage or an epic-run card. Lands in ``todo`` (not ``ready``) so parent
     gating still applies; the audit comment is written only when a field changed.
     """
     if title is not None and not title.strip():
@@ -3746,6 +4051,10 @@ def specify_triage_task(
             (task_id,),
         ).fetchone()
         if existing is None:
+            return False
+        # A run card's scope belongs to its run: never rewritten from Triage.
+        from hermes_cli.kanban_run_cards import run_membership
+        if run_membership(conn, task_id) is not None:
             return False
         sets: list[str] = ["status = 'todo'"]
         params: list[Any] = []
@@ -4210,6 +4519,7 @@ from hermes_cli.kanban_db_connect import (
     init_db,
     write_txn,
 )
+from hermes_cli.kanban_db_reclaim import reclaim_task
 from hermes_cli.kanban_db_workspace import (
     _cleanup_workspace,
     _is_managed_scratch_path,
@@ -4222,6 +4532,7 @@ from hermes_cli.kanban_db_dispatch import (
     DispatchResult,
     _clear_failure_counter,
     _defer_reclaim_for_live_worker,
+    _hold_for_attempt_tree,
     _pid_alive,
     _record_task_failure,
     _terminate_reclaimed_worker,

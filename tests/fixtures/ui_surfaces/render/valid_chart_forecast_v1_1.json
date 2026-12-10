@@ -1,0 +1,114 @@
+{
+  "_comment": "Catalog 1.1: a line Chart with a measured history and an estimated forecast. The forecast series overrides the chart's provenance, gives each point an interval {lo, hi} and the interval level 0.9. A client draws the forecast dashed with a band, marks it as an estimate in the legend, and reads \"estimated, 90% interval\" to a screen reader.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "cost_forecast",
+    "title": "Monthly cost",
+    "fallback_text": "Cost was $40, $44 and $51 in January to March; the estimate for April to June is $55 to $63, give or take about $6.",
+    "a2ui": "root = Chart(\"line\", [{name: \"Actual\", points: [{x: 1, y: 40}, {x: 2, y: 44}, {x: 3, y: 51}]}, {name: \"Forecast\", provenance: \"estimated\", level: 0.9, points: [{x: 4, y: 55, interval: {lo: 51, hi: 59}}, {x: 5, y: 59, interval: {lo: 53, hi: 65}}, {x: 6, y: 63, interval: {lo: 55, hi: 71}}]}], \"Cost rose from $40 to $51 in the first quarter; the forecast reaches about $63 in June, with a 90% interval of $55 to $71.\", \"Month\", \"Cost\", provenance=\"measured\", unit=\"USD\", as_of=\"2026-11-28T08:00:00Z\")"
+  },
+  "surface_id": "s_6b8d4f0e2c31",
+  "expect": {
+    "ok": true,
+    "revision": 1,
+    "actions": []
+  },
+  "envelope": {
+    "schema": 1,
+    "surface_id": "s_6b8d4f0e2c31",
+    "name": "cost_forecast",
+    "renderer": "a2ui",
+    "renderer_version": "1.0",
+    "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+    "revision": 1,
+    "title": "Monthly cost",
+    "fallback_text": "Cost was $40, $44 and $51 in January to March; the estimate for April to June is $55 to $63, give or take about $6.",
+    "status": "ready",
+    "actions": [],
+    "payload": {
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_6b8d4f0e2c31",
+            "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+            "components": [
+              {
+                "id": "root",
+                "component": "Chart",
+                "kind": "line",
+                "series": [
+                  {
+                    "name": "Actual",
+                    "points": [
+                      {
+                        "x": 1,
+                        "y": 40
+                      },
+                      {
+                        "x": 2,
+                        "y": 44
+                      },
+                      {
+                        "x": 3,
+                        "y": 51
+                      }
+                    ]
+                  },
+                  {
+                    "name": "Forecast",
+                    "provenance": "estimated",
+                    "level": 0.9,
+                    "points": [
+                      {
+                        "x": 4,
+                        "y": 55,
+                        "interval": {
+                          "lo": 51,
+                          "hi": 59
+                        }
+                      },
+                      {
+                        "x": 5,
+                        "y": 59,
+                        "interval": {
+                          "lo": 53,
+                          "hi": 65
+                        }
+                      },
+                      {
+                        "x": 6,
+                        "y": 63,
+                        "interval": {
+                          "lo": 55,
+                          "hi": 71
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "summary": "Cost rose from $40 to $51 in the first quarter; the forecast reaches about $63 in June, with a 90% interval of $55 to $71.",
+                "xLabel": "Month",
+                "yLabel": "Cost",
+                "provenance": "measured",
+                "unit": "USD",
+                "as_of": "2026-11-28T08:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "size_hint": {
+      "v": 1,
+      "blocks": [
+        {
+          "kind": "chart",
+          "aspect": 1.6
+        }
+      ]
+    },
+    "created_at": "2026-11-28T08:00:00Z",
+    "updated_at": "2026-11-28T08:00:00Z"
+  }
+}

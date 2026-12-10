@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- assist-service: the stored transcript row gains the vetted answered_by fields; two lines at the existing row-shaping seam
 """OpenAI-compatible API server platform adapter (aiohttp).
 
 Serves /v1/chat/completions, /v1/responses, /v1/models, /v1/capabilities, /api/sessions,
@@ -153,7 +154,6 @@ def _hermes_version() -> str:
 # Default settings
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8642
-_BIND_ATTEMPTS = 5  # EADDRINUSE retries while a restart's predecessor releases the port (#91547)
 
 
 def listen_address(extra: dict[str, Any]) -> tuple[str, int]:
@@ -2477,8 +2477,16 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         safe_keys = (
             "id", "session_id", "role", "content", "tool_call_id", "tool_calls", "tool_name",
             "timestamp", "token_count", "finish_reason", "reasoning", "reasoning_content",
-            "display_kind") + (("display_metadata",) if message.get("display_kind") == "ui_surface" else ())
-        return {key: message.get(key) for key in safe_keys if key in message}
+            "display_kind") + (("display_metadata",) if message.get("display_kind") in (
+                "ui_surface", "review_summary") else ())
+        out = {key: message.get(key) for key in safe_keys if key in message}
+        if message.get("role") == "tool":
+            # Only the vetted flat purpose/action_category, never the raw tool-row metadata.
+            from agent.tool_activity import stored_activity
+            out.update(stored_activity(message.get("display_metadata")))
+        from tui_gateway.assist_turn import stored_answered_by
+        out.update(stored_answered_by(message))  # a routed turn's reply (assist-service): four vetted fields
+        return out
 
     async def _read_json_body(self, request: web.Request) -> tuple[dict[str, Any], Optional[web.Response]]:
         try:
@@ -2753,7 +2761,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         # Compression lineage: return root→tip messages, matching the REST router (#51058).
         messages = await asyncio.to_thread(
             db.get_messages, resolved_id, limit=limit, offset=offset, latest=latest_page,
-            include_compacted=include_compacted, include_ancestors=True)
+            include_compacted=include_compacted, include_ancestors=True, include_display_rows=True)
         return web.json_response({
             "object": "list", "session_id": resolved_id,
             "data": [self._message_response(m) for m in messages],
@@ -3036,6 +3044,40 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             logger.info("Session SSE client disconnected while a live Bot Chat held the turn")
         return response
 
+    async def _session_epic_reply(self, ctx: dict[str, Any]) -> Optional[str]:
+        """The reply to ``/epic ...`` typed into this session chat, else None (hermes-agent-dkt.53).
+
+        This surface runs no gateway command: its turns enter the FIFO with ``allow_gateway_control``
+        off, so ``/epic status`` reached the model as text. ``/epic`` only reads and writes the board
+        for the runs this session started, so it is answered here, before any turn is admitted, as
+        ``slash.exec`` answers it in an app chat. A peer's labelled turn may read, not control."""
+        from gateway.epic_run_chat import epic_command_args, handle_session_epic_command
+        args, owner = (self.gateway_runner, ctx["session_id"], ctx["user_message"]), ctx["run_kwargs"].get("turn_author") is None
+        if epic_command_args(ctx["user_message"]) is None:
+            from gateway.selfbuild.chat import session_reply  # an @Hermes request is filed, not run as a turn
+            return await session_reply(*args, may_start=owner)
+        return await handle_session_epic_command(*args, may_control=owner)
+
+    async def _stream_session_epic_reply(self, request: web.Request, ctx: dict[str, Any], reply: str) -> web.StreamResponse:
+        """``_session_epic_reply``'s answer as the stream route's events: one run with one message."""
+        session_id = ctx["session_id"]
+        events = _SessionEventQueue(session_id, f"run_{uuid.uuid4().hex}")
+        response = await self._prepare_sse_response(request, session_id, ctx["gateway_session_key"])
+        message_id = f"msg_{uuid.uuid4().hex}"
+        frames = (
+            ("run.started", {"user_message": {"role": "user", "content": ctx["user_message"]}, "runtime": {}}),
+            ("message.started", {"message": {"id": message_id, "role": "assistant"}}),
+            ("assistant.completed", {"session_id": session_id, "message_id": message_id, "content": reply, "runtime": {}}),
+            ("run.completed", {"session_id": session_id, "message_id": message_id, "usage": {}, "runtime": {}}),
+            ("done", {}))
+        try:
+            for name, payload in frames:
+                name, payload = events.payload(name, payload)
+                await response.write(_sse_frame(payload, event=name, ensure_ascii=False))
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, OSError):
+            logger.info("Session SSE client disconnected before its /epic reply")
+        return response
+
     @_admit_api_agent_request
     async def _handle_session_chat(self, request: web.Request) -> web.Response:
         """POST /api/sessions/{session_id}/chat — one synchronous agent turn (plus the delivery lanes'
@@ -3051,6 +3093,12 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         if err is not None:
             return err
         from gateway.platforms.api_server_openai_routes import _response_status
+        epic = await self._session_epic_reply(ctx)
+        if epic is not None:
+            return web.json_response(
+                {"object": "hermes.session.chat.completion", "status": "completed", "session_id": ctx["session_id"],
+                 "message": {"role": "assistant", "content": epic}, "usage": {}, "runtime": {}},
+                headers=self._session_headers(ctx["session_id"], ctx["gateway_session_key"]))
         handed_off = await self._answer_through_live_bot_chat(ctx)
         if handed_off is not None:
             return handed_off
@@ -3091,6 +3139,9 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         ctx, err = await self._prepare_session_chat(request)
         if err is not None:
             return err
+        epic = await self._session_epic_reply(ctx)
+        if epic is not None:
+            return await self._stream_session_epic_reply(request, ctx, epic)
         handed_off = await self._stream_through_live_bot_chat(request, ctx)
         if handed_off is not None:
             return handed_off
@@ -4007,39 +4058,41 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             # real bind and reported a TIME_WAIT socket as "in use" (#10297), failing gateway restarts for
             # up to ~60s. Platform-dependent SO_REUSEADDR and the macOS TIME_WAIT rebind live in
             # start_tcp_site; the loop below covers a predecessor still holding the port for a moment.
+            from gateway.platforms import api_server_bind as _bind
             try:
                 # aiohttp registers a site with its runner before binding, so a failed start leaves the
                 # site registered: rebuild the runner per attempt rather than reach into its internals.
-                for attempt in range(_BIND_ATTEMPTS):
+                # Time-bounded (api_server_bind.BIND_WAIT_SECONDS) for a restart's predecessor (#91547).
+                deadline, attempt = time.monotonic() + _bind.BIND_WAIT_SECONDS, 0
+                while True:
                     try:
                         self._site = await start_tcp_site(self._runner, self._host, self._port, log_tag=self.name)
                         break
                     except OSError as exc:
-                        if exc.errno != errno.EADDRINUSE or attempt == _BIND_ATTEMPTS - 1:
+                        if exc.errno != errno.EADDRINUSE or time.monotonic() >= deadline:
                             raise
                         await self._runner.cleanup()
                         self._runner = web.AppRunner(self._app)
                         await self._runner.setup()
-                        await asyncio.sleep(0.2 * (attempt + 1))
+                        await asyncio.sleep(_bind.bind_delay(attempt))
+                        attempt += 1
+                _bind.clear_conflict(self._port)
             except OSError as exc:
                 await self._runner.cleanup()
                 self._runner = None
                 self._site = None
                 if getattr(exc, "errno", None) == errno.EADDRINUSE:
-                    # Config error: non-retryable, or the reconnect watcher leaks fds forever.
+                    # Retryable for api_server_bind.CONFLICT_RETRY_WINDOW_SECONDS after the port was first
+                    # found busy (a restart's predecessor, or whatever holds it, may still release it);
+                    # after that a config error: non-retryable, or the watcher leaks fds forever (#52132).
+                    holders = await asyncio.to_thread(_bind.port_holders, self._port)
+                    retryable = _bind.conflict_is_retryable(self._port)
                     self._set_fatal_error(
-                        # A port conflict is a configuration error, not a transient blip — another process
-                        # holds the port for its lifetime. A bare ``return False`` makes the reconnect
-                        # watcher in gateway.run treat it as retryable and loop forever at the backoff cap
-                        # (observed: 1568+ retries over 5 days across multi-profile setups all defaulting
-                        # to the same port, #52132), filling errors.log and leaking the adapter's ResponseStore
-                        # fds each retry. Non-retryable drops it from the reconnect queue; the operator
-                        # recovers with ``/platform resume api_server`` after changing the port.
-                        "api_server_port_in_use",
-                        f"Port {self._port} already in use. Set "
-                        f"platforms.api_server.port in config.yaml to a "
-                        f"different value, then `/platform resume api_server`.",
-                        retryable=False)
+                        "api_server_port_in_use", _bind.conflict_message(self._port, holders, retryable),
+                        retryable=retryable)
+                    logger.error("[%s] Could not bind %s:%d: %s%s", self.name, self._host, self._port, exc,
+                                 f" (held by {holders})" if holders else "")
+                    return False
                 logger.error(
                     "[%s] Could not bind %s:%d: %s. Set a different port in "
                     "config.yaml: platforms.api_server.port",

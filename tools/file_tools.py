@@ -628,6 +628,12 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT, 
                 "block or produce infinite output.")
 
         _resolved = _resolve_path_for_task(path, task_id)
+        from tools.scope_broker import enforce_path_access
+        _, scope_err = enforce_path_access(
+            str(_resolved), task_id=task_id, operation="read_file", access_mode="read"
+        )
+        if scope_err is not None:
+            return scope_err
 
         # A read on a FIFO/socket blocks until the exec timeout: a self-shipped DoS.
         if _file_ops_uses_host_paths(_get_file_ops(task_id)):
@@ -885,6 +891,13 @@ def write_file_tool(path: str, content: str, task_id: str = "default",
         # Resolution failure falls back to the legacy unlocked path (the write
         # still proceeds; the per-task staleness check still runs).
         _resolved = _resolve_or_none(path, task_id)
+        from tools.scope_broker import enforce_path_access
+        _, scope_err = enforce_path_access(
+            str(_resolved or path), task_id=task_id, session_id=session_id,
+            operation="write_file", access_mode="write",
+        )
+        if scope_err is not None:
+            return scope_err
         path_to_resolved = {path: _resolved}
         with ExitStack() as _lock:
             if _resolved:
@@ -978,6 +991,17 @@ def patch_tool(mode: str = "replace", path: str | None = None, old_string: str |
     precheck_err = _write_precheck_error(_paths_to_check, _content_write_paths, task_id, cross_profile)
     if precheck_err:
         return tool_error(precheck_err)
+    from tools.scope_broker import enforce_path_access
+    for _p in _paths_to_check:
+        _, scope_err = enforce_path_access(
+            str(_resolve_or_none(_p, task_id) or _p),
+            task_id=task_id,
+            session_id=session_id,
+            operation="patch",
+            access_mode="write",
+        )
+        if scope_err is not None:
+            return scope_err
     try:
         # Lock paths in sorted, deduplicated order so concurrent callers with
         # overlapping multi-file patches can't deadlock (every caller locks in
@@ -1089,6 +1113,12 @@ def search_tool(pattern: str, target: str = "content", path: str = ".",
             # path is itself denylisted (that error wins).
             if isinstance(exc, RuntimeError) and not get_read_block_error(path):
                 raise
+        from tools.scope_broker import enforce_path_access
+        _, scope_err = enforce_path_access(
+            resolved_search_path, task_id=task_id, operation="search_files", access_mode="search"
+        )
+        if scope_err is not None:
+            return scope_err
         block_error = get_read_block_error(resolved_search_path)
         if block_error:
             return tool_error(block_error)

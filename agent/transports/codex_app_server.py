@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from agent.deadline import kill_process_tree
+from agent.transports.process_tree import reap_snapshotted as _reap_snapshotted
+from agent.transports.process_tree import snapshot_descendants as _snapshot_descendants
 from agent.transports.hermes_tools_mcp_server import HERMES_TOOLS_MCP_SERVER_NAME
 from tools.environments.local import hermes_subprocess_env
 
@@ -48,36 +50,6 @@ class CodexAppServerTransportError(CodexAppServerError):
 
 
 _TRANSPORT_LOST_CODE = -32000
-
-
-def _snapshot_descendants(pid: int) -> list[Any]:
-    """psutil handles for ``pid``'s current descendants ([] when psutil is unavailable)."""
-    try:
-        import psutil
-        return psutil.Process(int(pid)).children(recursive=True)
-    except Exception:
-        return []
-
-
-def _reap_snapshotted(descendants: list[Any]) -> None:
-    """SIGTERM the snapshotted descendants (deepest first), then SIGKILL survivors after a
-    bounded wait. psutil identity checks make a recycled PID a no-op."""
-    if not descendants:
-        return
-    import psutil
-    live = []
-    for child in reversed(descendants):
-        with contextlib.suppress(Exception):
-            if child.is_running():
-                child.terminate()
-                live.append(child)
-    try:
-        _, alive = psutil.wait_procs(live, timeout=1.0)
-    except Exception:
-        alive = live
-    for child in alive:
-        with contextlib.suppress(Exception):
-            child.kill()
 
 
 class CodexAppServerClient:

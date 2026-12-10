@@ -1068,12 +1068,14 @@ def _resolve_review_provider() -> tuple:
     try:
         from hermes_cli.config import load_config_readonly
         from hermes_cli.runtime_provider import resolve_runtime_provider
+        from agent.gemini_route import route_use
         binding = _resolve_review_runtime(load_config_readonly())
         model_name = binding.model
-        rp = resolve_runtime_provider(
-            requested=binding.provider, target_model=binding.model,
-            explicit_api_key=binding.explicit_api_key, explicit_base_url=binding.explicit_base_url,
-        )
+        with route_use("background"):  # GR13a: the curator is background work
+            rp = resolve_runtime_provider(
+                requested=binding.provider, target_model=binding.model,
+                explicit_api_key=binding.explicit_api_key, explicit_base_url=binding.explicit_base_url,
+            )
         provider = rp.get("provider") or binding.provider
         overrides = _merge_request_overrides(rp.get("request_overrides"), binding.request_overrides.get("extra_body"))
         if isinstance(rp.get("model"), str) and rp["model"].strip():

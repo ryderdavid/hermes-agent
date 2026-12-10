@@ -12,7 +12,19 @@ from tui_gateway import server
 from ui_surfaces.guidance import prompt_section
 
 gw = canvas_tests.gw  # the fixture of the canvas tests
-SURFACE_TOOLS = {"ui_render", "ui_ask", "canvas_edit"}
+SURFACE_TOOLS = {"ui_render", "ui_ask", "canvas_edit", "design_artifact_export"}
+
+
+@pytest.fixture(autouse=True)
+def _design_artifacts_opted_in(monkeypatch):
+    """A profile that opted in (design_artifacts.enabled): the export tool then follows the same viewer
+    negotiation as the card tools, so every assertion below covers it too."""
+    from tools import design_artifact_od
+    from tools.registry import invalidate_check_fn_cache
+    monkeypatch.setattr(design_artifact_od, "design_config", lambda: {"enabled": True})
+    invalidate_check_fn_cache()
+    yield
+    invalidate_check_fn_cache()
 
 
 def _names(enabled, disabled=None) -> set:
@@ -57,7 +69,7 @@ def test_an_unrestricted_session_whose_viewer_draws_gets_them_and_keeps_every_ot
 def test_a_viewer_that_draws_cards_but_no_canvas_gets_no_canvas_tool(gw, selection):
     gw.advertise(surfaces=canvas_tests.A2UI_ONLY)
     enabled, disabled = server._surface_session_toolsets("ui-1", selection, None)
-    assert _names(enabled, disabled) == _names(selection) | {"ui_render", "ui_ask"}
+    assert _names(enabled, disabled) == _names(selection) | {"ui_render", "ui_ask", "design_artifact_export"}
 
 
 @pytest.mark.parametrize("selection", [None, ["file", "terminal"]])
@@ -75,9 +87,9 @@ def test_a_session_with_no_viewer_gets_neither_whatever_its_selection_names(gw):
         assert "ui_surfaces" not in (enabled or []) and "ui_canvas" not in (enabled or [])
 
 
-def test_a_delegated_child_never_inherits_them(gw):
-    from tools.delegate_tool_toolsets import DELEGATE_BLOCKED_TOOLS, _resolve_child_toolsets
-    assert SURFACE_TOOLS <= DELEGATE_BLOCKED_TOOLS
+def test_a_delegated_child_needs_an_explicit_visual_target(gw):
+    from tools.delegate_tool_toolsets import _resolve_child_toolsets
+    from tools.worker_visuals import VisualTargets
     parent = SimpleNamespace(enabled_toolsets=["file", "terminal", "ui_surfaces", "ui_canvas"], disabled_toolsets=None,
                              valid_tool_names={"read_file", "terminal", *SURFACE_TOOLS})
     for asked in (None, ["file", "ui_surfaces", "ui_canvas"]):
@@ -85,6 +97,46 @@ def test_a_delegated_child_never_inherits_them(gw):
         assert "ui_surfaces" not in enabled and "ui_canvas" not in enabled
         assert {"ui_surfaces", "ui_canvas"} <= set(disabled)  # and subtracted after any composite expands
         assert not (SURFACE_TOOLS & _names(enabled, disabled))
+    grant = VisualTargets(card="proof", canvas="plan", project_id="project", artifact_id="preview")
+    enabled, disabled = _resolve_child_toolsets(parent, None, "leaf", visual_targets=grant)
+    assert _names(enabled, disabled) == _names(["file", "terminal"]) | (SURFACE_TOOLS - {"ui_ask"})
+    enabled, disabled = _resolve_child_toolsets(parent, None, "leaf", visual_targets=VisualTargets(card="proof"))
+    assert SURFACE_TOOLS & _names(enabled, disabled) == {"ui_render"}
+
+
+@pytest.mark.parametrize("route, offered", [
+    ({}, True),  # inherits the parent's cloud route
+    ({"override_provider": "custom", "override_base_url": "http://127.0.0.1:1234/v1"}, False),  # LM Studio
+    ({"override_provider": "custom", "override_base_url": "http://studio.tail1234.ts.net:11434/v1"}, False),
+])
+def test_a_worker_on_a_local_model_is_not_offered_them_whatever_its_parent_grants(gw, monkeypatch, route, offered):
+    """surface-guardrails-and-baseline GB-D3 at build: the grant is dropped with the tools, the mock tools never."""
+    import socket
+    import threading
+    from unittest.mock import MagicMock, patch
+    from tools.delegate_tool import _build_child_agent
+    from tools.worker_visuals import VisualTargets
+
+    def _no_network(*_args, **_kwargs):
+        raise AssertionError("no network in this test")
+    monkeypatch.setattr(socket.socket, "connect", _no_network)
+    parent = MagicMock(base_url="https://openrouter.ai/api/v1", api_key="***", provider="openrouter",
+                       requested_provider="openrouter", api_mode="chat_completions", model="anthropic/claude-sonnet-4",
+                       enabled_toolsets=["file", "terminal", "ui_surfaces", "ui_canvas", "ui_mock"],
+                       disabled_toolsets=None, providers_allowed=None, providers_ignored=None, providers_order=None,
+                       provider_sort=None, _session_db=None, _delegate_depth=0, _active_children=[],
+                       _active_children_lock=threading.Lock(), _print_fn=None, tool_progress_callback=None)
+    grant = VisualTargets(card="proof", canvas="plan", project_id="project", artifact_id="preview")
+    with patch("run_agent.AIAgent") as built:
+        child = _build_child_agent(task_index=0, goal="Draw a preview", context=None, toolsets=None, model=None,
+                                   max_iterations=5, task_count=1, parent_agent=parent, visual_targets=grant, **route)
+    kwargs = built.call_args.kwargs
+    names = _names(kwargs["enabled_toolsets"], kwargs["disabled_toolsets"])
+    assert not {"mock_render", "mock_edit"} & names and "ui_mock" not in kwargs["enabled_toolsets"]
+    if offered:
+        assert SURFACE_TOOLS & names == SURFACE_TOOLS - {"ui_ask"} and child._visual_targets is grant
+    else:
+        assert not SURFACE_TOOLS & names and child._visual_targets is None
 
 
 def test_a_child_of_an_unrestricted_session_with_a_viewer_never_inherits_them(gw):
@@ -94,7 +146,7 @@ def test_a_child_of_an_unrestricted_session_with_a_viewer_never_inherits_them(gw
     parent = SimpleNamespace(enabled_toolsets=built, disabled_toolsets=None, valid_tool_names=_names(built))
     enabled, disabled = _resolve_child_toolsets(parent, None, "leaf")
     assert "terminal" in _names(enabled, disabled)
-    assert not (DELEGATE_BLOCKED_TOOLS & _names(enabled, disabled))  # the surface tools among them
+    assert not ((DELEGATE_BLOCKED_TOOLS | SURFACE_TOOLS) & _names(enabled, disabled))
 
 
 def test_a_background_side_agent_never_copies_them_from_its_parent(gw, monkeypatch):
@@ -146,3 +198,15 @@ def test_a_refresh_of_an_unrestricted_agent_keeps_what_it_was_built_with(gw):
     gw.advertise(surfaces=None)  # the viewer withdraws
     enabled, disabled = server._carry_surface_toolset(agent, None, None)
     assert _names(enabled, disabled) == _names(None) | SURFACE_TOOLS
+
+
+def test_a_drawing_viewer_without_the_opt_in_gets_no_export_tool(gw, monkeypatch):
+    from tools import design_artifact_od
+    from tools.registry import invalidate_check_fn_cache
+    monkeypatch.setattr(design_artifact_od, "design_config", dict)
+    invalidate_check_fn_cache()
+    gw.advertise(surfaces=canvas_tests.A2UI_ONLY)
+    enabled, disabled = server._surface_session_toolsets("ui-1", ["file", "terminal"], None)
+    names = _names(enabled, disabled)
+    assert {"ui_render", "ui_ask"} <= names and "design_artifact_export" not in names
+    assert "Durable documents" not in prompt_section(names)

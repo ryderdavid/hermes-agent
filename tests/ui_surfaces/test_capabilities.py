@@ -75,3 +75,15 @@ def test_several_capable_viewers_share_catalogs_and_the_smallest_limit():
     assert (support.viewers, support.capable) == (3, 2)
     disjoint = caps.viewer_support([_viewer(_a2ui(catalogs=(HERMES,))), tablet], "a2ui", "1.0")
     assert disjoint.can_draw and disjoint.catalogs == ()
+
+
+def test_only_a_viewer_that_draws_cards_gets_the_card_tools():
+    """A viewer that hosts only MCP App views (Hermes.app's desktop host) advertises surfaces but cannot draw
+    what ui_render writes, so the card tools are not offered to it (hermes-agent-dc5.18)."""
+    mcp_only = _viewer({"schema": 1, "renderers": {"mcp_app": {"versions": ["1"]}}})
+    assert caps.any_advertised([mcp_only])
+    assert not caps.draws_cards([mcp_only])
+    assert caps.draws_cards([mcp_only, _viewer(_a2ui())])
+    vega = _viewer({"schema": 1, "renderers": {"vega_lite": {"versions": ["5"]}}})
+    assert caps.draws_cards([vega])
+    assert not caps.draws_cards([_viewer(), mcp_only])

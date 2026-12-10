@@ -56,6 +56,7 @@ _AUX_TASKS: list[tuple[str, str, str]] = [
     ("approval", "Approval", "smart command approval"),
     ("mcp", "MCP", "MCP tool reasoning"),
     ("title_generation", "Title generation", "session titles"),
+    ("activity_summary", "Activity summary", "tool row purposes, improvement lessons"),
     ("review", "Review", "/review reviewer subagent"),
     ("memory_query_rewrite", "Memory query rewrite", "memory retrieval queries"),
     ("tts_audio_tags", "TTS audio tags", "Gemini TTS tag insertion"),
@@ -64,7 +65,9 @@ _AUX_TASKS: list[tuple[str, str, str]] = [
     ("kanban_decomposer", "Kanban decomposer", "task decomposition"),
     ("profile_describer", "Profile describer", "auto profile descriptions"),
     ("curator", "Curator", "skill-usage review pass"),
-    ("group_router", "Group router", "who answers in auto-routed Group Chats")]
+    ("group_router", "Group router", "who answers in auto-routed Group Chats"),
+    ("assist_judge", "Assist judge", "prompt triage: quick model or main, topic drift"),
+    ("assist_write", "Assist writer", "branch summaries, wiki capture, mind maps")]
 
 # Special non-auxiliary task surfaced in the same picker: subagent delegation. Routing lives
 # under top-level `delegation.*` (NOT `auxiliary.delegation`) because delegate_task spawns full
@@ -704,8 +707,10 @@ def _prompt_api_key(pconfig, existing_key: str, provider_id: str = "", existing_
     [C]lear when a key exists (a malformed paste is recoverable without editing ``.env``).
     Returns ``(resolved_key, abort)``; ``abort=True`` means the caller must ``return`` at once."""
     from hermes_cli.auth import LMSTUDIO_NOAUTH_PLACEHOLDER
-    from hermes_cli.config import save_env_value
+    from hermes_cli.config import plaintext_env_key_refusal, save_env_value
     key_env = pconfig.api_key_env_vars[0] if pconfig.api_key_env_vars else ""
+    # GR14: a key that may not live in .env is refused before the user pastes it.
+    refusal = plaintext_env_key_refusal(key_env) if key_env else None
 
     def _prompt_new_key(*, allow_lmstudio_default: bool) -> str:
         lmstudio_default = provider_id == "lmstudio" and allow_lmstudio_default
@@ -723,6 +728,9 @@ def _prompt_api_key(pconfig, existing_key: str, provider_id: str = "", existing_
     if not existing_key:
         print(f"No {pconfig.name} API key configured.")
         if not key_env:
+            return "", True
+        if refusal:
+            print(refusal)
             return "", True
         new_key = _prompt_new_key(allow_lmstudio_default=True)
         if not new_key:
@@ -745,6 +753,9 @@ def _prompt_api_key(pconfig, existing_key: str, provider_id: str = "", existing_
     choice = _ask(menu, raw=True, cancel_msg="", on_cancel="k").lower()
 
     if choice.startswith("r"):
+        if refusal:
+            print(f"  {refusal}")
+            return existing_key, False
         new_key = _prompt_new_key(allow_lmstudio_default=False)
         if not new_key:
             _say("  No change.", "")

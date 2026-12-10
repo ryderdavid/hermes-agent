@@ -63,6 +63,41 @@ def test_cron_tick_homes_include_active_named_host(tmp_path, monkeypatch):
     assert cron_by_name["host"] == default_home / "profiles" / "host"
 
 
+def test_standalone_gateway_cron_ticks_only_its_own_profile(tmp_path, monkeypatch):
+    """A ``gateway.standalone: true`` profile's gateway (e.g. the epic-test gateway) must not
+    tick ``default`` or any other profile: the host gateway owns those stores (hermes-agent-dkt.74,
+    which logged ``will tick 2 profile(s): ['default', 'epic-test']``)."""
+    monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path)
+    default_home = tmp_path / ".hermes"
+    (default_home / "profiles" / "worker").mkdir(parents=True)
+    (default_home / "profiles" / "worker" / "config.yaml").write_text("{}\n")
+    side = default_home / "profiles" / "side"
+    side.mkdir(parents=True)
+    (side / "config.yaml").write_text("gateway:\n  standalone: true\n")
+    monkeypatch.setenv("HERMES_HOME", str(side))
+
+    import gateway.run as gateway_run
+
+    for multiplex in (False, True):
+        cron_homes = gateway_run._cron_tick_profile_homes(GatewayConfig(multiplex_profiles=multiplex))
+        assert cron_homes == [("side", side)], multiplex
+
+
+def test_non_standalone_named_gateway_cron_set_unchanged(tmp_path, monkeypatch):
+    """Control: without ``standalone`` a named launch profile keeps the historical tick set."""
+    monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path)
+    default_home = tmp_path / ".hermes"
+    named = default_home / "profiles" / "named"
+    named.mkdir(parents=True)
+    (named / "config.yaml").write_text("{}\n")
+    monkeypatch.setenv("HERMES_HOME", str(named))
+
+    import gateway.run as gateway_run
+
+    names = [n for n, _h in gateway_run._cron_tick_profile_homes(GatewayConfig(multiplex_profiles=False))]
+    assert names == ["default", "named"]
+
+
 class TestNamedProfileMultiplexerGuard:
     """_guard_named_profile_under_multiplexer is inert unless all conditions hold."""
 

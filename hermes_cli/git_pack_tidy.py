@@ -358,10 +358,10 @@ def _take_lock(git_dir: Path) -> Optional[int]:
 
 def tidy_partial_clone_packs(repo_root: Path, *, budget_seconds: float = TIDY_BUDGET_SECONDS) -> TidyResult:
     """Spend at most ``budget_seconds`` erasing redundant and merging small promisor packs. Never raises."""
-    from hermes_cli.gitlock import _partial_clone_filter
+    from hermes_cli.gitlock import _partial_clone_filter, git_dirs
 
     result = TidyResult()
-    pack_dir = Path(repo_root) / ".git" / "objects" / "pack"
+    pack_dir = git_dirs(Path(repo_root))[1] / "objects" / "pack"  # linked worktrees: the common dir
     try:
         if not pack_dir.is_dir() or _partial_clone_filter(repo_root, creationflags=windows_hide_flags()) is None:
             return result

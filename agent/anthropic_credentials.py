@@ -553,11 +553,27 @@ def _write_claude_code_credentials(
     except (OSError, ValueError) as e:
         logger.error("Failed to write refreshed credentials to %s: %s", cred_path, e)
         raise CredentialPersistError(cred_path, e) from e
-    oauth_data: dict[str, Any] = {"accessToken": access_token, "refreshToken": refresh_token, "expiresAt": expires_at_ms}
+    # Rotate the token triple over the record that is already there, keeping its metadata (scopes,
+    # subscriptionType, rateLimitTier ...). On macOS a normal Claude Code login has no file at all,
+    # only the Keychain item: a file made from the triple alone has no scopes, and Claude Code then
+    # reports "Not logged in". So with no record in the file, start from the Keychain item that
+    # held the pair just spent (a different pair there is a different login; leave it out).
+    previous = existing.get("claudeAiOauth") if isinstance(existing, dict) else None
+    if not isinstance(previous, dict):
+        if not isinstance(existing, dict):
+            existing = {}
+        previous = {}
+        keychain = (_read_claude_code_keychain_payload() or {}).get("claudeAiOauth")
+        if (isinstance(keychain, dict) and spent_refresh_token
+                and keychain.get("refreshToken") == spent_refresh_token):
+            previous = keychain
+    oauth_data: dict[str, Any] = dict(previous)
+    oauth_data.update({"accessToken": access_token, "refreshToken": refresh_token, "expiresAt": expires_at_ms})
     if scopes is not None:
         oauth_data["scopes"] = scopes
-    elif "claudeAiOauth" in existing and "scopes" in existing["claudeAiOauth"]:
-        oauth_data["scopes"] = existing["claudeAiOauth"]["scopes"]
+    if not oauth_data.get("scopes"):
+        logger.warning("Refreshed Claude Code credentials carry no scopes; Claude Code may report "
+                       "'Not logged in' until `claude auth login` is run")
     existing["claudeAiOauth"] = oauth_data
     _commit_private_json(cred_path, existing, "credentials")
     _mirror_claude_code_credentials_to_keychain(

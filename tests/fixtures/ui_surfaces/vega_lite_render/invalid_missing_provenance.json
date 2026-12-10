@@ -1,0 +1,39 @@
+{
+  "_comment": "The wrapper leaves out provenance and as_of. A Vega-Lite view says where its numbers come from, as a Chart does; nothing is stored or sent.",
+  "viewer_surfaces": {
+    "schema": 1,
+    "renderers": {
+      "a2ui": {
+        "versions": [
+          "1.0"
+        ],
+        "catalogs": [
+          "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json"
+        ]
+      },
+      "vega_lite": {
+        "versions": [
+          "5"
+        ]
+      }
+    },
+    "max_payload_bytes": 262144
+  },
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "bench_heatmap",
+    "title": "Median time by suite and runtime",
+    "fallback_text": "pypy is fastest on every suite: parse 38 ms, render 104 ms, sync 69 ms; graalpy is slowest (measured 2026-12-07 14:02 UTC).",
+    "vega_lite": "{\"unit\": \"ms\", \"spec\": {\"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\", \"width\": 300, \"height\": 200, \"data\": {\"values\": [{\"suite\": \"parse\", \"runtime\": \"cpython 3.14\", \"ms\": 41}, {\"suite\": \"parse\", \"runtime\": \"pypy 7.4\", \"ms\": 38}, {\"suite\": \"parse\", \"runtime\": \"graalpy 25\", \"ms\": 52}, {\"suite\": \"render\", \"runtime\": \"cpython 3.14\", \"ms\": 120}, {\"suite\": \"render\", \"runtime\": \"pypy 7.4\", \"ms\": 104}, {\"suite\": \"render\", \"runtime\": \"graalpy 25\", \"ms\": 131}, {\"suite\": \"sync\", \"runtime\": \"cpython 3.14\", \"ms\": 75}, {\"suite\": \"sync\", \"runtime\": \"pypy 7.4\", \"ms\": 69}, {\"suite\": \"sync\", \"runtime\": \"graalpy 25\", \"ms\": 88}]}, \"mark\": \"rect\", \"encoding\": {\"x\": {\"field\": \"runtime\", \"type\": \"nominal\", \"title\": null}, \"y\": {\"field\": \"suite\", \"type\": \"nominal\", \"title\": null}, \"color\": {\"field\": \"ms\", \"type\": \"quantitative\", \"title\": \"Median (ms)\"}}}}"
+  },
+  "expect": {
+    "ok": false,
+    "reason": "missing_provenance",
+    "tool_result": {
+      "error": "The Vega-Lite view has no provenance or as_of. It says where its numbers come from (provenance: measured, estimated or illustrative), their unit and when they were read (as_of), as a Chart does.",
+      "reason": "missing_provenance"
+    },
+    "stored": false,
+    "events": []
+  }
+}

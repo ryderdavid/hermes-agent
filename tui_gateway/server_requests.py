@@ -373,6 +373,20 @@ def cancel(sid: str | None = None, reason: str = "interrupted", *, method: str |
     with _lock:
         targets = [req for req in _open.values()
                    if (sid is None or req.sid == sid) and (method is None or req.method == method)]
+    return _withdraw(targets, reason)
+
+
+def cancel_matching(method: str, param: str, value: Any, reason: str = "answered") -> int:
+    """Withdraw open *method* requests whose ``params[param] == value``: the question was answered by
+    another route (an RPC carrying the same domain id), so nothing should keep waiting on the frame."""
+    with _lock:
+        targets = [req for req in _open.values() if req.method == method and req.params.get(param) == value]
+    return _withdraw(targets, reason)
+
+
+def _withdraw(targets: list[ServerRequest], reason: str) -> int:
+    with _lock:
+        targets = [req for req in targets if _open.get(req.id) is req]
         for req in targets:
             _open.pop(req.id, None)
             if req.qids is not None:

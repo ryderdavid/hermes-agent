@@ -669,3 +669,17 @@ export interface SpawnTreeLoadResponse {
   started_at?: null | number
   subagents?: unknown[]
 }
+
+// ── Keys (openspec keys-settings): credential slots; no result ever carries a key value ──
+export type {
+  KeysChallengeResult,
+  KeysListResult,
+  KeySlot,
+  KeySlotOwnerKind,
+  KeySlotStatus,
+  KeysMoveResult,
+  KeysRemoveResult,
+  KeysSignInResult,
+  KeysTestResult,
+  KeysWriteResult
+} from './gateway-contract.generated.js'

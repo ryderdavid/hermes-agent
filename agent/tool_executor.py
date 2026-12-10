@@ -34,7 +34,7 @@ from agent.compression_marker import _COMPRESSION_MARKER_PREFIX
 from agent.interrupt_control import _REASON_USER_INTERRUPT, interrupt_skip_wording
 from agent.message_sanitization import coalesce_tool_call_id
 from agent.onboarding import observe_tool_result as observe_onboarding_result
-from agent import plugin_live_notes
+from agent import plugin_live_notes, step_narration
 from agent.lsp import deferred as lsp_deferred
 from agent.prompt_cache_scope import conversation_id
 from agent.inline_tool_executors import (
@@ -448,12 +448,20 @@ class _ParsedCall:
         return _ToolCallRef(self.name, self.args, task_id, _pairing_tool_call_id(self.tool_call), self.middleware_trace)
 
 
-def _parse_tool_call(agent, tool_call, *, flatten_probe: bool = False) -> _ParsedCall:
+def _parse_tool_call(agent, tool_call, *, flatten_probe: bool = False, run_worker_policy: bool = True) -> _ParsedCall:
+    """``run_worker_policy=False``: a side-effect-free parse (grouping only); the call is parsed
+    again with the policy before it runs, so refusals are checked and recorded once."""
     name = _canonical_tool_name(tool_call.function.name)
     args, parse_error = _parse_tool_arguments(tool_call.function.arguments)
     scope_block = None
     if parse_error is None:
         name, args, scope_block = _unwrap_tool_search_call(agent, name, args, flatten_probe=flatten_probe)
+    if scope_block is None and run_worker_policy:
+        # Epic-run workers reach only their allowlist (beads-epic-runner Decision 15); this is the
+        # one parse step every agent-loop dispatch path (inline, delegate, memory, registry) shares.
+        # Allowlisted calls still meet the fixed hard denies (Durability Decision 5).
+        from tools.run_worker_policy import refuse_if_not_allowed
+        scope_block = refuse_if_not_allowed(name, args if parse_error is None else None)
     return _ParsedCall(tool_call, name, args, [], parse_error, scope_block)
 
 
@@ -1148,6 +1156,7 @@ def _commit_tool_result(
     # A plugin that went live during this turn, and late LSP verdicts on this session's earlier edits,
     # are told on this new row (outside any untrusted-data wrapper).
     lsp_deferred.forward_to_agent(agent)
+    step_narration.before_tool_result(agent)
     plugin_live_notes.attach_to_tool_message(agent, tool_message)
     # Prepare presentation data before the append. The emitting completion callback
     # stays below the durability fence; raw tool/model content remains unchanged.

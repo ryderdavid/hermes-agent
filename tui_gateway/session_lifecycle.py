@@ -644,6 +644,9 @@ def _pop_session_by_id(sid: str) -> dict | None:
     return session
 
 
+_ANTIGRAVITY_CHAT_CLOSE_REASONS = {"tui_close": "chat_closed", "tui_shutdown": "shutdown"}
+
+
 def _teardown_popped_session(session: dict | None, *, end_reason: str = "tui_close") -> bool:
     """Finish a close after the caller has atomically detached the session."""
     if session is None:
@@ -660,6 +663,12 @@ def _teardown_popped_session(session: dict | None, *, end_reason: str = "tui_clo
             logger.debug("failed waiting for session turn thread", exc_info=True)
     if end_reason != "tui_shutdown":
         _settle_isolated_turn_before_close(session)
+    if end_reason in _ANTIGRAVITY_CHAT_CLOSE_REASONS:
+        # The chat was closed, or the gateway stops: its Antigravity session closes at once. A dropped or
+        # evicted viewer leaves it parked on its own idle clock (gemini-chat-routes GR3).
+        with contextlib.suppress(Exception):
+            from agent.antigravity_chat import close_chat_session
+            close_chat_session(session.get("session_key"), _ANTIGRAVITY_CHAT_CLOSE_REASONS[end_reason])
     try:
         _teardown_session(session, end_reason=end_reason)
     finally:

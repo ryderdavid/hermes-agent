@@ -18,7 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import Any, Callable, NamedTuple, Optional
 from agent.secret_scope import get_secret_str
 from hermes_cli.urllib_security import url_origin
 
@@ -498,12 +498,14 @@ def ensure_lmstudio_model_loaded(
     timeout: float = 120.0,
     *,
     return_load_result: bool = False,
+    loader: Optional[Callable[..., tuple[bool, Optional[float]]]] = None,
 ) -> Optional[int] | LMStudioLoadResult:
     """Ensure ``model`` is loaded and return verified runtime context.
 
     Existing loaded-instance context is authoritative. Cold loads omit ``context_length`` unless the
     caller supplied an explicit override; the returned context comes from LM Studio's echoed or
-    refreshed state."""
+    refreshed state. ``loader(model, context_length, label)`` replaces the load endpoint for a cold
+    load whose progress a gateway turn shows (``agent.lmstudio_progress.preload_progress``)."""
     from hermes_cli.models import _urlopen_model_catalog_request
 
     def _result(context_length: Optional[int], *, load_attempted: bool = False, rejected: bool = False):
@@ -532,6 +534,21 @@ def ensure_lmstudio_model_loaded(
     loaded_instances = target_entry.get("loaded_instances")
     if not isinstance(loaded_instances, list) or loaded_instances:
         return _result(None)
+
+    if loader is not None:
+        label = target_entry.get("display_name") if isinstance(target_entry.get("display_name"), str) else None
+        try:
+            loaded, _seconds = loader(model, explicit_context, label)
+        except InterruptedError:
+            raise
+        except Exception:
+            loaded = False
+        if loaded:
+            refreshed_models = _lmstudio_raw_models_or_none(api_key, base_url, 10)
+            if refreshed_models is None:
+                return _result(None, load_attempted=True)
+            return _result(_lmstudio_loaded_context(_lmstudio_entry_for(refreshed_models, model)), load_attempted=True)
+        # The native stream did not load it (older server, refused request): the load endpoint below.
 
     load_payload: dict[str, Any] = {"model": model, "echo_load_config": True}
     if explicit_context is not None:

@@ -104,7 +104,7 @@ def _refusal(refused, envelope_reader) -> str:
     return tool_error(message, reason=reason, **data)
 
 
-def canvas_edit_tool(args: dict) -> str:
+def canvas_edit_tool(args: dict, *, task_id: str | None = None) -> str:
     """Edit through the gateway serving this session; every refusal is a tool error the model can act on."""
     from agent.delegation_context import is_delegated_child_context
     from tools.approval_context import _approval_tool_call_id
@@ -112,19 +112,26 @@ def canvas_edit_tool(args: dict) -> str:
     from ui_surfaces.canvas_service import EditRefused
     from ui_surfaces.runtime import canvas_editor
 
+    options = {}
+    tool_call_id = _approval_tool_call_id.get() or None
     if is_delegated_child_context():
-        return tool_error("canvas_edit draws in the user's chat; a background thread has none. Report in text.")
+        from tools.worker_visuals import worker_destination
+        destination = worker_destination(task_id)
+        if destination is None or not destination[0].canvas or args.get("surface") != destination[0].canvas:
+            return tool_error("A background thread may only publish to its assigned canvas in the originating chat.")
+        options = {"worker_target": destination[1]}
+        tool_call_id = None
     if (editor := canvas_editor()) is None:
         return tool_error("This chat cannot show a canvas. Answer in text.")
     try:
         call = _arguments(args)
-        edit, envelope, viewer_can_draw = editor(call, _approval_tool_call_id.get() or None)
+        edit, envelope, viewer_can_draw = editor(call, tool_call_id, **options)
     except EditRefused as refused:
         return tool_error(refused.message, reason=refused.code)
     except canvas.CanvasRefused as refused:
         def current_elements() -> list:
             try:  # a read (no operations) of the same canvas
-                _edit, now, _draws = editor({"surface": call.get("surface"), "ops": []}, None)
+                _edit, now, _draws = editor({"surface": call.get("surface"), "ops": []}, None, **options)
             except (EditRefused, canvas.CanvasRefused):
                 return []
             return now["payload"]["document"]["elements"]
@@ -147,5 +154,5 @@ def canvas_edit_tool(args: dict) -> str:
 
 registry.register(
     name="canvas_edit", toolset="ui_canvas", schema=CANVAS_EDIT_SCHEMA,
-    handler=lambda args, **kw: canvas_edit_tool(args), emoji="🗺️",
+    handler=lambda args, **kw: canvas_edit_tool(args, task_id=kw.get("task_id")), emoji="🗺️",
 )

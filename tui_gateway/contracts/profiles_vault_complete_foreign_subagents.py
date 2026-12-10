@@ -14,8 +14,10 @@ from typing import Literal
 from pydantic import Field
 
 from .base import JsonValue, Params, Result, WireEnum
-from .common import OpenModel, ProfileParams, SessionParams, SubagentStatus
+from .common import (OpenModel, ProfileParams, SessionParams, SubagentPlanStep, SubagentStatus, TranscriptMessage,
+                     WorkerRuntime)
 from .config_free_tier_control import ModelOptionProvider
+from .events import ModelRun, ToolStep
 from .registry import method
 
 # ── completions / paste / model keys (methods_complete) ───────────────────────────────────────
@@ -668,6 +670,18 @@ class PendingThreadQuestion(Result):
     expires_at: float
 
 
+class WorkerState(WireEnum):
+    """An external-runtime worker's observed state (``agent/antigravity_worker.py``), alongside the unchanged
+    ``status``: an idle worker is ``status: completed`` + ``worker_state: idle`` until its session closes."""
+
+    unavailable = "unavailable"
+    starting = "starting"
+    active = "active"
+    waiting = "waiting"
+    idle = "idle"
+    terminal = "terminal"
+
+
 class SubagentSnapshot(Result):
     """``methods_subagents._SUBAGENT_SNAPSHOT_FIELDS`` projection of one live child record."""
 
@@ -686,6 +700,20 @@ class SubagentSnapshot(Result):
     child_session_id: str | None = None
     #: Set while the child waits for an answer: the thread "needs you".
     pending_question: PendingThreadQuestion | None = None
+    #: External-runtime workers only: observed state next to the unchanged ``status``.
+    worker_state: WorkerState | None = None
+    #: Runtime identity and model/effort provenance (external workers and native children).
+    runtime: WorkerRuntime | None = None
+    #: External-runtime workers only: the latest plan the worker reported; absent until it reports one.
+    plan: list[SubagentPlanStep] | None = None
+    #: The worker's model-made title (hermes-agent-1ag.15); absent until generated.
+    title: str | None = None
+    #: Running only: the step the worker's current batch belongs to; absent before its first batch.
+    step: ToolStep | None = None
+    #: Running only: the present-tense purpose of the call running now; absent between calls.
+    running_purpose: str | None = None
+    #: Each ``model_cli.py run`` the worker made so far: requested vs served model (hermes-agent-1ag.27).
+    model_runs: list[ModelRun] | None = None
 
 
 class FailedDelegation(Result):
@@ -698,6 +726,33 @@ class FailedDelegation(Result):
     error: str | None = None
     dispatched_at: float | None = None
     completed_at: float | None = None
+    #: The worker, when its stored result names it: a client folds this row into that thread (hmy-7djd).
+    subagent_id: str | None = None
+    child_session_id: str | None = None
+
+
+class FinishedWorker(Result):
+    """``async_delegation.finished_workers_for_session`` row: one ended worker of this session, newest run only
+    (hmy-7djd). ``started_at`` is the run's dispatch; ``child_session_id`` is its stored transcript (None for a
+    result written before the locator was recorded)."""
+
+    subagent_id: str
+    delegation_id: str
+    task_index: int = 0
+    goal: str = ""
+    status: str
+    tool_count: int = 0
+    duration_seconds: float | None = None
+    model: str | None = None
+    started_at: float | None = None
+    completed_at: float | None = None
+    child_session_id: str | None = None
+    #: The worker session's model-made title (hermes-agent-1ag.15); absent while it has only the placeholder.
+    title: str | None = None
+    #: The first sentence of the worker's final summary (at most 140 chars); absent without a summary.
+    result_line: str | None = None
+    #: Each ``model_cli.py run`` the worker made: requested vs served model (hermes-agent-1ag.27).
+    model_runs: list[ModelRun] | None = None
 
 
 class QueuedContinuation(Result):
@@ -710,11 +765,13 @@ class QueuedContinuation(Result):
 
 class SubagentListResult(Result):
     """``delegations``: recently failed async delegation tasks for the session (durable store), newest first.
-    ``queued``: this session's ``subagent.continue`` follow-ups still waiting for a slot, oldest first."""
+    ``queued``: this session's ``subagent.continue`` follow-ups still waiting for a slot, oldest first.
+    ``finished``: this session's ended workers (durable store, newest first), excluding any listed live."""
 
     subagents: list[SubagentSnapshot] = Field(default_factory=list)
     delegations: list[FailedDelegation] = Field(default_factory=list)
     queued: list[QueuedContinuation] = Field(default_factory=list)
+    finished: list[FinishedWorker] = Field(default_factory=list)
 
 
 method("subagent.list", params=SessionParams, result=SubagentListResult,
@@ -760,6 +817,46 @@ class SubagentTailResult(Result):
 
 method("subagent.tail", params=SubagentIdParams, result=SubagentTailResult,
        doc="Last 16KB of an owned child's live transcript.")
+
+
+class SubagentLiveTool(Result):
+    """A call the worker started whose result row is not stored yet (``tools/delegate_tool_activity.py``)."""
+
+    tool_id: str
+    name: str
+    context: str = ""
+    args: dict[str, JsonValue] | None = None
+    purpose: str | None = None
+    step: ToolStep | None = None
+
+
+class SubagentTranscriptLive(Result):
+    """Running workers only: the step its current batch belongs to and its running calls."""
+
+    step: ToolStep | None = None
+    tools: list[SubagentLiveTool] = Field(default_factory=list)
+
+
+class SubagentTranscriptResult(Result):
+    """``messages`` is ``session.history``'s projection of the worker's stored rows (tool rows carry ``purpose``,
+    ``purpose_done`` and ``step``). ``available`` is false, with empty lists, when nothing can be read: an unknown
+    or foreign worker, or one with no stored session yet. ``title`` is the generated title, null until there is
+    one."""
+
+    subagent_id: str
+    available: bool = False
+    status: Literal["running", "completed", "failed", "interrupted"] | None = None
+    title: str | None = None
+    child_session_id: str | None = None
+    messages: list[TranscriptMessage] = Field(default_factory=list)
+    live: SubagentTranscriptLive = Field(default_factory=SubagentTranscriptLive)
+    #: Each ``model_cli.py run`` the worker read a report of: requested vs served model (hermes-agent-1ag.27).
+    model_runs: list[ModelRun] | None = None
+
+
+method("subagent.transcript", params=SubagentIdParams, result=SubagentTranscriptResult,
+       doc="A worker's projected transcript plus its running calls: running workers by the subagent.tail rule, "
+           "finished ones among this session's finished rows. Advertised as threads.transcript.")
 
 
 class ReplyAuthor(WireEnum):

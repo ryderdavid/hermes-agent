@@ -695,6 +695,17 @@ class PluginContext(PluginCapabilityCtxMixin):
         _facade().logger.debug("Plugin %s registered %d redaction pattern(s)", self.manifest.name, count)
         return count
 
+    def register_credential_slot(self, name: str, *, display_name: Optional[str] = None) -> PluginRegistration:
+        """Declare that this plugin needs the key held in env var ``name``: it is listed on Settings › Keys
+        (``keys.list``) with its status, and set there like any other key. Raises ``ValueError`` for a
+        name that is not an environment variable name. Never pass the key itself."""
+        from agent.credential_slots import register_plugin_slot
+        try:
+            release = register_plugin_slot(self.plugin_id, name, display_name=display_name)
+        except ValueError as exc:
+            raise self._refuse(f"credential slot {name!r} ({exc})") from None
+        return self._track("credential_slot", str(name), release)
+
     def register_locale(
         self, lang: str, source: str | Path | Mapping[str, Any], *, endonym: Optional[str] = None,
         rtl: bool = False, surface: str = "core",

@@ -24,13 +24,26 @@ from agent.turn_truncation import boosted_output_cap
 logger = logging.getLogger("agent.conversation_loop")
 
 
-def _anchors_current_turn(messages: Any, idx: Any, user_message: Any) -> bool:
-    """True when ``messages[idx]`` is this turn's user row (verbatim, or its user-originated view)."""
+def _anchors_current_turn(
+    messages: Any,
+    idx: Any,
+    user_message: Any,
+    *,
+    admission_id: Any = None,
+) -> bool:
+    """True when ``messages[idx]`` is this turn's user row (by admission_id, verbatim, or user-originated view)."""
+    from agent.message_integrity import message_matches_admission
+    from agent.prompt_builder import STEER_DISPLAY_KIND
+
     if not isinstance(idx, int) or not 0 <= idx < len(messages):
         return False
     msg = messages[idx]
     if not (isinstance(msg, dict) and msg.get("role") == "user"):
         return False
+    if msg.get("display_kind") == STEER_DISPLAY_KIND:
+        return False
+    if admission_id and message_matches_admission(msg, admission_id):
+        return True
     if msg.get("content") == user_message:
         return True
     from agent.context_compressor import user_originated_turn_view
@@ -55,12 +68,13 @@ def _maybe_inject_iteration_budget_warning(agent: Any, messages: Any) -> bool:
         return False
 
     ratio = getattr(agent, "budget_warning_ratio", None)
-    kanban_worker = (
-        bool(os.environ.get("HERMES_KANBAN_TASK"))
-        and is_dispatcher_owned_worker_context()
-        and "kanban_complete" in getattr(agent, "valid_tool_names", ())
-    )
-    if ratio is None and kanban_worker:
+    tool_names = getattr(agent, "valid_tool_names", ())
+    dispatcher_worker = bool(os.environ.get("HERMES_KANBAN_TASK")) and is_dispatcher_owned_worker_context()
+    kanban_worker = dispatcher_worker and "kanban_complete" in tool_names
+    # A run card's worker (hermes-agent-dkt.17) has no kanban toolset; it ends with the run handoff.
+    from tools.run_worker_policy import RUN_HANDOFF_TOOL, run_worker_active
+    run_worker = dispatcher_worker and (RUN_HANDOFF_TOOL in tool_names or run_worker_active())
+    if ratio is None and (kanban_worker or run_worker):
         ratio = 0.9
     budget = getattr(agent, "iteration_budget", None)
     if (
@@ -75,7 +89,13 @@ def _maybe_inject_iteration_budget_warning(agent: Any, messages: Any) -> bool:
     notice = ITERATION_BUDGET_WARNING_TEMPLATE.format(
         used=budget.used, maximum=budget.max_total
     )
-    if kanban_worker:
+    if run_worker:
+        notice += (
+            " While tools are still available, finish the deliverable and call "
+            "epic_run_handoff with your summary and per-criterion evidence when the work is "
+            "verified; do not commit (the runner does) and never call kanban_complete."
+        )
+    elif kanban_worker:
         notice += (
             " While tools are still available, call kanban_complete only if all task "
             "requirements are verified, or kanban_request_review if it is ready for "
@@ -245,7 +265,12 @@ def prepare_iteration(
     # tool rows: prefix canonicalization then drops the assistant tool_call whose result fell past the
     # split, the orphaned result is sanitized away, and the model silently loses tool output that
     # state.db still holds. A valid index always lands on this turn's user row; re-anchor otherwise.
-    if user_message is not None and not _anchors_current_turn(messages, current_turn_user_idx, user_message):
+    if user_message is not None and not _anchors_current_turn(
+        messages,
+        current_turn_user_idx,
+        user_message,
+        admission_id=getattr(agent, "_persist_user_message_admission_id", None),
+    ):
         _reanchored_idx = _reanchor(agent, messages, user_message)
         request_logger.info(
             "Re-anchored stale current_turn_user_idx %s -> %s (session=%s)",

@@ -30,8 +30,10 @@ _TRANSIENT_RPC_REASONS = frozenset({'runtime_draining', 'runtime_retired'})
 # discovery or the ticket fetch): a reset or half-written answer, or a replaced owner refusing a
 # stale instance. Unsafe nodes or peers, a refused authorization, a bad pointer or a failed start
 # stay final.
+# A profile whose gateway only its own launcher starts (``gateway.on_demand_start: false``) is the
+# same host condition: wait for its operator to start it.
 _RESTART_CONTROL_REASONS = frozenset({'invalid_control_peer', 'incomplete_control_response',
-                                      'invalid_control_response'})
+                                      'invalid_control_response', 'on_demand_start_refused'})
 # Past the board lock wait: the owner's session setup and receipt before and after the write.
 ADMISSION_ANSWER_MARGIN_S = 60.0
 

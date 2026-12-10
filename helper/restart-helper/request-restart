@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Ask the Hermes restart helper to restart a service, and optionally wait for the outcome.
+
+This client only writes a small JSON request into the helper's private spool and reads the
+result file the helper writes back. It runs nothing else: the helper daemon, a separate
+launchd job, validates the request and does the work.
+
+Examples:
+    python3 request-restart --target gateway --reason "deployed v0.23.0-you.4" --wait
+    python3 request-restart --target both --expected-ref release --wait
+    python3 request-restart --status <request id>
+
+Exit codes: 0 submitted (or succeeded with --wait/--status), 1 rejected/failed/timed out,
+2 bad arguments, 3 no final result before --timeout (read it later with --status).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+from restart_helper_protocol import (  # noqa: E402
+    TARGETS,
+    TERMINAL_STATES,
+    HelperPaths,
+    InvalidRequest,
+    build_request,
+    default_hermes_home,
+    read_result,
+    submit_request,
+)
+
+EXIT_OK = 0
+EXIT_UNSUCCESSFUL = 1
+EXIT_USAGE = 2
+EXIT_NO_RESULT = 3
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Request a restart from the Hermes restart helper.")
+    parser.add_argument("--target", choices=TARGETS, help="service(s) to restart")
+    parser.add_argument("--reason", default="", help="free text recorded in the result and audit log")
+    parser.add_argument("--requested-by", default="agent", help="who is asking (recorded only)")
+    parser.add_argument("--expected-sha", help="refuse unless the checkout HEAD is this full SHA")
+    parser.add_argument("--expected-ref", help="refuse unless HEAD is this branch or carries this tag")
+    parser.add_argument("--wait", action="store_true", help="wait for the final result and print it")
+    parser.add_argument("--timeout", type=float, default=1200.0, help="seconds to wait with --wait")
+    parser.add_argument("--status", metavar="ID", help="print the current result for a request id")
+    parser.add_argument("--hermes-home", type=Path, help="defaults to $HERMES_HOME")
+    return parser
+
+
+def _print(payload: dict) -> None:
+    print(json.dumps(payload, indent=2, sort_keys=True))
+
+
+def _exit_code_for(result: dict) -> int:
+    return EXIT_OK if result.get("state") == "succeeded" else EXIT_UNSUCCESSFUL
+
+
+def _wait_for_result(paths: HelperPaths, request_id: str, timeout: float) -> int:
+    deadline = time.monotonic() + timeout
+    while True:
+        result = read_result(paths, request_id)
+        if result and result.get("state") in TERMINAL_STATES:
+            _print(result)
+            return _exit_code_for(result)
+        if time.monotonic() >= deadline:
+            _print({"id": request_id, "state": (result or {}).get("state", "submitted"),
+                    "detail": "no final result yet; check again with --status"})
+            return EXIT_NO_RESULT
+        time.sleep(1.0)
+
+
+def _show_status(paths: HelperPaths, request_id: str) -> int:
+    result = read_result(paths, request_id)
+    if result is None:
+        _print({"id": request_id, "state": "unknown", "detail": "no result recorded for this id"})
+        return EXIT_NO_RESULT
+    _print(result)
+    if result.get("state") not in TERMINAL_STATES:
+        return EXIT_NO_RESULT
+    return _exit_code_for(result)
+
+
+def main(argv=None) -> int:
+    args = _parser().parse_args(argv)
+    paths = HelperPaths.for_home(args.hermes_home or default_hermes_home())
+    if args.status:
+        return _show_status(paths, args.status)
+    if not args.target:
+        print("request-restart: --target is required (or use --status ID)", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        request = build_request(
+            args.target,
+            created_at=time.time(),
+            reason=args.reason,
+            requested_by=args.requested_by,
+            expected_sha=args.expected_sha,
+            expected_ref=args.expected_ref,
+        )
+    except InvalidRequest as exc:
+        print(f"request-restart: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    submit_request(paths, request)
+    _print({"id": request["id"], "state": "submitted", "target": request["target"],
+            "result_file": str(paths.result_path(request["id"]))})
+    if not args.wait:
+        return EXIT_OK
+    return _wait_for_result(paths, request["id"], args.timeout)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

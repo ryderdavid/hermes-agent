@@ -65,6 +65,19 @@ jobs:
       - name: Prepare locked Electron runtime
         run: node scripts/build/electron-runtime.mjs --source .
 
+      # openspec mcp-apps-host (design M7): the genUI D15 hostile page against a real MCP App view with real
+      # TCP and UDP listeners. Any open channel fails the build; mcp-app-gate.test.ts keeps MCP Apps off on
+      # an Electron this test has not passed on.
+      - name: MCP App hostile-page gate
+        working-directory: apps/desktop
+        run: xvfb-run -a --server-args="-screen 0 1280x1024x24" pnpm run test:mcp-app-hostile
+
+      # A real click or key press inside the view's out-of-process frame gives a fresh gesture age; events the
+      # view's own script makes never do (the mediator allows ui/message only right after a real gesture).
+      - name: MCP App gesture age
+        working-directory: apps/desktop
+        run: xvfb-run -a --server-args="-screen 0 1280x1024x24" pnpm run test:mcp-app-gesture
+
       # ── Build desktop app ─────────────────────────────────────────────
       # The Playwright step below runs `pnpm run build` before testing so
       # dist/ is always fresh — no separate build step needed here.

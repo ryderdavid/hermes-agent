@@ -32,12 +32,34 @@ class OuterErrorVerdict:
     final_response: Any
 
 
+def is_provider_or_transport_error(exc: BaseException) -> bool:
+    """True for an error a retry of the provider request may heal: an HTTP 408/429/5xx status
+    (on the error or its cause chain) or a network/timeout transport failure. Anything else
+    escaping Hermes's own code (ImportError, TypeError, ...) fails identically every time."""
+    from agent.error_classifier import (
+        _TRANSPORT_ERROR_TYPES, _TRANSPORT_TYPE_MARKERS, _extract_status_code,
+    )
+
+    status = _extract_status_code(exc)
+    if status is not None and (status in (408, 429) or 500 <= status < 600):
+        return True
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    name = type(exc).__name__
+    return name in _TRANSPORT_ERROR_TYPES or any(m in name for m in _TRANSPORT_TYPE_MARKERS)
+
+
 def handle_outer_loop_error(
     agent: Any, *, e: Any, _outer_error_count: Any, api_call_count: Any, messages: Any,
     conversation_history: Any, _turn_exit_reason: Any, failed: Any, final_response: Any,
+    in_tool_round: bool = False, in_text_reply: bool = False,
 ) -> OuterErrorVerdict:
     """Handle an exception that escaped the response-processing block. Shutdown and
-    local-processing errors are deterministic and end the turn; API-path errors retry until
+    local-processing errors are deterministic and end the turn; so does any non-transport
+    exception escaping the tool round (``in_tool_round``, hermes-agent-dkt.63) or the text
+    reply (``in_text_reply``, e.g. a ``_build_assistant_message`` crash, hermes-agent-dkt.66):
+    the provider call already succeeded, and retrying would only re-send that paid request
+    into the same local failure. Other API-path errors retry until
     ``min(_MAX_OUTER_LOOP_ERRORS, max_iterations)`` escaped exceptions. The assistant
     message is never appended here: a prefill/interim assistant may already be the tail
     (assistant→assistant); ``finalize_turn`` appends only when safe."""
@@ -100,8 +122,30 @@ def handle_outer_loop_error(
         tb_module_names & _API_CALL_MODULES
     )
 
+    # A tool call a tool handler fails is a tool RESULT and never gets here; only an exception
+    # escaping Hermes's tool-round machinery does. Provider/transport errors keep the retry, and
+    # an interrupt (e.g. during post-tool compression) keeps falling through to the interrupt exit.
+    # The text reply gets the same boundary: once the reply arrived, a local error finishing it
+    # fails identically on a re-sent request (session persistence swallows its own DB errors).
+    _after_reply = (
+        not _is_local_processing_error and not isinstance(e, InterruptedError)
+        and not is_provider_or_transport_error(e)
+    )
+    _is_tool_round_error = in_tool_round and _after_reply
+    _is_text_reply_error = in_text_reply and not in_tool_round and _after_reply
+
     if _is_local_processing_error:
         error_msg = f"Error during local message processing after API call #{api_call_count}: {e!s}"
+    elif _is_tool_round_error:
+        error_msg = (
+            f"Error while running the tool round after API call #{api_call_count}: "
+            f"{type(e).__name__}: {e!s}"
+        )
+    elif _is_text_reply_error:
+        error_msg = (
+            f"Error while finishing the reply after API call #{api_call_count}: "
+            f"{type(e).__name__}: {e!s}"
+        )
     else:
         error_msg = f"Error during API call #{api_call_count}: {e!s}"
     # Honor the _vprint contract: suppress_status_output silences hard failures;
@@ -147,6 +191,19 @@ def handle_outer_loop_error(
     # Local errors are deterministic: stop early instead of retrying until the budget is
     # gone; a small per-turn cap prevents infinite spinning.
     _outer_error_cap = min(_MAX_OUTER_LOOP_ERRORS, max(1, agent.max_iterations))
+    if _is_tool_round_error:
+        # Failed and NOT retryable (``tool_round_error`` in turn_failure_copy): kanban in-place
+        # recovery never re-enters the model for it; the dispatcher books one normal failure.
+        failed = True
+        _turn_exit_reason = f"tool_round_error({error_msg[:80]})"
+        final_response = site_copy("tool_round_error", detail=f"{type(e).__name__}: {short_detail(e)}")
+        return _verdict("break")
+    if _is_text_reply_error:
+        # Same verdict as the tool round: failed, NOT retryable (``text_reply_error``).
+        failed = True
+        _turn_exit_reason = f"text_reply_error({error_msg[:80]})"
+        final_response = site_copy("text_reply_error", detail=f"{type(e).__name__}: {short_detail(e)}")
+        return _verdict("break")
     if (
         _is_local_processing_error
         or api_call_count >= agent.max_iterations - 1

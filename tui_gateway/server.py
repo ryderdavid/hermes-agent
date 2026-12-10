@@ -623,11 +623,20 @@ def register_live_transport(transport: Transport | None) -> None:
             _live_transports.add(transport)
 
 
+# Called with each transport after it stopped being tracked (``methods_mcp_apps``: a desktop host left).
+_transport_gone_hooks: list = []
+
+
 def unregister_live_transport(transport: Transport | None) -> None:
     """Stop tracking a transport (call on disconnect). Idempotent."""
     with _live_transports_lock:
         _live_transports.discard(transport)
     _server_requests.forget(transport)
+    for hook in tuple(_transport_gone_hooks):  # iterate a snapshot
+        try:
+            hook(transport)
+        except Exception:  # a hook never breaks the disconnect teardown
+            logger.debug("transport-gone hook failed", exc_info=True)
 
 
 def _broadcast_global_event(event: str, payload: dict | None = None, *, skip=frozenset()) -> None:
@@ -1507,6 +1516,7 @@ def _session_info(agent, session: dict | None = None) -> dict:
         "tools": dict(mirror.get("tools") or {}) if isinstance(mirror.get("tools"), dict) else {},
         "skills": dict(mirror.get("skills") or {}) if isinstance(mirror.get("skills"), dict) else {},
         "cwd": cwd, "branch": git_probe.branch(cwd), "project": _project_info_for_cwd(cwd),
+        "scope": _session_scope_wire(session),
         "terminal_backend": _effective_terminal_backend(), "personality": str(personality or ""),
         "running": bool(sess.get("running")), "turn_started_at": _turn_started_at(session),
         "title": _session_live_title(sess, session_key) if session_key else "",
@@ -1547,7 +1557,10 @@ def _session_info(agent, session: dict | None = None) -> dict:
         info["update_command"] = recommended_update_command()
     if live_agent and (warn := _probe_credentials(agent)):
         info["credential_warning"] = warn
-    info.update(coordinator_mode=_coordinator_mode(sess), capabilities=[*THREAD_CAPABILITIES, *SURFACE_CAPABILITIES])  # methods_threads, methods_surfaces
+    # methods_threads, methods_surfaces, methods_session_branch, methods_prompt, methods_scope
+    info.update(coordinator_mode=_coordinator_mode(sess),
+                capabilities=[*THREAD_CAPABILITIES, *SURFACE_CAPABILITIES, *_surface_stream_capabilities(sess.get("agent") or agent),
+                              *BRANCH_CAPABILITIES, *PROMPT_CAPABILITIES, *SESSION_SCOPE_CAPABILITIES])
     return info
 
 
@@ -2018,7 +2031,7 @@ from . import (
     compute_host_bridge as _compute_host_bridge, session_workdir as _session_workdir,
     session_lifecycle as _session_lifecycle, session_reaper as _session_reaper,
     session_transports as _session_transports, prompt_turn as _prompt_turn, billing_view as _billing_view,
-    methods_bot_relay as _methods_bot_relay,
+    methods_bot_relay as _methods_bot_relay, methods_selfbuild as _methods_selfbuild,
     methods_complete as _methods_complete, methods_config as _methods_config,
     methods_config_set as _methods_config_set, methods_images as _methods_images,
     methods_profiles as _methods_profiles, methods_prompt as _methods_prompt, methods_session as _methods_session,
@@ -2030,7 +2043,10 @@ from . import (
     methods_display as _methods_display, methods_display_watch as _methods_display_watch,
     methods_onboarding as _methods_onboarding, methods_i18n as _methods_i18n, methods_machine as _methods_machine,
     methods_shared_metrics as _methods_shared_metrics, methods_plugin_catalog as _methods_plugin_catalog,
-    methods_threads as _methods_threads, methods_surfaces as _methods_surfaces, methods_canvas as _methods_canvas)
+    methods_threads as _methods_threads, methods_surfaces as _methods_surfaces, methods_canvas as _methods_canvas,
+    methods_project_board as _methods_project_board, methods_scope as _methods_scope, methods_mock as _methods_mock,
+    methods_gemini as _methods_gemini, methods_mcp_apps as _methods_mcp_apps, methods_keys as _methods_keys,
+    methods_assist as _methods_assist)
 
 for _m in (
     _session_registry, _agent_factory, _slash_worker_client,
@@ -2044,6 +2060,7 @@ for _m in (
     _methods_session_control, _methods_subagents, _methods_vault, _methods_free_tier, _methods_connectors,
     _methods_connectors_account, _methods_display, _methods_display_watch, _methods_onboarding,
     _methods_i18n, _methods_machine, _methods_shared_metrics, _methods_plugin_catalog, _methods_threads, _methods_surfaces,
-    _methods_canvas):
+    _methods_canvas, _methods_project_board, _methods_scope, _methods_mock, _methods_gemini, _methods_mcp_apps,
+    _methods_keys, _methods_selfbuild, _methods_assist):
     _m.register(sys.modules[__name__])
 del _m

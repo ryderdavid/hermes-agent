@@ -8,7 +8,7 @@ from __future__ import annotations
 from pydantic import Field
 
 from .base import JsonValue, Params, Result, WireEnum
-from .common import (OpenModel, PendingApproval, ProfileParams, SessionLiveInfo, SessionParams, TranscriptMessage,
+from .common import (OpenModel, PendingApproval, ProfileParams, SessionLiveInfo, SessionParams, SessionScopeInfo, TranscriptMessage,
                      UndoRollbackHint, Usage)
 from .connectors_operation import ConnectionRequestPayload
 from .registry import method
@@ -79,6 +79,7 @@ class LiveSessionSnapshot(Result):
     messages: list[TranscriptMessage]
     info: SessionLiveInfo
     stored_session_id: str | None = None
+    scope: SessionScopeInfo | None = None
     resumed: str | None = None
     session_key: str | None = None
     messages_omitted: bool | None = None
@@ -137,6 +138,9 @@ class SessionCreateParams(ProfileParams):
     # #65410: stable caller-chosen key so a retried create (response lost in
     # transit) returns the SAME session instead of a duplicate child.
     idempotency_key: str | None = None
+    project_id: str | None = None
+    scope_mode: str | None = None
+    creation_mode: str | None = None
 
 
 class SessionCreateResult(Result):
@@ -145,6 +149,7 @@ class SessionCreateResult(Result):
     message_count: int
     messages: list[TranscriptMessage]
     info: SessionLiveInfo
+    scope: SessionScopeInfo | None = None
 
 
 method("session.create", params=SessionCreateParams, result=SessionCreateResult,
@@ -168,6 +173,9 @@ class SessionBranchStoredResult(Result):
     message_count: int
     messages_omitted: bool
     info: SessionLiveInfo
+    # The child's initial project scope: branch_stored rides session.create's plumbing, which answers it
+    # (methods_scope._persist_create_scope); the contract left it out (hermes-agent-dc5.39).
+    scope: SessionScopeInfo | None = None
 
 
 method("session.branch_stored", params=SessionBranchStoredParams, result=SessionBranchStoredResult,
@@ -358,13 +366,19 @@ method("session.archive", params=SessionArchiveParams, result=SessionArchiveResu
 
 class SessionWorkspaceMoveParams(ProfileParams):
     session_key: str
-    cwd: str
+    cwd: str | None = None
+    project_id: str | None = None
+    scope_mode: str | None = None
+    expected_scope_revision: int | None = None
 
 
 class SessionWorkspaceMoveResult(Result):
     cwd: str
     branch: str | None = None
     git_repo_root: str | None = None
+    stored_session_id: str | None = None
+    scope: SessionScopeInfo | None = None
+    transcript_event: dict[str, JsonValue] | None = None
 
 
 method("session.workspace.move", params=SessionWorkspaceMoveParams, result=SessionWorkspaceMoveResult,
@@ -421,8 +435,13 @@ method("session.close", params=SessionCloseParams, result=SessionCloseResult,
 class SessionBranchParams(SessionParams):
     name: str | None = None
     count: int | None = None  # keep only the first N rows of the source history
+    # Exact cutoff: the stored row id of an assistant reply in this session's display lineage; the child
+    # keeps the visible history through it. Refused (no child) when unknown, foreign, ambiguous or not an
+    # assistant reply, or combined with ``count``. Advertised as ``session.branch.through_message``.
+    through_message_id: int | None = None
     # #65410: the desktop's mid-chat branch retry reuses the SAME key so a
-    # lost-response retry returns the SAME child instead of a duplicate.
+    # lost-response retry returns the SAME child instead of a duplicate; a key
+    # that made a branch of another parent or cutoff is refused.
     idempotency_key: str | None = None
 
 
@@ -434,6 +453,7 @@ class SessionBranchResult(Result):
     message_count: int
     messages: list[TranscriptMessage]
     info: SessionLiveInfo
+    through_message_id: int | None = None  # echoes an honored exact cutoff
 
 
 method("session.branch", params=SessionBranchParams, result=SessionBranchResult,

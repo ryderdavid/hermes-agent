@@ -9,9 +9,12 @@ class _ToolCallAccumulator:
     """Assemble streamed tool-call deltas into complete ``tool_calls`` entries
     (``acc``: slot index -> entry dict). Ollama-compatible endpoints reuse index 0
     for every call in a parallel batch, distinguishing them only by id, so a new
-    id at an already-seen raw index is redirected to a fresh slot."""
+    id at an already-seen raw index is redirected to a fresh slot.
 
-    def __init__(self):
+    ``listener`` (``agent.tool_arg_stream``) hears each call's argument fragments as they arrive, once the
+    call's id and name are known; a fragment that came before them is passed on when they arrive."""
+
+    def __init__(self, listener=None):
         self.acc: dict = {}
         self._notified: set = set()
         self._last_id_at_idx: dict = {}      # raw_index -> last seen non-empty id
@@ -21,6 +24,12 @@ class _ToolCallAccumulator:
         self._argument_parts: dict[int, list[str]] = {}
         # slot -> (parts scanned, depth, in_string, escaped, started); see ``_arguments_closed``.
         self._arg_scan: dict[int, tuple] = {}
+        self._listener = listener
+        self._heard: dict[int, int] = {}  # slot -> argument parts already passed to the listener
+        self._heard_id: dict[int, str] = {}  # slot -> the id the listener knows the call by (its first)
+        if listener is not None:
+            from agent.tool_arg_stream import notify_begin
+            notify_begin(listener)
 
     def materialize(self) -> dict:
         """Join buffered argument deltas into each entry's ``arguments``; idempotent. Returns ``acc``."""
@@ -108,6 +117,12 @@ class _ToolCallAccumulator:
             from agent.chat_completion_helpers import _dump_if_model
             entry["extra_content"] = _dump_if_model(extra)
         name = entry["function"]["name"]
+        if self._listener is not None and name and entry["id"] and len(parts) > self._heard.get(idx, 0):
+            # LM Studio and Kimi send a fresh id on every fragment: the listener keeps hearing the first.
+            from agent.tool_arg_stream import notify_fragment
+            call_id = self._heard_id.setdefault(idx, entry["id"])
+            notify_fragment(self._listener, call_id, name, "".join(parts[self._heard.get(idx, 0):]))
+            self._heard[idx] = len(parts)
         if name and idx not in self._notified:
             self._notified.add(idx)
             return name

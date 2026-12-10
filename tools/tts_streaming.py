@@ -40,10 +40,6 @@ def _resolve_key(env_var: str, provider_id: str) -> str:
         return get_env_value(env_var) or ""
 
 
-def _gemini_key() -> str:
-    return _resolve_key("GEMINI_API_KEY", "gemini") or _resolve_key("GOOGLE_API_KEY", "gemini")
-
-
 # Interruption latch: a barge-in on a spoken reply marks it; the next turn's submit path takes it
 # and prepends SPEECH_INTERRUPTED_NOTE to the model-bound message (API-call local, never
 # persisted). The TTL keeps a stale barge from annotating an unrelated message minutes later.
@@ -171,6 +167,14 @@ def _try_instantiate(name: str, tts_config: dict) -> Optional[StreamingTTSProvid
 _PROVIDER_PRIORITY: list[str] = ["elevenlabs", "gemini", "openai", "xai"]
 
 
+def _gemini_is_metered() -> bool:
+    try:
+        from tools.tts_gemini_route import route_b_on
+        return route_b_on()
+    except Exception:
+        return True  # unreadable config: do not auto-pick a possibly metered route
+
+
 class _PluginPCMStreamer(StreamingTTSProvider):
     """A plugin ``TTSProvider`` that opted into raw PCM (``streams_pcm``; see
     ``tools.tts_tool_plugins._plugin_pcm_streaming_provider``) behind this ABC."""
@@ -208,6 +212,8 @@ def resolve_streaming_provider(
     pinned = str((tts_config.get("streaming") or {}).get("provider") or "").lower().strip()
     if pinned == "auto":
         for name in _PROVIDER_PRIORITY:
+            if name == "gemini" and _gemini_is_metered():
+                continue  # GR13a: automatic selection never picks the metered Gemini API
             if (inst := _try_instantiate(name, tts_config)) is not None:
                 return inst
         return _plugin_streamer(_get_provider(tts_config), tts_config)
@@ -326,7 +332,8 @@ class GeminiStreamer(StreamingTTSProvider):
 
     @staticmethod
     def available() -> bool:
-        return bool(_gemini_key())
+        from tools import tts_gemini_route
+        return tts_gemini_route.available()
 
     def stream(self, text: str) -> Iterator[bytes]:
         import base64
@@ -335,13 +342,16 @@ class GeminiStreamer(StreamingTTSProvider):
         from tools.tts_tool_providers import (
             DEFAULT_GEMINI_TTS_BASE_URL, DEFAULT_GEMINI_TTS_MODEL, DEFAULT_GEMINI_TTS_VOICE)
         from hermes_cli.config import get_env_value
-        api_key = _gemini_key()
+        from tools import tts_gemini_route
+        # Route B's 1Password key (background use: switch, budget, ledger) or, with route B off, a legacy env key.
+        key = tts_gemini_route.resolve_key()
         model = str(self.section.get("model", DEFAULT_GEMINI_TTS_MODEL)).strip() or DEFAULT_GEMINI_TTS_MODEL
         voice = str(self.section.get("voice", DEFAULT_GEMINI_TTS_VOICE)).strip() or DEFAULT_GEMINI_TTS_VOICE
         from agent.gemini_native_adapter import normalize_gemini_base_url
         base_url = normalize_gemini_base_url(
             self.section.get("base_url") or get_env_value("GEMINI_BASE_URL") or DEFAULT_GEMINI_TTS_BASE_URL,
         )
+        tts_gemini_route.check_host(key, base_url)
         payload = {
             "contents": [{"parts": [{"text": text}]}],
             "generationConfig": {
@@ -349,27 +359,43 @@ class GeminiStreamer(StreamingTTSProvider):
                 "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
         url = f"{base_url}/models/{model}:streamGenerateContent"
 
+        def _post(api_key: str):
+            return requests.post(url, params={"alt": "sse"}, headers={"x-goog-api-key": api_key},
+                                 json=payload, timeout=60, stream=True)
+
         def _sse_chunks() -> Iterator[bytes]:
-            with requests.post(
-                url, params={"alt": "sse"}, headers={"x-goog-api-key": api_key},
-                json=payload, timeout=60, stream=True,
-            ) as response:
+            nonlocal key
+            response = _post(key.value)
+            if response.status_code in tts_gemini_route.AUTH_STATUSES and (fresh := tts_gemini_route.reread(key)):
+                response.close()
+                key = fresh
+                response = _post(key.value)
+                if response.status_code in tts_gemini_route.AUTH_STATUSES:
+                    response.close()
+                    raise tts_gemini_route.refused(key)
+            usage = None
+            with response:
                 response.raise_for_status()
-                for line in response.iter_lines(decode_unicode=True):
-                    if not line or not line.startswith("data: "):
-                        continue
-                    try:
-                        parts = _json.loads(line[len("data: "):])["candidates"][0]["content"]["parts"]
-                    except (ValueError, KeyError, IndexError, TypeError):
-                        continue
-                    for part in parts:
-                        b64 = (part.get("inlineData") or part.get("inline_data") or {}).get("data", "")
-                        if not b64:
+                try:
+                    for line in response.iter_lines(decode_unicode=True):
+                        if not line or not line.startswith("data: "):
                             continue
                         try:
-                            yield base64.b64decode(b64)
-                        except (ValueError, TypeError) as exc:
-                            logger.warning("Gemini SSE: bad base64 audio: %s", exc)
+                            event = _json.loads(line[len("data: "):])
+                            usage = event.get("usageMetadata") or usage
+                            parts = event["candidates"][0]["content"]["parts"]
+                        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                            continue
+                        for part in parts:
+                            b64 = (part.get("inlineData") or part.get("inline_data") or {}).get("data", "")
+                            if not b64:
+                                continue
+                            try:
+                                yield base64.b64decode(b64)
+                            except (ValueError, TypeError) as exc:
+                                logger.warning("Gemini SSE: bad base64 audio: %s", exc)
+                finally:  # a stopped or capped stream was still billed: record what Google reported
+                    tts_gemini_route.succeeded(key, model, usage)
 
         yield from _capped(_sse_chunks(), "Gemini streaming TTS")
 

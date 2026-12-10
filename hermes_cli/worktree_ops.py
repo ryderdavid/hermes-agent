@@ -28,6 +28,7 @@ from hermes_cli.git_commit_graph import (
 )
 from hermes_constants import get_hermes_home
 from utils import atomic_json_write
+from hermes_cli.worktree_paths import worktrees_dir
 
 logger = logging.getLogger("cli")
 
@@ -397,15 +398,17 @@ def _setup_worktree(repo_root: str | None = None, sync_base: bool = True,
                or f"hermes-{uuid.uuid4().hex[:8]}")
     branch_name = f"hermes/{wt_name}"
 
-    worktrees_dir = Path(repo_root) / ".worktrees"
-    worktrees_dir.mkdir(parents=True, exist_ok=True)
-    wt_path = worktrees_dir / wt_name
+    # <repo>/.worktrees/<name>; from inside a Hermes tree, its owning checkout's folder (no nesting).
+    from hermes_cli.worktree_paths import owning_repo, worktree_path
+    home = str(owning_repo(repo_root))
+    wt_path = worktree_path(repo_root, wt_name)
+    wt_path.parent.mkdir(parents=True, exist_ok=True)
     if name and wt_path.exists():
         _cprint(f"\033[31m✗ Worktree already exists: {wt_path}\033[0m")
         print(f"  Pick a different name, or remove it with: git worktree remove {wt_path}")
         return None
 
-    _ensure_worktrees_gitignored(repo_root)
+    _ensure_worktrees_gitignored(home)
 
     # Resolve the base ref. By default branch from the freshly-fetched remote tip so the worktree starts
     # current with the project, not from the (possibly stale) local HEAD of the standalone clone (#10760
@@ -428,10 +431,10 @@ def _setup_worktree(repo_root: str | None = None, sync_base: bool = True,
         logger.debug("git worktree lock failed (non-fatal): %s", e)
 
     from hermes_cli.worktree_registry import record_worktree_repo
-    record_worktree_repo(repo_root)
+    record_worktree_repo(home)  # the pruner scans <home>/.worktrees
     if retain_db is not None:  # a -w tree: a resume may recreate it once quit removed it (N8)
         from hermes_cli.tui_worktree_resume import record_tui_worktree
-        record_tui_worktree({"path": str(wt_path), "branch": branch_name, "repo_root": repo_root})
+        record_tui_worktree({"path": str(wt_path), "branch": branch_name, "repo_root": home})
     _cprint(f"\033[32m✓ Worktree created:\033[0m {wt_path}")
     print(f"  Branch: {branch_name}")
     print(f"  Base:   {base_label}")
@@ -962,16 +965,17 @@ def prune_tier_hours(name: str, max_age_hours: float) -> float:
     return max_age_hours if name.startswith(_AUTO_TREE_PREFIXES) else max_age_hours * 3
 
 
-def _prune_candidates(worktrees_dir: Path, max_age_hours: int, now: float) -> list:
+def _prune_candidates(wt_dir: Path, max_age_hours: int, now: float) -> list:
     """Phase 1, stat-only age filter -> ``[(entry, mtime, force)]`` for trees past their soft cutoff.
 
-    Kanban trees (``t_<hex>``) belong to the kanban gc. Hermes-made trees age on *max_age_hours*,
+    Kanban trees (``t_<hex>``) and epic-run checkouts (``run-…-attempt-<n>``) belong to other
+    lifecycles (:func:`hermes_cli.worktree_paths.owned_elsewhere`). Hermes-made trees age on *max_age_hours*,
     deliberately named trees at 3x (``prune_tier_hours``); *force* marks the hard (3x) tier.
     """
-    kanban_re = re.compile(r"^t_[0-9a-f]+$")
+    from hermes_cli.worktree_paths import owned_elsewhere
     candidates: list = []
-    for entry in sorted(worktrees_dir.iterdir()):
-        if not entry.is_dir() or kanban_re.match(entry.name):
+    for entry in sorted(wt_dir.iterdir()):
+        if not entry.is_dir() or owned_elsewhere(entry.name) is not None:
             continue
         tier_hours = prune_tier_hours(entry.name, max_age_hours)
         try:
@@ -1143,8 +1147,8 @@ def _reclaim_orphan_install_states() -> None:
 
 
 def _prune_stale_worktree_trees(repo_root: str, max_age_hours: int) -> None:
-    worktrees_dir = Path(repo_root) / ".worktrees"
-    if not worktrees_dir.exists():
+    wt_dir = worktrees_dir(repo_root)
+    if not wt_dir.exists():
         _prune_orphaned_branches(repo_root)
         return
 
@@ -1160,7 +1164,7 @@ def _prune_stale_worktree_trees(repo_root: str, max_age_hours: int) -> None:
         return
 
     now = time.time()
-    candidates = _prune_candidates(worktrees_dir, max_age_hours, now)
+    candidates = _prune_candidates(wt_dir, max_age_hours, now)
     if not candidates:
         _prune_orphaned_branches(repo_root)
         return

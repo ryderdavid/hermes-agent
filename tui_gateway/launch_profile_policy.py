@@ -43,6 +43,18 @@ def capture_launch_env() -> dict[str, str]:
         return dict(_snapshot)
 
 
+def replace_launch_value(name: str, *, expected: str, value: str | None) -> None:
+    """Swap one frozen launch value that still equals *expected* for *value* (``None`` drops it): a
+    removed 1Password mapping must not keep resolving from the snapshot taken while it was applied."""
+    with _lock:
+        if _snapshot is None or _snapshot.get(name) != expected:
+            return
+        if value is None:
+            _snapshot.pop(name, None)
+        else:
+            _snapshot[name] = value
+
+
 def activate_multi_profile_hosting() -> None:
     """This process now hosts a profile home other than its launch home: freeze the launch env
     and make unscoped credential reads fail closed (``get_secret`` raises instead of borrowing)."""

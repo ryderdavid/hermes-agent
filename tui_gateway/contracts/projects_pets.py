@@ -230,6 +230,34 @@ method("projects.record_repos", params=ProjectsRecordReposParams, result=Project
        doc="Persist repo roots found by the client's (desktop-side) scan; return the merged list.")
 
 
+class ProjectsDiscoveryPolicyGetParams(ProfileParams):
+    pass
+
+
+class ProjectsDiscoveryPolicyGetResult(Result):
+    discovery_policy: RepoDiscoveryPolicy
+
+
+method("projects.discovery_policy.get", params=ProjectsDiscoveryPolicyGetParams,
+       result=ProjectsDiscoveryPolicyGetResult,
+       doc="Read the profile's Project folders discovery policy (desktop.repo_scan_*); grants no chat access.")
+
+
+class ProjectsDiscoveryPolicySetParams(ProfileParams):
+    enabled: bool | None = None
+    roots: list[str] | None = None
+    exclude_paths: list[str] | None = None
+
+
+class ProjectsDiscoveryPolicySetResult(Result):
+    discovery_policy: RepoDiscoveryPolicy
+
+
+method("projects.discovery_policy.set", params=ProjectsDiscoveryPolicySetParams,
+       result=ProjectsDiscoveryPolicySetResult,
+       doc="Update the profile's Project folders discovery policy (desktop.repo_scan_*); grants no chat access.")
+
+
 # ── projects: sidebar tree ────────────────────────────────────────────────────────────────────
 
 

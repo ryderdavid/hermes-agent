@@ -525,6 +525,12 @@ _CIRCUIT_BREAKER_THRESHOLD, _CIRCUIT_BREAKER_COOLDOWN_SEC = 3, 60.0
 # ``_tool_read_only_hints`` by the connection key (the server's own tool annotations).
 _server_trust_levels: dict[Any, str] = {}
 _tool_read_only_hints: dict[Any, dict[str, bool]] = {}
+# MCP Apps (openspec mcp-apps-host, design M4 and M8), captured at discovery beside the read-only hints and keyed
+# the same way: a tool's ``_meta.ui`` (``{"resourceUri", "visibility"}``, checked) and its ``destructiveHint``
+# (``True``/``False``, ``None`` when unstated). A view's tool call is classified from these, never from what a
+# server says at call time.
+_tool_ui_meta: dict[Any, dict[str, dict]] = {}
+_tool_destructive_hints: dict[Any, dict[str, Any]] = {}
 # Declared per-tool costs + per-chat spend limit (``tools.mcp_tool_costs.CostPolicy``), keyed like
 # ``_server_trust_levels``: the consuming profile's policy. Absent = no costs, behaviour unchanged.
 _server_cost_policies: dict[Any, Any] = {}

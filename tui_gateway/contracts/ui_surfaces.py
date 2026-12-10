@@ -19,6 +19,7 @@ class _Advertised(BaseModel):
 class SurfaceRendererSupport(_Advertised):
     versions: list[str] = Field(default_factory=list)
     catalogs: list[str] | None = None  # renderer ``a2ui``: the catalog ids the client draws
+    servers: list[str] | None = None  # renderer ``mcp_app``: the MCP servers whose views it hosts; absent = all
 
 
 class ClientSurfaces(_Advertised):
@@ -27,6 +28,7 @@ class ClientSurfaces(_Advertised):
     schema_version: int = Field(alias="schema")
     renderers: dict[str, SurfaceRendererSupport] = Field(default_factory=dict)
     max_payload_bytes: int | None = None
+    capabilities: list[str] | None = None  # optional surface features: ``ui.surface.stream``
 
 
 class GatewaySurfaces(Result):
@@ -66,11 +68,39 @@ class SurfaceSummary(Result):
     updated_at: str
 
 
+class SizeHintKind(WireEnum):
+    text = "text"
+    rows = "rows"
+    chart = "chart"
+    diagram = "diagram"
+    table = "table"
+    control = "control"
+    media = "media"
+
+
+class SizeHintBlock(Result):
+    """One block of a surface, top to bottom. ``lines`` comes with ``text``; ``count`` with ``rows``,
+    ``table`` (data rows) and ``control``; ``aspect`` (width / height) with ``chart`` and ``diagram``."""
+
+    kind: SizeHintKind
+    lines: int | None = None
+    count: int | None = None
+    aspect: float | None = None
+
+
+class SizeHint(Result):
+    """What a client reserves height from before it draws (docs/ui-surfaces.md §2): structure, never pixels."""
+
+    v: int
+    blocks: list[SizeHintBlock]
+
+
 class SurfaceEnvelope(SurfaceSummary):
     """One surface at one revision. ``payload`` is the renderer's own format: for ``a2ui``,
     ``{"messages": [...]}``, the A2UI v1.0 messages that rebuild the surface from nothing."""
 
     payload: JsonValue
+    size_hint: SizeHint | None = None  # renderers ``a2ui`` and ``vega_lite``; absent when none can be given
 
 
 class SurfaceGetParams(SessionParams):
@@ -126,6 +156,8 @@ method("ui.surface.action", params=SurfaceActionParams, result=SurfaceActionResu
 
 class SurfaceSnapshotPayload(Payload):
     surface: SurfaceEnvelope
+    resolved: list[JsonValue] | None = None  # renderer ``mock``: comments this revision closed, [{n, reply}]
+    removed_mids: list[str] | None = None  # renderer ``mock``: data-mids this revision removed
 
 
 event("ui.surface.snapshot", SurfaceSnapshotPayload,
@@ -168,3 +200,26 @@ class SurfaceRemovedPayload(Payload):
 
 
 event("ui.surface.removed", SurfaceRemovedPayload, doc="The surface was removed; its transcript row keeps the fallback text.")
+
+
+class SurfaceStreamPayload(Payload):
+    surface_id: str
+    revision: int  # the pending revision: the committed revision plus one
+    seq: int  # 0, 1, 2, … within one pending revision
+    messages: list[JsonValue]  # whole A2UI messages, as the SDK emitted them, in its order
+    size_hint: SizeHint | None = None  # present when the structure so far changed it
+
+
+event("ui.surface.stream", SurfaceStreamPayload,
+      doc="Provisional A2UI messages of a surface's pending revision while the model writes it; sent only to "
+          "a client that advertised ui.surface.stream. Committed by the snapshot at that revision.")
+
+
+class SurfaceStreamAbortPayload(Payload):
+    surface_id: str
+    revision: int
+    reason: str  # invalid, error, stopped, retried, superseded, not_drawn
+
+
+event("ui.surface.stream_abort", SurfaceStreamAbortPayload,
+      doc="The pending revision's streamed parts are withdrawn: show the last committed revision, or nothing.")

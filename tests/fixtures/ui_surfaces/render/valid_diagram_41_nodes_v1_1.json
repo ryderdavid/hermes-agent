@@ -1,0 +1,515 @@
+{
+  "_comment": "Catalog 1.1: a Diagram of 41 nodes, one over what a client draws in the card. A client shows a poster (\"41 nodes · Open in canvas\") with the summary instead of drawing it natively; \"Open in canvas\" makes a linked canvas through ui.canvas.create. Its one group has 20 members.",
+  "tool": "ui_render",
+  "tool_args": {
+    "name": "build_chain",
+    "title": "Build chain",
+    "fallback_text": "A chain of 41 build stages.",
+    "a2ui": "[{\"version\": \"1.0\", \"createSurface\": {\"surfaceId\": \"main\", \"components\": [{\"id\": \"root\", \"component\": \"Diagram\", \"nodes\": [{\"id\": \"n0\", \"label\": \"Stage 0\"}, {\"id\": \"n1\", \"label\": \"Stage 1\"}, {\"id\": \"n2\", \"label\": \"Stage 2\"}, {\"id\": \"n3\", \"label\": \"Stage 3\"}, {\"id\": \"n4\", \"label\": \"Stage 4\"}, {\"id\": \"n5\", \"label\": \"Stage 5\"}, {\"id\": \"n6\", \"label\": \"Stage 6\"}, {\"id\": \"n7\", \"label\": \"Stage 7\"}, {\"id\": \"n8\", \"label\": \"Stage 8\"}, {\"id\": \"n9\", \"label\": \"Stage 9\"}, {\"id\": \"n10\", \"label\": \"Stage 10\"}, {\"id\": \"n11\", \"label\": \"Stage 11\"}, {\"id\": \"n12\", \"label\": \"Stage 12\"}, {\"id\": \"n13\", \"label\": \"Stage 13\"}, {\"id\": \"n14\", \"label\": \"Stage 14\"}, {\"id\": \"n15\", \"label\": \"Stage 15\"}, {\"id\": \"n16\", \"label\": \"Stage 16\"}, {\"id\": \"n17\", \"label\": \"Stage 17\"}, {\"id\": \"n18\", \"label\": \"Stage 18\"}, {\"id\": \"n19\", \"label\": \"Stage 19\"}, {\"id\": \"n20\", \"label\": \"Stage 20\"}, {\"id\": \"n21\", \"label\": \"Stage 21\"}, {\"id\": \"n22\", \"label\": \"Stage 22\"}, {\"id\": \"n23\", \"label\": \"Stage 23\"}, {\"id\": \"n24\", \"label\": \"Stage 24\"}, {\"id\": \"n25\", \"label\": \"Stage 25\"}, {\"id\": \"n26\", \"label\": \"Stage 26\"}, {\"id\": \"n27\", \"label\": \"Stage 27\"}, {\"id\": \"n28\", \"label\": \"Stage 28\"}, {\"id\": \"n29\", \"label\": \"Stage 29\"}, {\"id\": \"n30\", \"label\": \"Stage 30\"}, {\"id\": \"n31\", \"label\": \"Stage 31\"}, {\"id\": \"n32\", \"label\": \"Stage 32\"}, {\"id\": \"n33\", \"label\": \"Stage 33\"}, {\"id\": \"n34\", \"label\": \"Stage 34\"}, {\"id\": \"n35\", \"label\": \"Stage 35\"}, {\"id\": \"n36\", \"label\": \"Stage 36\"}, {\"id\": \"n37\", \"label\": \"Stage 37\"}, {\"id\": \"n38\", \"label\": \"Stage 38\"}, {\"id\": \"n39\", \"label\": \"Stage 39\"}, {\"id\": \"n40\", \"label\": \"Stage 40\"}], \"edges\": [{\"from\": \"n0\", \"to\": \"n1\"}, {\"from\": \"n1\", \"to\": \"n2\"}, {\"from\": \"n2\", \"to\": \"n3\"}, {\"from\": \"n3\", \"to\": \"n4\"}, {\"from\": \"n4\", \"to\": \"n5\"}, {\"from\": \"n5\", \"to\": \"n6\"}, {\"from\": \"n6\", \"to\": \"n7\"}, {\"from\": \"n7\", \"to\": \"n8\"}, {\"from\": \"n8\", \"to\": \"n9\"}, {\"from\": \"n9\", \"to\": \"n10\"}, {\"from\": \"n10\", \"to\": \"n11\"}, {\"from\": \"n11\", \"to\": \"n12\"}, {\"from\": \"n12\", \"to\": \"n13\"}, {\"from\": \"n13\", \"to\": \"n14\"}, {\"from\": \"n14\", \"to\": \"n15\"}, {\"from\": \"n15\", \"to\": \"n16\"}, {\"from\": \"n16\", \"to\": \"n17\"}, {\"from\": \"n17\", \"to\": \"n18\"}, {\"from\": \"n18\", \"to\": \"n19\"}, {\"from\": \"n19\", \"to\": \"n20\"}, {\"from\": \"n20\", \"to\": \"n21\"}, {\"from\": \"n21\", \"to\": \"n22\"}, {\"from\": \"n22\", \"to\": \"n23\"}, {\"from\": \"n23\", \"to\": \"n24\"}, {\"from\": \"n24\", \"to\": \"n25\"}, {\"from\": \"n25\", \"to\": \"n26\"}, {\"from\": \"n26\", \"to\": \"n27\"}, {\"from\": \"n27\", \"to\": \"n28\"}, {\"from\": \"n28\", \"to\": \"n29\"}, {\"from\": \"n29\", \"to\": \"n30\"}, {\"from\": \"n30\", \"to\": \"n31\"}, {\"from\": \"n31\", \"to\": \"n32\"}, {\"from\": \"n32\", \"to\": \"n33\"}, {\"from\": \"n33\", \"to\": \"n34\"}, {\"from\": \"n34\", \"to\": \"n35\"}, {\"from\": \"n35\", \"to\": \"n36\"}, {\"from\": \"n36\", \"to\": \"n37\"}, {\"from\": \"n37\", \"to\": \"n38\"}, {\"from\": \"n38\", \"to\": \"n39\"}, {\"from\": \"n39\", \"to\": \"n40\"}, {\"from\": \"n0\", \"to\": \"n2\", \"directed\": false}, {\"from\": \"n2\", \"to\": \"n4\", \"directed\": false}, {\"from\": \"n4\", \"to\": \"n6\", \"directed\": false}, {\"from\": \"n6\", \"to\": \"n8\", \"directed\": false}, {\"from\": \"n8\", \"to\": \"n10\", \"directed\": false}, {\"from\": \"n10\", \"to\": \"n12\", \"directed\": false}, {\"from\": \"n12\", \"to\": \"n14\", \"directed\": false}, {\"from\": \"n14\", \"to\": \"n16\", \"directed\": false}, {\"from\": \"n16\", \"to\": \"n18\", \"directed\": false}, {\"from\": \"n18\", \"to\": \"n20\", \"directed\": false}, {\"from\": \"n20\", \"to\": \"n22\", \"directed\": false}, {\"from\": \"n22\", \"to\": \"n24\", \"directed\": false}, {\"from\": \"n24\", \"to\": \"n26\", \"directed\": false}, {\"from\": \"n26\", \"to\": \"n28\", \"directed\": false}, {\"from\": \"n28\", \"to\": \"n30\", \"directed\": false}, {\"from\": \"n30\", \"to\": \"n32\", \"directed\": false}, {\"from\": \"n32\", \"to\": \"n34\", \"directed\": false}, {\"from\": \"n34\", \"to\": \"n36\", \"directed\": false}, {\"from\": \"n36\", \"to\": \"n38\", \"directed\": false}, {\"from\": \"n38\", \"to\": \"n40\", \"directed\": false}], \"summary\": \"A chain of 41 stages, each linked to the next and every other one to the stage after next.\", \"direction\": \"right\", \"groups\": [{\"id\": \"first_half\", \"label\": \"First half\", \"members\": [\"n0\", \"n1\", \"n2\", \"n3\", \"n4\", \"n5\", \"n6\", \"n7\", \"n8\", \"n9\", \"n10\", \"n11\", \"n12\", \"n13\", \"n14\", \"n15\", \"n16\", \"n17\", \"n18\", \"n19\"]}]}]}}]"
+  },
+  "surface_id": "s_b03c9e5d7186",
+  "expect": {
+    "ok": true,
+    "revision": 1,
+    "actions": []
+  },
+  "envelope": {
+    "schema": 1,
+    "surface_id": "s_b03c9e5d7186",
+    "name": "build_chain",
+    "renderer": "a2ui",
+    "renderer_version": "1.0",
+    "catalog_id": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json",
+    "revision": 1,
+    "title": "Build chain",
+    "fallback_text": "A chain of 41 build stages.",
+    "status": "ready",
+    "actions": [],
+    "payload": {
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_b03c9e5d7186",
+            "components": [
+              {
+                "id": "root",
+                "component": "Diagram",
+                "nodes": [
+                  {
+                    "id": "n0",
+                    "label": "Stage 0"
+                  },
+                  {
+                    "id": "n1",
+                    "label": "Stage 1"
+                  },
+                  {
+                    "id": "n2",
+                    "label": "Stage 2"
+                  },
+                  {
+                    "id": "n3",
+                    "label": "Stage 3"
+                  },
+                  {
+                    "id": "n4",
+                    "label": "Stage 4"
+                  },
+                  {
+                    "id": "n5",
+                    "label": "Stage 5"
+                  },
+                  {
+                    "id": "n6",
+                    "label": "Stage 6"
+                  },
+                  {
+                    "id": "n7",
+                    "label": "Stage 7"
+                  },
+                  {
+                    "id": "n8",
+                    "label": "Stage 8"
+                  },
+                  {
+                    "id": "n9",
+                    "label": "Stage 9"
+                  },
+                  {
+                    "id": "n10",
+                    "label": "Stage 10"
+                  },
+                  {
+                    "id": "n11",
+                    "label": "Stage 11"
+                  },
+                  {
+                    "id": "n12",
+                    "label": "Stage 12"
+                  },
+                  {
+                    "id": "n13",
+                    "label": "Stage 13"
+                  },
+                  {
+                    "id": "n14",
+                    "label": "Stage 14"
+                  },
+                  {
+                    "id": "n15",
+                    "label": "Stage 15"
+                  },
+                  {
+                    "id": "n16",
+                    "label": "Stage 16"
+                  },
+                  {
+                    "id": "n17",
+                    "label": "Stage 17"
+                  },
+                  {
+                    "id": "n18",
+                    "label": "Stage 18"
+                  },
+                  {
+                    "id": "n19",
+                    "label": "Stage 19"
+                  },
+                  {
+                    "id": "n20",
+                    "label": "Stage 20"
+                  },
+                  {
+                    "id": "n21",
+                    "label": "Stage 21"
+                  },
+                  {
+                    "id": "n22",
+                    "label": "Stage 22"
+                  },
+                  {
+                    "id": "n23",
+                    "label": "Stage 23"
+                  },
+                  {
+                    "id": "n24",
+                    "label": "Stage 24"
+                  },
+                  {
+                    "id": "n25",
+                    "label": "Stage 25"
+                  },
+                  {
+                    "id": "n26",
+                    "label": "Stage 26"
+                  },
+                  {
+                    "id": "n27",
+                    "label": "Stage 27"
+                  },
+                  {
+                    "id": "n28",
+                    "label": "Stage 28"
+                  },
+                  {
+                    "id": "n29",
+                    "label": "Stage 29"
+                  },
+                  {
+                    "id": "n30",
+                    "label": "Stage 30"
+                  },
+                  {
+                    "id": "n31",
+                    "label": "Stage 31"
+                  },
+                  {
+                    "id": "n32",
+                    "label": "Stage 32"
+                  },
+                  {
+                    "id": "n33",
+                    "label": "Stage 33"
+                  },
+                  {
+                    "id": "n34",
+                    "label": "Stage 34"
+                  },
+                  {
+                    "id": "n35",
+                    "label": "Stage 35"
+                  },
+                  {
+                    "id": "n36",
+                    "label": "Stage 36"
+                  },
+                  {
+                    "id": "n37",
+                    "label": "Stage 37"
+                  },
+                  {
+                    "id": "n38",
+                    "label": "Stage 38"
+                  },
+                  {
+                    "id": "n39",
+                    "label": "Stage 39"
+                  },
+                  {
+                    "id": "n40",
+                    "label": "Stage 40"
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "n0",
+                    "to": "n1"
+                  },
+                  {
+                    "from": "n1",
+                    "to": "n2"
+                  },
+                  {
+                    "from": "n2",
+                    "to": "n3"
+                  },
+                  {
+                    "from": "n3",
+                    "to": "n4"
+                  },
+                  {
+                    "from": "n4",
+                    "to": "n5"
+                  },
+                  {
+                    "from": "n5",
+                    "to": "n6"
+                  },
+                  {
+                    "from": "n6",
+                    "to": "n7"
+                  },
+                  {
+                    "from": "n7",
+                    "to": "n8"
+                  },
+                  {
+                    "from": "n8",
+                    "to": "n9"
+                  },
+                  {
+                    "from": "n9",
+                    "to": "n10"
+                  },
+                  {
+                    "from": "n10",
+                    "to": "n11"
+                  },
+                  {
+                    "from": "n11",
+                    "to": "n12"
+                  },
+                  {
+                    "from": "n12",
+                    "to": "n13"
+                  },
+                  {
+                    "from": "n13",
+                    "to": "n14"
+                  },
+                  {
+                    "from": "n14",
+                    "to": "n15"
+                  },
+                  {
+                    "from": "n15",
+                    "to": "n16"
+                  },
+                  {
+                    "from": "n16",
+                    "to": "n17"
+                  },
+                  {
+                    "from": "n17",
+                    "to": "n18"
+                  },
+                  {
+                    "from": "n18",
+                    "to": "n19"
+                  },
+                  {
+                    "from": "n19",
+                    "to": "n20"
+                  },
+                  {
+                    "from": "n20",
+                    "to": "n21"
+                  },
+                  {
+                    "from": "n21",
+                    "to": "n22"
+                  },
+                  {
+                    "from": "n22",
+                    "to": "n23"
+                  },
+                  {
+                    "from": "n23",
+                    "to": "n24"
+                  },
+                  {
+                    "from": "n24",
+                    "to": "n25"
+                  },
+                  {
+                    "from": "n25",
+                    "to": "n26"
+                  },
+                  {
+                    "from": "n26",
+                    "to": "n27"
+                  },
+                  {
+                    "from": "n27",
+                    "to": "n28"
+                  },
+                  {
+                    "from": "n28",
+                    "to": "n29"
+                  },
+                  {
+                    "from": "n29",
+                    "to": "n30"
+                  },
+                  {
+                    "from": "n30",
+                    "to": "n31"
+                  },
+                  {
+                    "from": "n31",
+                    "to": "n32"
+                  },
+                  {
+                    "from": "n32",
+                    "to": "n33"
+                  },
+                  {
+                    "from": "n33",
+                    "to": "n34"
+                  },
+                  {
+                    "from": "n34",
+                    "to": "n35"
+                  },
+                  {
+                    "from": "n35",
+                    "to": "n36"
+                  },
+                  {
+                    "from": "n36",
+                    "to": "n37"
+                  },
+                  {
+                    "from": "n37",
+                    "to": "n38"
+                  },
+                  {
+                    "from": "n38",
+                    "to": "n39"
+                  },
+                  {
+                    "from": "n39",
+                    "to": "n40"
+                  },
+                  {
+                    "from": "n0",
+                    "to": "n2",
+                    "directed": false
+                  },
+                  {
+                    "from": "n2",
+                    "to": "n4",
+                    "directed": false
+                  },
+                  {
+                    "from": "n4",
+                    "to": "n6",
+                    "directed": false
+                  },
+                  {
+                    "from": "n6",
+                    "to": "n8",
+                    "directed": false
+                  },
+                  {
+                    "from": "n8",
+                    "to": "n10",
+                    "directed": false
+                  },
+                  {
+                    "from": "n10",
+                    "to": "n12",
+                    "directed": false
+                  },
+                  {
+                    "from": "n12",
+                    "to": "n14",
+                    "directed": false
+                  },
+                  {
+                    "from": "n14",
+                    "to": "n16",
+                    "directed": false
+                  },
+                  {
+                    "from": "n16",
+                    "to": "n18",
+                    "directed": false
+                  },
+                  {
+                    "from": "n18",
+                    "to": "n20",
+                    "directed": false
+                  },
+                  {
+                    "from": "n20",
+                    "to": "n22",
+                    "directed": false
+                  },
+                  {
+                    "from": "n22",
+                    "to": "n24",
+                    "directed": false
+                  },
+                  {
+                    "from": "n24",
+                    "to": "n26",
+                    "directed": false
+                  },
+                  {
+                    "from": "n26",
+                    "to": "n28",
+                    "directed": false
+                  },
+                  {
+                    "from": "n28",
+                    "to": "n30",
+                    "directed": false
+                  },
+                  {
+                    "from": "n30",
+                    "to": "n32",
+                    "directed": false
+                  },
+                  {
+                    "from": "n32",
+                    "to": "n34",
+                    "directed": false
+                  },
+                  {
+                    "from": "n34",
+                    "to": "n36",
+                    "directed": false
+                  },
+                  {
+                    "from": "n36",
+                    "to": "n38",
+                    "directed": false
+                  },
+                  {
+                    "from": "n38",
+                    "to": "n40",
+                    "directed": false
+                  }
+                ],
+                "summary": "A chain of 41 stages, each linked to the next and every other one to the stage after next.",
+                "direction": "right",
+                "groups": [
+                  {
+                    "id": "first_half",
+                    "label": "First half",
+                    "members": [
+                      "n0",
+                      "n1",
+                      "n2",
+                      "n3",
+                      "n4",
+                      "n5",
+                      "n6",
+                      "n7",
+                      "n8",
+                      "n9",
+                      "n10",
+                      "n11",
+                      "n12",
+                      "n13",
+                      "n14",
+                      "n15",
+                      "n16",
+                      "n17",
+                      "n18",
+                      "n19"
+                    ]
+                  }
+                ]
+              }
+            ],
+            "catalogId": "https://github.com/ryderdavid/hermes-agent/a2ui/catalogs/hermes/v1.1/catalog.json"
+          }
+        }
+      ]
+    },
+    "size_hint": {
+      "v": 1,
+      "blocks": [
+        {
+          "kind": "diagram",
+          "aspect": 135.83
+        }
+      ]
+    },
+    "created_at": "2026-11-28T08:00:00Z",
+    "updated_at": "2026-11-28T08:00:00Z"
+  }
+}
