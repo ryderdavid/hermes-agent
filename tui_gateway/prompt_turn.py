@@ -751,6 +751,8 @@ def _prepare_turn_input(sid: str, session: dict, st: _TurnRun, text: Any, images
     run_message = _prepend_note(run_message, _pending_reaction_notes(session))
     run_message = _prepend_note(run_message, _surface_context_note(session, text))  # prompt.submit surface_context
     agent._voice_turn_pending = bool(session.pop("voice_turn", False))  # auxiliary.voice_chat route
+    from tui_gateway import assist_turn
+    run_message = assist_turn.stage(session, agent, run_message, _prepend_note)  # prompt.submit route
     return prompt, _prepend_note(run_message, _hud_surface_note(session)), cols, streamer
 
 
@@ -965,6 +967,8 @@ def _complete_turn_payload(session: dict, st: _TurnRun, status_note: str | None,
     payload = {"text": raw, "usage": _get_usage(agent), "status": status}
     if receipt:
         payload["persisted_turn"] = receipt
+    from tui_gateway import assist_turn
+    assist_turn.complete(session, agent, result, payload)  # answered_by of a routed turn (prompt.submit route)
     if (model_progress := getattr(st, "model_progress", None)) is not None and (timings := model_progress.timings()):
         payload["timings"] = timings
     if last_reasoning:
@@ -1073,6 +1077,9 @@ def _release_turn_scopes(sid: str, session: dict, st: _TurnRun) -> None:
             stop_thinking_sound()
     if st.tts_queue is not None:
         st.tts_queue.put(None)  # end-of-text sentinel — flush + finish speaking
+    # A quick route armed for a turn that never reached the model must not ride into the next one.
+    with contextlib.suppress(Exception):
+        st.agent._assist_turn_route = None
     if st.one_turn_restore:
         try:
             _restore_agent_model_runtime(st.agent, st.one_turn_restore)

@@ -2483,6 +2483,8 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             # Only the vetted flat purpose/action_category, never the raw tool-row metadata.
             from agent.tool_activity import stored_activity
             out.update(stored_activity(message.get("display_metadata")))
+        from tui_gateway.assist_turn import stored_answered_by
+        out.update(stored_answered_by(message))  # a routed turn's reply (assist-service): four vetted fields
         return out
 
     async def _read_json_body(self, request: web.Request) -> tuple[dict[str, Any], Optional[web.Response]]:

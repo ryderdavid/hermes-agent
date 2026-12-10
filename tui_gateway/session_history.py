@@ -391,6 +391,10 @@ def _history_to_messages(history: list[dict], *, profile_home=None, image_urls: 
             msg["display_kind"] = display_kind
         if m.get("display_metadata"):
             msg["display_metadata"] = m["display_metadata"]
+            # A routed turn's reply (assist-service): who answered, as message.complete said it.
+            if role == "assistant" and isinstance(m["display_metadata"], dict) and isinstance(
+                    who := m["display_metadata"].get("answered_by"), dict):
+                msg["answered_by"] = who
         messages.append(msg)
     return project_history_commentary(messages, home=profile_home)
 

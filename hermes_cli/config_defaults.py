@@ -797,6 +797,10 @@ DEFAULT_CONFIG = {
         "profile_describer": _aux(60),   # 1-2 sentence profile blurb; short, cheap
         "goal_judge": _aux(60),          # /goal satisfaction + contract drafting; JSON calls
         "group_router": _aux(20),        # Group Chat routing "auto": who answers; fast/cheap model OK
+        # Assist service (openspec assist-service). On "auto" these use a subscription model the service
+        # picks (hermes_cli/assist/models.py), not the main model. Judge: triage; write: summaries, capture.
+        "assist_judge": {**_aux(3), "reasoning_effort": "none"},
+        "assist_write": {**_aux(20), "reasoning_effort": "low"},
         # Curator skill-usage review can take minutes on reasoning models (umbrellas over hundreds
         # of skills); route cheaper via `hermes model` → auxiliary → Curator.
         "curator": _aux(600),

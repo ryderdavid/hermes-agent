@@ -170,7 +170,8 @@ def instructions(scope: Scope, payload_form: str) -> str:
         text += "\n\n" + hermes
     if scope.card_tools:
         text += "\n\n" + prompt_section(scope.card_tools, payload_form=payload_form,
-                                         vega_lite=getattr(scope.agent, "_surface_vega_lite", False) is True)
+                                         vega_lite=getattr(scope.agent, "_surface_vega_lite", False) is True,
+                                         eagerness=getattr(scope.agent, "_surface_enrich_eagerness", 2))
     return text
 
 

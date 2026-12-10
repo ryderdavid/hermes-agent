@@ -694,6 +694,9 @@ def _make_agent(
         context_cwd_is_launch_artifact = _context_cwd_is_launch_artifact(session)
     agent._context_cwd_is_launch_artifact = bool(context_cwd_is_launch_artifact)
     agent._surface_vega_lite = vega_lite  # ui_render may draw Vega-Lite views (methods_surfaces, C3-D9a)
+    from hermes_cli.assist.settings import eagerness as _assist_eagerness
+    # How far the "How far to go" guidance pushes (assist.enrich.eagerness; 2 = the stock text).
+    agent._surface_enrich_eagerness = _assist_eagerness(cfg)
     # A card streams while the model writes it (methods_surfaces, openspec surface-streaming).
     _surface_attach_stream_listener(sid, agent, enabled_toolsets)
     if on_antigravity:
