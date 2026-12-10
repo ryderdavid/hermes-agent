@@ -27,6 +27,6 @@
 
 - [x] 4.1 Write `~/.hermes/scripts/apk-signing-migrate.sh` (keystore into the private folder, passwords into Keychain via stdin) and add `apk-signing/tmp/` to `~/.hermes/.gitignore`
 - [x] 4.2 Add the `apk_signing` section for hermes-compose and hermes-material to `~/.hermes/config.yaml`
-- [ ] 4.3 Ryder runs the migration script in Terminal; then `hermes apk sign` on one real hermes-compose build, compare the signer digest
+- [x] 4.3 Ryder runs the migration script in Terminal; then `hermes apk sign` on one real hermes-compose build, compare the signer digest
 - [ ] 4.4 Deploy with `~/Code/handoffs/epic-runner-live-deploy.sh` after Ryder's OK, then sign one build from a project chat
 - [ ] 4.5 Tell chats to use `sign_apk` for release builds (hermes-compose's agent instructions and the Android release skill); Ryder may then delete the old `key.properties` files
