@@ -878,6 +878,8 @@ export interface ModelCapabilities {
   daybreak?: boolean
   reasoning: boolean
   can_disable_reasoning?: boolean | null
+  supported_efforts?: string[] | null
+  default_effort?: string | null
 }
 /** ``hermes_cli/inventory.py::_apply_pricing`` — formatted $/Mtok strings (``""`` unknown, ``"free"``); the sale fields are Nous Portal-only. */
 export interface ModelPricing {
@@ -1545,6 +1547,7 @@ export interface DisplayLeaseReleaseParams {
 export interface GeminiRoutesResult {
   antigravity: AntigravityRouteState
   gemini_api: GeminiApiRouteState
+  google_ai_ultra: GoogleAiUltraRouteState
 }
 /** Route A (subscription, experimental). ``signed_in`` is null until route A's chat holder reports it; ``models`` is empty until its model probe has run. */
 export interface AntigravityRouteState {
@@ -1601,6 +1604,27 @@ export interface GeminiBudgetState {
   note: string
 }
 export type GeminiAtLimit = 'stop' | 'fallback'
+/** Google AI Ultra plan (subscription; provider ``google-ai-ultra``). ``unavailable_reason`` is ``off`` until the owner sets ``google_ai_ultra.enabled`` (nothing is contacted and no stored sign-in is read while off), ``not_installed`` when the provider is absent, else null. ``expires_at`` is when the sign-in itself lapses. ``paused_until`` / ``pause_reason`` are set while the monthly allowance is used up and Google said when it resets. Never a token or key. */
+export interface GoogleAiUltraRouteState {
+  labels: string[]
+  installed: boolean
+  signed_in: boolean
+  email?: string | null
+  expires_at?: string | null
+  default_model: string
+  models: GoogleAiUltraModel[]
+  paused_until?: string | null
+  pause_reason?: string | null
+  pilot_ends: string
+  unavailable_reason?: string | null
+}
+/** One model of the plan with its own ``thinkingLevel`` values (weakest first) and default. */
+export interface GoogleAiUltraModel {
+  id: string
+  label: string
+  thinking_levels: string[]
+  default_level: string
+}
 /** Only the fields sent change. Turning route B on needs a reference (sent or already set). */
 export interface GeminiRoutesSetParams {
   profile?: string | null
@@ -1667,6 +1691,21 @@ export interface GeminiUsageSession {
   thinking_tokens: number
   spent_usd: number
   session_id: string
+}
+/** Open ``auth_url`` in a browser. The gateway host listens on ``127.0.0.1:port``; a browser on another device is redirected to its own ``127.0.0.1:port``, and the caller forwards that URL to ``gemini.ultra.signin.complete``. ``state`` is the value the callback must carry. */
+export interface GeminiUltraSigninStartResult {
+  auth_url: string
+  port: number
+  state: string
+}
+export interface GeminiUltraSigninCompleteParams {
+  profile?: string | null
+  callback_url: string
+}
+/** ``revoke``: also revoke Hermes' access at Google before removing the local sign-in. */
+export interface GeminiUltraSignoutParams {
+  profile?: string | null
+  revoke?: boolean
 }
 export interface GroupsCapabilitiesParams {
   profile?: string | null
@@ -7570,6 +7609,12 @@ export interface RpcMethods {
   'gemini.routes.get': { params: ProfileParams; result: GeminiRoutesResult }
   /** Change route settings; never accepts a key value, only a 1Password reference. */
   'gemini.routes.set': { params: GeminiRoutesSetParams; result: GeminiRoutesResult }
+  /** Finish the sign-in with the callback URL the browser was redirected to; state is verified. */
+  'gemini.ultra.signin.complete': { params: GeminiUltraSigninCompleteParams; result: GeminiRoutesResult }
+  /** Begin the Google AI Ultra plan sign-in on the gateway host (PKCE loopback, no browser opened); a second start cancels the first. */
+  'gemini.ultra.signin.start': { params: ProfileParams; result: GeminiUltraSigninStartResult }
+  /** Remove the Google AI Ultra plan sign-in on this install; revoke also revokes access at Google. */
+  'gemini.ultra.signout': { params: GeminiUltraSignoutParams; result: GeminiRoutesResult }
   /** This month's Gemini API ledger totals, by day and by session (Hermes' estimate). */
   'gemini.usage.get': { params: ProfileParams; result: GeminiUsageResult }
   /** Resolve one exact pending approval raised by a local or peer room member. */
@@ -8119,6 +8164,9 @@ export const RPC_METHODS = [
   'gemini.key.test',
   'gemini.routes.get',
   'gemini.routes.set',
+  'gemini.ultra.signin.complete',
+  'gemini.ultra.signin.start',
+  'gemini.ultra.signout',
   'gemini.usage.get',
   'groups.approve',
   'groups.attachment.download',

@@ -1159,6 +1159,60 @@
       }
     },
     {
+      "name": "gemini.ultra.signin.complete",
+      "summary": "Finish the sign-in with the callback URL the browser was redirected to; state is verified.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/GeminiUltraSigninCompleteParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/GeminiRoutesResult"
+        }
+      }
+    },
+    {
+      "name": "gemini.ultra.signin.start",
+      "summary": "Begin the Google AI Ultra plan sign-in on the gateway host (PKCE loopback, no browser opened); a second start cancels the first.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ProfileParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/GeminiUltraSigninStartResult"
+        }
+      }
+    },
+    {
+      "name": "gemini.ultra.signout",
+      "summary": "Remove the Google AI Ultra plan sign-in on this install; revoke also revokes access at Google.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/GeminiUltraSignoutParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/GeminiRoutesResult"
+        }
+      }
+    },
+    {
       "name": "gemini.usage.get",
       "summary": "This month's Gemini API ledger totals, by day and by session (Hermes' estimate).",
       "params": [
@@ -22205,11 +22259,15 @@
           },
           "gemini_api": {
             "$ref": "#/components/schemas/GeminiApiRouteState"
+          },
+          "google_ai_ultra": {
+            "$ref": "#/components/schemas/GoogleAiUltraRouteState"
           }
         },
         "required": [
           "antigravity",
-          "gemini_api"
+          "gemini_api",
+          "google_ai_ultra"
         ],
         "title": "GeminiRoutesResult",
         "type": "object"
@@ -22254,6 +22312,82 @@
           }
         },
         "title": "GeminiRoutesSetParams",
+        "type": "object"
+      },
+      "GeminiUltraSigninCompleteParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "callback_url": {
+            "title": "Callback Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "callback_url"
+        ],
+        "title": "GeminiUltraSigninCompleteParams",
+        "type": "object"
+      },
+      "GeminiUltraSigninStartResult": {
+        "additionalProperties": false,
+        "description": "Open ``auth_url`` in a browser. The gateway host listens on ``127.0.0.1:port``; a browser on\nanother device is redirected to its own ``127.0.0.1:port``, and the caller forwards that URL to\n``gemini.ultra.signin.complete``. ``state`` is the value the callback must carry.",
+        "properties": {
+          "auth_url": {
+            "title": "Auth Url",
+            "type": "string"
+          },
+          "port": {
+            "title": "Port",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "auth_url",
+          "port",
+          "state"
+        ],
+        "title": "GeminiUltraSigninStartResult",
+        "type": "object"
+      },
+      "GeminiUltraSignoutParams": {
+        "additionalProperties": false,
+        "description": "``revoke``: also revoke Hermes' access at Google before removing the local sign-in.",
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "revoke": {
+            "default": false,
+            "title": "Revoke",
+            "type": "boolean"
+          }
+        },
+        "title": "GeminiUltraSignoutParams",
         "type": "object"
       },
       "GeminiUsageDay": {
@@ -22626,6 +22760,145 @@
           "gates"
         ],
         "title": "GoalSnapshot",
+        "type": "object"
+      },
+      "GoogleAiUltraModel": {
+        "additionalProperties": false,
+        "description": "One model of the plan with its own ``thinkingLevel`` values (weakest first) and default.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "thinking_levels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Thinking Levels",
+            "type": "array"
+          },
+          "default_level": {
+            "title": "Default Level",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "thinking_levels",
+          "default_level"
+        ],
+        "title": "GoogleAiUltraModel",
+        "type": "object"
+      },
+      "GoogleAiUltraRouteState": {
+        "additionalProperties": false,
+        "description": "Google AI Ultra plan (subscription; provider ``google-ai-ultra``). ``unavailable_reason`` is\n``off`` until the owner sets ``google_ai_ultra.enabled`` (nothing is contacted and no stored\nsign-in is read while off), ``not_installed`` when the provider is absent, else null.\n``expires_at`` is when the sign-in itself lapses. ``paused_until`` / ``pause_reason`` are set\nwhile the monthly allowance is used up and Google said when it resets. Never a token or key.",
+        "properties": {
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "installed": {
+            "title": "Installed",
+            "type": "boolean"
+          },
+          "signed_in": {
+            "title": "Signed In",
+            "type": "boolean"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Email"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expires At"
+          },
+          "default_model": {
+            "title": "Default Model",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/GoogleAiUltraModel"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "paused_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Paused Until"
+          },
+          "pause_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pause Reason"
+          },
+          "pilot_ends": {
+            "title": "Pilot Ends",
+            "type": "string"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Unavailable Reason"
+          }
+        },
+        "required": [
+          "labels",
+          "installed",
+          "signed_in",
+          "default_model",
+          "models",
+          "pilot_ends"
+        ],
+        "title": "GoogleAiUltraRouteState",
         "type": "object"
       },
       "GroupsApproveParams": {
@@ -30002,6 +30275,33 @@
             ],
             "default": null,
             "title": "Can Disable Reasoning"
+          },
+          "supported_efforts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Supported Efforts"
+          },
+          "default_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Default Effort"
           }
         },
         "required": [

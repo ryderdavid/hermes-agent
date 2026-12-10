@@ -158,7 +158,7 @@ def test_the_dashboard_mirror_has_the_same_shapes_and_refuses_a_key(home, connec
     client = TestClient(app)
 
     got = client.get("/api/gemini/routes").json()
-    assert set(got) == {"antigravity", "gemini_api"} and got["gemini_api"]["enabled"] is False
+    assert set(got) == {"antigravity", "gemini_api", "google_ai_ultra"} and got["gemini_api"]["enabled"] is False
     refused = client.put("/api/gemini/routes", json={"gemini_api": {"key_ref": "AIzaPastedKeyThatMustNeverBeStored00000"}})
     assert refused.status_code == 400
     ok = client.put("/api/gemini/routes", json={"gemini_api": {"enabled": True}})

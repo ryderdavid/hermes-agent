@@ -1,0 +1,94 @@
+Google AI Ultra plan provider for Hermes Agent (this fork)
+==========================================================
+
+This directory vendors part of the official "google" model-provider plugin.
+
+  Source repository : https://github.com/NousResearch/hermes-official-plugins
+  Directory         : google
+  Commit            : 006253fa6fd766b05461b44b28aa613111be701b
+  Plugin version    : 1.0.2 (upstream manifest: requires_hermes ">=0.23.6")
+  License           : see LICENSE in this directory (copied unchanged from the upstream directory)
+  Copyright         : the upstream authors (Nous Research), as stated in LICENSE
+
+Copied unchanged from that commit
+---------------------------------
+  account.py  account_client.py  account_store.py  dpop.py  error_policy.py
+  interactions.py  long_decode.py  schema.py  LICENSE
+  README.upstream.md (upstream's README.md, renamed; it also describes the parts not vendored)
+
+Copied with changes (each marked "FORK DEVIATION" in the file)
+--------------------------------------------------------------
+  account_auth.py
+    1. DEFAULT_GOOGLE_DESKTOP_CLIENT_ID is an empty string. Upstream sets it to Nous Research's
+       public Google Desktop OAuth client id (upstream account_auth.py, lines 50-52). This fork
+       does not embed that id. fork.py fills the name in memory, from upstream's own
+       fetch_desktop_oauth_config() answer, only while google_ai_ultra.enabled is true. Restoring
+       upstream's three lines makes the file byte-identical on this point.
+    2. _remove_pool_entries() no longer also empties the "solstice" credential pool (upstream
+       lines 943-944). On this fork "solstice" is a separate provider plugin.
+
+  native_adapter.py
+    Three comments only (`# health: allow BLE001 -- FORK: lint waiver only; ...`) on existing
+    `except Exception` lines, which this fork's code-health check requires. No code changed.
+
+Not vendored
+------------
+  __init__.py  (upstream registers two profiles, "gemini" and "google-ai-ultra")
+  api_key.py, client.py  (the "gemini" API-key profile and its client; this fork keeps its own
+                          "gemini" plugin, plugins/model-providers/gemini)
+  plugin.yaml  (replaced; see below)
+  tests/       (ported to tests/plugins/model_providers/test_google_ai_ultra_plugin.py)
+
+Written for this fork
+---------------------
+  __init__.py   registers only "google-ai-ultra" (alias "google-account"; not "solstice")
+  fork.py       the gate (google_ai_ultra.enabled, default false), the in-memory client id,
+                pause state for the app, and the route state the gateway reads
+  plugin.yaml   fork manifest without requires_hermes
+  NOTICE        this file
+
+Core capabilities this plugin needs (the compatibility statement)
+-----------------------------------------------------------------
+Upstream requires Hermes >= 0.23.6; this fork reports 0.23.0 and that number was not changed.
+Bundled provider plugins are not version-gated, and exactly these upstream core capabilities
+were backported so the vendored modules import and run. The source commits are listed in
+openspec/changes/google-ai-ultra/design.md.
+
+  agent/gemini_model_family.py, agent/gemini_urls.py, agent/output_budget_timeout.py   (new files)
+  agent/reasoning_effort.py: GEMINI4_XHIGH_MODELS, gemini_top_thinking_level,
+      bare_gemini_model_id, gemini_thinking_config
+  hermes_cli/auth_oauth_pkce_plugin.py: PKCELoopbackSession, start_pkce_session,
+      OAuthLoginCancelled, DEFAULT_OAUTH_TIMEOUT_SECONDS, manual callback paste, OIDC nonce
+  hermes_cli/oauth_callback_page.py                                                     (new file)
+  providers/base.py: start_pkce_login, disconnect_account, proactive_refresh_margin_seconds,
+      secret_env_vars, single_use_refresh_token, PKCESession, PKCEStartResult
+  agent/credential_pool_plugin.py: proactive_refresh_margin_seconds is honoured
+  agent/turn_api_error.py, agent/turn_recovery.py: a provider hook's should_fallback=False
+      stops every provider switch for that error
+  hermes_cli/auth_commands.py, auth_plugin_providers.py, subcommands/auth.py:
+      `hermes auth disconnect`, `--force-consent`, `logout --sub`
+  tools/schema_sanitizer.py: the public name normalize_type_array
+
+Fork-local core additions (not from upstream)
+---------------------------------------------
+  hermes_cli/runtime_provider.py: a named subscription route with no usable sign-in is refused
+      instead of resolving to the OpenRouter default
+  tui_gateway/contracts/config_free_tier_control.py: supported_efforts / default_effort on a
+      model's capabilities in model/options
+
+Declared by the plugin but not acted on by this fork's core
+-----------------------------------------------------------
+  secret_env_vars: upstream core strips HERMES_GOOGLE_OAUTH_ACCESS_TOKEN,
+      HERMES_GOOGLE_OAUTH_REFRESH_TOKEN and HERMES_GOOGLE_DPOP_PRIVATE_JWK from spawned
+      subprocesses (terminal_backends/local_env_policy.py, absent here). The plugin never sets
+      these variables itself; do not export them on this fork.
+  single_use_refresh_token: upstream core uses it when cloning a profile
+      (hermes_cli/auth_oauth_grants.py). Not wired here: do not clone a profile's
+      google-ai-ultra pool row; sign in again in the new profile.
+
+Google's notice to forks
+------------------------
+"Open-source forks and redistributions of Hermes Agent need their own Google Cloud client
+registration and must not reuse Nous Research's Client ID. A fork's own client will not receive
+Google AI Ultra plan access unless Google approves it." The provider is therefore off by
+default here. See openspec/changes/google-ai-ultra/proposal.md, "Owner decision needed".
