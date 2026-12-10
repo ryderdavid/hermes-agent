@@ -29,7 +29,7 @@ See proposal.md (Why). Relevant facts:
 
 3. **Refuse rather than auto-approve.** When `request_tool_approval` would bypass the human (`/yolo`, approvals `off`, unattended turn), `sign_apk` refuses before calling it. Signing is the one action where "approvals off" must not mean "sign silently".
 
-4. **Keychain through `security`.** Each key names a Keychain service (for example `hermes-apk-signing.release`). Account `store` holds the keystore password; account `key` holds the key password and may be missing, in which case the store password is used, as Gradle and `apksigner` do. The gateway runs `security find-generic-password -s <service> -a <account> -w` and keeps the output in memory. The first read from the background gateway may raise a macOS "allow access" prompt that the owner answers once with "Always Allow" (a guess until tried on the Mac).
+4. **Keychain through `security`.** Each key names a Keychain service (for example `hermes-apk-signing.release`). Account `store` holds the keystore password; account `key` holds the key password and may be missing, in which case the store password is used, as Gradle and `apksigner` do. Account `alias` holds the key alias when the config omits it, so the config names nothing about the key. The migration script adds the entries with `-T /usr/bin/security`, so the gateway reads them without a macOS prompt (checked on the Mac with a test service). The gateway runs `security find-generic-password -s <service> -a <account> -w` and keeps the output in memory. 
 
 5. **Passwords reach `apksigner` on stdin.** `apksigner sign --ks-pass stdin --key-pass stdin` reads one line each from standard input. The passwords never appear in argv, the environment or a file. The child runs with a minimal environment (PATH, JAVA_HOME, HOME). Its output is logged at gateway level after the keystore path and alias are scrubbed; a chat sees only a fixed reason.
 
@@ -46,8 +46,7 @@ See proposal.md (Why). Relevant facts:
      java_home: /Applications/Android Studio.app/Contents/jbr/Contents/Home   # optional
      keys:
        release:
-         keystore: ~/Library/Application Support/HermesSigning/release.jks
-         alias: upload
+         keystore: ~/Library/Application Support/HermesSigning/release.keystore
          keychain_service: hermes-apk-signing.release
          cert_sha256: e0d6ddb5…
      apps:
@@ -66,5 +65,5 @@ See proposal.md (Why). Relevant facts:
 
 - **The gateway process holds passwords briefly.** They live in memory from the Keychain read to the end of `apksigner`. A gateway compromise was already a key compromise, since the gateway runs as the owner.
 - **A harmful APK under an allowed package name.** A chat could build one, and signing it makes it installable over the real app. The approval card and the ledger are the controls; approve only builds you asked for. This is the same trust as running the build in Terminal today.
-- **Keychain prompt in the background.** If macOS shows the access prompt while nobody is at the Mac, the signing waits and then fails as "signing key unavailable". Answer "Always Allow" once.
+- **Keychain entries made another way.** An entry added without `-T /usr/bin/security` can make macOS prompt; with nobody at the Mac the read times out and signing fails as "signing key unavailable". Re-run the migration script.
 - **Version rule vs. intentional rollbacks.** An older version code is refused; for a deliberate rollback, edit the ledger or sign by hand.

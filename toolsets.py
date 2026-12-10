@@ -33,6 +33,8 @@ _HERMES_CORE_TOOLS = [
     # The owner's chat proposes and confirms an epic run (gated off for every worker).
     "epic_run_propose", "epic_run_confirm",
     "computer_use",
+    # Owner-approved APK signing; offered only when apk_signing is configured (check_fn).
+    "sign_apk",
     # Service-gated connector account status and authorization links.
     "manage_connections",
 ]
@@ -129,6 +131,7 @@ TOOLSETS = {
     ),
     "tts": _ts("Text-to-speech: convert text to audio with Edge TTS (free), ElevenLabs, OpenAI, or xAI", ["text_to_speech"]),
     "todo": _ts("Task planning and tracking for multi-step work", ["todo_list"]),
+    "apk_signing": _ts("Sign Android release APKs with the owner's key after owner approval", ["sign_apk"]),
     "memory": _ts("Persistent memory across sessions (personal notes + user profile)", ["memory"]),
     "context_engine": _ts("Runtime tools exposed by the active context engine"),
     "session_search": _ts("Search and recall past conversations with summarization", ["session_search"]),
