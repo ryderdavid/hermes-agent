@@ -74,7 +74,8 @@ class Fcm:
             if response.status_code == 200:
                 return SENT
             body = response.text or ""
-            if response.status_code == 404 or "UNREGISTERED" in body:
+            if (response.status_code == 404 or "UNREGISTERED" in body
+                    or "not a valid FCM registration token" in body):
                 return UNREGISTERED
             logger.warning("push: FCM answered %s: %s", response.status_code, body[:300])
         except Exception:

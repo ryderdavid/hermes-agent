@@ -146,6 +146,8 @@ def test_send_never_raises_and_nothing_is_sent_with_no_devices_or_no_firebase(tm
     assert fcm.send(TOKEN, {"type": "x"}) == FAILED
     assert Fcm(account(tmp_path), post=Post(Reply(400, "UNREGISTERED")), token=lambda: "a").send(TOKEN, {}) == UNREGISTERED
     assert Fcm(account(tmp_path), post=Post(), token=lambda: "a").send(TOKEN, {}) == SENT
+    invalid = Reply(400, '{"error": {"message": "The registration token is not a valid FCM registration token"}}')
+    assert Fcm(account(tmp_path), post=Post(invalid), token=lambda: "a").send(TOKEN, {}) == UNREGISTERED
 
     assert service(tmp_path).run_changed(run("ready")) is None  # no devices
     off = service(tmp_path, configured=False)
