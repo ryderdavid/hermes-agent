@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- assist-service: two auxiliary task defaults (assist_judge, assist_write); this is the pure-data defaults module, so new settings can only add lines here
 """Default configuration data for Hermes Agent: DEFAULT_CONFIG and OPTIONAL_ENV_VARS.
 
 Pure-data leaf module — must not import from hermes_cli.config. Comments are the user-facing

@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- assist-service: the stored transcript row gains the vetted answered_by fields; two lines at the existing row-shaping seam
 """OpenAI-compatible API server platform adapter (aiohttp).
 
 Serves /v1/chat/completions, /v1/responses, /v1/models, /v1/capabilities, /api/sessions,
