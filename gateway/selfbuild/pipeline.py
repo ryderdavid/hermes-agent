@@ -56,7 +56,10 @@ class Job:
         env = dict(os.environ)
         if self.home is not None:
             env["HERMES_HOME"] = str(self.home)
-        env.update({str(k): str(v) for k, v in (self.settings.repo(target).get("env") or {}).items()})
+        # A fresh worktree has none of the repository's untracked local files (local.properties),
+        # so what a build needs from the machine comes from here. A leading ~ is the home folder.
+        env.update({str(k): os.path.expanduser(str(v))
+                    for k, v in (self.settings.repo(target).get("env") or {}).items()})
         return env
 
     def check_cancel(self) -> None:

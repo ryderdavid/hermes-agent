@@ -264,3 +264,17 @@ def test_disabled_feature_starts_nothing(world):
     with pytest.raises(SelfBuildError):
         service.start("@Hermes app: anything")
     assert service.list()["runs"] == []
+
+
+def test_the_app_build_env_names_the_sdk_and_expands_the_home_folder():
+    """A fresh worktree has no local.properties: the SDK location must come from the env."""
+    import os
+
+    from gateway.selfbuild.pipeline import Job
+    from gateway.selfbuild.settings import DEFAULTS, parse_settings
+
+    assert "ANDROID_HOME" in DEFAULTS["repos"]["app"]["env"]
+    job = Job.__new__(Job)
+    job.settings = parse_settings({"repos": {"app": {"env": {"ANDROID_HOME": "~/sdk"}}}})
+    job.home = None
+    assert job.env("app")["ANDROID_HOME"] == os.path.expanduser("~/sdk")
