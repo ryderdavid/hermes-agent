@@ -312,6 +312,16 @@ class ModelTimings(Payload):
     cold_start: bool
 
 
+class AnsweredBy(Payload):
+    """Who answered a routed turn (``prompt.submit`` ``route``): the model that ran it and the route
+    asked for. Stored on the turn's assistant rows as ``display_metadata.answered_by``."""
+
+    provider: str
+    id: str
+    label: str
+    route: str  # "quick" | "delegate"
+
+
 class MessageCompletePayload(Payload):
     """``prompt_turn._complete_turn_payload`` / ``session_auto_continue._emit_terminal_turn_error`` /
     ``agent_callbacks._mirror_subagent_to_child`` (child watch mirror: ``text`` only) /
@@ -336,6 +346,8 @@ class MessageCompletePayload(Payload):
     persisted_turn: PersistedTurn | None = None
     #: An LM Studio turn only: its load / read / generation timings (the app's timing line).
     timings: ModelTimings | None = None
+    #: A routed turn only (``prompt.submit`` ``route``).
+    answered_by: AnsweredBy | None = None
 
 
 event("message.complete", MessageCompletePayload, doc="The turn ended: final text, usage and outcome.")

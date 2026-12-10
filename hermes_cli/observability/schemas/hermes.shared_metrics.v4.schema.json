@@ -3692,6 +3692,7 @@
                 "video_gen",
                 "vision",
                 "web",
+                "wiki",
                 "x_search",
                 "yuanbao"
               ]
@@ -4724,6 +4725,8 @@
                 "vision_analyze",
                 "web_extract",
                 "web_search",
+                "wiki_read",
+                "wiki_search",
                 "write_file",
                 "x_search",
                 "xai_video_edit",
